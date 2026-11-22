@@ -1811,7 +1811,9 @@ APPEARANCE through `pipeline::statement::StatementSession`:
 2. the local segmenter cuts its sky and its main subject;
    `advisor::look::areas_with_subject` makes sky and ground (or one area
    `frame` when either is under 3% of it), with the subject its own area when
-   it covers at least `look::SMALLEST_SUBJECT` (5%) of the frame — the rest
+   it covers at least `look::SMALLEST_SUBJECT` (5%) and less than
+   `look::LARGEST_SUBJECT` (half) of the frame — past half the segmenter has
+   picked the scene, not an object in it; the rest
    then sky and ground, or one `background`;
 3. `advisor::look::measure` reads each area in CIELAB: L* at the 2/25/50/75/98%
    weighted quantiles and the mean (a*, b*) of its three L* terciles;
@@ -1829,8 +1831,18 @@ APPEARANCE through `pipeline::statement::StatementSession`:
    tone curve per area through the anchors, the bands' (a*, b*) offsets
    blended along L*, the areas blended by the soft mask: a synthetic target
    that is the same photograph pixel for pixel;
+   the area masks the move reads go through the zoned fit's own guided
+   refinement and smooth-feather widening first (`statement::soft_area_mask`),
+   so two areas' moves blend wherever the picture itself draws no boundary;
+   the source plate is in the frame the deliverable renders
+   (`pipeline::plate_in_rendered_frame`: lens-corrected when the profile moves
+   pixels), so the model sees, and the target is built in, the frame the
+   photographer sees;
 6. the shared reverse-fit sequence (`pipeline::run_fit`, the one `match` and
-   the desktop's reverse fit also run) fits the photo onto it with
+   the desktop's reverse fit also run) fits the photo onto it — the target
+   handed over as `TargetGeometry::SourceFrame` (`pipeline::source_frame_target`:
+   made from the source, so no geometry is measured and the lens profile's
+   distortion and CA corrections stay on) — with
    `statement::LOOK_FIT` (full strength, local areas, the default semantic
    regions — all of them when a subject was stated, so its class can be a
    zone of its own — no correspondence provider), and the fitted recipe,
@@ -1858,7 +1870,12 @@ runs again, and `InstructionJudgement::bettered_by` keeps the revision only
 when it passes the technical gate the first failed, or carries out the
 instruction strictly better on the same side of the gate (a tie keeps the
 first); the loser's claimed rasters are released (`pipeline::discard_rasters`).
-At most `STATEMENT_MAX_CALLS` (4) analysis-model calls and two fits. The
+When the revision loses only on the technical gate, the kept develop's
+`STATEMENT_REVISION_DEFECT` note names the revision's defect; otherwise
+`STATEMENT_REVISION_NOT_KEPT` says its score was not higher. A develop the
+library guides goes through the same search as the controls chain
+(`pipeline::references::LibrarySearch`) and, without a reference, writes the
+same `style_gap_note`. At most `STATEMENT_MAX_CALLS` (4) analysis-model calls and two fits. The
 develop is delivered whatever the verdict: `pipeline::lands_whatever_the_verdict`
 tells the CLI, the web and the desktop app to save it, its verdict riding the
 rationale. Generated pixels (the look is baked into them while the develop is

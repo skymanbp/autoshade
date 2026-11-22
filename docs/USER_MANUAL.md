@@ -1516,7 +1516,8 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   typed, or the look of your reference library — is the brief, and Strength
   says how far to go. The model is shown the neutral develop and, for each
   area of it — the sky and the ground (or the whole frame when either is under
-  3% of it), and the main subject when it covers at least 5% of the frame —
+  3% of it), and the main subject when it covers at least 5% and less than
+  half of the frame (larger, the segmenter has picked the scene, not an object) —
   what the area measures now: the brightness at five tonal points and the
   colour of its shadows, midtones and highlights. It answers how each area of
   the finished picture should measure, in the same numbers, plus one sentence

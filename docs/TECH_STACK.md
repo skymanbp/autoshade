@@ -1732,13 +1732,16 @@ an option; the default on every interactive surface since the stated look
 replaced the controls answer there; `analyze --approach controls` keeps the
 older answer for diagnostics). The model is shown the neutral develop (on an
 adjust, the current edit) and, for the sky, the ground and the main subject
-when it covers at least 5% of the frame, L* at
+when it covers at least 5% and less than half of the frame (past half the
+segmenter has picked the scene, not an object in it), L* at
 five weighted tonal quantiles and the mean (a*, b*) of the three L* terciles
 (`advisor::look`, CIELAB D65 through the objective's own conversion), and
 answers the same numbers for the finished picture under a strict schema. The
 frame is moved to them — a monotone piecewise-cubic (PCHIP) tone curve per area
 through the anchors, the band colour offsets blended along L*, the areas
-blended by the soft sky mask — and the same-scene reverse fit reproduces that
+blended by the area masks after the zoned fit's own guided refinement and
+smooth-feather widening, so two areas' moves blend wherever the picture does
+not itself draw the boundary — and the same-scene reverse fit reproduces that
 synthetic target as an ordinary recipe. An instruction judge then scores
 first whether the develop carried out the instruction far enough for the
 strength and separately for technical defects; one revision round at most
