@@ -450,6 +450,9 @@ pub(crate) fn produce_recipe_judged(
         ),
         _ => Vec::new(),
     };
+    // The library answered and nothing in it shares this photo's scene and
+    // light: the develop goes without references and `style_gap_note` says why.
+    let searched_none = library.is_some() && query.is_some() && hits.is_empty();
     // Opt-in: SHOW the model the references, not only their phrases. Each that
     // loads becomes the next image after the develop target; one that does not
     // is named and goes as words, and the rest still go.
@@ -1302,7 +1305,7 @@ pub(crate) fn produce_recipe_judged(
             ),
         );
     }
-    if let Some(note) = style_gap_note(req.library_style(), ref_str, library_gap.as_deref()) {
+    if let Some(note) = style_gap_note(req.library_style(), ref_str, library_gap.as_deref(), searched_none) {
         crate::rationale::push_note(&mut recipe.rationale, &mut det_notes, note);
     }
     // Which picture this analysis looked at, when it is not the one the
@@ -1421,14 +1424,17 @@ pub fn references_note(files: &[String]) -> Option<crate::rationale::Note> {
 /// disclosure that closes feedback #6's silent arms with ONE condition
 /// (R23-2): keyed off the FINAL reference, so no library at all and a search
 /// that found nothing share one note, while a known cause — an unusable
-/// file, embedding switched off, a failed query — names itself.
+/// file, embedding switched off, a failed query — names itself. A search
+/// that RAN and found no finished photo sharing this photo's scene and light
+/// (`searched_none`) is its own cause, and says that instead.
 ///
-/// A pure function so all three arms are testable without a paid call — the
+/// A pure function so every arm is testable without a paid call — the
 /// production path reaches this only after minutes of network work.
-pub(crate) fn style_gap_note(
+pub fn style_gap_note(
     strength: f32,
     reference: Option<&str>,
     load_err: Option<&str>,
+    searched_none: bool,
 ) -> Option<crate::rationale::Note> {
     // Nothing was asked for, or the reference arrived: nothing to disclose.
     // (A claim about a mechanism the user switched off is its own honesty bug.)
@@ -1439,6 +1445,10 @@ pub(crate) fn style_gap_note(
         Some(e) => crate::rationale::Note::new(
             crate::rationale::keys::STYLE_UNAVAILABLE,
             vec![("e", crate::rationale::error_line(&anyhow::anyhow!("{}", e)))],
+        ),
+        None if searched_none => crate::rationale::Note::new(
+            crate::rationale::keys::STYLE_NO_SHARED_LIGHT,
+            vec![("pct", format!("{:.0}", strength.clamp(0.0, 1.0) * 100.0))],
         ),
         None => crate::rationale::Note::new(
             crate::rationale::keys::STYLE_NO_REFERENCE,
@@ -9690,7 +9700,7 @@ mod tests {
     #[test]
     fn every_silent_style_arm_now_discloses_itself() {
         use crate::rationale::{keys, render_one};
-        let note = |strength, reference, err| style_gap_note(strength, reference, err);
+        let note = |strength, reference, err| style_gap_note(strength, reference, err, false);
 
         // Arm (a): no library file at all — `Loaded::Absent`, so no cause,
         // and no reference.
@@ -9703,10 +9713,13 @@ mod tests {
             "and where to fix it, in the GUI the user is looking at: {text}"
         );
 
-        // Arm (b): the library loaded but the search found nothing. Same
-        // user-visible fact, same note.
-        let b = note(0.3, None, None).expect("a search that found nothing is not silent");
-        assert_eq!(b.key, keys::STYLE_NO_REFERENCE);
+        // Arm (b): the library loaded, was searched, and nothing in it shares
+        // this photo's scene and light — that is the cause, and it is named.
+        // MUTATION: drop the `searched_none` arm (it reads as "no library").
+        let b = style_gap_note(0.3, None, None, true).expect("a search that found nothing is not silent");
+        assert_eq!(b.key, keys::STYLE_NO_SHARED_LIGHT);
+        assert!(render_one(&b).contains("scene and light") && render_one(&b).contains("30%"), "{}", render_one(&b));
+        assert!(style_gap_note(0.3, Some("REFERENCE LOOKS — …"), None, true).is_none(), "found ⇒ silent");
 
         // Arm (c): a known cause — an unusable file, embedding switched off —
         // survives, because it names what to fix.
@@ -9765,7 +9778,7 @@ mod tests {
         let dir = GradeRequest { guide: Guide::Direction, ..lib };
         assert_eq!(lib.library_style(), 0.7);
         assert_eq!(dir.library_style(), 0.0, "a direction-guided develop never searches");
-        assert!(style_gap_note(dir.library_style(), None, None).is_none(), "and claims no missing reference");
+        assert!(style_gap_note(dir.library_style(), None, None, true).is_none(), "and claims no missing reference");
         // The wiring the arithmetic above stands for.
         let src = crate::source_before_tests(include_str!("pipeline.rs"));
         for needle in [

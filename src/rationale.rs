@@ -1326,6 +1326,14 @@ pub mod keys {
         " [no reference look was available for this photo — the Style slider ({pct}%) had \
          no effect on this develop. Build your reference library in the AI panel → \
          Reference library: a folder of finished photos whose look you like]";
+    /// The library was searched and no finished photo cleared both floors
+    /// (`library::SCENE_FLOOR`, `library::LIGHT_FLOOR`; owner's ruling
+    /// 2026-11-21): the develop goes without references rather than with
+    /// ones in the wrong light, and says so.
+    pub const STYLE_NO_SHARED_LIGHT: &str =
+        " [no finished photo in your reference library is close enough to this photo in both \
+         scene and light — this develop went without references, so the Style slider ({pct}%) \
+         had no effect]";
     /// Which finished photos this develop followed (R23-2 transparency).
     pub const STYLE_NEIGHBOURS: &str =
         " [reference looks: {files} — the {n} closest finished photos in your reference \
