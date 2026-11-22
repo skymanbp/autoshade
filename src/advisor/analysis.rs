@@ -3,7 +3,7 @@
 //! call except image generation belongs to analysis).
 //!
 //! The proposer and its revision rounds, AI adjust, the visual judge (single
-//! judgement and the two-develop choice), the stated look, the style prompt
+//! judgement and the two-develop choice), the AI edit, the style prompt
 //! and the retouch spot finder all come here; none of them chooses a model, a
 //! key or an endpoint. [`AnalysisRole`] reads them from the analysis settings
 //! and dispatches on the provider:

@@ -1,6 +1,6 @@
 //! The reference-library search of ONE develop, and why it found nothing —
 //! one place for both analysis answers (the controls chain in
-//! `produce_recipe_judged`, the stated look in `develop::produce_develop_with`),
+//! `produce_recipe_judged`, the AI edit in `develop::produce_develop_with`),
 //! so the two load, embed, search and disclose alike.
 //!
 //! The library is read only when it guides the develop

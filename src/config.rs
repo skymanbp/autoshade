@@ -8,7 +8,7 @@
 //! Two AI roles (see `docs/ARCHITECTURE.md` §3), each independently configurable:
 //!   * **analysis** — EVERY large-model call except image generation: the
 //!     proposer and its revision rounds, AI adjust, the visual judge, the
-//!     stated look, the verifier, the style prompt and the retouch spot
+//!     AI edit, the verifier, the style prompt and the retouch spot
 //!     finder. Provider `oauth` (the `claude` CLI, no key; images go in as
 //!     stream-json) or `api` (an OpenAI-compatible endpoint that takes images).
 //!   * **image** — image generation and edits only (`generative.rs`):
@@ -1534,7 +1534,7 @@ impl Config {
 
     /// Can the analysis role be ASKED at all — the one gate every AI call
     /// except image generation shares (AI Analyze, AI adjust, the visual
-    /// review, the stated look, the style prompt, retouch spot detection)?
+    /// review, the AI edit, the style prompt, retouch spot detection)?
     ///
     /// `api` needs its key; `oauth` needs none (the `claude` CLI carries its
     /// own login, and a missing CLI fails the call with its own message,

@@ -133,7 +133,7 @@ fn an_api_role_without_its_key_is_missing_even_with_an_image_key() {
 }
 
 /// Every caller that moved — the proposer, the judge, its two-develop
-/// choice, the stated look, the style prompt, retouch spot detection — asks
+/// choice, the AI edit, the style prompt, retouch spot detection — asks
 /// the analysis role: with ONLY an image key (the analysis role `api` with no
 /// key) each reports the analysis role missing and reaches no endpoint. The
 /// image base is a dead port, so a caller still reading the image role would
@@ -202,21 +202,24 @@ fn every_moved_caller_reports_the_analysis_role_missing_with_only_an_image_key()
     );
     is_analysis_missing("the choice", refused(c, "the choice must not run"));
 
-    let s = crate::advisor::statement::ask_statement(
+    let s = crate::advisor::edits::ask_edits(
         &cfg,
-        &crate::advisor::statement::StatementAsk {
+        &crate::advisor::edits::EditAsk {
             frame_jpeg: jpeg,
-            current: false,
+            adjusting: false,
             areas: &[],
+            controls: "",
+            masks: &[],
             direction: None,
             adherence: crate::recipe::DirectionAdherence::new(crate::recipe::DirectionAdherence::DEFAULT),
             strength: crate::recipe::GradeStrength::default(),
-            phrases: &[],
+            references: &[],
             shown: &[],
+            targets: &[],
             revision: None,
         },
     );
-    is_analysis_missing("the stated look", refused(s, "the statement must not run"));
+    is_analysis_missing("the AI edit", refused(s, "the edit call must not run"));
 
     let d = crate::advisor::describe_style(&cfg, jpeg, jpeg);
     is_analysis_missing("the style prompt", refused(d, "the style prompt must not run"));

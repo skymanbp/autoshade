@@ -1,0 +1,189 @@
+//! The edit request's text, its strict schema and the reply's validation.
+
+use super::*;
+use crate::advisor::look::AreaLook;
+use crate::recipe::{EditRecipe, LocalAdjustment, MaskGeometry, MaskRole};
+
+fn look(l: f32) -> AreaLook {
+    AreaLook { share: 0.5, l: [l - 20.0, l - 10.0, l, l + 10.0, l + 20.0], centres: [l - 10.0, l, l + 10.0], ab: [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]] }
+}
+
+/// A start a reverse fit and a photographer both worked on: a colour field,
+/// a fit zone, a hand-made mask and a few sliders.
+fn worked_start() -> EditRecipe {
+    let mut r = EditRecipe { exposure_ev: 0.35, contrast: 12.0, ..Default::default() };
+    r.hsl.saturation[5] = -20.0;
+    r.colour_field = serde_json::from_value(serde_json::json!({})).ok();
+    r.masks = vec![
+        LocalAdjustment { name: "the sign".into(), saturation: 30.0, mask: MaskGeometry::Radial { top: 0.2, left: 0.4, bottom: 0.5, right: 0.7, feather: 0.4, roundness: 0.0, flipped: false, angle: 0.0, midpoint: 0.5, mask_version: 2 }, ..Default::default() },
+        LocalAdjustment { name: "Sky".into(), mask: MaskGeometry::Bitmap { path: "mask-zone-sky-1.png".into() }, role: MaskRole::ZoneSky, exposure_ev: -0.4, ..Default::default() },
+    ];
+    r
+}
+
+fn ask<'a>(controls: &'a str, masks: &'a [String], areas: &'a [(AreaName, AreaLook)]) -> EditAsk<'a> {
+    EditAsk {
+        frame_jpeg: b"jpeg",
+        adjusting: true,
+        areas,
+        controls,
+        masks,
+        direction: Some("darken the sky, make the sign stand out"),
+        adherence: DirectionAdherence::new(DirectionAdherence::DEFAULT),
+        strength: GradeStrength::new(0.8),
+        references: &[],
+        shown: &[],
+        targets: &[],
+        revision: None,
+    }
+}
+
+/// The request carries the brief, the start's controls in compact form and
+/// its measured areas — and NO recipe JSON: what a reverse fit made is one
+/// line, "present, kept as is", and its data never goes.
+///
+/// MUTATION: send the start as `serde_json::to_string(&recipe)` (or list a
+/// fit zone as an editable mask) — the no-JSON or the zone assertions go red.
+#[test]
+fn the_request_carries_the_brief_and_the_controls_and_no_recipe_json() {
+    let start = worked_start();
+    let (controls, masks) = crate::advisor::controls_text::describe(&start);
+    let areas = [(AreaName::Sky, look(70.0)), (AreaName::Ground, look(40.0))];
+    let req = edit_request(&ask(&controls, &masks, &areas));
+    let t = &req.instruction;
+    assert!(t.contains("THE BRIEF - the photographer's request for this picture: \"darken the sky, make the sign stand out\""), "{t}");
+    assert!(t.contains("- exposure_ev 0.35") && t.contains("- contrast 12") && t.contains("- hsl.saturation.blue -20"), "{t}");
+    assert!(t.contains("mask \"the sign\" (radial") && t.contains("saturation 30"), "{t}");
+    assert!(t.contains("1 local zone(s) a reverse fit made: present, kept as is"), "{t}");
+    assert_eq!(masks, vec!["the sign".to_string()], "a fit zone is never offered for editing");
+    for json in ["\"exposure_ev\":", "\"masks\":[", "colour_field", "\"version\"", "mask-zone-sky"] {
+        assert!(!t.contains(json), "recipe data leaked ({json}): {t}");
+    }
+    assert!(t.contains("\"sky\" (50% of the frame)"), "{t}");
+    assert!(t.contains("never on the globals"), "place-bound clauses go on masks: {t}");
+    assert!(t.len() < 16 * 1024, "compact: {} bytes", t.len());
+    assert_eq!(req.frames.len(), 1);
+    assert_eq!(req.schema.as_ref().map(|s| s.0), Some("control_edits"));
+}
+
+/// Every object in the reply schema is strict: its `required` names exactly
+/// its properties, and it allows nothing else (the strict structured-output
+/// mode refuses a schema that is not).
+///
+/// MUTATION: add a property without requiring it — this goes red.
+#[test]
+fn the_reply_schema_is_strict_everywhere() {
+    fn walk(v: &serde_json::Value, path: &str) {
+        if let Some(props) = v.get("properties").and_then(serde_json::Value::as_object) {
+            let required: Vec<&str> = v["required"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
+            let mut keys: Vec<&str> = props.keys().map(String::as_str).collect();
+            let mut req = required.clone();
+            keys.sort_unstable();
+            req.sort_unstable();
+            assert_eq!(keys, req, "{path}");
+            assert_eq!(v["additionalProperties"], serde_json::json!(false), "{path}");
+            for (k, p) in props {
+                walk(p, &format!("{path}.{k}"));
+            }
+        }
+        for key in ["items", "anyOf"] {
+            match v.get(key) {
+                Some(serde_json::Value::Array(a)) => a.iter().enumerate().for_each(|(i, x)| walk(x, &format!("{path}.{key}[{i}]"))),
+                Some(x) => walk(x, &format!("{path}.{key}")),
+                None => {}
+            }
+        }
+    }
+    walk(&edit_schema(), "reply");
+}
+
+/// A reply's usable edits stand while each unusable one is dropped with its
+/// reason: an unknown control, a value that is not a number, a change to a
+/// mask that does not exist, a mask added without a selection, an expected
+/// look for something no edit touched.
+///
+/// MUTATION: refuse the whole reply on one bad edit — the `unwrap` goes red;
+/// keep the unknown control — the global count goes red.
+#[test]
+fn a_reply_keeps_its_usable_edits_and_drops_the_rest_with_reasons() {
+    let text = serde_json::json!({
+        "look": "a moody blue hour",
+        "guides": [1, 7],
+        "global": [{"control": "exposure_ev", "value": -0.4}, {"control": "warp_drive", "value": 3}, {"control": "hsl.saturation.blue", "value": 25}],
+        "curves": [{"curve": "tone_curve", "points": [{"input": 0, "output": 10}, {"input": 255, "output": 240}]}],
+        "masks": [
+            {"op": "add", "name": "far mesas", "mask": {"kind": "linear", "zero_x": 0.5, "zero_y": 0.3, "full_x": 0.5, "full_y": 0.15}, "range": null, "inverted": null,
+             "set": [{"control": "temperature", "value": 30}], "curve": null},
+            {"op": "change", "name": "nonexistent", "mask": null, "range": null, "inverted": null, "set": [], "curve": null},
+            {"op": "add", "name": "no selection", "mask": null, "range": null, "inverted": null, "set": [], "curve": null},
+            {"op": "change", "name": "the sign", "mask": null, "range": null, "inverted": null, "set": [{"control": "saturation", "value": 60}], "curve": null}
+        ],
+        "expect": [
+            {"area": "sky", "L": [20, 30, 40, 50, 60], "ab_shadows": [0, -20], "ab_mids": [0, -18], "ab_highlights": [0, -15]},
+            {"area": "far mesas", "L": [30, 40, 50, 60, 70], "ab_shadows": [10, 20], "ab_mids": [12, 24], "ab_highlights": [10, 20]},
+            {"area": "the moon", "L": [1, 2, 3, 4, 5], "ab_shadows": [0, 0], "ab_mids": [0, 0], "ab_highlights": [0, 0]}
+        ],
+        "departures": [{"area": "sky", "why": "the reference is a sunset"}]
+    })
+    .to_string();
+    let r = parse_edits(&text, &[AreaName::Sky, AreaName::Ground], &["the sign".to_string()], 2, &[]).unwrap();
+    assert_eq!(r.guides, vec![1], "a guide the request did not carry is dropped");
+    assert_eq!(r.global.iter().map(|s| s.control.as_str()).collect::<Vec<_>>(), vec!["exposure_ev", "hsl.saturation.blue"]);
+    assert_eq!(r.curves.len(), 1);
+    assert_eq!(r.masks.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), vec!["far mesas", "the sign"]);
+    assert_eq!(r.expect.iter().map(|e| e.area.as_str()).collect::<Vec<_>>(), vec!["sky", "far mesas"]);
+    assert_eq!(r.departures.len(), 1);
+    let dropped: Vec<&str> = r.dropped.iter().map(|(w, _)| w.as_str()).collect();
+    for d in ["warp_drive", "mask \"nonexistent\"", "mask \"no selection\"", "the expected look of \"the moon\""] {
+        assert!(dropped.contains(&d), "{d} not dropped: {:?}", r.dropped);
+    }
+    assert!(parse_edits(r#"{"look":"x","global":"no"}"#, &[], &[], 0, &[]).is_err(), "a part that is not a list refuses");
+}
+
+/// With references, the request carries each one's words AND measured
+/// numbers, and the targets the strength mixes from them, as the expected
+/// look of those areas; a departure must be named.
+///
+/// MUTATION: drop the targets paragraph (or the numbers) — this goes red.
+#[test]
+fn the_references_ride_as_words_numbers_and_targets() {
+    let (controls, masks) = crate::advisor::controls_text::describe(&EditRecipe::default());
+    let areas = [(AreaName::Sky, look(70.0))];
+    let ref_areas = [(AreaName::Sky, look(50.0))];
+    let refs = [ReferenceLine { number: 1, phrases: Some("deep teal dusk"), areas: Some(&ref_areas) }];
+    let targets = [(AreaName::Sky, AreaStatement { l: [40.0, 50.0, 60.0, 70.0, 80.0], ab: [[0.0, -10.0]; 3] })];
+    let mut a = ask(&controls, &masks, &areas);
+    a.direction = None;
+    a.adjusting = false;
+    a.references = &refs;
+    a.targets = &targets;
+    let t = edit_request(&a).instruction;
+    assert!(t.contains("THE BRIEF - this photographer's own look"), "{t}");
+    assert!(t.contains("photograph 1: deep teal dusk") && t.contains("L* at the 2/25/50/75/98% tonal anchors [30.0, 40.0, 50.0, 60.0, 70.0]"), "{t}");
+    assert!(t.contains("THE REFERENCES' TARGETS") && t.contains("\"sky\": L* [40.0, 50.0, 60.0, 70.0, 80.0]"), "{t}");
+    assert!(t.contains("\"departures\" with the reason"), "{t}");
+}
+
+/// The revision round carries the first edits as applied, the reading of how
+/// far they went, the critique and the hint, and the first result as its last
+/// image.
+///
+/// MUTATION: drop the reading from the revision — this goes red.
+#[test]
+fn the_revision_carries_the_applied_edits_the_reading_and_the_hint() {
+    let (controls, masks) = crate::advisor::controls_text::describe(&EditRecipe::default());
+    let areas = [(AreaName::Frame, look(50.0))];
+    let mut a = ask(&controls, &masks, &areas);
+    a.revision = Some(EditRevision {
+        previous: "exposure_ev -0.40",
+        progress: "frame: 45% of the way to its stated look",
+        result_jpeg: b"result",
+        critique: "the sky is not dark enough",
+        hint: Some("much deeper blue in the sky"),
+    });
+    let req = edit_request(&a);
+    let t = &req.instruction;
+    assert!(t.contains("REVISION.") && t.contains("exposure_ev -0.40") && t.contains("45% of the way"), "{t}");
+    assert!(t.contains("much deeper blue in the sky") && t.contains("darken the sky, make the sign stand out"), "{t}");
+    assert_eq!(req.frames.len(), 2);
+}

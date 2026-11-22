@@ -1,81 +1,47 @@
-//! How the analysis answers: through the STATED LOOK.
+//! How the analysis answers: AI Analyze and AI adjust are ONE mechanism that
+//! EDITS THE CONTROLS (owner's ruling, 2026-11-22) — the only difference is
+//! the start: the photograph's initial develop, or the variant's current
+//! recipe ([`super::edit`]).
 //!
-//! * STATEMENT (the default, every interactive surface) — the instruction (the
-//!   typed direction, an adjust request, or the reference library's look)
-//!   goes to the analysis model, which states how each area of the finished
-//!   picture should look in CIELAB numbers; the frame is moved to them and a
-//!   local reverse fit finds the settings ([`super::statement`]). Then the
-//!   INSTRUCTION judge ([`crate::advisor::judge_instruction`]) checks first
-//!   whether the develop carried the instruction out, visibly and far enough
-//!   for the strength, and separately for technical defects. At most ONE
-//!   revision round: the judge's hint and the rendered result go back to the
-//!   statement, which states the numbers again; the judge keeps whichever
-//!   develop carries out the instruction better (a tie keeps the first). The
-//!   develop is delivered whatever the verdict ([`lands_whatever_the_verdict`]).
-//!   At most [`STATEMENT_MAX_CALLS`] analysis-model calls and two local
-//!   reverse fits.
-//! * CONTROLS — the vision model answers control values
-//!   ([`super::produce_recipe`]: propose → verify → judge → revise). The
-//!   automatic fallback where the statement cannot run, and a diagnostic
-//!   choice on the command line; batch, eval and the struct default keep it.
+//! The model answers control edits and the look each area or mask it touched
+//! should have; the engine lays them on the start, renders, measures and
+//! doses them locally. Then the INSTRUCTION judge
+//! ([`crate::advisor::judge_instruction`]) checks first whether the develop
+//! carried the whole instruction out — the typed words or the adjust
+//! request, the references in words, numbers and (opted in) pictures — with
+//! the engine's own reading of how far each area moved toward its target,
+//! and separately for technical defects. At most ONE revision round: the
+//! hint, the result and the dosed edits go back to the same call; the judge
+//! keeps whichever develop carries the instruction out better (a tie keeps
+//! the first). The develop is delivered whatever the verdict
+//! ([`lands_whatever_the_verdict`]). At most [`EDIT_MAX_CALLS`]
+//! analysis-model calls; no reverse fit.
+//!
+//! Where the edit path cannot run (a develop on generated pixels, the
+//! analysis model not set up) or its first round fails, the older controls
+//! chain ([`super::produce_recipe`]) answers and one note says why.
 
 use std::path::Path;
 
 use anyhow::Result;
 
-use super::statement::{StatementOutcome, StatementSession, StatementTools};
+use super::edit::{EditOutcome, EditSession, EditTools};
 use super::{GradeRequest, Guide};
 use crate::advisor::{Decision, InstructionAsk, InstructionJudgement, Verdict};
 use crate::config::Config;
 use crate::rationale::{Note, keys};
 use crate::recipe::EditRecipe;
 
-/// Which way the analysis answers. The struct default is [`Self::Controls`]
-/// (batch and eval build their requests from it); every interactive surface
-/// asks for [`Self::Statement`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AnalysisApproach {
-    /// The stated look, reverse-fitted, checked against the instruction.
-    Statement,
-    /// The control values only (the older analysis; the fallback).
-    #[default]
-    Controls,
-}
+/// The most analysis-model calls one AI edit makes: the edits and their
+/// check, and once more each for the one revision round.
+pub const EDIT_MAX_CALLS: usize = 4;
 
-impl AnalysisApproach {
-    pub const ALL: [AnalysisApproach; 2] = [AnalysisApproach::Statement, AnalysisApproach::Controls];
-
-    /// The command-line spelling.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            AnalysisApproach::Statement => "statement",
-            AnalysisApproach::Controls => "controls",
-        }
-    }
-
-    pub fn parse(text: &str) -> Result<Self> {
-        let t = text.trim().to_ascii_lowercase();
-        Self::ALL
-            .into_iter()
-            .find(|a| a.as_str() == t)
-            .ok_or_else(|| anyhow::anyhow!("unknown analysis approach {text:?} — use \"statement\" or \"controls\""))
-    }
-}
-
-/// The most analysis-model calls one stated-look analysis makes: the
-/// statement and its check, and once more each for the one revision round.
-pub const STATEMENT_MAX_CALLS: usize = 4;
-
-/// Why the statement path cannot run on this develop, or `None` when it can.
+/// Why the edit path cannot run on this develop, or `None` when it can.
 ///
-/// A baked file and an adjust both can (the fit has a source for each:
-/// [`super::fit_source`], [`super::fit_source_under`]). Generated pixels
-/// cannot: the look is baked INTO them while the develop is saved and
-/// re-rendered as the RAW's, under the calibration the pixels already carry,
-/// so a fit solved on those pixels would be solved in another picture than
-/// the one the recipe is applied to.
-fn statement_unavailable(pixels: Option<&Path>, cfg: &Config) -> Option<&'static str> {
+/// Generated pixels cannot: the look is baked INTO them while the develop is
+/// saved and re-rendered over them, so there is no initial develop of the
+/// photograph to edit from.
+fn edit_unavailable(pixels: Option<&Path>, cfg: &Config) -> Option<&'static str> {
     if pixels.is_some() {
         Some("the develop is on generated pixels")
     } else if !cfg.analysis_ready() {
@@ -86,16 +52,15 @@ fn statement_unavailable(pixels: Option<&Path>, cfg: &Config) -> Option<&'static
 }
 
 /// Is this analysis result delivered — saved, applied — whatever its
-/// verdict? True for a stated-look develop: its verdict and critique ride the
+/// verdict? True for an AI edit: its verdict and critique ride the
 /// rationale, and the develop is the answer either way. A controls answer
 /// keeps the old rule (only an Accept saves by itself).
 pub fn lands_whatever_the_verdict(notes: &[Note]) -> bool {
-    notes.iter().any(|n| n.key == keys::STATEMENT_LOOK)
+    notes.iter().any(|n| n.key == keys::EDIT_LOOK)
 }
 
-/// The reference library's results for the statement path — the search the
-/// controls chain runs, through the one [`super::references::LibrarySearch`]
-/// (this photo's image vector, the photo itself excluded) — and, when the
+/// The reference library's results — the search the controls chain runs,
+/// through the one [`super::references::LibrarySearch`] — and, when the
 /// library was asked to guide and no reference reached the model, the same
 /// disclosure the controls chain writes.
 fn with_references<R>(
@@ -128,8 +93,8 @@ fn push(recipe: &mut EditRecipe, notes: &mut Vec<Note>, note: Note) {
 }
 
 /// The instruction the judge checks, in words: the photographer's own words
-/// (the typed direction, or the adjust request), else the reference library's
-/// look, else nothing.
+/// (the typed direction, or the adjust request), else the reference
+/// library's look, else nothing.
 fn instruction_words(direction: Option<&str>, style_look: Option<&str>) -> Option<String> {
     direction
         .map(str::to_string)
@@ -140,14 +105,10 @@ fn verdict_of(j: &InstructionJudgement) -> Verdict {
     Verdict { decision: j.decision.clone(), reasons: vec![j.critique.clone()], revised_hint: j.hint.clone() }
 }
 
-/// [`super::produce_recipe`]'s signature, answering by `req.approach`:
-///
-/// * `Controls` — `produce_recipe` as is.
-/// * `Statement` — the stated look with its instruction check and at most one
-///   revision round (see the module head); with `base` an ADJUST of that
-///   edit. Where the statement cannot run (generated pixels, the analysis
-///   model not set up) or its first round fails, the controls analysis runs
-///   and one note says why.
+/// [`super::produce_recipe`]'s signature, answering through the AI edit:
+/// with `base` an ADJUST of that edit, else an analysis from the
+/// photograph's initial develop. Where the edit path cannot run, or its first
+/// round fails, the controls analysis runs and one note says why.
 #[allow(clippy::too_many_arguments)]
 pub fn produce_develop(
     raw: &Path,
@@ -160,14 +121,11 @@ pub fn produce_develop(
     judge: bool,
     sink: &dyn crate::diag::Sink,
 ) -> Result<(EditRecipe, Verdict, Vec<Note>)> {
-    if req.approach == AnalysisApproach::Controls {
-        return super::produce_recipe(raw, pixels, cfg, verbose, guidance, base, req, judge, sink);
-    }
-    let tools = StatementTools::production(cfg, sink);
+    let tools = EditTools::production(cfg, sink);
     produce_develop_with(raw, pixels, cfg, verbose, guidance, base, req, judge, sink, &tools)
 }
 
-/// [`produce_develop`] over explicit [`StatementTools`] (the tests' fakes).
+/// [`produce_develop`] over explicit [`EditTools`] (the tests' fakes).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn produce_develop_with(
     raw: &Path,
@@ -179,18 +137,15 @@ pub(crate) fn produce_develop_with(
     req: GradeRequest,
     judge: bool,
     sink: &dyn crate::diag::Sink,
-    tools: &StatementTools<'_>,
+    tools: &EditTools<'_>,
 ) -> Result<(EditRecipe, Verdict, Vec<Note>)> {
-    if req.approach == AnalysisApproach::Controls {
-        return super::produce_recipe(raw, pixels, cfg, verbose, guidance, base, req, judge, sink);
-    }
     let fallback = |note: Note| -> Result<(EditRecipe, Verdict, Vec<Note>)> {
         let (mut recipe, verdict, mut notes) = super::produce_recipe(raw, pixels, cfg, verbose, guidance, base, req, judge, sink)?;
         push(&mut recipe, &mut notes, note);
         Ok((recipe, verdict, notes))
     };
-    if let Some(why) = statement_unavailable(pixels, cfg) {
-        return fallback(Note::new(keys::STATEMENT_UNAVAILABLE, vec![("why", why.to_string())]));
+    if let Some(why) = edit_unavailable(pixels, cfg) {
+        return fallback(Note::new(keys::EDIT_UNAVAILABLE, vec![("why", why.to_string())]));
     }
     let direction = match req.guide {
         Guide::Library => None,
@@ -198,15 +153,15 @@ pub(crate) fn produce_develop_with(
     };
     let say = |s: &str| {
         if verbose {
-            println!("statement: {s}");
+            println!("ai edit: {s}");
         }
     };
     let done = with_references(raw, cfg, &req, sink, |hits, gap| -> Result<_> {
         let style_look = crate::library::look_summary(hits);
-        let session = StatementSession::prepare(raw, cfg, &req, direction, hits, base, tools, sink)?;
-        say("the stated look, then its reverse fit");
+        let session = EditSession::prepare(raw, cfg, &req, direction, hits, base, tools)?;
+        say("the control edits, rendered, measured and dosed");
         let first = session.round(None)?;
-        let ctx = Checked { raw, cfg, req: &req, direction, style_look: style_look.as_deref(), base, tools, say: &say };
+        let ctx = Checked { raw, cfg, req: &req, direction, style_look: style_look.as_deref(), adjusting: base.is_some(), tools, say: &say };
         let (mut recipe, verdict, mut notes) = if judge { ctx.judged(&session, first) } else { unchecked(first) };
         if let Some(note) = gap {
             push(&mut recipe, &mut notes, note);
@@ -215,17 +170,17 @@ pub(crate) fn produce_develop_with(
     });
     match done {
         Ok(done) => Ok(done),
-        Err(e) => fallback(Note::new(keys::STATEMENT_FAILED, vec![("e", crate::rationale::error_line(&e))])),
+        Err(e) => fallback(Note::new(keys::EDIT_FAILED, vec![("e", crate::rationale::error_line(&e))])),
     }
 }
 
 /// The first round's develop delivered unchecked (the check switched off).
-fn unchecked(first: StatementOutcome) -> (EditRecipe, Verdict, Vec<Note>) {
-    let StatementOutcome { recipe: mut held, notes: mut held_notes, .. } = first;
-    push(&mut held, &mut held_notes, Note::plain(keys::STATEMENT_NOT_CHECKED));
+fn unchecked(first: EditOutcome) -> (EditRecipe, Verdict, Vec<Note>) {
+    let EditOutcome { recipe: mut held, notes: mut held_notes, .. } = first;
+    push(&mut held, &mut held_notes, Note::plain(keys::EDIT_NOT_CHECKED));
     let verdict = Verdict {
         decision: Decision::Revise,
-        reasons: vec!["the stated look was not checked against the instruction".into()],
+        reasons: vec!["the AI edit was not checked against the instruction".into()],
         revised_hint: None,
     };
     (held, verdict, held_notes)
@@ -238,8 +193,8 @@ struct Checked<'a> {
     req: &'a GradeRequest,
     direction: Option<&'a str>,
     style_look: Option<&'a str>,
-    base: Option<&'a EditRecipe>,
-    tools: &'a StatementTools<'a>,
+    adjusting: bool,
+    tools: &'a EditTools<'a>,
     say: &'a dyn Fn(&str),
 }
 
@@ -248,26 +203,30 @@ impl Checked<'_> {
         jpeg(&(self.tools.render)(self.raw, r)?)
     }
 
-    /// The instruction check of `after` against IMAGE 1 `before`.
-    fn check(&self, before: &[u8], after: &EditRecipe) -> Result<InstructionJudgement> {
-        let after = self.render(after)?;
+    /// The instruction check of `after` (rendered, `after_jpeg`) against
+    /// IMAGE 1 `before`, with the whole instruction and the engine's reading.
+    fn check(&self, session: &EditSession<'_>, before: &[u8], after_jpeg: &[u8], reading: &str) -> Result<InstructionJudgement> {
         let instruction = instruction_words(self.direction, self.style_look);
+        let (references, pictures) = session.judge_references();
         Ok(crate::advisor::judge_instruction(
             self.cfg,
             &InstructionAsk {
                 before,
-                after: &after,
+                after: after_jpeg,
                 instruction: instruction.as_deref(),
-                adjusting: self.base.is_some(),
+                adjusting: self.adjusting,
                 strength: self.req.strength,
+                references: references.as_deref(),
+                reference_images: &pictures,
+                reading: Some(reading).filter(|r| !r.is_empty()),
             },
         )?)
     }
 
     fn note(recipe: &mut EditRecipe, notes: &mut Vec<Note>, j: &InstructionJudgement) {
-        push(recipe, notes, Note::new(keys::STATEMENT_JUDGE, vec![("score", format!("{:.0}", j.score)), ("critique", j.critique.clone())]));
+        push(recipe, notes, Note::new(keys::EDIT_JUDGE, vec![("score", format!("{:.0}", j.score)), ("critique", j.critique.clone())]));
         if let (false, Some(d)) = (j.technical_ok, &j.defects) {
-            push(recipe, notes, Note::new(keys::STATEMENT_DEFECT, vec![("defects", d.clone())]));
+            push(recipe, notes, Note::new(keys::EDIT_DEFECT, vec![("defects", d.clone())]));
         }
     }
 
@@ -275,26 +234,24 @@ impl Checked<'_> {
     /// accepted, the ONE revision round and the keep-better choice. Never
     /// fails: a check or a revision that cannot be made leaves the develop it
     /// has, and a note says so.
-    fn judged(&self, session: &StatementSession<'_>, first: StatementOutcome) -> (EditRecipe, Verdict, Vec<Note>) {
-        let StatementOutcome { recipe: mut held, notes: mut held_notes, stated, places, .. } = first;
-        // IMAGE 1 of every check: the picture before — the calibration-only
-        // develop of a fresh analysis, the current edit of an adjust.
-        let checked = (|| -> Result<(Vec<u8>, InstructionJudgement)> {
-            let before = match self.base {
-                Some(b) => self.render(b)?,
-                None => self.render(&super::calibration_recipe(super::photo_calibration(self.raw)))?,
-            };
-            let j = self.check(&before, &held)?;
-            Ok((before, j))
+    fn judged(&self, session: &EditSession<'_>, first: EditOutcome) -> (EditRecipe, Verdict, Vec<Note>) {
+        let EditOutcome { recipe: mut held, notes: mut held_notes, reading, applied, .. } = first;
+        // IMAGE 1 of every check: the start — the photograph's initial
+        // develop, or the edit as it was before the request.
+        let checked = (|| -> Result<(Vec<u8>, Vec<u8>, InstructionJudgement)> {
+            let before = self.render(session.start())?;
+            let after = self.render(&held)?;
+            let j = self.check(session, &before, &after, &reading)?;
+            Ok((before, after, j))
         })();
-        let (before, j1) = match checked {
+        let (before, after, j1) = match checked {
             Ok(c) => c,
             Err(e) => {
                 let e = crate::rationale::error_line(&e);
                 push(&mut held, &mut held_notes, Note::new(keys::JUDGE_UNAVAILABLE, vec![("e", e.clone())]));
                 let verdict = Verdict {
                     decision: Decision::Revise,
-                    reasons: vec![format!("the stated look could not be checked against the instruction ({e})")],
+                    reasons: vec![format!("the AI edit could not be checked against the instruction ({e})")],
                     revised_hint: None,
                 };
                 return (held, verdict, held_notes);
@@ -305,27 +262,21 @@ impl Checked<'_> {
             Self::note(&mut held, &mut held_notes, &j1);
             return (held, verdict_of(&j1), held_notes);
         }
-        // The ONE revision round: the hint and the rendered result go back to
-        // the statement, which states the numbers again.
-        (self.say)("one revision round: the stated look again with the check's hint, then its reverse fit");
-        let second = (|| -> Result<(StatementOutcome, InstructionJudgement)> {
-            let (result_jpeg, result_areas) = session.result_view(&held)?;
-            let rev = crate::advisor::statement::Revision {
-                previous: &stated,
-                previous_places: &places,
-                result_jpeg: &result_jpeg,
-                result_areas: &result_areas,
+        // The ONE revision round: the hint, the result and the dosed edits go
+        // back to the same call, which answers the edits again.
+        (self.say)("one revision round: the control edits again with the check's hint");
+        let second = (|| -> Result<(EditOutcome, InstructionJudgement)> {
+            let rev = crate::advisor::edits::EditRevision {
+                previous: &applied,
+                progress: &reading,
+                result_jpeg: &after,
                 critique: &j1.critique,
                 hint: j1.hint.as_deref().or(j1.defects.as_deref()),
             };
             let out = session.round(Some(rev))?;
-            match self.check(&before, &out.recipe) {
-                Ok(j2) => Ok((out, j2)),
-                Err(e) => {
-                    super::discard_rasters(&out.recipe, &held);
-                    Err(e)
-                }
-            }
+            let after2 = self.render(&out.recipe)?;
+            let j2 = self.check(session, &before, &after2, &out.reading)?;
+            Ok((out, j2))
         })();
         let scores = |a: &InstructionJudgement, b: &InstructionJudgement| {
             vec![("score1", format!("{:.0}", a.carried_out)), ("score2", format!("{:.0}", b.carried_out))]
@@ -333,13 +284,12 @@ impl Checked<'_> {
         match second {
             Ok((out, j2)) if j1.bettered_by(&j2) => {
                 (self.say)(&format!("the revision carried out the instruction better ({:.0} -> {:.0}) and is kept", j1.carried_out, j2.carried_out));
-                super::discard_rasters(&held, &out.recipe);
                 let (mut recipe, mut notes) = (out.recipe, out.notes);
                 Self::note(&mut recipe, &mut notes, &j2);
-                push(&mut recipe, &mut notes, Note::new(keys::STATEMENT_REVISED, scores(&j1, &j2)));
+                push(&mut recipe, &mut notes, Note::new(keys::EDIT_REVISED, scores(&j1, &j2)));
                 (recipe, verdict_of(&j2), notes)
             }
-            Ok((out, j2)) => {
+            Ok((_, j2)) => {
                 // WHY it lost, as `bettered_by` decided: the technical gate
                 // (the revision failed it and the first did not) — its defect
                 // named — or a score that was not higher.
@@ -351,26 +301,22 @@ impl Checked<'_> {
                         j2.carried_out, j1.carried_out
                     )
                 } else {
-                    format!(
-                        "the revision's instruction score was not higher ({:.0} -> {:.0}); the first develop is kept",
-                        j1.carried_out, j2.carried_out
-                    )
+                    format!("the revision's instruction score was not higher ({:.0} -> {:.0}); the first develop is kept", j1.carried_out, j2.carried_out)
                 });
-                super::discard_rasters(&out.recipe, &held);
                 Self::note(&mut held, &mut held_notes, &j1);
                 let note = if failed_gate {
                     let mut args = scores(&j1, &j2);
                     args.push(("defects", defect));
-                    Note::new(keys::STATEMENT_REVISION_DEFECT, args)
+                    Note::new(keys::EDIT_REVISION_DEFECT, args)
                 } else {
-                    Note::new(keys::STATEMENT_REVISION_NOT_KEPT, scores(&j1, &j2))
+                    Note::new(keys::EDIT_REVISION_NOT_KEPT, scores(&j1, &j2))
                 };
                 push(&mut held, &mut held_notes, note);
                 (held, verdict_of(&j1), held_notes)
             }
             Err(e) => {
                 Self::note(&mut held, &mut held_notes, &j1);
-                push(&mut held, &mut held_notes, Note::new(keys::STATEMENT_REVISION_FAILED, vec![("e", crate::rationale::error_line(&e))]));
+                push(&mut held, &mut held_notes, Note::new(keys::EDIT_REVISION_FAILED, vec![("e", crate::rationale::error_line(&e))]));
                 (held, verdict_of(&j1), held_notes)
             }
         }

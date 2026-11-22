@@ -1,11 +1,11 @@
-//! The INSTRUCTION judge of the stated-look analysis: did the develop carry
+//! The INSTRUCTION judge of the AI edit: did the develop carry
 //! out what the photographer asked for, visibly and far enough for the
 //! strength — scored FIRST — and, as a separate gate, is it free of
 //! technical defects?
 //!
 //! The develop judge ([`super::judge_pair`] with `JudgeTask::Develop`) scores
 //! a finished photograph against a fixed taste and its hints were measured to
-//! be subtractive ("ease off clarity", "cut dehaze by half"); a stated look
+//! be subtractive ("ease off clarity", "cut dehaze by half"); a develop
 //! that followed a bold instruction was walked back by them. This judge asks
 //! the question the instruction poses, and its hint must name what is MISSING
 //! relative to the instruction, or a named defect to repair.
@@ -25,6 +25,8 @@ const INSTRUCTION_MAX_BYTES: usize = 512;
 const CRITIQUE_MAX_BYTES: usize = 1024;
 const HINT_MAX_BYTES: usize = 1024;
 const DEFECTS_MAX_BYTES: usize = 512;
+const REFERENCES_MAX_BYTES: usize = 4096;
+const READING_MAX_BYTES: usize = 1024;
 
 /// Everything one instruction judgement is made of.
 #[derive(Debug, Clone, Copy)]
@@ -41,6 +43,15 @@ pub struct InstructionAsk<'a> {
     /// `true` when IMAGE 1 is an existing edit being adjusted.
     pub adjusting: bool,
     pub strength: GradeStrength,
+    /// The references in words and numbers with their targets, when the
+    /// library guides: the whole instruction rides the check, not a summary.
+    pub references: Option<&'a str>,
+    /// The references' pictures, when the photographer opted into sending
+    /// them: IMAGES 3.. of the check.
+    pub reference_images: &'a [&'a [u8]],
+    /// The engine's own reading of IMAGE 2: how far each area and mask moved
+    /// toward its target (`pipeline::dose`), one line.
+    pub reading: Option<&'a str>,
 }
 
 /// The judge's reply, bounded and clamped.
@@ -124,9 +135,29 @@ photograph; 70-89 a look, but held back; 40-69 barely more than a correction; be
 that fights the photograph."
             .to_string(),
     };
+    let mut extra = String::new();
+    if let Some(r) = ask.references.map(str::trim).filter(|s| !s.is_empty()) {
+        let pictures = if ask.reference_images.is_empty() {
+            String::new()
+        } else {
+            format!(", their pictures are IMAGES 3-{}", 2 + ask.reference_images.len())
+        };
+        extra.push_str(&format!(
+            "\n\nTHE PHOTOGRAPHER'S REFERENCES - part of the instruction{pictures}: {}",
+            BoundedUntrustedText::new(r, REFERENCES_MAX_BYTES, &[])
+        ));
+    }
+    if let Some(m) = ask.reading.map(str::trim).filter(|s| !s.is_empty()) {
+        extra.push_str(&format!(
+            "\n\nMEASURED - the engine's reading of IMAGE 2, how far each area and mask moved toward its target \
+(100% = on target): {}. Score the instruction check with this reading: an area well short of its target \
+is under-done however good the picture looks, and the hint names it.",
+            BoundedUntrustedText::new(m, READING_MAX_BYTES, &[])
+        ));
+    }
     format!(
         "You are an impartial JUDGE of whether a photograph was finished AS ASKED. {before}; IMAGE 2 is the \
-result.\n\n{first}\n\n{}\n\n\
+result.\n\n{first}{extra}\n\n{}\n\n\
 SECOND - the technical gate, judged separately: highlights clipped or shadows crushed so that real \
 detail is lost, halos, banding or posterisation, broken or cartoonish colour, a muddy or washed-out \
 result. technical_ok is false only for such a defect you can point to in IMAGE 2; defects names it, \
@@ -163,14 +194,9 @@ fn schema() -> Value {
 /// (before) and IMAGE 2 (after).
 pub(crate) fn instruction_request(ask: &InstructionAsk<'_>) -> VisionRequest {
     let enc = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
-    VisionRequest {
-        instruction: instruction_rubric(ask),
-        frames: vec![
-            VisionFrame { b64: enc(ask.before), detail: "high" },
-            VisionFrame { b64: enc(ask.after), detail: "high" },
-        ],
-        schema: Some(("instruction_judgement", schema())),
-    }
+    let mut frames = vec![VisionFrame { b64: enc(ask.before), detail: "high" }, VisionFrame { b64: enc(ask.after), detail: "high" }];
+    frames.extend(ask.reference_images.iter().map(|r| VisionFrame { b64: enc(r), detail: "high" }));
+    VisionRequest { instruction: instruction_rubric(ask), frames, schema: Some(("instruction_judgement", schema())) }
 }
 
 fn bounded(s: Option<&str>, max: usize, secrets: &[&str]) -> Option<String> {
@@ -229,6 +255,9 @@ mod tests {
             instruction,
             adjusting: false,
             strength: GradeStrength::new(0.8),
+            references: None,
+            reference_images: &[],
+            reading: None,
         }
     }
 

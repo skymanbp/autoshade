@@ -2253,6 +2253,22 @@ fn mask_geometry_schema() -> Value {
     })
 }
 
+/// The mask selection schema (linear, radial, `ai`), for the AI edit's own
+/// reply schema.
+pub(crate) fn geometry_schema() -> Value {
+    mask_geometry_schema()
+}
+
+/// The range schema (luminance, colour, or null), for the AI edit.
+pub(crate) fn range_schema() -> Value {
+    range_mask_schema()
+}
+
+/// The point-curve schema, for the AI edit.
+pub(crate) fn curve_schema() -> Value {
+    curve_arr()
+}
+
 /// The content targets an `ai` mask may name, in the schema's enum order:
 /// `sky` (OneFormer), `subject` (BiRefNet), `object` (SAM 2.1 at the point),
 /// and the Portraits mode's `face` and `eyes` (MediaPipe's Face Landmarker)

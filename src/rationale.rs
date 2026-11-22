@@ -1416,65 +1416,41 @@ pub mod keys {
         " [AI visual review unavailable ({e}) — the develop was not visually \
          checked]";
 
-    // --- the stated look (pipeline/statement.rs, pipeline/develop.rs) ---
-    /// The model's one sentence naming the look it stated (bounded model text).
-    pub const STATEMENT_LOOK: &str = " [Stated look: {look}]";
+    // --- the AI edit (pipeline/edit.rs, pipeline/develop.rs) ---
+    /// The model's one sentence naming the look its control edits make (bounded model text).
+    pub const EDIT_LOOK: &str = " [AI edit: {look}]";
     /// Which reference photographs the model said it followed as direct guides.
-    pub const STATEMENT_GUIDES: &str =
-        " [The stated look followed {n} reference photograph(s) as direct guides: {files}]";
-    /// No sky mask: the whole frame was stated as one area.
-    pub const STATEMENT_NO_SKY: &str =
-        " [No sky mask for the stated look ({e}) — the whole frame was stated as one area]";
-    /// The instruction judge's word on the stated look's develop: how far the
-    /// instruction was carried out (the score, lowered only for a technical
-    /// defect) and its critique.
-    pub const STATEMENT_JUDGE: &str =
-        " [Instruction check of the stated look: {score}/100 — {critique}]";
-    /// A stated look's place zone matched in closed-loop rounds of its own
-    /// (`fit_zoned::places`).
-    pub const PLACE_ZONE_CONVERGED: &str =
-        " [The place {label} was matched in {n} closed-loop round(s) of its own: mean CIE76 distance {before} → {after}]";
-    /// A place zone that brought its own pixels no nearer the target and was
-    /// left out (`fit_zoned::places`).
-    pub const PLACE_ZONE_DROPPED: &str =
-        " [The place {label} was left to the rest of the fit: a zone of its own brought it no nearer the target (mean CIE76 distance {before} → {after})]";
-    /// The places the statement defined for clauses bound to a place or an
-    /// object (bounded model names).
-    pub const STATEMENT_PLACES: &str = " [The stated look moved {n} place(s) of its own: {names}]";
-    /// A place the statement named and the engine could not use, and why.
-    pub const STATEMENT_PLACE_DROPPED: &str = " [A place the stated look named was not used ({name}: {why})]";
-    /// The instruction judge's separate technical gate failed: the defect it named.
-    pub const STATEMENT_DEFECT: &str = " [Technical check of the stated look: {defects}]";
+    pub const EDIT_GUIDES: &str = " [The AI edit followed {n} reference photograph(s) as direct guides: {files}]";
+    /// No sky mask: the whole frame was measured as one area.
+    pub const EDIT_NO_SKY: &str = " [No sky mask for the AI edit ({e}) — the whole frame was measured as one area]";
+    /// Edits the reply named that the engine could not apply, each with why.
+    pub const EDIT_DROPPED: &str = " [Edits the AI named that were not applied: {edits}]";
+    /// A selection an edit added could not be cut locally.
+    pub const EDIT_MASKS_UNCUT: &str = " [A mask the AI edit added has no pixels yet ({e}) — it changes nothing until it is cut]";
+    /// An area where the model departed from the references' target, with its reason.
+    pub const EDIT_DEPARTURE: &str = " [The AI edit departs from the references' {area}: {why}]";
+    /// The factor each group of edits was scaled by after measuring, and the renders it took.
+    pub const EDIT_DOSE: &str = " [Dose after measuring the result ({n} local renders): {doses}]";
+    /// How far each area and mask moved toward its target or its stated look.
+    pub const EDIT_READING: &str = " [How far the result moved: {reading}]";
+    /// The instruction judge's word on the develop: the score (lowered only for a technical defect) and its critique.
+    pub const EDIT_JUDGE: &str = " [Instruction check of the AI edit: {score}/100 — {critique}]";
+    /// The judge's separate technical gate failed: the defect it named.
+    pub const EDIT_DEFECT: &str = " [Technical check of the AI edit: {defects}]";
     /// The one revision round carried out the instruction better and was kept.
-    pub const STATEMENT_REVISED: &str =
-        " [The stated look was revised once with the check's hint: the revision carried out the \
-         instruction better ({score1}/100 → {score2}/100) and was kept]";
-    /// The revision's instruction score was not higher (a tie included): the
-    /// first develop was kept.
-    pub const STATEMENT_REVISION_NOT_KEPT: &str =
-        " [The stated look was revised once with the check's hint, but the revision's instruction \
-         score was not higher ({score1}/100 → {score2}/100) — the first develop was kept]";
-    /// The revision failed the technical check the first develop passed: kept
-    /// the first, the revision's defect named.
-    pub const STATEMENT_REVISION_DEFECT: &str =
-        " [The stated look was revised once with the check's hint; the revision scored {score2}/100 \
-         on the instruction against {score1}/100 but failed the technical check ({defects}) — the \
-         first develop was kept]";
-    /// The revision round failed (the statement, its fit or its check): the
-    /// first develop was kept.
-    pub const STATEMENT_REVISION_FAILED: &str =
-        " [The revision of the stated look failed ({e}) — the first develop was kept]";
-    /// The develop was not checked against the instruction (the check
-    /// switched off): it is delivered as stated.
-    pub const STATEMENT_NOT_CHECKED: &str =
-        " [The stated look was not checked against the instruction — it is delivered as stated]";
-    /// The statement path failed; the controls analysis ran instead.
-    pub const STATEMENT_FAILED: &str =
-        " [The stated-look analysis failed ({e}) — the controls analysis ran instead]";
-    /// The statement path cannot run on this develop; the controls analysis ran.
-    pub const STATEMENT_UNAVAILABLE: &str =
-        " [The stated-look analysis cannot run here ({why}) — the controls analysis ran \
-         instead]";
+    pub const EDIT_REVISED: &str = " [The AI edit was revised once with the check's hint: the revision carried out the instruction better ({score1}/100 → {score2}/100) and was kept]";
+    /// The revision's instruction score was not higher (a tie included): the first develop was kept.
+    pub const EDIT_REVISION_NOT_KEPT: &str = " [The AI edit was revised once with the check's hint, but the revision's instruction score was not higher ({score1}/100 → {score2}/100) — the first develop was kept]";
+    /// The revision failed the technical check the first develop passed: the first was kept, the defect named.
+    pub const EDIT_REVISION_DEFECT: &str = " [The AI edit was revised once with the check's hint; the revision scored {score2}/100 on the instruction against {score1}/100 but failed the technical check ({defects}) — the first develop was kept]";
+    /// The revision round failed: the first develop was kept.
+    pub const EDIT_REVISION_FAILED: &str = " [The revision of the AI edit failed ({e}) — the first develop was kept]";
+    /// The develop was not checked against the instruction (the check switched off).
+    pub const EDIT_NOT_CHECKED: &str = " [The AI edit was not checked against the instruction — it is delivered as made]";
+    /// The AI edit failed; the controls analysis ran instead.
+    pub const EDIT_FAILED: &str = " [The AI edit failed ({e}) — the controls analysis ran instead]";
+    /// The AI edit cannot run on this develop; the controls analysis ran instead.
+    pub const EDIT_UNAVAILABLE: &str = " [The AI edit cannot run here ({why}) — the controls analysis ran instead]";
     /// R23-4: ONE intermediate round of the multi-round convergence loop. The
     /// terminal round keeps `JUDGE_ADOPTED` (so a single-round analysis — every
     /// default-path one — writes exactly what it wrote before this round), and

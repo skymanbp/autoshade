@@ -21,16 +21,18 @@ use crate::xmp;
 mod advise;
 pub use advise::analysis_fell_back;
 // ONE reverse fit run the way every entry runs it (CLI `match`, the desktop
-// reverse fit, the statement path of the analysis).
+// reverse fit).
 mod fit_run;
 pub use fit_run::{FitRun, ZonedRun, run_fit};
-// The analysis that states a LOOK and lets the reverse fit find the settings.
-pub mod statement;
+// AI Analyze and AI adjust: control edits, laid on the start, dosed.
+pub mod edit;
+mod edit_apply;
+mod dose;
 mod statement_cache;
 mod references;
-// The two ways the analysis answers, and the one look that chooses between them.
+// The AI edit with its instruction check, and the controls chain where it cannot run.
 mod develop;
-pub use develop::{AnalysisApproach, STATEMENT_MAX_CALLS, lands_whatever_the_verdict, produce_develop};
+pub use develop::{EDIT_MAX_CALLS, lands_whatever_the_verdict, produce_develop};
 // The stub config the analysis tests drive the chain with, for the judge's own tests.
 #[cfg(test)]
 pub(crate) use advise::tests::stub_cfg as advise_test_cfg;
@@ -83,11 +85,6 @@ pub struct GradeRequest {
     /// [`crate::library::EmbeddingSwitch::resolve`]. Without it the library
     /// cannot be searched, and the rationale says so.
     pub embed: crate::library::EmbeddingSwitch,
-    /// Which way the analysis answers ([`AnalysisApproach`]), read only by
-    /// [`produce_develop`]. The struct default is `Controls` — today's chain —
-    /// so batch, web, eval and the Normal-mode presets are unchanged; the
-    /// interactive analyze surfaces choose `Both` on their own.
-    pub approach: AnalysisApproach,
 }
 
 impl Default for GradeRequest {
@@ -103,7 +100,6 @@ impl Default for GradeRequest {
             think: Default::default(),
             adherence: Default::default(),
             embed: crate::library::EmbeddingSwitch::resolve(None, false),
-            approach: Default::default(),
         }
     }
 }
@@ -885,12 +881,7 @@ pub(crate) fn produce_recipe_judged(
     // calls (6 carrying images, 9 high-detail frames — a guided round's judge
     // call shows three), 17 with deep thinking at a committed strength (10
     // with images, 17 frames) — the
-    // numbers the GUI tooltip and `--deep`'s help quote. The approach `auto`
-    // (`produce_develop`, the interactive default) adds, only when this loop's
-    // last score of the held develop (`held_judgement`) is below 75, two image
-    // calls (the look statement with one frame, the choice with three) and one
-    // local reverse fit: 13 calls (8 with images, 13 frames), 19 with deep
-    // thinking (12 with images, 21 frames).
+    // numbers the GUI tooltip and `--deep`'s help quote.
     let mut held_judgement: Option<crate::advisor::Judgement> = None;
     if judge && can_revise {
         // The judge scores the frame the deliverable will BE (`held_view`: an
@@ -3234,24 +3225,14 @@ pub enum TargetGeometry {
     /// really in stays unknown; what is known is the frame the recipe renders,
     /// and a verdict about any other frame is not a verdict about the picture.
     Ambiguous { corrected: f32, as_shot: f32 },
-    /// The target was MADE from the fit's own source, in the source's frame
-    /// (the stated look's moved frame, [`source_frame_target`]): there is no
-    /// geometry to measure. It is paired as it stands and the calibration's
-    /// lens profile stays exactly as it is.
-    SourceFrame,
 }
 
-/// The fit's source in the frame the deliverable renders: a plate in the
+/// A photo's plate in the frame the deliverable renders: a plate in the
 /// sensor frame is moved through the engine's own geometry stage when
 /// `base`'s lens profile (or manual distortion) moves pixels, as the export
-/// moves them; otherwise it is returned as it is.
-///
-/// For a target that is MADE from the source (the stated look): built on this
-/// plate, it is in the frame the photographer sees, and the fit pairs it in
-/// that frame — [`fit_target`]'s measurement would otherwise read a
-/// sensor-frame target "as shot" and switch the profile's distortion and
-/// chromatic-aberration corrections off the recipe (the live cafe and canyon
-/// runs of 2026-11-21: "alignment 0.09 corrected vs 0.97 as shot").
+/// moves them; otherwise it is returned as it is. The AI edit measures its
+/// start and its renders on it, so the areas sit where the photographer sees
+/// them.
 pub fn plate_in_rendered_frame(plate: crate::render::Plate, base: &EditRecipe) -> crate::render::Plate {
     let geom = crate::render::geometry_profile(base).into_owned();
     if !plate.corrected() && crate::render::geometry_moves_frame(&geom, base.lens_distortion) {
@@ -3259,12 +3240,6 @@ pub fn plate_in_rendered_frame(plate: crate::render::Plate, base: &EditRecipe) -
     } else {
         plate
     }
-}
-
-/// The fit target of a target MADE from the fit's own source plate
-/// ([`TargetGeometry::SourceFrame`]): nothing is measured, nothing moved.
-pub fn source_frame_target(target: &image::DynamicImage) -> FitTarget {
-    FitTarget { image: target.clone(), geometry: TargetGeometry::SourceFrame }
 }
 
 /// The fit's target after [`fit_target`]: the target as it was exported, in
@@ -3499,7 +3474,7 @@ pub fn note_target_geometry(report: &mut crate::fit::FitReport, geometry: Target
     use crate::rationale::{Note, keys};
     let two = |v: f32| format!("{v:.2}");
     let note = match geometry {
-        TargetGeometry::Unmoved | TargetGeometry::SourceFrame => return,
+        TargetGeometry::Unmoved => return,
         TargetGeometry::Corrected { corrected, as_shot } => Note::new(
             keys::TARGET_GEOMETRY_CORRECTED,
             vec![("corrected", two(corrected)), ("as_shot", two(as_shot))],

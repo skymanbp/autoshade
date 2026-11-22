@@ -22,14 +22,17 @@ mod heuristic;
 mod judge;
 // The look statement's numbers: what an area measures, and a frame moved to stated numbers.
 pub mod look;
-pub mod place;
+pub mod edits;
+pub mod controls_text;
 mod openai;
 // The look statement call: the finished appearance of each area, stated in CIELAB numbers.
-pub mod statement;
 // The prompt-injection fence, re-exported: `library-search` prints the SAME
 // block the proposer receives, and a second literal there could drift from it
 // without anything failing.
 pub use openai::{FENCE_STYLE_REFERENCE, REFERENCE_BUDGET_BYTES};
+// The `ai` selection of a mask, expanded to the engine's own geometry — the
+// controls proposer's and the AI edit's one spelling.
+pub(crate) use openai::expand_ai_mask_intents as expand_ai_selection;
 mod openai_verify;
 
 pub use claude::ClaudeProvider;
@@ -1090,7 +1093,7 @@ pub(crate) struct VisionFrame {
 /// (`analysis::AnalysisRole`), so no caller can pick one.
 ///
 /// The callers (the proposer, the style description, the visual judge and its
-/// choice, the stated look, the retouch spot finder) used to each write the
+/// choice, the AI edit, the retouch spot finder) used to each write the
 /// Responses body by hand; one description here is what lets [`vision_body`]
 /// spell it for either family, and the subscription path send it as
 /// stream-json, without any of them knowing which one answered.

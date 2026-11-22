@@ -1,23 +1,26 @@
-//! The stated-look analysis end to end — the statement, its instruction
-//! check, the one revision round and the delivery — over canned replies on a
-//! loopback stub and fakes for the segmenter, the fit and the renders.
+//! The AI edit end to end — the edit call, the dose, the instruction check,
+//! the one revision round and the delivery — over canned replies on a
+//! loopback stub and fakes for the segmenter, the mask cutter and the
+//! renders.
 
 use super::*;
 use crate::advisor::tests::{join_stub, stub_endpoint};
 use crate::pipeline::advise::tests::{fixture_png, propose_reply, stub_cfg, verdict_reply};
-use crate::pipeline::statement::LookFitResult;
+use crate::recipe::MaskGeometry;
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-const SKY_GROUND: &str = r#""sky":{"L":[50,60,70,80,90],"ab_shadows":[5,10],"ab_mids":[8,14],"ab_highlights":[10,20]},"ground":{"L":[5,10,15,20,30],"ab_shadows":[0,0],"ab_mids":[0,0],"ab_highlights":[0,0]}"#;
-
-fn statement_reply() -> String {
-    let inner = format!(r#"{{"look":"a warm dusk","guides":[],"areas":{{{SKY_GROUND}}}}}"#);
-    json!({ "output": [{ "content": [{ "type": "output_text", "text": inner }] }] }).to_string()
+/// One edit reply: its globals, masks and expected looks.
+fn edits(global: Value, masks: Value, expect: Value) -> String {
+    propose_reply(json!({
+        "look": "a warm dusk", "guides": [], "global": global, "curves": [], "masks": masks, "expect": expect, "departures": []
+    }))
 }
 
-/// One instruction judgement: the instruction score `carried_out`, the
-/// technical gate, the decision and a hint.
+fn exposure(v: f32) -> String {
+    edits(json!([{"control": "exposure_ev", "value": v}]), json!([]), json!([]))
+}
+
+/// One instruction judgement.
 fn checked(decision: &str, carried_out: u32, technical_ok: bool, hint: Option<&str>) -> String {
     propose_reply(json!({
         "carried_out": carried_out,
@@ -30,36 +33,54 @@ fn checked(decision: &str, carried_out: u32, technical_ok: bool, hint: Option<&s
     }))
 }
 
-/// A solid frame whose red channel tells which recipe it renders:
-/// 200 × exposure (the calibration-only reference 0, the first fit's 0.5 →
-/// 100, the revision's 0.6 → 120).
-fn tagged(r: &EditRecipe) -> image::DynamicImage {
-    let red = (r.exposure_ev * 200.0).round().clamp(0.0, 255.0) as u8;
-    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(32, 24, image::Rgb([red, 90, 90])))
-}
-
-fn frame_image() -> image::DynamicImage {
+pub(crate) fn frame_image() -> image::DynamicImage {
     image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(96, 64, |x, y| {
-        if y < 32 { image::Rgb([90 + (x / 3) as u8, 110, 150]) } else { image::Rgb([20 + (x / 4) as u8, 18, 12]) }
+        if y < 32 { image::Rgb([90 + (x / 3) as u8, 110, 150]) } else { image::Rgb([40 + (x / 4) as u8, 38, 30]) }
     }))
 }
 
-/// Fakes: a sky over a ground, no subject, a fit answering exposure 0.5 on
-/// its first call and 0.6 on the next (counted in `fits`), renders tagged by
-/// exposure.
-fn tools(fits: &AtomicUsize) -> StatementTools<'_> {
-    StatementTools {
+/// A reference picture by its path: bright and warm, a middle grey-brown,
+/// or dark and cold.
+fn reference_picture(path: &std::path::Path) -> image::DynamicImage {
+    let p = path.to_string_lossy();
+    let base: [u8; 3] = if p.contains("bright") {
+        [230, 200, 150]
+    } else if p.contains("mid") {
+        [130, 120, 105]
+    } else {
+        [20, 25, 45]
+    };
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(96, 64, |x, _| image::Rgb([base[0], base[1] + (x / 8) as u8, base[2]])))
+}
+
+/// Fakes: the frame as the plate under a default calibration, a sky over a
+/// ground, no subject, references by path, an `ai` selection cut as a box
+/// around its point, renders of the frame.
+pub(crate) fn tools(cuts: &std::path::Path) -> EditTools<'_> {
+    EditTools {
         source: Box::new(|_, _| Ok((crate::render::Plate::baked(frame_image()), EditRecipe::default()))),
         sky: Box::new(|f| Ok(image::GrayImage::from_fn(f.width(), f.height(), |_, y| image::Luma([if y < f.height() / 2 { 255 } else { 0 }])))),
         subject: Box::new(|_| anyhow::bail!("no subject in these tests")),
-        object: Box::new(|_, _, _| anyhow::bail!("no object in these tests")),
-        reference: Box::new(|_| anyhow::bail!("no references in these tests")),
-        fit: Box::new(move |_, _, _, _, _, _places| {
-            let n = fits.fetch_add(1, Ordering::SeqCst);
-            let recipe = EditRecipe { exposure_ev: 0.5 + 0.1 * n as f32, ..Default::default() };
-            Ok(LookFitResult { recipe, notes: Vec::new(), err_before: 0.1, err_after: 0.01 })
+        reference: Box::new(|p| {
+            let mut j = Vec::new();
+            reference_picture(p).write_to(&mut std::io::Cursor::new(&mut j), image::ImageFormat::Jpeg)?;
+            Ok(j)
         }),
-        render: Box::new(|_, r| Ok(tagged(r))),
+        masks: Box::new(move |_, recipe| {
+            for (k, m) in recipe.masks.iter_mut().enumerate() {
+                if let MaskGeometry::AiMask { ref_x, ref_y, raster, .. } = &mut m.mask {
+                    let (cx, cy) = ((*ref_x * 96.0) as i32, (*ref_y * 64.0) as i32);
+                    let img = image::GrayImage::from_fn(96, 64, |x, y| {
+                        image::Luma([if (x as i32 - cx).abs() < 10 && (y as i32 - cy).abs() < 8 { 255 } else { 0 }])
+                    });
+                    let p = cuts.join(format!("cut-{k}-{}.png", std::process::id()));
+                    img.save(&p).ok()?;
+                    *raster = Some(p.display().to_string());
+                }
+            }
+            None
+        }),
+        render: Box::new(|_, r| Ok(crate::render::develop_preview(&frame_image(), r))),
         dump: None,
     }
 }
@@ -67,7 +88,6 @@ fn tools(fits: &AtomicUsize) -> StatementTools<'_> {
 /// What one run asks.
 #[derive(Default)]
 struct Ask<'a> {
-    /// The library's Style, read only when no guidance is given.
     style: f32,
     guidance: Option<&'a str>,
     base: Option<&'a EditRecipe>,
@@ -80,41 +100,28 @@ struct Ran {
     verdict: Verdict,
     notes: Vec<Note>,
     bodies: Vec<String>,
-    fits: usize,
 }
 
-fn run(approach: AnalysisApproach, script: Vec<String>, ask: Ask<'_>) -> Ran {
+fn run(script: Vec<String>, ask: Ask<'_>) -> Ran {
     let (url, seen, handle) = stub_endpoint(script.into_iter().map(|b| (200, "application/json", b)).collect());
-    let (dir, png) = fixture_png(&format!("e4-{}", approach.as_str()));
+    let (dir, png) = fixture_png("edit-run");
     let guide = if ask.guidance.is_some() { Guide::Direction } else { Guide::Library };
-    let req = GradeRequest { approach, guide, style: ask.style, ..GradeRequest::default() };
-    let fits = AtomicUsize::new(0);
-    let t = tools(&fits);
-    let (recipe, verdict, notes) = produce_develop_with(
-        &png,
-        ask.pixels,
-        &stub_cfg(&url),
-        false,
-        ask.guidance,
-        ask.base,
-        req,
-        !ask.no_judge,
-        crate::diag::silent(),
-        &t,
-    )
-    .expect("the canned chain completes");
+    let req = GradeRequest { guide, style: ask.style, ..GradeRequest::default() };
+    let t = tools(&dir);
+    let (recipe, verdict, notes) =
+        produce_develop_with(&png, ask.pixels, &stub_cfg(&url), false, ask.guidance, ask.base, req, !ask.no_judge, crate::diag::silent(), &t)
+            .expect("the canned chain completes");
     join_stub(handle);
     let bodies = seen.lock().unwrap().clone();
+    drop(t);
     let _ = std::fs::remove_dir_all(dir);
-    Ran { recipe, verdict, notes, bodies, fits: fits.load(Ordering::SeqCst) }
+    Ran { recipe, verdict, notes, bodies }
 }
 
-/// Does this request body ask for this reply schema?
 fn asks(body: &str, schema: &str) -> bool {
     body.contains(&format!("\"name\":\"{schema}\""))
 }
 
-/// The instruction text of a request body.
 fn text_of(body: &str) -> String {
     let v: Value = serde_json::from_str(body).unwrap();
     v["input"][0]["content"][0]["text"].as_str().unwrap_or_default().to_string()
@@ -122,24 +129,10 @@ fn text_of(body: &str) -> String {
 
 fn images_of(body: &str) -> Vec<String> {
     let v: Value = serde_json::from_str(body).unwrap();
-    v["input"][0]["content"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|c| c["type"] == "input_image")
-        .map(|c| c["image_url"].as_str().unwrap().to_string())
-        .collect()
+    v["input"][0]["content"].as_array().unwrap().iter().filter(|c| c["type"] == "input_image").map(|c| c["image_url"].as_str().unwrap().to_string()).collect()
 }
 
-fn red_of(data_url: &str) -> u8 {
-    use base64::Engine;
-    let b64 = data_url.split_once(',').expect("a data URL").1;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(b64).expect("base64");
-    let img = image::load_from_memory(&bytes).expect("a JPEG").to_rgb8();
-    img.get_pixel(img.width() / 2, img.height() / 2).0[0]
-}
-
-/// The old chain with the judge's first look accepting: propose, verify, judge.
+/// The controls chain, the fallback: propose, verify, judge.
 fn controls_script() -> Vec<String> {
     vec![
         propose_reply(json!({ "exposure_ev": 0.3, "rationale": "first" })),
@@ -148,289 +141,238 @@ fn controls_script() -> Vec<String> {
     ]
 }
 
-/// `Controls` is the old flow, byte for byte: the same requests in the same
-/// order and the same recipe, verdict and notes as `produce_recipe` itself.
+/// A fresh analysis STARTS from the photograph's initial develop and EDITS
+/// its controls: the first request is the edit call over that start (every
+/// control at its default), the second the instruction check; the result is
+/// the start with the edit on it, nothing else moved. No analysis path calls
+/// the reverse fit — not the chain, not the dose.
 ///
-/// MUTATION: route `Controls` through the statement path (or add a call) — the
-/// stub's script is not consumed exactly, or the bodies differ, and this goes red.
+/// MUTATION: start an analysis from anything but the initial develop (or call
+/// the reverse fit from the edit path) — the start or the source assertions
+/// go red.
 #[test]
-fn controls_is_byte_for_byte_the_old_flow() {
-    let (url, seen, handle) = stub_endpoint(controls_script().into_iter().map(|b| (200, "application/json", b)).collect());
-    let (dir, png) = fixture_png("e4-today");
-    let today = crate::pipeline::produce_recipe(&png, None, &stub_cfg(&url), false, None, None, GradeRequest::default(), true, crate::diag::silent())
-        .expect("the old chain");
-    join_stub(handle);
-    let today_bodies = seen.lock().unwrap().clone();
-    let _ = std::fs::remove_dir_all(dir);
-    let r = run(AnalysisApproach::Controls, controls_script(), Ask::default());
-    assert_eq!(r.bodies.len(), 3);
-    assert_eq!(r.bodies, today_bodies, "the same requests, byte for byte");
-    assert_eq!((r.recipe, r.verdict, r.notes.len()), (today.0, today.1, today.2.len()));
-}
-
-/// A fresh analysis of a photo answers through the statement — here a BAKED
-/// file (the fixture is a PNG): the first request is the look statement, the
-/// second the instruction check, and an accepting check ends it after ONE
-/// reverse fit.
-///
-/// MUTATION: refuse the statement on a non-RAW again (or route a fresh
-/// analysis to the controls) — the first request is a proposal and this goes red.
-#[test]
-fn a_fresh_analysis_of_a_baked_file_answers_through_the_statement() {
-    let r = run(AnalysisApproach::Statement, vec![statement_reply(), checked("accept", 92, true, None)], Ask::default());
-    assert_eq!(r.bodies.len(), 2, "the statement and its check");
-    assert!(asks(&r.bodies[0], "look_statement") && asks(&r.bodies[1], "instruction_judgement"));
-    assert_eq!((r.fits, r.recipe.exposure_ev), (1, 0.5));
+fn an_analysis_starts_from_the_initial_develop_and_edits_its_controls_without_a_reverse_fit() {
+    let r = run(vec![exposure(0.4), checked("accept", 92, true, None)], Ask::default());
+    assert_eq!(r.bodies.len(), 2, "the edits and their check");
+    assert!(asks(&r.bodies[0], "control_edits") && asks(&r.bodies[1], "instruction_judgement"));
+    let t = text_of(&r.bodies[0]);
+    assert!(t.contains("developed NEUTRALLY") && t.contains("(every control at its default)"), "{t}");
+    assert_eq!(r.recipe.exposure_ev, 0.4, "no stated look: the edit as given");
+    assert_eq!(EditRecipe { exposure_ev: 0.0, rationale: String::new(), ..r.recipe.clone() }, EditRecipe::default());
     assert_eq!(r.verdict.decision, Decision::Accept);
-    assert!(r.notes.iter().any(|n| n.key == keys::STATEMENT_JUDGE), "{}", r.recipe.rationale);
-    assert!(text_of(&r.bodies[0]).contains("developed NEUTRALLY"), "a fresh frame");
+    assert!(r.notes.iter().any(|n| n.key == keys::EDIT_JUDGE), "{}", r.recipe.rationale);
+    for (name, src) in [
+        ("develop.rs", include_str!("develop.rs")),
+        ("edit.rs", include_str!("edit.rs")),
+        ("edit_session.rs", include_str!("edit_session.rs")),
+        ("edit_apply.rs", include_str!("edit_apply.rs")),
+        ("dose.rs", include_str!("dose.rs")),
+    ] {
+        for call in ["run_fit(", "fit_recipe", "fit_target(", "fit_zoned::fit", "FitRun"] {
+            assert!(!src.contains(call), "{name} calls the reverse fit ({call})");
+        }
+    }
 }
 
-/// The check's request LEADS with the instruction check and carries the
-/// photographer's own words; its IMAGE 1 is the calibration-only develop and
-/// IMAGE 2 the statement's develop, both rendered from the photo.
+/// An under-done edit is DOSED: the model's exposure falls short of the look
+/// it stated for the ground, the engine measures it and raises the edit, and
+/// the rationale gives the factor and how far the result went.
 ///
-/// MUTATION: send the check without the direction, or swap its two images —
-/// the containment or the red tags go red.
+/// MUTATION: deliver the edit at factor 1 — the exposure assertion goes red.
 #[test]
-fn the_check_leads_with_the_instruction_and_carries_its_words() {
-    let words = "golden-hour light: warm orange clouds, teal sky, deep contrast";
-    let r = run(AnalysisApproach::Statement, vec![statement_reply(), checked("accept", 90, true, None)], Ask { guidance: Some(words), ..Ask::default() });
-    let statement = text_of(&r.bodies[0]);
-    assert!(statement.contains(&format!("THE BRIEF - the photographer's instruction for this picture: \"{words}\"")), "{statement}");
+fn an_under_done_edit_is_dosed_toward_its_stated_look() {
+    let plate = crate::render::Plate::baked(frame_image());
+    let start = crate::render::develop_preview(&plate, &EditRecipe::default());
+    let sky = image::GrayImage::from_fn(96, 64, |_, y| image::Luma([if y < 32 { 255 } else { 0 }]));
+    let m = super::super::edit::measure_areas(&start, Some(&sky), None);
+    let ground = m.looks.iter().find(|(n, _)| *n == crate::advisor::look::AreaName::Ground).unwrap().1;
+    let want: Vec<f32> = ground.l.iter().map(|v| v + 14.0).collect();
+    let reply = edits(
+        json!([{"control": "exposure_ev", "value": 0.15}]),
+        json!([]),
+        json!([{"area": "ground", "L": want, "ab_shadows": ground.ab[0], "ab_mids": ground.ab[1], "ab_highlights": ground.ab[2]}]),
+    );
+    let r = run(vec![reply, checked("accept", 90, true, None)], Ask { guidance: Some("brighten the ground"), ..Ask::default() });
+    assert!(r.recipe.exposure_ev > 0.25, "raised from 0.15: {}", r.recipe.exposure_ev);
+    let dose = r.notes.iter().find(|n| n.key == keys::EDIT_DOSE).expect("the dose is reported");
+    assert!(dose.args.iter().any(|(_, v)| v.contains("the global controls x")), "{:?}", dose.args);
+    assert!(r.recipe.rationale.contains("ground:") && r.recipe.rationale.contains("of the way to its stated look"), "{}", r.recipe.rationale);
     let check = text_of(&r.bodies[1]);
-    let at = check.find(words).expect("the instruction rides the check");
-    assert!(at < check.find("FIRST - the instruction check").unwrap(), "{check}");
-    assert!(check.find("FIRST - the instruction check").unwrap() < check.find("SECOND - the technical gate").unwrap(), "{check}");
-    let reds: Vec<u8> = images_of(&r.bodies[1]).iter().map(|u| red_of(u)).collect();
-    assert!(reds.len() == 2 && reds[0] < 10 && (90..110).contains(&reds[1]), "before, after: {reds:?}");
+    assert!(check.contains("MEASURED - the engine's reading") && check.contains("ground:"), "the judge reads the same reading: {check}");
 }
 
-/// An under-done first develop buys ONE revision: the second statement sees
-/// the first one's result and the hint, the fit runs again, and the check of
-/// the revision decides — kept when it carries the instruction out better,
-/// the first kept on a tie. Never a third statement.
+/// An ADJUST of a reverse-fitted variant changes ONLY what the edits name:
+/// every other control — the framing, the lens, the fit's colour field and
+/// zone, the photographer's mask's other settings — is the base's, byte for
+/// byte. The model saw the base's controls compact, the fit's work as one
+/// line each, and no recipe JSON.
 ///
-/// MUTATION: adopt the revision on a tie (`>=`), or loop again on a second
-/// revise — the tie run keeps exposure 0.6, or the stub has no reply for a
-/// fifth call and the `expect` fails.
+/// MUTATION: rebuild the recipe from the edits (or carry the base state by
+/// hand) — the byte-equality goes red; send the base as JSON — the no-JSON
+/// assertion goes red.
+#[test]
+fn an_adjust_keeps_every_control_the_edits_do_not_mention_on_a_reverse_fitted_base() {
+    let base = super::super::edit::tests::reverse_fitted_base();
+    let reply = edits(
+        json!([{"control": "contrast", "value": 20}]),
+        json!([{"op": "change", "name": "sign", "mask": null, "range": null, "inverted": null, "set": [{"control": "saturation", "value": 55}], "curve": null}]),
+        json!([]),
+    );
+    let request = "more contrast, a stronger sign";
+    let r = run(vec![reply, checked("accept", 88, true, None)], Ask { guidance: Some(request), base: Some(&base), ..Ask::default() });
+    let t = text_of(&r.bodies[0]);
+    assert!(t.contains("AS IT LOOKS NOW") && t.contains(&format!("the photographer's request for this picture: \"{request}\"")), "{t}");
+    assert!(t.contains("a colour field a reverse fit made: present, kept as is") && t.contains("1 local zone(s) a reverse fit made"), "{t}");
+    assert!(t.contains("mask \"sign\" (radial") && t.contains("- exposure_ev 0.20"), "{t}");
+    for json in ["\"colour_field\"", "\"exposure_ev\":", "EditRecipe", "CURRENT EDIT", "grid"] {
+        assert!(!t.contains(json), "no recipe data ({json}): {t}");
+    }
+    let (before, after) = (serde_json::to_value(&base).unwrap(), serde_json::to_value(&r.recipe).unwrap());
+    for (k, v) in before.as_object().unwrap() {
+        if !["contrast", "masks", "rationale"].contains(&k.as_str()) {
+            assert_eq!(&after[k.as_str()], v, "{k} moved");
+        }
+    }
+    assert_eq!(after["masks"][0], before["masks"][0], "the fit's zone is kept as is");
+    assert_eq!((r.recipe.contrast, r.recipe.masks[1].saturation), (20.0, 55.0));
+    let mut a = after["masks"][1].clone();
+    let mut b = before["masks"][1].clone();
+    a.as_object_mut().unwrap().remove("saturation");
+    b.as_object_mut().unwrap().remove("saturation");
+    assert_eq!(a, b, "the sign's selection and other settings are kept");
+    let check = text_of(&r.bodies[1]);
+    assert!(check.contains("BEFORE the photographer's request") && check.contains(request), "{check}");
+}
+
+/// A clause bound to an object becomes a MASK: "make the sign redder" adds an
+/// `ai` object selection under the model's point, cut locally before any
+/// render, its edits dosed toward the look stated for it, and nothing global
+/// moves.
+///
+/// MUTATION: lay a mask's adjustments on the globals (or never cut the new
+/// selection) — the mask or the raster assertion goes red.
+#[test]
+fn a_place_bound_clause_becomes_a_mask() {
+    let base = EditRecipe { exposure_ev: 0.1, ..Default::default() };
+    let reply = edits(
+        json!([]),
+        json!([{"op": "add", "name": "the sign", "mask": {"kind": "ai", "what": "object", "ref_x": 0.5, "ref_y": 0.75}, "range": null, "inverted": null,
+                "set": [{"control": "saturation", "value": 40}, {"control": "temperature", "value": 30}], "curve": null}]),
+        json!([{"area": "the sign", "L": [10, 20, 30, 40, 55], "ab_shadows": [25, 15], "ab_mids": [35, 20], "ab_highlights": [25, 15]}]),
+    );
+    let r = run(vec![reply, checked("accept", 90, true, None)], Ask { guidance: Some("make the sign redder"), base: Some(&base), ..Ask::default() });
+    assert_eq!(r.recipe.exposure_ev, 0.1, "nothing global moved");
+    let sign = r.recipe.masks.iter().find(|m| m.name == "the sign").expect("the sign is a mask");
+    assert!(matches!(&sign.mask, MaskGeometry::AiMask { raster: Some(_), subtype: 0, .. }), "cut as an object: {:?}", sign.mask);
+    assert!(sign.saturation > 0.0 && sign.temperature > 0.0);
+    assert!(r.recipe.rationale.contains("mask \"the sign\" x"), "the mask's dose is reported: {}", r.recipe.rationale);
+}
+
+/// An under-done first develop buys ONE revision: the same call again with
+/// the hint, the edits as applied, the reading and the first result; the
+/// check of the revision decides — kept when better, the first kept on a
+/// tie. The direction rides every call. Never a third edit call.
+///
+/// MUTATION: adopt the revision on a tie, or loop again — the tie keeps 0.6,
+/// or the stub has no fifth reply.
 #[test]
 fn one_revision_at_most_and_the_better_develop_is_kept() {
+    let words = "golden-hour light: warm orange clouds";
     let hint = "the clouds need far more orange in their highlights";
-    let script = |second: u32| vec![statement_reply(), checked("revise", 60, true, Some(hint)), statement_reply(), checked("revise", second, true, Some("more"))];
-    let better = run(AnalysisApproach::Statement, script(80), Ask::default());
-    assert_eq!(better.bodies.len(), 4, "statement, check, revised statement, its check — and no more");
-    assert_eq!(better.fits, 2);
-    assert_eq!(better.recipe.exposure_ev, 0.6, "the revision carried it out better and is kept");
-    assert!(better.notes.iter().any(|n| n.key == keys::STATEMENT_REVISED), "{}", better.recipe.rationale);
+    let script = |second: u32| vec![exposure(0.3), checked("revise", 60, true, Some(hint)), exposure(0.6), checked("revise", second, true, Some("more"))];
+    let better = run(script(80), Ask { guidance: Some(words), ..Ask::default() });
+    assert_eq!(better.bodies.len(), 4, "edits, check, revised edits, its check — and no more");
+    assert_eq!(better.recipe.exposure_ev, 0.6);
+    assert!(better.notes.iter().any(|n| n.key == keys::EDIT_REVISED), "{}", better.recipe.rationale);
+    for (i, b) in better.bodies.iter().enumerate() {
+        assert!(text_of(b).contains(words), "call {i} carries the direction");
+    }
     let revision = text_of(&better.bodies[2]);
-    assert!(revision.contains("REVISION.") && revision.contains(hint), "{revision}");
-    assert!(revision.contains("Your first statement was:") && revision.contains("IMAGE 2 measures:"), "{revision}");
-    let imgs = images_of(&better.bodies[2]);
-    assert_eq!(imgs.len(), 2, "the frame, then the first result");
-    assert!((90..110).contains(&red_of(&imgs[1])), "the first fit's result goes back");
-    let tie = run(AnalysisApproach::Statement, script(60), Ask::default());
-    assert_eq!(tie.bodies.len(), 4);
-    assert_eq!(tie.recipe.exposure_ev, 0.5, "a tie keeps the first develop");
-    assert!(tie.notes.iter().any(|n| n.key == keys::STATEMENT_REVISION_NOT_KEPT), "{}", tie.recipe.rationale);
-    assert!(!tie.recipe.rationale.contains("[Stated look: a warm dusk] [Stated look"), "{}", tie.recipe.rationale);
+    assert!(revision.contains("REVISION.") && revision.contains(hint) && revision.contains("exposure_ev 0.30"), "{revision}");
+    assert_eq!(images_of(&better.bodies[2]).len(), 2, "the start, then the first result");
+    let tie = run(script(60), Ask { guidance: Some(words), ..Ask::default() });
+    assert_eq!(tie.recipe.exposure_ev, 0.3, "a tie keeps the first develop");
+    assert!(tie.notes.iter().any(|n| n.key == keys::EDIT_REVISION_NOT_KEPT), "{}", tie.recipe.rationale);
 }
 
-/// A develop the check calls Revise is still DELIVERED: the verdict and the
-/// critique ride the rationale, and `lands_whatever_the_verdict` says so to
-/// every saver; a controls answer keeps the old rule.
+/// A develop the check calls Revise is still DELIVERED (Revise still saves):
+/// `lands_whatever_the_verdict` says so to every saver; a controls answer
+/// keeps the old rule.
 ///
-/// MUTATION: make `lands_whatever_the_verdict` look for a note the statement
-/// path does not write — the first assertion goes red, and the CLI, the web
-/// and the desktop app go back to not saving it.
+/// MUTATION: make `lands_whatever_the_verdict` look for a note the edit path
+/// does not write — the first assertion goes red.
 #[test]
-fn a_revise_verdict_still_delivers_the_stated_look() {
-    let r = run(
-        AnalysisApproach::Statement,
-        vec![statement_reply(), checked("revise", 55, false, Some("go further")), statement_reply(), checked("revise", 50, false, None)],
-        Ask::default(),
-    );
+fn a_revise_verdict_still_delivers_the_ai_edit() {
+    let r = run(vec![exposure(0.3), checked("revise", 55, false, Some("go further")), exposure(0.4), checked("revise", 50, false, None)], Ask::default());
     assert_eq!(r.verdict.decision, Decision::Revise);
     assert!(lands_whatever_the_verdict(&r.notes), "{}", r.recipe.rationale);
-    assert!(r.notes.iter().any(|n| n.key == keys::STATEMENT_DEFECT), "the technical gate rides: {}", r.recipe.rationale);
-    let c = run(AnalysisApproach::Controls, controls_script(), Ask::default());
+    assert!(r.notes.iter().any(|n| n.key == keys::EDIT_DEFECT), "{}", r.recipe.rationale);
+    let (dir, generated) = fixture_png("edit-generated");
+    let c = run(controls_script(), Ask { pixels: Some(&generated), ..Ask::default() });
+    let _ = std::fs::remove_dir_all(dir);
     assert!(!lands_whatever_the_verdict(&c.notes), "a controls answer saves on Accept only");
 }
 
-/// An ADJUST answers through the statement too: the model sees the current
-/// edit (no recipe JSON in the prompt), the request is the brief, and the
-/// base's crop, lens corrections and the photographer's own masks survive on
-/// the fitted recipe while the old fit zone does not.
-///
-/// MUTATION: drop `carry_base_state` (or send the adjust envelope) — the crop
-/// or the mask assertions (or the no-JSON assertion) go red; carry a
-/// `mask-zone-place` raster as the photographer's — the place-zone assertion
-/// goes red.
-#[test]
-fn an_adjust_answers_through_the_statement_and_keeps_the_bases_framing_and_masks() {
-    use crate::recipe::{Crop, LocalAdjustment, MaskGeometry, MaskRole};
-    let base = EditRecipe {
-        exposure_ev: 0.2,
-        crop: Some(Crop { left: 0.1, top: 0.05, right: 0.9, bottom: 0.95 }),
-        straighten_deg: 1.5,
-        lens_distortion: 12.0,
-        masks: vec![
-            LocalAdjustment { name: "sign".into(), amount: 1.0, saturation: 30.0, ..Default::default() },
-            LocalAdjustment {
-                mask: MaskGeometry::Bitmap { path: "mask-zone-sky-1.png".into() },
-                role: MaskRole::ZoneSky,
-                amount: 1.0,
-                exposure_ev: -0.3,
-                ..Default::default()
-            },
-            // A place zone an earlier stated look solved: the fit's, not the
-            // photographer's — replaced by this fit's own, never stacked.
-            LocalAdjustment {
-                mask: MaskGeometry::Bitmap { path: "mask-zone-place-2.png".into() },
-                name: "the sign".into(),
-                amount: 1.0,
-                saturation: 40.0,
-                ..Default::default()
-            },
-        ],
-        ..Default::default()
-    };
-    let request = "make the sign redder";
-    let r = run(
-        AnalysisApproach::Statement,
-        vec![statement_reply(), checked("accept", 88, true, None)],
-        Ask { guidance: Some(request), base: Some(&base), ..Ask::default() },
-    );
-    assert!(asks(&r.bodies[0], "look_statement"), "the adjust is a statement");
-    let t = text_of(&r.bodies[0]);
-    assert!(t.contains("AS IT LOOKS NOW") && t.contains(&format!("the photographer's request for this picture: \"{request}\"")), "{t}");
-    assert!(!t.contains("EditRecipe") && !t.contains("exposure_ev") && !t.contains("CURRENT EDIT"), "no recipe JSON: {t}");
-    assert!(t.contains("keeps the numbers it measures now"), "{t}");
-    assert_eq!(r.recipe.exposure_ev, 0.5, "the look is the fit's");
-    assert_eq!((r.recipe.crop, r.recipe.straighten_deg, r.recipe.lens_distortion), (base.crop, 1.5, 12.0));
-    assert!(r.recipe.masks.iter().any(|m| m.name == "sign" && m.saturation == 30.0), "the photographer's mask survives");
-    assert!(!r.recipe.masks.iter().any(|m| m.role == MaskRole::ZoneSky), "the old fit zone is the new fit's to replace");
-    assert!(!r.recipe.masks.iter().any(|m| m.name == "the sign" && m.saturation == 40.0), "so is an old place zone: replaced, never stacked");
-    let check = text_of(&r.bodies[1]);
-    assert!(check.contains("BEFORE the photographer's request") && check.contains(request), "{check}");
-    let reds: Vec<u8> = images_of(&r.bodies[1]).iter().map(|u| red_of(u)).collect();
-    assert!((30..50).contains(&reds[0]), "IMAGE 1 of an adjust's check is the current edit: {reds:?}");
-}
-
-/// Without the check (the judge off) the statement's develop is delivered
-/// unchecked, said so, after ONE call.
+/// Without the check the edit is delivered unchecked, said so, after ONE call.
 ///
 /// MUTATION: make a check call anyway — the stub has no reply and this goes red.
 #[test]
-fn without_the_check_the_stated_look_is_delivered_unchecked() {
-    let r = run(AnalysisApproach::Statement, vec![statement_reply()], Ask { no_judge: true, ..Ask::default() });
+fn without_the_check_the_ai_edit_is_delivered_unchecked() {
+    let r = run(vec![exposure(0.5)], Ask { no_judge: true, ..Ask::default() });
     assert_eq!(r.bodies.len(), 1);
     assert_eq!(r.recipe.exposure_ev, 0.5);
-    assert!(r.notes.iter().any(|n| n.key == keys::STATEMENT_NOT_CHECKED));
+    assert!(r.notes.iter().any(|n| n.key == keys::EDIT_NOT_CHECKED));
     assert!(lands_whatever_the_verdict(&r.notes));
 }
 
-/// A statement that fails, and generated pixels, both run the controls
+/// An edit call that fails, and generated pixels, both run the controls
 /// analysis with a note saying why.
 ///
-/// MUTATION: propagate the statement's error (`?`) instead of falling back —
-/// the first run fails on the `expect`.
+/// MUTATION: propagate the edit's error instead of falling back — the first
+/// run fails on the `expect`.
 #[test]
-fn where_the_statement_fails_or_cannot_run_the_controls_analysis_runs_with_a_note() {
-    let refused = json!({ "output": [{ "content": [{ "type": "output_text", "text": r#"{"look":"x","guides":[],"areas":{}}"# }] }] }).to_string();
-    let mut s = vec![refused];
+fn where_the_ai_edit_fails_or_cannot_run_the_controls_analysis_runs_with_a_note() {
+    let mut s = vec![propose_reply(json!({"look": "x", "global": "not a list"}))];
     s.extend(controls_script());
-    let r = run(AnalysisApproach::Statement, s, Ask::default());
-    assert_eq!(r.bodies.len(), 4, "the refused statement, then propose, verify, judge");
+    let r = run(s, Ask::default());
+    assert_eq!(r.bodies.len(), 4, "the refused edits, then propose, verify, judge");
     assert_eq!(r.recipe.exposure_ev, 0.3);
-    assert!(r.notes.iter().any(|n| n.key == keys::STATEMENT_FAILED), "{}", r.recipe.rationale);
-    let (dir, generated) = fixture_png("e4-generated");
-    let r = run(AnalysisApproach::Statement, controls_script(), Ask { pixels: Some(&generated), ..Ask::default() });
+    assert!(r.notes.iter().any(|n| n.key == keys::EDIT_FAILED), "{}", r.recipe.rationale);
+    let (dir, generated) = fixture_png("edit-generated2");
+    let r = run(controls_script(), Ask { pixels: Some(&generated), ..Ask::default() });
     let _ = std::fs::remove_dir_all(dir);
-    assert_eq!(r.bodies.len(), 3);
     assert!(r.recipe.rationale.contains("the develop is on generated pixels"), "{}", r.recipe.rationale);
-    assert!(r.notes.iter().any(|n| n.key == keys::STATEMENT_UNAVAILABLE));
+    assert!(r.notes.iter().any(|n| n.key == keys::EDIT_UNAVAILABLE));
+    assert_eq!(EDIT_MAX_CALLS, 4);
 }
 
-/// The approach's spellings round-trip, the retired `auto` and `both` are
-/// refused, and the struct default is the controls (batch and eval).
-#[test]
-fn the_approach_spellings_round_trip_and_the_default_is_controls() {
-    for a in AnalysisApproach::ALL {
-        assert_eq!(AnalysisApproach::parse(a.as_str()).unwrap(), a);
-    }
-    for retired in ["auto", "both", "sliders"] {
-        assert!(AnalysisApproach::parse(retired).is_err(), "{retired}");
-    }
-    assert_eq!(GradeRequest::default().approach, AnalysisApproach::Controls);
-    assert_eq!(STATEMENT_MAX_CALLS, 4, "the statement and its check, twice at most");
-}
-
-/// When the revision loses ONLY on the technical gate (a higher instruction
-/// score, a named defect), the kept develop's note says so and names the
-/// defect — not "did not carry out the instruction better" with 72 -> 84.
+/// When the revision loses ONLY on the technical gate, the note says so and
+/// names the defect.
 ///
-/// MUTATION: write `STATEMENT_REVISION_NOT_KEPT` whatever decided the
-/// choice — the defect note and its text go missing and this goes red.
+/// MUTATION: write `EDIT_REVISION_NOT_KEPT` whatever decided — this goes red.
 #[test]
 fn a_revision_lost_on_the_technical_gate_says_so_and_names_the_defect() {
-    let r = run(
-        AnalysisApproach::Statement,
-        vec![statement_reply(), checked("revise", 72, true, Some("go further")), statement_reply(), checked("revise", 84, false, None)],
-        Ask::default(),
-    );
-    assert_eq!(r.recipe.exposure_ev, 0.5, "the first develop is kept");
-    assert!(r.notes.iter().any(|n| n.key == keys::STATEMENT_REVISION_DEFECT), "{}", r.recipe.rationale);
-    assert!(!r.notes.iter().any(|n| n.key == keys::STATEMENT_REVISION_NOT_KEPT), "{}", r.recipe.rationale);
-    assert!(
-        r.recipe.rationale.contains("scored 84/100 on the instruction against 72/100 but failed the technical check (the highlights are clipped)"),
-        "{}",
-        r.recipe.rationale
-    );
+    let r = run(vec![exposure(0.3), checked("revise", 72, true, Some("go further")), exposure(0.5), checked("revise", 84, false, None)], Ask::default());
+    assert_eq!(r.recipe.exposure_ev, 0.3, "the first develop is kept");
+    assert!(r.notes.iter().any(|n| n.key == keys::EDIT_REVISION_DEFECT), "{}", r.recipe.rationale);
+    assert!(r.recipe.rationale.contains("scored 84/100 on the instruction against 72/100 but failed the technical check (the highlights are clipped)"), "{}", r.recipe.rationale);
 }
 
-/// The stated look discloses a library that guided the develop and gave it
-/// no reference exactly as the controls chain does — the same note from the
-/// one search (`references::LibrarySearch`) — and a direction-guided develop
-/// claims no missing reference.
+/// A library that guided the develop and gave it no reference is disclosed
+/// as the controls chain discloses it; a direction-guided develop claims no
+/// missing reference.
 ///
-/// MUTATION: drop the gap note from `with_references`'s caller (the statement
-/// going without references in silence) — the first assertion goes red.
+/// MUTATION: drop the gap note — the first assertion goes red.
 #[test]
-fn the_stated_look_discloses_a_missing_reference_as_the_controls_chain_does() {
+fn the_ai_edit_discloses_a_missing_reference_as_the_controls_chain_does() {
     let style_keys = |notes: &[Note]| -> Vec<&'static str> {
-        notes
-            .iter()
-            .map(|n| n.key)
-            .filter(|k| [keys::STYLE_UNAVAILABLE, keys::STYLE_NO_REFERENCE, keys::STYLE_NO_SHARED_LIGHT].contains(k))
-            .collect()
+        notes.iter().map(|n| n.key).filter(|k| [keys::STYLE_UNAVAILABLE, keys::STYLE_NO_REFERENCE, keys::STYLE_NO_SHARED_LIGHT].contains(k)).collect()
     };
-    let checked_ok = || vec![statement_reply(), checked("accept", 90, true, None)];
-    let st = run(AnalysisApproach::Statement, checked_ok(), Ask { style: 0.5, ..Ask::default() });
-    let ct = run(AnalysisApproach::Controls, controls_script(), Ask { style: 0.5, ..Ask::default() });
-    assert_eq!(style_keys(&st.notes).len(), 1, "the statement says why it went without references: {}", st.recipe.rationale);
-    assert_eq!(style_keys(&st.notes), style_keys(&ct.notes), "with the controls chain's own note");
-    let dir = run(AnalysisApproach::Statement, checked_ok(), Ask { style: 0.5, guidance: Some("warmer"), ..Ask::default() });
-    assert!(style_keys(&dir.notes).is_empty(), "a direction-guided develop never searches: {}", dir.recipe.rationale);
+    let st = run(vec![exposure(0.2), checked("accept", 90, true, None)], Ask { style: 0.5, ..Ask::default() });
+    assert_eq!(style_keys(&st.notes).len(), 1, "{}", st.recipe.rationale);
+    let dir = run(vec![exposure(0.2), checked("accept", 90, true, None)], Ask { style: 0.5, guidance: Some("warmer"), ..Ask::default() });
+    assert!(style_keys(&dir.notes).is_empty(), "{}", dir.recipe.rationale);
 }
 
-/// AI adjust can define a place too: "make the sign redder" names the object
-/// under a point, and the adjusted develop says it moved it.
-///
-/// MUTATION: strip the places from an adjust's reply (or never cut them on
-/// an adjust) — the note goes missing and this goes red.
-#[test]
-fn an_adjust_can_define_a_place() {
-    let inner = format!(
-        r#"{{"look":"a redder sign","guides":[],"areas":{{{SKY_GROUND}}},"places":[{{"name":"the sign","kind":"radial","x":0.5,"y":0.7,"axis":null,"from":null,"to":null,"rx":0.2,"ry":0.2,"feather":0.3,"within":"any","dL":[0,0,0,0,0],"dab_shadows":[15,5],"dab_mids":[20,5],"dab_highlights":[20,5]}}]}}"#
-    );
-    let reply = json!({ "output": [{ "content": [{ "type": "output_text", "text": inner }] }] }).to_string();
-    let base = EditRecipe { exposure_ev: 0.2, ..Default::default() };
-    let r = run(
-        AnalysisApproach::Statement,
-        vec![reply, checked("accept", 90, true, None)],
-        Ask { guidance: Some("make the sign redder"), base: Some(&base), ..Ask::default() },
-    );
-    assert!(text_of(&r.bodies[0]).contains("AS IT LOOKS NOW"));
-    assert!(r.notes.iter().any(|n| n.key == keys::STATEMENT_PLACES), "{}", r.recipe.rationale);
-}
+#[path = "develop_reference_tests.rs"]
+mod references;

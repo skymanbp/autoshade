@@ -1,4 +1,4 @@
-//! The statement's numeric core against `src/fixtures/stmt-golden.json`, the
+//! The area measurement against `src/fixtures/stmt-golden.json`, the
 //! numbers the numpy prototype computes for a closed-form 96x64 frame.
 
 use super::*;
@@ -43,37 +43,6 @@ fn nums(v: &serde_json::Value) -> Vec<f64> {
     v.as_array().expect("an array").iter().map(|x| x.as_f64().expect("a number")).collect()
 }
 
-fn name_of(s: &str) -> AreaName {
-    match s {
-        "sky" => AreaName::Sky,
-        "ground" => AreaName::Ground,
-        "frame" => AreaName::Frame,
-        other => panic!("unknown area {other}"),
-    }
-}
-
-fn statement_of(v: &serde_json::Value) -> Vec<(AreaName, AreaStatement)> {
-    v["areas"]
-        .as_object()
-        .expect("areas")
-        .iter()
-        .map(|(name, a)| {
-            let l = nums(&a["L"]);
-            let band = |k: &str| {
-                let v = nums(&a[k]);
-                [v[0] as f32, v[1] as f32]
-            };
-            (
-                name_of(name),
-                AreaStatement {
-                    l: std::array::from_fn(|k| l[k] as f32),
-                    ab: [band("ab_shadows"), band("ab_mids"), band("ab_highlights")],
-                },
-            )
-        })
-        .collect()
-}
-
 fn close(what: &str, got: f64, want: f64, tol: f64) {
     assert!((got - want).abs() <= tol, "{what}: got {got:.4}, the golden says {want:.4} (tolerance {tol})");
 }
@@ -102,9 +71,8 @@ fn assert_measured(case: &str, areas: &[Area], lab: &[[f32; 3]], golden: &serde_
     }
 }
 
-/// The frame moved to the case's statement, then: its mean 8-bit sRGB within
-/// 0.6 of a code, each probe within 2 codes, the re-measured anchors within
-/// 0.3 L* and the bands within 0.5 a*, b*.
+/// The case's frame measured in its areas: the anchors and the bands as the
+/// golden says.
 fn assert_case(key: &str, mask: &[u8]) {
     let g = golden();
     let case = &g[key];
@@ -112,32 +80,15 @@ fn assert_case(key: &str, mask: &[u8]) {
     let lab = lab_of_rgb8(&rgb);
     let areas = areas_of(&weights(mask));
     assert_measured(key, &areas, &lab, &case["measured"], 0.05, 0.05);
-    let out: Vec<[u8; 3]> =
-        moved(&lab, &areas, &statement_of(&case["statement"])).expect("every area stated").into_iter().map(rgb8_of).collect();
-    let mean = nums(&case["moved"]["mean_rgb8"]);
-    for c in 0..3 {
-        let got = out.iter().map(|p| f64::from(p[c])).sum::<f64>() / out.len() as f64;
-        close(&format!("{key} moved mean channel {c}"), got, mean[c], 0.6);
-    }
-    for probe in case["moved"]["probes"].as_array().unwrap() {
-        let (x, y) = (probe["x"].as_u64().unwrap() as usize, probe["y"].as_u64().unwrap() as usize);
-        let want = nums(&probe["rgb8"]);
-        for c in 0..3 {
-            close(&format!("{key} probe ({x}, {y}) channel {c}"), f64::from(out[y * W + x][c]), want[c], 2.0);
-        }
-    }
-    assert_measured(&format!("{key} moved"), &areas, &lab_of_rgb8(&out), &case["moved"]["measured"], 0.3, 0.5);
 }
 
-/// The two-area case: a soft sky over a ground, each measured, moved to its
-/// stated numbers and blended by the soft mask.
+/// The two-area case: a soft sky over a ground, each measured.
 ///
 /// MUTATION: use the unweighted quantile (every pixel weight 1 in
 /// `weighted_quantiles`) — the sky's and the ground's anchors collapse onto the
-/// frame's and `measured` goes red; drop the `(1 - total)` remainder or blend
-/// the areas by a hard mask — the probes on the ramp rows go red.
+/// frame's and `measured` goes red.
 #[test]
-fn the_two_area_frame_is_measured_and_moved_as_the_golden_says() {
+fn the_two_area_frame_is_measured_as_the_golden_says() {
     let (_, sky) = frame();
     assert_case("two_areas", &sky);
 }
@@ -154,83 +105,6 @@ fn a_sliver_of_sky_makes_the_whole_frame_one_area() {
     assert_eq!(areas.len(), 1);
     assert_eq!(areas[0].name, AreaName::Frame);
     assert!(areas[0].weight.iter().all(|&w| w == 1.0));
-}
-
-fn assert_curve(key: &str) {
-    let g = golden();
-    let c = &g[key];
-    let a = nums(&c["anchors"]);
-    let s = nums(&c["stated"]);
-    let curve = ToneCurve::through(&std::array::from_fn(|k| a[k] as f32), &std::array::from_fn(|k| s[k] as f32));
-    for (at, want) in nums(&c["at"]).iter().zip(nums(&c["value"])) {
-        close(&format!("{key} at L* {at}"), curve.at(*at), want, 0.01);
-    }
-}
-
-/// The sky's tone curve sampled at L* 0, 5, …, 100: through the anchors, on to
-/// black at black and white at white (the monotone cubic keeps the tails).
-///
-/// MUTATION: clamp the curve outside the anchors (hold every L* under the 2 %
-/// anchor at its stated value, as the first prototype did) — the samples at
-/// L* 0..15 and 80..100 go red; use a natural cubic spline instead of PCHIP
-/// end slopes — the interior samples go red.
-#[test]
-fn the_tone_curve_matches_the_golden_through_its_tails() {
-    assert_curve("curve");
-}
-
-/// Anchors that coincide (a ground black to its median) are one point at
-/// their mean, and a stated lifted black stays lifted: the curve is 3.567 at
-/// L* 0, not 0.
-///
-/// MUTATION: always prepend (0, 0) — the curve at L* 0 drops to 0; drop the
-/// grouping (keep the three anchors at 0, 0, 0.1 as points) — the curve cannot
-/// be built through repeated x and the low samples go red.
-#[test]
-fn coinciding_anchors_are_one_point_and_a_lifted_black_stays_lifted() {
-    assert_curve("curve_black");
-}
-
-/// sRGB → Lab → sRGB returns every colour of an 8-bit lattice to within 0.001
-/// (a quarter of a code): the inverse is the inverse of `fit::cie_lab`.
-///
-/// MUTATION: swap two rows of the inverse matrix, or use the forward
-/// companding threshold (0.008856) on the f value in the inverse — the
-/// round trip goes red.
-#[test]
-fn lab_to_srgb_inverts_the_objectives_conversion() {
-    for r in (0..=255).step_by(17) {
-        for g in (0..=255).step_by(17) {
-            for b in (0..=255).step_by(17) {
-                let rgb = [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0];
-                let lab = crate::fit::cie_lab(&rgb);
-                let back = srgb_of_lab(lab.map(f64::from));
-                for c in 0..3 {
-                    assert!(
-                        (back[c] - rgb[c]).abs() < 1e-3,
-                        "{rgb:?} -> {lab:?} -> {back:?}"
-                    );
-                }
-            }
-        }
-    }
-    // Out of gamut is clipped, never NaN.
-    let p = srgb_of_lab([50.0, 120.0, -120.0]);
-    assert!(p.iter().all(|c| (0.0..=1.0).contains(c)));
-}
-
-/// A statement that does not name an area of the frame is refused, not
-/// defaulted.
-///
-/// MUTATION: skip an unstated area instead of returning `UnstatedArea` — the
-/// result is Ok and this goes red.
-#[test]
-fn moving_without_an_areas_numbers_is_refused() {
-    let (rgb, sky) = frame();
-    let lab = lab_of_rgb8(&rgb);
-    let areas = areas_of(&weights(&sky));
-    let only_sky = vec![(AreaName::Sky, AreaStatement { l: [10.0, 20.0, 30.0, 40.0, 50.0], ab: [[0.0; 2]; 3] })];
-    assert_eq!(moved(&lab, &areas, &only_sky), Err(UnstatedArea(AreaName::Ground)));
 }
 
 /// The subject area: its own area at or above `SMALLEST_SUBJECT`, the rest
