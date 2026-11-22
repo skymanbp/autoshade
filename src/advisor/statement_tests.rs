@@ -25,12 +25,14 @@ fn phrases() -> Vec<Option<String>> {
 fn ask<'a>(areas: &'a [(AreaName, AreaLook)], phrases: &'a [Option<String>], shown: &'a [ShownReference<'a>]) -> StatementAsk<'a> {
     StatementAsk {
         frame_jpeg: b"FRAME",
+        current: false,
         areas,
         direction: None,
         adherence: DirectionAdherence::new(DirectionAdherence::DEFAULT),
         strength: GradeStrength::default(),
         phrases,
         shown,
+        revision: None,
     }
 }
 
@@ -96,22 +98,66 @@ fn with_the_opt_in_the_pictures_follow_the_frame_in_order_with_their_numbers() {
     assert!(t.contains("is NOT a guide for hue or for brightness"), "the relevance rule rides with the pictures: {t}");
 }
 
-/// The photographer's typed direction rides the request under the proposer's
-/// heading, and the strength dial adds its one line.
+/// The photographer's typed direction is THE BRIEF, ahead of the area
+/// numbers, as a job and not a preference; the strength line says how far,
+/// never whether. With no words the library's look is the brief when there
+/// are references, and with neither the model must commit to a look.
 ///
-/// MUTATION: drop the direction from `statement_request` — the heading goes
-/// missing and this goes red.
+/// MUTATION: drop the direction from `statement_request` (or move it after
+/// the numbers, or soften it back to a preference) — the brief assertions go
+/// red.
 #[test]
-fn the_direction_and_the_strength_ride_the_request() {
+fn the_instruction_is_the_brief_and_the_strength_says_how_far() {
     let areas = two_areas();
     let ph = phrases();
     let mut a = ask(&areas, &ph, &[]);
     a.direction = Some("moodier, colder sky");
     a.strength = GradeStrength::new(0.9);
     let t = statement_request(&a).instruction;
-    assert!(t.contains("USER DIRECTION (a specific request from the photographer — follow it closely): moodier, colder sky"), "{t}");
-    assert!(t.contains("STRENGTH: the photographer set this develop's strength dial to 90% of full"), "{t}");
-    assert!(t.contains("BOLD"), "{t}");
+    let brief = t.find("THE BRIEF - the photographer's instruction for this picture: \"moodier, colder sky\"").expect("the brief");
+    assert!(brief < t.find("The areas, and what each measures NOW").unwrap(), "the brief leads: {t}");
+    assert!(t.contains("This is the job, not a preference."), "{t}");
+    assert!(t.contains("Do not water it down toward a neutral or generic finish"), "{t}");
+    assert!(t.contains("STRENGTH - how far to go") && t.contains("BOLD") && t.contains("90% of full"), "{t}");
+    assert!(t.contains("never whether the brief is carried out"), "{t}");
+    let library = statement_request(&ask(&areas, &ph, &[])).instruction;
+    assert!(library.contains("THE BRIEF - this photographer's own look"), "{library}");
+    let none = statement_request(&ask(&areas, &[], &[])).instruction;
+    assert!(none.contains("THE BRIEF - no instruction was given: commit to the finished look"), "{none}");
+}
+
+/// An adjust's request names IMAGE 1 as the picture AS IT LOOKS NOW, makes the
+/// request the brief, and tells the model to keep the numbers of an area the
+/// request does not concern; a revision carries the first statement, the
+/// result's numbers, the hint and the result picture as the last image.
+///
+/// MUTATION: drop the keep-the-numbers sentence, or leave the result picture
+/// off the revision — the containment or the frame count goes red.
+#[test]
+fn an_adjust_and_a_revision_say_what_they_are() {
+    let areas = two_areas();
+    let mut a = ask(&areas, &[], &[]);
+    a.current = true;
+    a.direction = Some("make the sky deeper");
+    let t = statement_request(&a).instruction;
+    assert!(t.contains("AS IT LOOKS NOW") && t.contains("the photographer's request for this picture: \"make the sky deeper\""), "{t}");
+    assert!(t.contains("keeps the numbers it measures now - copy them"), "{t}");
+    let previous = vec![(AreaName::Sky, AreaStatement { l: [10.0, 20.0, 30.0, 40.0, 50.0], ab: [[0.0, -20.0]; 3] })];
+    let result = vec![(AreaName::Sky, look(30.0))];
+    a.revision = Some(Revision {
+        previous: &previous,
+        result_jpeg: b"RESULT",
+        result_areas: &result,
+        critique: "the sky is not deep enough",
+        hint: Some("much deeper blue in the sky"),
+    });
+    let req = statement_request(&a);
+    assert_eq!(req.frames.len(), 2);
+    assert_eq!(req.frames[1].b64, b64(b"RESULT"));
+    let t = req.instruction;
+    assert!(t.contains("REVISION.") && t.contains("IMAGE 2 is that result") && t.contains("much deeper blue in the sky"), "{t}");
+    assert!(t.contains("\"sky\": L* [10.0, 20.0, 30.0, 40.0, 50.0]"), "the first statement rides: {t}");
+    assert!(t.contains("go FURTHER wherever the brief is under-done"), "{t}");
 }
 
 /// A decreasing L list is repaired to non-decreasing, not refused.

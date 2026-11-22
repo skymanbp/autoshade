@@ -4,9 +4,12 @@
 //! naming the look. The engine then moves the frame to those numbers and the
 //! reverse fit finds the settings (`pipeline::statement`).
 //!
-//! The request text is the one the prototype trialled; the photographer's
-//! typed direction and a one-line strength clause are added the way the
-//! proposer carries them. Each reference's look phrases may always go, in the
+//! The photographer's words — a typed direction, or an adjust request over
+//! the current edit — are THE BRIEF the stated numbers must express (the
+//! strength dial says how far, never whether); with no words the reference
+//! library's look is the brief, and with neither the model commits to a look
+//! of its own. A revision round sends the first statement's fitted result and
+//! the instruction judge's hint back for the numbers to be stated again. Each reference's look phrases may always go, in the
 //! statement's own fenced PHRASES block (bounded as strictly as the
 //! proposer's block, but without its steering sentence or settings lines);
 //! the references' PICTURES and their measured numbers go only when the
@@ -42,12 +45,18 @@ pub struct ShownReference<'a> {
 /// Everything one statement request is made of.
 #[derive(Debug, Clone, Copy)]
 pub struct StatementAsk<'a> {
-    /// The neutral frame, a JPEG at the advisor's edge: IMAGE 1.
+    /// The frame, a JPEG at the advisor's edge: IMAGE 1 — the neutral develop
+    /// of a fresh analysis, or the photograph as it looks now when `current`.
     pub frame_jpeg: &'a [u8],
+    /// `true` when IMAGE 1 is an existing edit being adjusted: `direction` is
+    /// then the photographer's request, and an area the request does not
+    /// concern keeps its numbers.
+    pub current: bool,
     /// The frame's areas and what each measures now, in the order they are
     /// named.
     pub areas: &'a [(AreaName, AreaLook)],
-    /// The photographer's own typed direction, when the develop is guided by it.
+    /// The photographer's own words — the typed direction, or the adjust
+    /// request when `current` — when the develop is guided by them: THE BRIEF.
     pub direction: Option<&'a str>,
     pub adherence: DirectionAdherence,
     pub strength: GradeStrength,
@@ -58,6 +67,24 @@ pub struct StatementAsk<'a> {
     /// The references shown as pictures, in order — empty unless the
     /// photographer opted into sending reference images.
     pub shown: &'a [ShownReference<'a>],
+    /// The one revision round, when the first statement's result was judged
+    /// short of the brief.
+    pub revision: Option<Revision<'a>>,
+}
+
+/// What a revision request carries besides the first request: the first
+/// statement, its fitted result (picture and measured areas) and the judge's
+/// critique and hint.
+#[derive(Debug, Clone, Copy)]
+pub struct Revision<'a> {
+    pub previous: &'a [(AreaName, AreaStatement)],
+    /// The first statement's fitted result, a JPEG at the advisor's edge: the
+    /// request's last image.
+    pub result_jpeg: &'a [u8],
+    /// The result measured in the same areas.
+    pub result_areas: &'a [(AreaName, AreaLook)],
+    pub critique: &'a str,
+    pub hint: Option<&'a str>,
 }
 
 /// A parsed, validated statement.
@@ -90,61 +117,105 @@ fn area_line(name: AreaName, a: &AreaLook, of: &str) -> String {
     )
 }
 
-/// The one line the strength dial adds, in the proposer's tier words.
+/// The one line the strength dial adds: HOW FAR the look goes — never
+/// whether the instruction is carried out.
 fn strength_line(strength: GradeStrength) -> String {
     let pct = strength.pct();
-    match strength.tier() {
+    let how = match strength.tier() {
         StrengthTier::Restrained => {
-            "STRENGTH: the photographer asks for a tasteful, restrained finished look — a committed look, not a maximal one.".to_string()
+            "a tasteful, restrained result: carry the brief out clearly, with a light hand - a committed look, not a maximal one".to_string()
         }
         StrengthTier::Balanced => format!(
-            "STRENGTH: the photographer set this develop's strength dial to {pct:.0}% of full (50% = this app's cautious baseline): state a CONFIDENT finished look."
+            "a CONFIDENT result at {pct:.0}% of full (50% = this app's cautious baseline): the brief must be unmistakable at a glance"
         ),
         StrengthTier::Committed => format!(
-            "STRENGTH: the photographer set this develop's strength dial to {pct:.0}% of full (50% = this app's cautious baseline), so a safe, mild result is the WRONG answer: state a BOLD, fully committed look — without crushing shadow detail or blowing highlights."
+            "a BOLD, fully committed result at {pct:.0}% of full (50% = this app's cautious baseline): a safe, mild version is the WRONG answer - go all the way, without crushing shadow detail or blowing highlights"
         ),
-    }
+    };
+    format!("STRENGTH - how far to go: the photographer asks for {how}. The strength sets how far the numbers move, never whether the brief is carried out.")
 }
 
-/// The photographer's typed direction, as the proposer heads it, with the
-/// adherence tier in the statement's own terms.
-fn direction_line(direction: &str, adherence: DirectionAdherence) -> String {
+/// The instruction paragraph: the photographer's words are THE BRIEF the
+/// stated numbers must express, with the adherence tier in the statement's
+/// own terms. `current` = IMAGE 1 is an edit being adjusted (the words are
+/// its request).
+pub(crate) fn brief_paragraph(direction: &str, adherence: DirectionAdherence, current: bool) -> String {
     let d = BoundedUntrustedText::new(direction, DIRECTION_MAX_BYTES, &[]);
-    let how = match adherence.tier() {
+    let whose = if current { "the photographer's request for this picture" } else { "the photographer's instruction for this picture" };
+    let tier = match adherence.tier() {
         AdherenceTier::Hint => {
-            "Treat it as a PREFERENCE: honour it where it agrees with the photographer's references, prefer those where they conflict."
+            "They marked it as a hint: carry it out clearly; only where a clause would fight the light of the scene may you keep the scene's own character."
         }
-        AdherenceTier::Direct => "It overrides your own taste and the references where they conflict.",
-        AdherenceTier::Brief => {
-            "It overrides your own taste and the references; every clause of it must show in the numbers you state."
-        }
+        AdherenceTier::Direct => "It overrides your own taste.",
+        AdherenceTier::Brief => "They marked it as a strict brief: every clause of it, literally.",
     };
-    format!("USER DIRECTION (a specific request from the photographer — follow it closely): {d}  {how}")
+    format!(
+        "THE BRIEF - {whose}: \"{d}\"\n\
+This is the job, not a preference. Every clause of it must be plainly visible in the finished picture. \
+Work out which areas each clause concerns and which of their numbers it changes - L* at which anchors, \
+the hue and the strength of colour in their shadows, midtones and highlights - and move those numbers \
+decisively: far enough that anyone comparing IMAGE 1 with the result, told the brief, would say at once \
+that it was carried out. A mood or an atmosphere (golden hour, moody, a cold winter morning) is carried by \
+colour AND light together: the hue of the light in the highlights, the hue of the shade in the shadows, \
+the depth and contrast of the tones. Do not water it down toward a neutral or generic finish, do not trade \
+it for your own taste, and do not let the colours IMAGE 1 has now hold it back. {tier}"
+    )
+}
+
+/// The paragraph for a develop with no words: the reference library's look
+/// is the brief when it guides, else the model commits to a look of its own.
+fn untold_paragraph(library: bool) -> &'static str {
+    if library {
+        "THE BRIEF - this photographer's own look: the finished photographs described below are their work, \
+and the finished picture must read as one of THEIR photographs - their colour, their contrast, their \
+treatment of light - carried out decisively, not a generic finish of your own."
+    } else {
+        "THE BRIEF - no instruction was given: commit to the finished look this picture deserves - one clear \
+idea of light and colour, carried through every area and stated decisively - not a cautious neutral \
+correction."
+    }
 }
 
 /// The instruction text and the frames of one statement request, in order:
-/// the neutral frame first, then each shown reference.
+/// IMAGE 1 (the frame), then each shown reference, then — on a revision —
+/// the first statement's fitted result.
 pub(crate) fn statement_request(ask: &StatementAsk<'_>) -> VisionRequest {
     let names: Vec<String> = ask.areas.iter().map(|(n, _)| format!("\"{}\"", n.as_str())).collect();
     let measured: Vec<String> = ask.areas.iter().map(|(n, a)| format!("- {}", area_line(*n, a, "the frame"))).collect();
-    let mut text = String::from(
+    let direction = ask.direction.map(str::trim).filter(|d| !d.is_empty());
+    let mut text = String::from(if ask.current {
+        "You are a master photo finisher. IMAGE 1 is a photograph AS IT LOOKS NOW, with the photographer's \
+current edit. Change it as the brief below asks.\n\n"
+    } else {
         "You are a master photo finisher. IMAGE 1 is a photograph developed NEUTRALLY from its raw file: \
-flat and unfinished. Decide the finished look a skilled photographer would give it - confident and \
-complete, not timid, true to the light of the scene.\n\n\
-You do NOT choose sliders. You state what each AREA of the finished picture should LOOK LIKE, as numbers in \
-CIELAB (L* 0 = black, 100 = white; a* negative = green, positive = magenta-red; b* negative = blue, positive = \
-yellow). A solver will then find the adjustments that produce exactly these numbers, so state the appearance \
-you really want to see: if a night sky should be deep blue, give it a clearly negative b*; if a sunset should \
-glow, give its highlights the L* and the warm a*, b* of a glowing sky.\n\n\
-The areas, and what each measures NOW in the neutral frame:\n",
-    );
-    text.push_str(&measured.join("\n"));
+flat and unfinished. Decide its finished look as the brief below asks - complete, and true to the light \
+of the scene.\n\n"
+    });
+    match direction {
+        Some(d) => text.push_str(&brief_paragraph(d, ask.adherence, ask.current)),
+        None => text.push_str(untold_paragraph(!ask.phrases.is_empty())),
+    }
     text.push_str("\n\n");
     text.push_str(&strength_line(ask.strength));
-    if let Some(d) = ask.direction.filter(|d| !d.trim().is_empty()) {
-        text.push_str("\n\n");
-        text.push_str(&direction_line(d, ask.adherence));
+    text.push_str(
+        "\n\nYou do NOT choose sliders. You state what each AREA of the finished picture should LOOK LIKE, as \
+numbers in CIELAB (L* 0 = black, 100 = white; a* negative = green, positive = magenta-red; b* negative = \
+blue, positive = yellow). A solver will then find the adjustments that produce exactly these numbers, so \
+state the appearance you really want to see: if a night sky should be deep blue, give it a clearly \
+negative b*; if a sunset should glow, give its highlights the L* and the warm a*, b* of a glowing sky.",
+    );
+    if ask.current {
+        text.push_str(
+            " Change what the brief implies and nothing else: an area the brief does not concern keeps the \
+numbers it measures now - copy them.",
+        );
     }
+    text.push_str(if ask.current {
+        "\n\nThe areas, and what each measures NOW in IMAGE 1:\n"
+    } else {
+        "\n\nThe areas, and what each measures NOW in the neutral frame:\n"
+    });
+    text.push_str(&measured.join("\n"));
     let mut frames = vec![VisionFrame { b64: b64(ask.frame_jpeg), detail: "high" }];
     if !ask.shown.is_empty() {
         let last = 1 + ask.shown.len();
@@ -191,6 +262,32 @@ colour is, how much contrast they keep.\n\
 - Adapt to this frame's own light.",
         );
     }
+    if let Some(rev) = &ask.revision {
+        let image = frames.len() + 1;
+        text.push_str(&format!(
+            "\n\nREVISION. Your first statement was solved and rendered: IMAGE {image} is that result. A reviewer \
+compared it with the brief and found: \"{}\"",
+            BoundedUntrustedText::new(rev.critique, DIRECTION_MAX_BYTES * 2, &[])
+        ));
+        if let Some(h) = rev.hint.map(str::trim).filter(|h| !h.is_empty()) {
+            text.push_str(&format!(" What is missing: \"{}\"", BoundedUntrustedText::new(h, DIRECTION_MAX_BYTES * 2, &[])));
+        }
+        text.push_str("\nYour first statement was:");
+        for (n, s) in rev.previous {
+            text.push_str(&format!("\n    {}", stated_line(*n, s)));
+        }
+        text.push_str(&format!("\nIMAGE {image} measures:"));
+        for (n, a) in rev.result_areas {
+            text.push_str(&format!("\n    {}", area_line(*n, a, "it")));
+        }
+        text.push_str(
+            "\nState the numbers again, for IMAGE 1's areas as before, so the finished picture carries out the \
+brief FULLY: go FURTHER wherever the brief is under-done (where the result fell short of what you stated, \
+state past it); pull back only where the reviewer named a technical defect (clipping, halos, banding, \
+broken colour).",
+        );
+        frames.push(VisionFrame { b64: b64(rev.result_jpeg), detail: "high" });
+    }
     let guides = if !ask.phrases.is_empty() {
         "the numbers of the finished photographs you used as direct guides, or an empty list"
     } else {
@@ -211,6 +308,18 @@ highlights stay below 98 unless they are light sources.",
         text.push_str(&block.to_string());
     }
     VisionRequest { instruction: text, frames, schema: Some(("look_statement", statement_schema(ask.areas))) }
+}
+
+/// One area's STATED numbers, in the measured line's shape.
+fn stated_line(name: AreaName, s: &AreaStatement) -> String {
+    format!(
+        "\"{}\": L* {}; (a*, b*) shadows {}, midtones {}, highlights {}",
+        name.as_str(),
+        one_decimal(&s.l),
+        one_decimal(&s.ab[0]),
+        one_decimal(&s.ab[1]),
+        one_decimal(&s.ab[2]),
+    )
 }
 
 /// The statement's own phrase block: a neutral first line, then one line per

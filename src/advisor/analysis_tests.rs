@@ -206,12 +206,14 @@ fn every_moved_caller_reports_the_analysis_role_missing_with_only_an_image_key()
         &cfg,
         &crate::advisor::statement::StatementAsk {
             frame_jpeg: jpeg,
+            current: false,
             areas: &[],
             direction: None,
             adherence: crate::recipe::DirectionAdherence::new(crate::recipe::DirectionAdherence::DEFAULT),
             strength: crate::recipe::GradeStrength::default(),
             phrases: &[],
             shown: &[],
+            revision: None,
         },
     );
     is_analysis_missing("the stated look", refused(s, "the statement must not run"));

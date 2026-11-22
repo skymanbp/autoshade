@@ -1,8 +1,9 @@
 //! The numbers a LOOK STATEMENT is made of, and the move of a frame to them.
 //!
 //! The statement path of the analysis (see [`super::statement`]) shows the
-//! vision model the neutral frame and, per AREA of it (sky and ground, or the
-//! whole frame), what the area measures now in CIELAB:
+//! vision model the frame and, per AREA of it (sky and ground, or the whole
+//! frame; the main subject too when it covers a meaningful share), what the
+//! area measures now in CIELAB:
 //!   * L* at five tonal anchors — the 2 / 25 / 50 / 75 / 98 % weighted
 //!     quantiles of the area's L*;
 //!   * the mean (a*, b*) of its shadows, midtones and highlights — the area's
@@ -27,6 +28,13 @@ pub const ANCHOR_QUANTILES: [f64; 5] = [0.02, 0.25, 0.50, 0.75, 0.98];
 /// to state: the whole frame is then ONE area.
 pub const SMALLEST_AREA: f64 = 0.03;
 
+/// A subject whose mean share of the frame is under this has no look of its
+/// own to state (it rides the areas around it); one over `1 - SMALLEST_AREA`
+/// IS the frame. Larger than [`SMALLEST_AREA`]: a subject is a selection the
+/// fit has to follow with its local zones, and a sliver of the frame is not
+/// one the zoned fit can isolate.
+pub const SMALLEST_SUBJECT: f64 = 0.05;
+
 /// Anchors nearer than this (in L*) are one point of the tone curve.
 const TOGETHER: f64 = 0.25;
 
@@ -41,6 +49,13 @@ pub enum AreaName {
     Ground,
     /// The whole frame, when sky or ground is too small to state on its own.
     Frame,
+    /// The main subject, as the local segmenter's `subject` target cuts it
+    /// (the selection a `kind=ai what=subject` mask uses), when it covers at
+    /// least [`SMALLEST_SUBJECT`] of the frame.
+    Subject,
+    /// Everything but the subject, when the subject is stated and the rest is
+    /// too uniform in sky or ground to split.
+    Background,
 }
 
 impl AreaName {
@@ -49,6 +64,8 @@ impl AreaName {
             AreaName::Sky => "sky",
             AreaName::Ground => "ground",
             AreaName::Frame => "frame",
+            AreaName::Subject => "subject",
+            AreaName::Background => "background",
         }
     }
 }
@@ -77,6 +94,39 @@ pub fn areas_of(sky: &[f32]) -> Vec<Area> {
         Area { name: AreaName::Sky, weight: sky.to_vec() },
         Area { name: AreaName::Ground, weight: sky.iter().map(|&w| 1.0 - w).collect() },
     ]
+}
+
+fn mean_of(w: &[f32]) -> f64 {
+    if w.is_empty() { 0.0 } else { w.iter().map(|&v| f64::from(v)).sum::<f64>() / w.len() as f64 }
+}
+
+/// The areas a frame is stated in when the local segmenter also cut a SUBJECT
+/// (its weight, one value per pixel, 0..=1): the subject is its own area when
+/// its share is at least [`SMALLEST_SUBJECT`] and below `1 - SMALLEST_AREA`;
+/// the rest of the frame is then split into sky and ground by the sky weight
+/// (sky = sky x (1 - subject), ground = (1 - sky) x (1 - subject)), or kept
+/// as ONE area named [`AreaName::Background`] when either half is under
+/// [`SMALLEST_AREA`]. The weights still sum to 1 at every pixel. Without a
+/// subject, or one outside those shares, or one of another size, this is
+/// [`areas_of`].
+pub fn areas_with_subject(sky: &[f32], subject: Option<&[f32]>) -> Vec<Area> {
+    let subject = subject.filter(|s| s.len() == sky.len() && !s.is_empty()).filter(|s| {
+        let m = mean_of(s);
+        (SMALLEST_SUBJECT..1.0 - SMALLEST_AREA).contains(&m)
+    });
+    let Some(s) = subject else { return areas_of(sky) };
+    let s: Vec<f32> = s.iter().map(|w| w.clamp(0.0, 1.0)).collect();
+    let rest: Vec<f32> = s.iter().map(|w| 1.0 - w).collect();
+    let sky_part: Vec<f32> = sky.iter().zip(&rest).map(|(k, r)| k.clamp(0.0, 1.0) * r).collect();
+    let ground_part: Vec<f32> = sky.iter().zip(&rest).map(|(k, r)| (1.0 - k.clamp(0.0, 1.0)) * r).collect();
+    let mut out = vec![Area { name: AreaName::Subject, weight: s }];
+    if mean_of(&sky_part).min(mean_of(&ground_part)) < SMALLEST_AREA {
+        out.push(Area { name: AreaName::Background, weight: rest });
+    } else {
+        out.push(Area { name: AreaName::Sky, weight: sky_part });
+        out.push(Area { name: AreaName::Ground, weight: ground_part });
+    }
+    out
 }
 
 /// What one area measures: the statement's own unit.

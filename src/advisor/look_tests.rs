@@ -232,3 +232,30 @@ fn moving_without_an_areas_numbers_is_refused() {
     let only_sky = vec![(AreaName::Sky, AreaStatement { l: [10.0, 20.0, 30.0, 40.0, 50.0], ab: [[0.0; 2]; 3] })];
     assert_eq!(moved(&lab, &areas, &only_sky), Err(UnstatedArea(AreaName::Ground)));
 }
+
+/// The subject area: its own area at or above `SMALLEST_SUBJECT`, the rest
+/// split into sky and ground (or one background), the weights summing to 1;
+/// below the share, or as the whole frame, it is not an area at all.
+///
+/// MUTATION: skip the share filter — the sliver case gains a subject; drop
+/// the `(1 - subject)` factor from the sky — the weights no longer sum to 1.
+#[test]
+fn the_subject_is_its_own_area_only_above_its_share() {
+    let n = 100;
+    let sky: Vec<f32> = (0..n).map(|i| if i < 40 { 1.0 } else { 0.0 }).collect();
+    let subject = |k: usize| -> Vec<f32> { (0..n).map(|i| if (50..50 + k).contains(&i) { 1.0 } else { 0.0 }).collect() };
+    let areas = areas_with_subject(&sky, Some(&subject(20)));
+    let names: Vec<AreaName> = areas.iter().map(|a| a.name).collect();
+    assert_eq!(names, vec![AreaName::Subject, AreaName::Sky, AreaName::Ground]);
+    for i in 0..n {
+        let sum: f32 = areas.iter().map(|a| a.weight[i]).sum();
+        assert!((sum - 1.0).abs() < 1e-6, "pixel {i} sums to {sum}");
+    }
+    assert_eq!(areas_with_subject(&sky, Some(&subject(3))), areas_of(&sky), "a sliver is not an area");
+    assert_eq!(areas_with_subject(&sky, Some(&vec![1.0; n])), areas_of(&sky), "the whole frame is not a subject");
+    assert_eq!(areas_with_subject(&sky, None), areas_of(&sky));
+    let no_sky = vec![0.0; n];
+    let names: Vec<AreaName> = areas_with_subject(&no_sky, Some(&subject(20))).iter().map(|a| a.name).collect();
+    assert_eq!(names, vec![AreaName::Subject, AreaName::Background], "no sky: subject and background");
+    assert_eq!(AreaName::Subject.as_str(), "subject");
+}
