@@ -1727,20 +1727,23 @@ the structured proposal, not photo pixels—and all Responses requests on the
 API path set `store:false`; a visual judge may buy one guided revision, but the replacement
 is adopted only when its rescore is at least the original score.
 
-Since v1.18.0 the analysis can also answer APPEARANCE rather than control
-values (`analyze --approach statement|auto`, the desktop's **Analysis method**).
-The model is shown the neutral develop and, for the sky and the ground, L* at
+The analysis answers APPEARANCE rather than control values (since v1.18.0 as
+an option; the default on every interactive surface since the stated look
+replaced the controls answer there; `analyze --approach controls` keeps the
+older answer for diagnostics). The model is shown the neutral develop (on an
+adjust, the current edit) and, for the sky, the ground and the main subject
+when it covers at least 5% of the frame, L* at
 five weighted tonal quantiles and the mean (a*, b*) of the three L* terciles
 (`advisor::look`, CIELAB D65 through the objective's own conversion), and
 answers the same numbers for the finished picture under a strict schema. The
 frame is moved to them — a monotone piecewise-cubic (PCHIP) tone curve per area
 through the anchors, the band colour offsets blended along L*, the areas
 blended by the soft sky mask — and the same-scene reverse fit reproduces that
-synthetic target as an ordinary recipe. `auto` runs the controls answer
-first and tries the statement only when the visual judge scores that answer
-below 75 of 100 (its own "clearly improvable" band); then it keeps the
-statement's only when the judge, shown the two
-deliverables side by side, prefers it. The numeric core was specified by a
+synthetic target as an ordinary recipe. An instruction judge then scores
+first whether the develop carried out the instruction far enough for the
+strength and separately for technical defects; one revision round at most
+re-states the numbers with its hint, and the develop that carries out the
+instruction better is kept. The numeric core was specified by a
 NumPy prototype first; its closed-form 96x64 golden file
 (`src/fixtures/stmt-golden.json`) is reproduced by the Rust tests.
 

@@ -1795,16 +1795,24 @@ with the verifier's isolation flags and run mechanics.
 > one more analysis call with images, so it is an explicit caller decision: interactive
 > analyze surfaces pass `judge = true`; `batch` and `eval` pass `false`.
 
-**Two ways to answer, and when the second is tried** (v1.18.0, `pipeline::produce_develop`,
+**The stated look answers; the controls are the fallback** (`pipeline::produce_develop`,
 `GradeRequest::approach`). The chain above answers CONTROL VALUES
-(`AnalysisApproach::Controls`, the struct default, so batch, the web UI, eval
-and the Normal-mode presets are unchanged). The STATEMENT path
-(`pipeline::statement::statement_recipe`) answers APPEARANCE instead:
+(`AnalysisApproach::Controls`, the struct default, so batch and eval are
+unchanged). Every interactive surface — the desktop's AI Analyze and AI
+adjust, the web UI's analyze and refine, `analyze`/`auto`, Normal's one-click
+reference look — asks for `AnalysisApproach::Statement`, which answers
+APPEARANCE through `pipeline::statement::StatementSession`:
 
-1. the fit's own source and calibration (`pipeline::fit_source`) make the
-   neutral frame — the room the reverse fit solves in;
-2. the local segmenter cuts its sky; `advisor::look::areas_of` makes sky and
-   ground, or one area `frame` when either is under 3% of it;
+1. the fit's own source and calibration make the frame — for a fresh analysis
+   `pipeline::fit_source` (a RAW's sensor develop or a baked file's own
+   pixels), the room the reverse fit solves in; for an ADJUST
+   `pipeline::fit_source_under` builds the source under the edit's own
+   calibration and the frame is the edit developed on it (framing off);
+2. the local segmenter cuts its sky and its main subject;
+   `advisor::look::areas_with_subject` makes sky and ground (or one area
+   `frame` when either is under 3% of it), with the subject its own area when
+   it covers at least `look::SMALLEST_SUBJECT` (5%) of the frame — the rest
+   then sky and ground, or one `background`;
 3. `advisor::look::measure` reads each area in CIELAB: L* at the 2/25/50/75/98%
    weighted quantiles and the mean (a*, b*) of its three L* terciles;
 4. ONE analysis-role call (`advisor::statement::ask_statement`, strict schema
@@ -1822,32 +1830,43 @@ and the Normal-mode presets are unchanged). The STATEMENT path
    blended along L*, the areas blended by the soft mask: a synthetic target
    that is the same photograph pixel for pixel;
 6. the shared reverse-fit sequence (`pipeline::run_fit`, the one `match` and
-   the desktop's reverse fit also run) fits the RAW onto it with
-   `statement::LOOK_FIT` (full strength, local areas, default regions, no
-   correspondence provider), and the fitted recipe, which carries the
-   calibration by construction, is the answer.
+   the desktop's reverse fit also run) fits the photo onto it with
+   `statement::LOOK_FIT` (full strength, local areas, the default semantic
+   regions — all of them when a subject was stated, so its class can be a
+   zone of its own — no correspondence provider), and the fitted recipe,
+   which carries the calibration by construction, is the answer. On an adjust
+   the fit still solves from the calibration (its base takes no user edits),
+   so the edit's non-look state — framing, manual lens corrections, the
+   photographer's own masks, the post-crop vignette, retouching, pixel layers,
+   lens blur — is carried onto the fitted recipe afterwards
+   (`statement::carry_base_state`), and the fit's target is the frame WITHOUT
+   those masks and effects plus the move the model stated, so they are not
+   applied twice. No recipe JSON goes to the model on this path.
 
-`AnalysisApproach::Statement` judges that answer once (`judge_pair`) and
-returns the judge's decision as the verdict. `AnalysisApproach::Auto` (the
-desktop and `analyze` default) runs the controls chain exactly as asked
-(`pipeline::produce_recipe_judged`, which also returns the visual judge's
-last judgement of the develop the judge loop holds at its end: an adopted
-revision's re-judgement, the one-look choice's word on a kept develop, else
-the last absolute judgement). When its score is 75 or more
-(`develop::STATEMENT_BELOW_SCORE`, the edge of the rubric's "clearly
-improvable" band, read instead of the decision, which flips between accept
-and revise near that edge), or there is no judgement (judge off or
-unavailable, no model proposal), the controls answer stands with a
-`STATEMENT_NOT_NEEDED` / `STATEMENT_NOT_JUDGED` note and nothing more is
-spent. Otherwise the statement path runs, then ONE `judge_choice` on
-deliverable renders from the RAW (reference = the calibration-only develop,
-A = the controls answer, B = the statement's); B is adopted only when
-preferred, and a tie, a failed comparison or a failed statement keeps A. The
-loser's claimed rasters are released (`pipeline::discard_rasters`). An
-adjust, generated pixels, a baked
-file or a missing image-model key run the controls chain with a
-`STATEMENT_UNAVAILABLE` note. The pipeline tests reach the segmenter, the
-fit and the renders through `pipeline::statement::StatementTools`.
+The INSTRUCTION is the brief of the statement request
+(`advisor::statement::brief_paragraph`): the typed direction or the adjust
+request, else the library's look, else "commit to a look"; the strength line
+says how far, never whether. The answer is then checked by
+`advisor::judge_instruction` (schema `instruction_judgement`): FIRST whether
+the develop carried out the instruction, visibly and far enough for the
+strength (`carried_out`), SECOND a separate technical gate (`technical_ok`,
+`defects`); its hint must name what is missing relative to the instruction,
+never walk it back. A develop not accepted buys ONE revision round: the
+first result (rendered without framing, measured in the same areas) and the
+hint go back to the statement call (`advisor::statement::Revision`), the fit
+runs again, and `InstructionJudgement::bettered_by` keeps the revision only
+when it passes the technical gate the first failed, or carries out the
+instruction strictly better on the same side of the gate (a tie keeps the
+first); the loser's claimed rasters are released (`pipeline::discard_rasters`).
+At most `STATEMENT_MAX_CALLS` (4) analysis-model calls and two fits. The
+develop is delivered whatever the verdict: `pipeline::lands_whatever_the_verdict`
+tells the CLI, the web and the desktop app to save it, its verdict riding the
+rationale. Generated pixels (the look is baked into them while the develop is
+saved as the RAW's), an analysis model that is not set up, or a first round
+that fails run the controls chain with a `STATEMENT_UNAVAILABLE` /
+`STATEMENT_FAILED` note; a box-selected region and Normal's one-click styles
+ask for the controls by name. The pipeline tests reach the segmenter, the fit
+and the renders through `pipeline::statement::StatementTools`.
 >
 > **Ordering, and its one revision.** R20 decided the REVERSE-FIT's review
 > runs AFTER the persist — informational, never gating, every failure a
