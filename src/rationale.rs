@@ -1430,6 +1430,11 @@ pub mod keys {
     /// defect) and its critique.
     pub const STATEMENT_JUDGE: &str =
         " [Instruction check of the stated look: {score}/100 — {critique}]";
+    /// The places the statement defined for clauses bound to a place or an
+    /// object (bounded model names).
+    pub const STATEMENT_PLACES: &str = " [The stated look moved {n} place(s) of its own: {names}]";
+    /// A place the statement named and the engine could not use, and why.
+    pub const STATEMENT_PLACE_DROPPED: &str = " [A place the stated look named was not used ({name}: {why})]";
     /// The instruction judge's separate technical gate failed: the defect it named.
     pub const STATEMENT_DEFECT: &str = " [Technical check of the stated look: {defects}]";
     /// The one revision round carried out the instruction better and was kept.

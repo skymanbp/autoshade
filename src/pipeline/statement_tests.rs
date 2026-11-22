@@ -38,6 +38,7 @@ fn fakes<'a>(
         source: Box::new(|_, _| Ok((crate::render::Plate::baked(frame_image()), EditRecipe::default()))),
         sky,
         subject: Box::new(|_| anyhow::bail!("no subject in these tests")),
+        object: Box::new(|_, _, _| anyhow::bail!("no object in these tests")),
         reference: Box::new(|_| {
             let mut j = Vec::new();
             frame_image().write_to(&mut std::io::Cursor::new(&mut j), image::ImageFormat::Jpeg)?;
@@ -116,7 +117,7 @@ fn without_a_sky_mask_the_frame_is_stated_as_one_area() {
     join_stub(handle);
     let body: serde_json::Value = serde_json::from_str(&seen.lock().unwrap()[0]).unwrap();
     let text = body["input"][0]["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(text.contains("- \"frame\" (100% of the frame)") && !text.contains("\"sky\""), "{text}");
+    assert!(text.contains("- \"frame\" (100% of the frame)") && !text.contains("- \"sky\" ("), "{text}");
     assert!(out.recipe.rationale.contains("segmenter unavailable"), "{}", out.recipe.rationale);
     assert!(out.notes.iter().any(|n| n.key == keys::STATEMENT_NO_SKY));
 }
@@ -389,4 +390,102 @@ fn area_masks_blend_across_a_boundary_the_picture_does_not_draw() {
     };
     let (step, ramp) = (jump(&hard), jump(&soft));
     assert!(ramp < step * 0.5, "the move blends across the boundary: largest row jump {step:.1} -> {ramp:.1} L*");
+}
+
+/// A reply with the base sky and ground and these `places` (a JSON list).
+fn reply_with_places(places: &str) -> String {
+    let inner = format!(r#"{{"look":"a warm dusk","guides":[],"areas":{{{SKY_GROUND}}},"places":{places}}}"#);
+    serde_json::json!({ "output": [{ "content": [{ "type": "output_text", "text": inner }] }] }).to_string()
+}
+
+/// One place's JSON: `kind` and its selector fields, a +`dl` L* change.
+fn place(kind: &str, fields: &str, dl: f32) -> String {
+    let nulls = ["x", "y", "axis", "from", "to", "rx", "ry", "feather"]
+        .iter()
+        .filter(|k| !fields.contains(&format!("\"{k}\"")))
+        .map(|k| format!("\"{k}\":null"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let sep = if fields.is_empty() { "" } else { "," };
+    format!(
+        r#"{{"name":"the sign","kind":"{kind}",{fields}{sep}{nulls},"within":"any","dL":[{dl},{dl},{dl},{dl},{dl}],"dab_shadows":[0,0],"dab_mids":[0,0],"dab_highlights":[0,0]}}"#
+    )
+}
+
+/// The target the fit is handed for one canned reply, with an object
+/// segmenter that cuts the 16 x 16 square at (40..56, 40..56).
+fn target_for(reply: String) -> (image::DynamicImage, StatementOutcome, String) {
+    let (url, seen, handle) = stub_endpoint(vec![(200, "application/json", reply)]);
+    let cfg = crate::pipeline::advise_test_cfg(&url);
+    let target = RefCell::new(None);
+    let mut tools = fakes(Box::new(|f| Ok(sky_mask(f.width(), f.height()))), &target);
+    tools.object = Box::new(|f, x, y| {
+        assert!((x - 0.5).abs() < 1e-6 && (y - 0.75).abs() < 1e-6, "the point the model gave");
+        Ok(image::GrayImage::from_fn(f.width(), f.height(), |px, py| {
+            image::Luma([if (40..56).contains(&px) && (40..56).contains(&py) { 255 } else { 0 }])
+        }))
+    });
+    let out = statement_recipe(Path::new("photo.arw"), &cfg, &super::super::GradeRequest::default(), None, &[], &tools, crate::diag::silent())
+        .expect("the canned statement path completes");
+    join_stub(handle);
+    let body: serde_json::Value = serde_json::from_str(&seen.lock().unwrap()[0]).unwrap();
+    let text = body["input"][0]["content"][0]["text"].as_str().unwrap().to_string();
+    let t = target.borrow().clone().expect("the fit ran");
+    (t, out, text)
+}
+
+fn l_at(img: &image::DynamicImage, x: u32, y: u32) -> f32 {
+    crate::fit::cie_lab(&img.to_rgb8().get_pixel(x, y).0.map(|c| f32::from(c) / 255.0))[0]
+}
+
+/// An OBJECT place moves only that object: inside it the target is
+/// brighter by the stated change, and every pixel well away from it is
+/// exactly the target without the place. The request tells the model when
+/// to use a place, and the note names it.
+///
+/// MUTATION: lay the place's move without taking its share from the base
+/// areas (or measure the base areas on their reduced weights) — pixels far
+/// from the object change and the "untouched" assertion goes red.
+#[test]
+fn an_object_place_moves_only_that_object() {
+    let (base, _, _) = target_for(statement_reply(SKY_GROUND));
+    let (with, out, text) = target_for(reply_with_places(&format!("[{}]", place("object", r#""x":0.5,"y":0.75"#, 25.0))));
+    assert!(text.contains("PLACES.") && text.contains("Do NOT use a place for a mood"), "{text}");
+    assert!(l_at(&with, 48, 48) > l_at(&base, 48, 48) + 10.0, "the object is moved");
+    for (x, y) in [(5u32, 40u32), (90, 60), (10, 10), (80, 20)] {
+        assert_eq!(with.to_rgb8().get_pixel(x, y), base.to_rgb8().get_pixel(x, y), "({x},{y}) is untouched");
+    }
+    assert_eq!(out.places.len(), 1);
+    assert!(out.recipe.rationale.contains("moved 1 place(s) of its own: the sign"), "{}", out.recipe.rationale);
+}
+
+/// A BAND place blends at its edge: full change inside, part of it across
+/// the feather, none beyond.
+///
+/// MUTATION: make the band hard (drop its feather) — the ramp row gets the
+/// whole change or none and this goes red.
+#[test]
+fn a_band_place_blends_at_its_edge() {
+    let (base, _, _) = target_for(statement_reply(SKY_GROUND));
+    let band = place("band", r#""axis":"vertical","from":0.55,"to":0.7,"feather":0.15"#, 30.0);
+    let (with, _, _) = target_for(reply_with_places(&format!("[{band}]")));
+    let lift = |y: u32| (0..96).map(|x| l_at(&with, x, y) - l_at(&base, x, y)).sum::<f32>() / 96.0;
+    let (inside, edge, beyond) = (lift(40), lift(51), lift(62));
+    assert!(inside > 15.0, "inside the band: {inside}");
+    assert!(edge > 2.0 && edge < inside - 2.0, "across the feather, part of it: {edge} of {inside}");
+    assert!(beyond.abs() < 0.5, "beyond the feather, none: {beyond}");
+}
+
+/// A place with a malformed selector is dropped with a note naming why; the
+/// statement and its other places stand.
+///
+/// MUTATION: refuse the whole reply on a bad place — the `expect` fails.
+#[test]
+fn a_malformed_place_is_dropped_with_a_note_not_a_crash() {
+    let bad = place("object", r#""x":0.5"#, 25.0);
+    let good = place("radial", r#""x":0.5,"y":0.75,"rx":0.1,"ry":0.1"#, 10.0);
+    let (_, out, _) = target_for(reply_with_places(&format!("[{bad},{good}]")));
+    assert_eq!(out.places.len(), 1, "the good place stands");
+    assert!(out.notes.iter().any(|n| n.key == keys::STATEMENT_PLACE_DROPPED), "{}", out.recipe.rationale);
+    assert!(out.recipe.rationale.contains("was not used (the sign: it gives no y)"), "{}", out.recipe.rationale);
 }

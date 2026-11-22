@@ -64,6 +64,7 @@ pub struct LookFitResult {
 
 type SourceFn<'a> = Box<dyn Fn(&Path, Option<&EditRecipe>) -> Result<(crate::render::Plate, EditRecipe)> + 'a>;
 type MaskFn<'a> = Box<dyn Fn(&image::DynamicImage) -> Result<image::GrayImage> + 'a>;
+type PointMaskFn<'a> = Box<dyn Fn(&image::DynamicImage, f32, f32) -> Result<image::GrayImage> + 'a>;
 type ReferenceFn<'a> = Box<dyn Fn(&Path) -> Result<Vec<u8>> + 'a>;
 type FitFn<'a> =
     Box<dyn Fn(&Path, &mut crate::render::Plate, &mut EditRecipe, &image::DynamicImage, usize) -> Result<LookFitResult> + 'a>;
@@ -80,6 +81,10 @@ pub struct StatementTools<'a> {
     /// The main subject's mask of a frame (the segmenter's `subject` target),
     /// or why not.
     pub subject: MaskFn<'a>,
+    /// The mask of the object under a point (frame fractions, origin
+    /// top-left) — the segmenter's `object` target, as a `kind=ai
+    /// what=object` mask cuts it — for a statement's object place.
+    pub object: PointMaskFn<'a>,
     /// A reference photograph's picture, a JPEG at the advisor's edge.
     pub reference: ReferenceFn<'a>,
     /// The reverse fit of the plate onto the target under the calibration, as
@@ -102,8 +107,13 @@ impl<'a> StatementTools<'a> {
                 None => super::fit_source(raw),
                 Some(b) => super::fit_source_under(raw, b),
             }),
-            sky: Box::new(move |frame| mask_of(cfg, frame, "sky")),
-            subject: Box::new(move |frame| mask_of(cfg, frame, "subject")),
+            sky: Box::new(move |frame| mask_of(&crate::segment::SegmentOpts::from_config(cfg, "sky"), frame, "sky")),
+            subject: Box::new(move |frame| mask_of(&crate::segment::SegmentOpts::from_config(cfg, "subject"), frame, "subject")),
+            object: Box::new(move |frame, x, y| {
+                let opts = crate::segment::SegmentOpts::for_ai_mask(cfg, 0, x, y)
+                    .ok_or_else(|| anyhow::anyhow!("the object segmenter is not available"))?;
+                mask_of(&opts, frame, "object")
+            }),
             reference: Box::new(super::reference_preview),
             fit: Box::new(move |raw, plate, base, target, regions| production_fit(cfg, raw, plate, base, target, regions, sink)),
             render: Box::new(move |raw, recipe| {
@@ -130,15 +140,15 @@ fn scratch(tag: &str, ext: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("autoshade-statement-{tag}-{}-{nanos}-{n}.{ext}", std::process::id()))
 }
 
-/// The `target` mask ("sky", "subject") of `frame` by the local segmenter:
-/// the frame staged to a temp PNG, segmented, read back bounded; both temp
-/// files removed.
-fn mask_of(cfg: &Config, frame: &image::DynamicImage, target: &str) -> Result<image::GrayImage> {
+/// The mask `opts` cuts ("sky", "subject", the object under a point) of
+/// `frame` by the local segmenter: the frame staged to a temp PNG, segmented,
+/// read back bounded; both temp files removed.
+fn mask_of(opts: &crate::segment::SegmentOpts, frame: &image::DynamicImage, tag: &str) -> Result<image::GrayImage> {
     let input = scratch("frame", "png");
-    let output = scratch(target, "png");
+    let output = scratch(tag, "png");
     let run = || -> Result<image::GrayImage> {
         frame.to_rgb8().save(&input).context("stage the frame for the segmenter")?;
-        crate::segment::segment_file(&crate::segment::SegmentOpts::from_config(cfg, target), &input, &output)?;
+        crate::segment::segment_file(opts, &input, &output)?;
         Ok(crate::render::open_mask_bounded(&output)?.to_luma8())
     };
     let mask = run();
@@ -189,6 +199,8 @@ pub struct StatementOutcome {
     pub guides: Vec<usize>,
     /// The numbers the model stated, per area.
     pub stated: Vec<(AreaName, AreaStatement)>,
+    /// The places the model defined and the engine used.
+    pub places: Vec<crate::advisor::place::Place>,
     /// The typed notes rendering the rationale's deterministic suffix.
     pub notes: Vec<Note>,
 }
@@ -520,10 +532,15 @@ impl<'a> StatementSession<'a> {
         )
         .map_err(anyhow::Error::from)
         .context("the look statement call")?;
+        // The statement's own places, cut and measured on the frame; each
+        // takes its share of every pixel from the areas under it.
+        let mut notes = self.notes.clone();
+        let (areas, measured_on, stated, places, masks) = self.with_places(&statement, &mut notes);
         // The synthetic target, at the frame's own size: the frame moved to
         // the stated numbers — on an adjust that carries masks or effects, the
         // same move laid on the frame without them.
-        let moved = look::moved(&self.measured.lab, &self.measured.areas, &statement.areas)?;
+        let measured_on: Vec<&[f32]> = measured_on.iter().map(Vec::as_slice).collect();
+        let moved = look::moved_measured_on(&self.measured.lab, &areas, &measured_on, &stated)?;
         let pixels: Vec<[f32; 3]> = match &self.fit_frame_lab {
             None => moved,
             Some(bare) => moved
@@ -541,7 +558,7 @@ impl<'a> StatementSession<'a> {
             image::Rgb(look::rgb8_of(pixels[(y * w + x) as usize]))
         }));
         if let Some(dir) = &self.tools.dump
-            && let Err(e) = dump(dir, &self.frame, [self.sky.as_ref(), self.subject.as_ref()], &target, &statement, &self.measured.looks)
+            && let Err(e) = dump(dir, &self.frame, [self.sky.as_ref(), self.subject.as_ref()], &masks, &target, &statement, &self.measured.looks)
         {
             diag.warn(format!("the stated-look dump could not be written ({e:#})"));
         }
@@ -553,8 +570,10 @@ impl<'a> StatementSession<'a> {
                 (super::plate_in_rendered_frame(plate, &base), base)
             }
         };
-        let regions =
-            if statement.areas.iter().any(|(n, _)| *n == AreaName::Subject) { LOOK_FIT.subject_regions } else { LOOK_FIT.regions };
+        // A stated subject or a place is a local move: the fit may use every
+        // semantic region it has to follow it.
+        let local = statement.areas.iter().any(|(n, _)| *n == AreaName::Subject) || !places.is_empty();
+        let regions = if local { LOOK_FIT.subject_regions } else { LOOK_FIT.regions };
         say("reverse-fitting the photo onto the stated look (local compute; this can take many minutes)");
         let fitted = (self.tools.fit)(self.raw, &mut plate, &mut fit_base, &target, regions)
             .context("the reverse fit onto the stated look")?;
@@ -567,8 +586,11 @@ impl<'a> StatementSession<'a> {
             carry_base_state(&mut recipe, b);
         }
         let mut all_notes = fitted.notes;
-        let mut notes = self.notes.clone();
         notes.insert(0, Note::new(keys::STATEMENT_LOOK, vec![("look", statement.look.clone())]));
+        if !places.is_empty() {
+            let names: Vec<&str> = places.iter().map(|p| p.name.as_str()).collect();
+            notes.insert(1, Note::new(keys::STATEMENT_PLACES, vec![("n", places.len().to_string()), ("names", names.join(", "))]));
+        }
         let files: Vec<String> = statement
             .guides
             .iter()
@@ -581,7 +603,82 @@ impl<'a> StatementSession<'a> {
         for n in notes {
             crate::rationale::push_note(&mut recipe.rationale, &mut all_notes, n);
         }
-        Ok(StatementOutcome { recipe, look: statement.look, guides: statement.guides, stated: statement.areas, notes: all_notes })
+        Ok(StatementOutcome { recipe, look: statement.look, guides: statement.guides, stated: statement.areas, places, notes: all_notes })
+    }
+
+    /// The base areas and their stated numbers, with the statement's places
+    /// added: each place cut on the frame (an object by the segmenter, its
+    /// alpha softened as the base areas' are; a band or an ellipse by its own
+    /// feathered geometry), confined to the sky or the ground when it says
+    /// so, measured, and its relative change turned into an absolute look.
+    /// A place takes `w` of every pixel from what the areas before it hold
+    /// there, so the weights still sum to 1 and an extra area blends into its
+    /// surroundings across its soft edge. A place that cannot be cut, or that
+    /// selects next to nothing, is dropped with a note, as is every place the
+    /// reply named and the parser refused. Every area keeps the curve its own
+    /// full selection measured (`look::moved_measured_on`), so a place
+    /// changes only the pixels it covers.
+    #[allow(clippy::type_complexity)]
+    fn with_places(
+        &self,
+        statement: &Statement,
+        notes: &mut Vec<Note>,
+    ) -> (Vec<look::Area>, Vec<Vec<f32>>, Vec<(AreaName, AreaStatement)>, Vec<crate::advisor::place::Place>, Vec<image::GrayImage>) {
+        use crate::advisor::place::{self, Selector, Within};
+        let mut areas = self.measured.areas.clone();
+        // Each area is measured on the selection the model saw it with.
+        let mut measured_on: Vec<Vec<f32>> = areas.iter().map(|a| a.weight.clone()).collect();
+        let mut stated = statement.areas.clone();
+        let mut kept = Vec::new();
+        let mut masks = Vec::new();
+        let drop = |notes: &mut Vec<Note>, name: &str, why: String| {
+            notes.push(Note::new(keys::STATEMENT_PLACE_DROPPED, vec![("name", name.to_string()), ("why", why)]));
+        };
+        for d in &statement.dropped {
+            drop(notes, &d.name, d.why.clone());
+        }
+        let (w, h) = (self.frame.width(), self.frame.height());
+        let sky = self.sky.as_ref().map(|m| weights_of(m, w, h));
+        for p in &statement.places {
+            let cut = match p.selector {
+                Selector::Object { x, y } => {
+                    (self.tools.object)(&self.frame, x, y).map(|m| weights_of(&soft_area_mask(&self.frame, &m), w, h))
+                }
+                _ => Ok(place::geometric_weight(&p.selector, w, h).unwrap_or_default()),
+            };
+            let mut weight = match cut {
+                Ok(wt) => wt,
+                Err(e) => {
+                    drop(notes, &p.name, crate::rationale::error_line(&e));
+                    continue;
+                }
+            };
+            match (p.within, &sky) {
+                (Within::Any, _) => {}
+                (Within::Sky, Some(s)) => weight.iter_mut().zip(s).for_each(|(v, k)| *v *= k),
+                (Within::Ground, Some(s)) => weight.iter_mut().zip(s).for_each(|(v, k)| *v *= 1.0 - k),
+                // No sky mask: the frame is one area, and "within" confines nothing.
+                (_, None) => {}
+            }
+            let share = weight.iter().map(|&v| f64::from(v)).sum::<f64>() / weight.len().max(1) as f64;
+            let Some(name) = AreaName::place(kept.len()) else { break };
+            if share < place::MIN_PLACE_SHARE {
+                drop(notes, &p.name, format!("it selected {:.2}% of the frame, next to nothing", share * 100.0));
+                continue;
+            }
+            for a in &mut areas {
+                for (v, &q) in a.weight.iter_mut().zip(&weight) {
+                    *v *= 1.0 - q;
+                }
+            }
+            let measured = look::measure(&self.measured.lab, &weight);
+            stated.push((name, place::stated_for(&measured, &p.change)));
+            masks.push(image::GrayImage::from_fn(w, h, |x, y| image::Luma([(weight[(y * w + x) as usize] * 255.0).round() as u8])));
+            measured_on.push(weight.clone());
+            areas.push(look::Area { name, weight });
+            kept.push(p.clone());
+        }
+        (areas, measured_on, stated, kept, masks)
     }
 }
 
@@ -614,6 +711,7 @@ fn dump(
     dir: &Path,
     frame: &image::DynamicImage,
     [sky, subject]: [Option<&image::GrayImage>; 2],
+    places: &[image::GrayImage],
     target: &image::DynamicImage,
     statement: &Statement,
     measured: &[(AreaName, AreaLook)],
@@ -625,6 +723,9 @@ fn dump(
     }
     if let Some(m) = subject {
         mask_at(m, frame.width(), frame.height()).save(dir.join("statement-subject.png"))?;
+    }
+    for (k, m) in places.iter().enumerate() {
+        m.save(dir.join(format!("statement-place-{}.png", k + 1)))?;
     }
     target.to_rgb8().save(dir.join("statement-target.png"))?;
     let areas: Vec<serde_json::Value> = statement
@@ -638,7 +739,7 @@ fn dump(
             })
         })
         .collect();
-    let reply = serde_json::json!({ "look": statement.look, "guides": statement.guides, "areas": areas });
+    let reply = serde_json::json!({ "look": statement.look, "guides": statement.guides, "areas": areas, "places": statement.places });
     std::fs::write(dir.join("statement-reply.json"), serde_json::to_string_pretty(&reply)?)?;
     Ok(())
 }

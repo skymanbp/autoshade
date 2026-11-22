@@ -52,6 +52,7 @@ fn tools(fits: &AtomicUsize) -> StatementTools<'_> {
         source: Box::new(|_, _| Ok((crate::render::Plate::baked(frame_image()), EditRecipe::default()))),
         sky: Box::new(|f| Ok(image::GrayImage::from_fn(f.width(), f.height(), |_, y| image::Luma([if y < f.height() / 2 { 255 } else { 0 }])))),
         subject: Box::new(|_| anyhow::bail!("no subject in these tests")),
+        object: Box::new(|_, _, _| anyhow::bail!("no object in these tests")),
         reference: Box::new(|_| anyhow::bail!("no references in these tests")),
         fit: Box::new(move |_, _, _, _, _| {
             let n = fits.fetch_add(1, Ordering::SeqCst);
@@ -399,4 +400,25 @@ fn the_stated_look_discloses_a_missing_reference_as_the_controls_chain_does() {
     assert_eq!(style_keys(&st.notes), style_keys(&ct.notes), "with the controls chain's own note");
     let dir = run(AnalysisApproach::Statement, checked_ok(), Ask { style: 0.5, guidance: Some("warmer"), ..Ask::default() });
     assert!(style_keys(&dir.notes).is_empty(), "a direction-guided develop never searches: {}", dir.recipe.rationale);
+}
+
+/// AI adjust can define a place too: "make the sign redder" names the object
+/// under a point, and the adjusted develop says it moved it.
+///
+/// MUTATION: strip the places from an adjust's reply (or never cut them on
+/// an adjust) — the note goes missing and this goes red.
+#[test]
+fn an_adjust_can_define_a_place() {
+    let inner = format!(
+        r#"{{"look":"a redder sign","guides":[],"areas":{{{SKY_GROUND}}},"places":[{{"name":"the sign","kind":"radial","x":0.5,"y":0.7,"axis":null,"from":null,"to":null,"rx":0.2,"ry":0.2,"feather":0.3,"within":"any","dL":[0,0,0,0,0],"dab_shadows":[15,5],"dab_mids":[20,5],"dab_highlights":[20,5]}}]}}"#
+    );
+    let reply = json!({ "output": [{ "content": [{ "type": "output_text", "text": inner }] }] }).to_string();
+    let base = EditRecipe { exposure_ev: 0.2, ..Default::default() };
+    let r = run(
+        AnalysisApproach::Statement,
+        vec![reply, checked("accept", 90, true, None)],
+        Ask { guidance: Some("make the sign redder"), base: Some(&base), ..Ask::default() },
+    );
+    assert!(text_of(&r.bodies[0]).contains("AS IT LOOKS NOW"));
+    assert!(r.notes.iter().any(|n| n.key == keys::STATEMENT_PLACES), "{}", r.recipe.rationale);
 }

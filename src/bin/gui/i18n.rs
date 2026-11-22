@@ -2620,6 +2620,10 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         " [描述观感时没有天空蒙版（{e}）——整幅画面按一个区域描述]"),
     (" [Instruction check of the stated look: {score}/100 — {critique}]",
         " [描述的观感是否按要求做到：{score}/100——{critique}]"),
+    (" [The stated look moved {n} place(s) of its own: {names}]",
+        " [描述的观感另外调整了 {n} 个区域：{names}]"),
+    (" [A place the stated look named was not used ({name}: {why})]",
+        " [描述的观感说到的一个区域没有采用（{name}：{why}）]"),
     (" [Technical check of the stated look: {defects}]",
         " [描述的观感的画质检查：{defects}]"),
     (" [The stated look was revised once with the check's hint: the revision carried out the \

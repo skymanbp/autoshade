@@ -276,7 +276,7 @@ impl Checked<'_> {
     /// fails: a check or a revision that cannot be made leaves the develop it
     /// has, and a note says so.
     fn judged(&self, session: &StatementSession<'_>, first: StatementOutcome) -> (EditRecipe, Verdict, Vec<Note>) {
-        let StatementOutcome { recipe: mut held, notes: mut held_notes, stated, .. } = first;
+        let StatementOutcome { recipe: mut held, notes: mut held_notes, stated, places, .. } = first;
         // IMAGE 1 of every check: the picture before — the calibration-only
         // develop of a fresh analysis, the current edit of an adjust.
         let checked = (|| -> Result<(Vec<u8>, InstructionJudgement)> {
@@ -312,6 +312,7 @@ impl Checked<'_> {
             let (result_jpeg, result_areas) = session.result_view(&held)?;
             let rev = crate::advisor::statement::Revision {
                 previous: &stated,
+                previous_places: &places,
                 result_jpeg: &result_jpeg,
                 result_areas: &result_areas,
                 critique: &j1.critique,
