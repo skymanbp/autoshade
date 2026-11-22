@@ -40,8 +40,20 @@ fn names(hits: &[Hit<'_>]) -> Vec<String> {
     hits.iter().map(|h| Path::new(&h.entry.path).file_name().unwrap().to_string_lossy().into_owned()).collect()
 }
 
+/// Everything in one light: the search the tests that are not about light run.
 fn search_plain(lib: &Library) -> Vec<Hit<'_>> {
-    lib.search(&Query { image: &axis(0), exclude: None }, 3)
+    lib.search_by(&Query { image: &axis(0), exclude: None }, 3, &|_| DAY)
+}
+
+const DAY: light::Light = light::Light([1.0, 0.0, 0.0, 0.0, 0.0]);
+const GOLDEN: light::Light = light::Light([0.0, 1.0, 0.0, 0.0, 0.0]);
+const DUSK: light::Light = light::Light([0.0, 0.0, 1.0, 0.0, 0.0]);
+/// Between daylight and golden hour, a little more golden: overlaps DAY 0.4.
+const LATE: light::Light = light::Light([0.4, 0.6, 0.0, 0.0, 0.0]);
+
+/// A light measure that answers each named vector's light, DAY otherwise.
+fn lights(table: Vec<(Vec<f32>, light::Light)>) -> impl Fn(&[f32]) -> light::Light {
+    move |v| table.iter().find(|(t, _)| t.as_slice() == v).map_or(DAY, |(_, l)| *l)
 }
 
 /// Every fragment is in `text`, each named when it is not.
@@ -93,23 +105,77 @@ fn a_library_round_trips_and_the_door_refuses_bad_files() {
 }
 
 #[test]
-fn the_scene_alone_ranks() {
+fn in_one_light_the_scene_ranks() {
     let lib = library(vec![
-        entry("far.jpg", toward(0, 2, 1.2), Some("cool, crisp")),
+        entry("far.jpg", toward(0, 3, 0.75), Some("cool, crisp")),
         entry("near.jpg", toward(0, 2, 0.1), None),
         entry("mid.jpg", toward(0, 2, 0.6), Some("warm, soft")),
     ]);
     let hits = search_plain(&lib);
     assert_eq!(names(&hits), ["near.jpg", "mid.jpg", "far.jpg"]);
     assert!(hits[0].scene > hits[1].scene);
-    assert_eq!(lib.search(&Query { image: &axis(0), exclude: None }, 2).len(), 2, "k bounds the answer");
+    assert_eq!(lib.search_by(&Query { image: &axis(0), exclude: None }, 2, &|_| DAY).len(), 2, "k bounds the answer");
+}
+
+/// Under either floor an entry is never a reference, however few remain —
+/// and when none clears both, the answer is none. MUTATION: drop either
+/// floor check in `search_by` (the wrong-light or the far-scene photo comes
+/// back), or rank by scene alone (the dusk photo, closest in scene, leads).
+#[test]
+fn a_reference_shares_the_scene_and_the_light_or_there_is_none() {
+    let near_dusk = toward(0, 2, 0.1); // cos 0.995, the closest scene
+    let late = toward(0, 3, 0.2); // cos 0.980, overlap 0.4 with daylight
+    let day = toward(0, 4, 0.5); // cos 0.878, the same light
+    let far_day = toward(0, 5, 0.8); // cos 0.697, under the scene floor
+    let lib = library(vec![
+        entry("dusk.jpg", near_dusk.clone(), None),
+        entry("late.jpg", late.clone(), None),
+        entry("day.jpg", day.clone(), None),
+        entry("far_day.jpg", far_day, None),
+    ]);
+    let measure = lights(vec![(near_dusk.clone(), DUSK), (late.clone(), LATE)]);
+    let q = Query { image: &axis(0), exclude: None };
+    assert_eq!(names(&lib.search_by(&q, 3, &measure)), ["day.jpg"], "one passes both floors: one reference");
+
+    // The diagnostic sees every entry with its verdicts.
+    let (mine, all) = lib.candidates_by(&q, &measure);
+    assert_eq!(mine, DAY);
+    let dusk = all.iter().find(|c| c.entry.path.ends_with("dusk.jpg")).unwrap();
+    assert!(dusk.scene_passes() && !dusk.light_passes() && dusk.light_overlap == 0.0);
+    let far = all.iter().find(|c| c.entry.path.ends_with("far_day.jpg")).unwrap();
+    assert!(!far.scene_passes() && far.light_passes());
+
+    // A golden-hour photo finds only the golden-hour light.
+    let golden_q = toward(0, 6, 0.05);
+    let measure = lights(vec![(near_dusk, DUSK), (late, LATE), (golden_q.clone(), GOLDEN)]);
+    let hits = lib.search_by(&Query { image: &golden_q, exclude: None }, 3, &measure);
+    assert_eq!(names(&hits), ["late.jpg"], "late light is 60% golden");
+
+    // Nothing in this light at all: no reference, not the nearest scene.
+    let night_q = toward(0, 7, 0.05);
+    let night = light::Light([0.0, 0.0, 0.0, 1.0, 0.0]);
+    let measure = lights(vec![(night_q.clone(), night)]);
+    assert!(lib.search_by(&Query { image: &night_q, exclude: None }, 3, &measure).is_empty());
+}
+
+/// Scene AND light rank together: the same scene in a better-shared light
+/// leads. MUTATION: sort candidates by `scene` (the half-shared light leads).
+#[test]
+fn the_rank_is_scene_times_light() {
+    let half = toward(0, 2, 0.1); // cos 0.995, overlap 0.6 with the query
+    let full_v = || toward(0, 3, 0.3); // cos 0.955, overlap 1
+    let lib = library(vec![entry("half.jpg", half.clone(), None), entry("full.jpg", full_v(), None)]);
+    let q_light = light::Light([0.6, 0.4, 0.0, 0.0, 0.0]);
+    let measure = lights(vec![(axis(0), q_light), (half, light::Light([0.6, 0.0, 0.4, 0.0, 0.0])), (full_v(), q_light)]);
+    let hits = lib.search_by(&Query { image: &axis(0), exclude: None }, 3, &measure);
+    assert_eq!(names(&hits), ["full.jpg", "half.jpg"]);
 }
 
 #[test]
 fn the_photo_being_developed_is_never_its_own_reference() {
     let lib = library(vec![entry("self.jpg", axis(0), None), entry("other.jpg", toward(0, 2, 0.5), None)]);
     let me = PathBuf::from(photo("self.jpg"));
-    let hits = lib.search(&Query { image: &axis(0), exclude: Some(&me) }, 3);
+    let hits = lib.search_by(&Query { image: &axis(0), exclude: Some(&me) }, 3, &|_| DAY);
     assert_eq!(names(&hits), ["other.jpg"]);
 }
 
@@ -125,7 +191,7 @@ fn versions_of_one_shot_take_one_reference_slot() {
         entry("shot_v2.jpg", toward(0, 2, 0.25), None),
         // cos(0.3)·cos(0.1) = 0.951 to shot.jpg: a different frame.
         entry("next_frame.jpg", toward(0, 3, 0.30), None),
-        entry("far.jpg", toward(0, 4, 1.2), None),
+        entry("far.jpg", toward(0, 4, 0.6), None),
     ]);
     assert_eq!(names(&search_plain(&lib)), ["shot.jpg", "next_frame.jpg", "far.jpg"]);
 }
