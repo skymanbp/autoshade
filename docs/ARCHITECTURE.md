@@ -1839,23 +1839,36 @@ APPEARANCE through `pipeline::statement::StatementSession`:
    the ground; its change is RELATIVE (ΔL* per tonal anchor, Δ(a*, b*) per
    tonal zone, each within ±40), because the model names the place in the
    answer that moves it and cannot read its numbers first — one call, not two,
-   which keeps the analysis at `STATEMENT_MAX_CALLS`. The engine cuts and
-   measures each place, turns the change into an absolute look
-   (`place::stated_for`), and the place takes its share of every pixel from
-   the areas under it while those keep the curves their full selections
-   measured (`look::moved_measured_on`), so a place changes only what it
-   covers. The FIT then takes the frame WITHOUT the places as its own target
+   which keeps the analysis at `STATEMENT_MAX_CALLS`. The change is read ON
+   TOP of the look the areas' numbers give the place (`statement::placed_on`):
+   the frame is first moved by the areas alone, each place is measured on
+   that moved frame, its change added (`place::stated_for`), and its curve
+   laid on with its soft weight, every pixel the places leave keeping the
+   areas' move — so a place that asks for nothing looks as the rest of its
+   area, and overlapping places share a pixel, never stack. (Read against the
+   neutral frame, as until 2026-11-22, a small change undid the area's move
+   inside the place: the live canyon's blue-hour ground came back at the
+   neutral frame's brightness in its two bands, an orange band and a pale
+   strip in a dark frame.) The FIT then takes the frame WITHOUT the places as its own target
    (so neither the 12-column colour field nor the spatial tiles see a small
    place's change and smear it into its neighbours), and each place is solved
    afterwards as a zone of its own inside its soft mask
-   (`fit_zoned::places::attach_place_zones`: the zone estimator every
-   semantic zone uses, on a freshly claimed `mask-zone-place` raster in the
-   source's frame), so the deliverable renders the place's change only
+   (`fit_zoned::places::attach_place_zones`: the place split into its
+   shadows, midtones and highlights by the source's L* terciles, soft-edged,
+   each band a zone of the estimator every semantic zone uses, on a freshly
+   claimed `mask-zone-place` / `mask-zone-place-band` raster in the source's
+   frame, its exposure and gains chased in closed-loop rounds; every round,
+   and the band zone itself, kept only when it brings the band's own PIXELS
+   at least 1 % nearer the target in mean CIE76 ΔE — the zone moments alone
+   let a heterogeneous band hit its mean by blowing half of it out — else
+   the band is left to the rest of the fit with a `PLACE_ZONE_DROPPED`
+   note), so the deliverable renders the place's change only
    through that mask. An adjust treats an earlier `mask-zone-place` as the
    fit's, not the photographer's: it is replaced, never stacked. Without
    places the fit is the frame's alone, unchanged. A place that is malformed, cannot be cut or selects next to nothing
    is dropped with a `STATEMENT_PLACE_DROPPED` note; the dump writes each
-   place's mask as `statement-place-<k>.png`;
+   round into its own folder (`round-1/`, `round-2/`) and each place's mask
+   as `statement-place-<k>.png` there;
    the area masks the move reads go through the zoned fit's own guided
    refinement and smooth-feather widening first (`statement::soft_area_mask`),
    so two areas' moves blend wherever the picture itself draws no boundary;
