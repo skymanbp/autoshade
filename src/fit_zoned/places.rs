@@ -46,6 +46,8 @@ pub fn attach_place_zones(src: &DynamicImage, target: &DynamicImage, report: &mu
     // 0.0019 allowance. So the guard is given no frame to protect, for every
     // band alike (`solve_band`).
     let geometry = Geometry { analysis: (s_img.width(), s_img.height()), target: (t_img.width(), t_img.height()) };
+    let tgt_lab: Vec<[f32; 3]> = tgt_px.iter().map(fit::cie_lab).collect();
+    let paired = Paired { px: &tgt_px, lab: &tgt_lab };
     for p in places {
         let bands = tonal_bands(src, p.mask);
         let mut rasters = Vec::with_capacity(bands.len());
@@ -60,9 +62,35 @@ pub fn attach_place_zones(src: &DynamicImage, target: &DynamicImage, report: &mu
         rasters.insert(0, p.raster);
         for ((band, mask), raster) in bands.iter().zip(rasters) {
             let zone = BandZone { label: format!("{}-{band}", p.label), name: format!("{} ({band})", p.name), mask, raster };
-            solve_band(&s_img, &tgt_px, report, geometry, zone);
+            solve_band(&s_img, paired, report, geometry, zone);
         }
     }
+}
+
+/// The target on the analysis grid, as pixels and as CIELAB.
+#[derive(Clone, Copy)]
+struct Paired<'a> {
+    px: &'a [[f32; 3]],
+    lab: &'a [[f32; 3]],
+}
+
+/// The mean CIE76 distance of `px` from the target over `weights`: what a
+/// place is judged on, pixel by pixel. Zone MOMENTS (a mean and a chroma)
+/// cannot tell a band that moved like the target from one whose mean was hit
+/// by blowing half of it out and crushing the rest — the live canyon of
+/// 2026-11-22 (`converge_place`).
+fn pixel_err(px: &[[f32; 3]], target_lab: &[[f32; 3]], weights: &[f32]) -> f32 {
+    let (mut sum, mut total) = (0.0f64, 0.0f64);
+    for ((p, t), &w) in px.iter().zip(target_lab).zip(weights) {
+        if w <= 0.0 {
+            continue;
+        }
+        let l = fit::cie_lab(p);
+        let d = ((l[0] - t[0]).powi(2) + (l[1] - t[1]).powi(2) + (l[2] - t[2]).powi(2)).sqrt();
+        sum += f64::from(w) * f64::from(d);
+        total += f64::from(w);
+    }
+    if total > 0.0 { (sum / total) as f32 } else { 0.0 }
 }
 
 #[derive(Clone, Copy)]
@@ -88,8 +116,13 @@ fn note_failure(report: &mut FitReport, e: &anyhow::Error) {
 
 /// One tonal band of one place: its raster written, its zone solved by the
 /// estimator every semantic zone uses and chased in a closed loop
-/// ([`converge_place`]); the raster released when the zone is not kept.
-fn solve_band(s_img: &DynamicImage, tgt_px: &[[f32; 3]], report: &mut FitReport, g: Geometry, z: BandZone<'_>) {
+/// ([`converge_place`]), and KEPT only when it brings the band's own pixels
+/// at least 1% nearer the target ([`pixel_err`]) than the recipe without it
+/// — otherwise the recipe and notes are put back as they were, the raster
+/// released, and a note says so. The estimator's own gates read moments
+/// with the frame guard off (`attach_place_zones`), so this is the one
+/// reading that sees the band pixel by pixel.
+fn solve_band(s_img: &DynamicImage, tgt: Paired<'_>, report: &mut FitReport, g: Geometry, z: BandZone<'_>) {
     let mut frame_err = f32::INFINITY;
     if let Err(e) = z.raster.save_mask(z.mask) {
         z.raster.remove();
@@ -112,15 +145,46 @@ fn solve_band(s_img: &DynamicImage, tgt_px: &[[f32; 3]], report: &mut FitReport,
         // under it.
         min_share: crate::advisor::place::MIN_PLACE_SHARE as f32,
     };
+    let without = pixel_err(&fit::pixels_of(&render::develop_preview(s_img, &report.recipe)), tgt.lab, &attachment.source_weights);
+    let saved = (report.recipe.clone(), report.notes.clone());
     // The target is the source moved in place: its pixels pair one to one,
     // so there is no divergence to read and no correspondence to ask.
-    match attach_one_zone(s_img, tgt_px, report, &mut frame_err, &attachment, None, None) {
-        Some(zone) => {
-            converge_place(s_img, tgt_px, report, zone.mask_index, &attachment);
-            let _kept = z.raster.into_path();
-        }
-        None => z.raster.remove(),
+    let Some(zone) = attach_one_zone(s_img, tgt.px, report, &mut frame_err, &attachment, None, None) else {
+        z.raster.remove();
+        return;
+    };
+    let with = converge_place(s_img, tgt, report, zone.mask_index, &attachment);
+    if settle_band(report, saved, &attachment.label, without, with) {
+        let _kept = z.raster.into_path();
+    } else {
+        z.raster.remove();
     }
+}
+
+/// Keep the band zone just attached when it brought the band's pixels at
+/// least 1% nearer the target (`with` against `without`, mean ΔE); else put
+/// the recipe and notes back as they were before it (`saved`) and note why.
+/// Returns whether the zone is kept.
+fn settle_band(
+    report: &mut FitReport,
+    saved: (crate::recipe::EditRecipe, Vec<crate::rationale::Note>),
+    label: &str,
+    without: f32,
+    with: f32,
+) -> bool {
+    if with < without * 0.99 {
+        return true;
+    }
+    (report.recipe, report.notes) = saved;
+    crate::rationale::push_note(
+        &mut report.recipe.rationale,
+        &mut report.notes,
+        crate::rationale::Note::new(
+            crate::rationale::keys::PLACE_ZONE_DROPPED,
+            vec![("label", label.to_string()), ("before", format!("{without:.2}")), ("after", format!("{with:.2}"))],
+        ),
+    );
+    false
 }
 
 /// The place's mask split into its shadows, midtones and highlights — the
@@ -183,18 +247,23 @@ pub const PLACE_ROUNDS: usize = 6;
 /// are re-solved on the render they produce (the same `fit_zone_dials`
 /// against the zone's own target moments, composed onto the shipped dials,
 /// each held to the zone law's range), a round kept only when it brings the
-/// zone's moments at least 1% nearer the target's. The mask is the place's,
-/// so nothing outside it moves; the frame-global fit is not re-read.
-fn converge_place(s_img: &DynamicImage, tgt_px: &[[f32; 3]], report: &mut FitReport, index: usize, attachment: &ZoneAttachment) {
-    let target_moments = zone_moments(tgt_px, &attachment.target_weights);
-    let err = |px: &[[f32; 3]]| zone_err(&zone_moments(px, &attachment.source_weights), &target_moments);
+/// zone's PIXELS at least 1% nearer the target's ([`pixel_err`]). Judged on
+/// the moments alone, the loop chased a mean the band could reach only by
+/// tearing it apart: on the live canyon of 2026-11-22 the far mesas'
+/// midtones went to +1.3 EV with gains [2.57, 0.74, 0.29] — blown pale
+/// slabs over dark silhouettes. The mask is the place's, so nothing outside
+/// it moves; the frame-global fit is not re-read. Returns the band's pixel
+/// distance as the recipe now renders it.
+fn converge_place(s_img: &DynamicImage, tgt: Paired<'_>, report: &mut FitReport, index: usize, attachment: &ZoneAttachment) -> f32 {
+    let target_moments = zone_moments(tgt.px, &attachment.target_weights);
+    let err = |px: &[[f32; 3]]| pixel_err(px, tgt.lab, &attachment.source_weights);
     let mut current = fit::pixels_of(&render::develop_preview(s_img, &report.recipe));
     let (start, mut now) = (err(&current), err(&current));
     let mut rounds = 0usize;
     for _ in 0..PLACE_ROUNDS {
         let d = fit_zone_dials(&zone_moments(&current, &attachment.source_weights), &target_moments);
         let mut trial = report.recipe.clone();
-        let Some(m) = trial.masks.get_mut(index) else { return };
+        let Some(m) = trial.masks.get_mut(index) else { return now };
         m.exposure_ev = ((m.exposure_ev + d.exposure_ev).clamp(-ZONE_EV_LIMIT, ZONE_EV_LIMIT) * 10.0).round() / 10.0;
         let g = m.color_gains.unwrap_or([1.0; 3]);
         m.color_gains = Some(std::array::from_fn(|c| ((g[c] * d.color_gains[c]).clamp(0.05, 8.0) * 100.0).round() / 100.0));
@@ -217,12 +286,13 @@ fn converge_place(s_img: &DynamicImage, tgt_px: &[[f32; 3]], report: &mut FitRep
                 vec![
                     ("label", attachment.label.clone()),
                     ("n", rounds.to_string()),
-                    ("before", format!("{start:.3}")),
-                    ("after", format!("{now:.3}")),
+                    ("before", format!("{start:.2}")),
+                    ("after", format!("{now:.2}")),
                 ],
             ),
         );
     }
+    now
 }
 
 #[cfg(test)]
@@ -288,6 +358,40 @@ mod tests {
             .unwrap_or(0);
         assert!(leak <= 3, "outside the mask the render is the fit without the place: worst {leak} codes");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A band zone is kept only when it brought the band's own PIXELS at
+    /// least 1% nearer the target; one that did not is taken back whole —
+    /// the recipe and the notes exactly as before it — and a note says so.
+    ///
+    /// MUTATION: keep the zone whatever its pixels read (`settle_band`
+    /// returning true) — the zone that left its band no nearer stays in the
+    /// recipe and the first assertions go red; restore the recipe but not
+    /// the notes — the estimator's own note survives and the note count
+    /// assertion goes red.
+    #[test]
+    fn a_place_band_that_brings_its_pixels_no_nearer_is_taken_back() {
+        let (src, _, _) = pair();
+        let mut report = fit::fit_recipe(&src, &src);
+        let saved = (report.recipe.clone(), report.notes.clone());
+        let attach = |report: &mut FitReport| {
+            report.recipe.masks.push(crate::recipe::LocalAdjustment { exposure_ev: 1.3, ..Default::default() });
+            crate::rationale::push_note(
+                &mut report.recipe.rationale,
+                &mut report.notes,
+                crate::rationale::Note::new(crate::rationale::keys::ZONED_UNAVAILABLE, vec![("e", "the estimator's own".into())]),
+            );
+        };
+        attach(&mut report);
+        assert!(!settle_band(&mut report, saved.clone(), "place-1-midtones", 5.0, 4.98), "under 1% nearer: taken back");
+        assert!(report.recipe.masks.is_empty(), "the recipe as it was before the zone");
+        assert_eq!(report.notes.len(), saved.1.len() + 1, "the notes as they were, plus the one saying why");
+        assert_eq!(report.notes.last().map(|n| n.key), Some(crate::rationale::keys::PLACE_ZONE_DROPPED));
+        assert!(report.recipe.rationale.contains("place-1-midtones was left to the rest of the fit"), "{}", report.recipe.rationale);
+        attach(&mut report);
+        let saved = (crate::recipe::EditRecipe::default(), Vec::new());
+        assert!(settle_band(&mut report, saved, "place-1-midtones", 5.0, 4.0), "20% nearer: kept");
+        assert_eq!(report.recipe.masks.len(), 1);
     }
 
     /// No places: nothing is read, nothing changes — the fit without places is

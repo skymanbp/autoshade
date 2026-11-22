@@ -1433,7 +1433,11 @@ pub mod keys {
     /// A stated look's place zone matched in closed-loop rounds of its own
     /// (`fit_zoned::places`).
     pub const PLACE_ZONE_CONVERGED: &str =
-        " [The place {label} was matched in {n} closed-loop round(s) of its own: zone error {before} → {after}]";
+        " [The place {label} was matched in {n} closed-loop round(s) of its own: mean CIE76 distance {before} → {after}]";
+    /// A place zone that brought its own pixels no nearer the target and was
+    /// left out (`fit_zoned::places`).
+    pub const PLACE_ZONE_DROPPED: &str =
+        " [The place {label} was left to the rest of the fit: a zone of its own brought it no nearer the target (mean CIE76 distance {before} → {after})]";
     /// The places the statement defined for clauses bound to a place or an
     /// object (bounded model names).
     pub const STATEMENT_PLACES: &str = " [The stated look moved {n} place(s) of its own: {names}]";
