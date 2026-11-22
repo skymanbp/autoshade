@@ -99,10 +99,6 @@ pub(crate) struct AutoShadeApp {
     /// the panel (the checkbox states the call counts), and every unattended
     /// surface (batch, eval) is structurally unable to turn it on.
     pub(crate) deep_think: bool,
-    /// How AI Analyze answers: the control values, and the stated look only
-    /// when the visual review scores them below 75 of 100 (the default), the stated
-    /// look only, or the control values only. Persisted.
-    pub(crate) analysis_approach: autoshade::pipeline::AnalysisApproach,
     pub(crate) style_embed: bool,
     /// Step 14 / S2: also write a LOCAL prose description of each record's
     /// grade. Persisted, OFF by default — it downloads 4.3 GB once and makes
@@ -1872,7 +1868,6 @@ impl Default for AutoShadeApp {
             send_style_ref_image: false,
             // OFF, same rule and a bigger bill (up to 17 calls per analyze).
             deep_think: false,
-            analysis_approach: autoshade::pipeline::AnalysisApproach::Auto,
             style_embed: false,
             style_describe: false,
             style_src_dir: None,
@@ -2438,7 +2433,6 @@ impl eframe::App for AutoShadeApp {
                 fit_strength: fit.strength,
                 send_style_ref_image: self.send_style_ref_image,
                 deep_think: self.deep_think,
-                analysis_approach: self.analysis_approach,
                 style_embed: self.style_embed,
                 style_describe: self.style_describe,
                 style_src_dir: self.style_src_dir.clone(),

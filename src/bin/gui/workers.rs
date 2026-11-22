@@ -1999,8 +1999,12 @@ impl AutoShadeApp {
                         // is never saved automatically (the verifier happily
                         // accepts a plain baseline).
                         let fell_back = autoshade::pipeline::analysis_fell_back(&rationale_notes);
-                        let accepted =
-                            verdict.decision == autoshade::advisor::Decision::Accept && !fell_back;
+                        // A stated-look develop is delivered whatever its
+                        // instruction check says (the verdict rides its
+                        // rationale); a controls answer saves on Accept only.
+                        let accepted = (verdict.decision == autoshade::advisor::Decision::Accept
+                            || autoshade::pipeline::lands_whatever_the_verdict(&rationale_notes))
+                            && !fell_back;
                         // The recipe arrives with its base_curve already
                         // stamped by produce_recipe (saved-curve-first, else a
                         // fresh estimate) — the single authority all three

@@ -379,25 +379,6 @@ impl AutoShadeApp {
                     "The AI follows the Direction you type; the reference library is not read.",
                 ));
             });
-            // How the AI answers (persisted). The statement ways need a RAW and
-            // the analysis model; elsewhere the controls answer runs and the
-            // rationale says why.
-            use autoshade::pipeline::AnalysisApproach;
-            sub_caption(ui, tr(lang, "Analysis method"));
-            steady_wrapped(ui, |ui| {
-                ui.radio_value(&mut self.analysis_approach, AnalysisApproach::Auto, tr(lang, "Auto")).on_hover_text(tr(
-                    lang,
-                    "The AI proposes the slider values first. Only when the visual review scores that develop below 75 of 100 (its own 'clearly improvable' band) does it also state the look, reverse-fit it locally and look at both develops side by side, keeping the stated look only when it wins. COST: the same as Controls when the review scores 75 or more; otherwise two more AI calls with images and one local reverse fit (minutes).",
-                ));
-                ui.radio_value(&mut self.analysis_approach, AnalysisApproach::Statement, tr(lang, "Stated look")).on_hover_text(tr(
-                    lang,
-                    "The AI states how each area of the finished picture should look (brightness and colour, in numbers), and a local reverse fit finds the settings that produce it. Two AI calls with images and one local reverse fit (minutes).",
-                ));
-                ui.radio_value(&mut self.analysis_approach, AnalysisApproach::Controls, tr(lang, "Controls")).on_hover_text(tr(
-                    lang,
-                    "The AI proposes the slider values directly, then they are verified and visually reviewed.",
-                ));
-            });
             let by_direction = self.guide == Guide::Direction;
             ui.add_enabled_ui(by_direction, |ui| {
                 // #14a: was `desired_width(f32::INFINITY)` — a full-panel ribbon on a
@@ -439,17 +420,14 @@ impl AutoShadeApp {
             };
             if why(primary_row(ui, ready, tr(lang, "AI Analyze"))
                 .on_hover_text(tr(lang,
-                    "AI proposes a recipe from scratch (AI proposal + validation + a visual \
-                     review: the result is RENDERED and judged by the vision model, which may \
-                     buy one guided revision), written into the sliders — undoable. Uses the \
-                     reference library or the Direction above (the switch picks one); Strength \
-                     steers it. COST, worst case: 11 AI \
-                     calls, 6 of them carrying images (9 high-detail frames). Ticking 「Deep \
-                     thinking」 below OR pushing Strength above 70% raises that ceiling — \
-                     either one alone does it; the Deep thinking tooltip has the numbers. \
-                     These are the Controls figures: the 「Auto」 method adds two \
-                     AI calls with images (4 high-detail frames) and one local reverse fit, only when \
-                     the visual review scores the Controls develop below 75 of 100.",
+                    "The AI finishes the photo as you ask: the reference library or the Direction \
+                     above (the switch picks one) is the brief, and Strength says how far to go. The \
+                     analysis model states how each area of the finished picture should look, a LOCAL \
+                     reverse fit finds the settings that produce it (minutes), and the result is \
+                     checked against your brief; when it falls short it is stated again once and the \
+                     better of the two is kept. Written into the sliders and saved whatever the check \
+                     says (its verdict is in the rationale) — undoable. COST: at most 4 analysis-model \
+                     calls with images, and one or two local reverse fits.",
                 )))
                 .clicked()
             {
@@ -547,7 +525,7 @@ impl AutoShadeApp {
             // read off the Strength band directly above it.
             check(ui, &mut self.deep_think, tr(lang, "Deep thinking"))
                 .on_hover_text(tr(lang,
-                    "Make the AI show its work and let it iterate. The proposal must first name what it sees, decide EACH tool family (tone / white balance / presence / HSL / colour grading / curves / detail / framing / masks) with a reason, state the look it is going for, and end by critiquing its own answer — those three sentences land in the 「Deep thinking」 box under the rationale. It also asks the analysis model for one step more reasoning effort (only when a tier other than 「provider default」 is set in Settings), and lets the visual judge keep going until it scores well enough: 2 rounds at a balanced Strength, 3 above 70%. COST: a normal analyze is at worst 11 AI calls (6 with images, 9 high-detail frames); with this box ticked OR Strength above 70% — either one alone is enough — it is at worst 17 calls (10 with images, 17 high-detail), plus roughly 10-20% more output tokens per proposal. Batch and the eval harness never do this.",
+                    "For the slider-value analysis only (the fallback where the stated look cannot run, a box-selected region, and Normal's one-click styles): make the AI show its work and let it iterate. The proposal must first name what it sees, decide EACH tool family (tone / white balance / presence / HSL / colour grading / curves / detail / framing / masks) with a reason, state the look it is going for, and end by critiquing its own answer — those three sentences land in the 「Deep thinking」 box under the rationale. It also asks the analysis model for one step more reasoning effort (only when a tier other than 「provider default」 is set in Settings), and lets the visual judge keep going until it scores well enough: 2 rounds at a balanced Strength, 3 above 70%. COST: that analysis is at worst 11 AI calls (6 with images, 9 high-detail frames); with this box ticked OR Strength above 70% — either one alone is enough — it is at worst 17 calls (10 with images, 17 high-detail), plus roughly 10-20% more output tokens per proposal. Batch and the eval harness never do this.",
                 ));
             });
     }
@@ -568,7 +546,7 @@ impl AutoShadeApp {
             .default_open(true)
             .open(fold_open_in_tests())
             , |ui| {
-                explainer(ui, lang, tr(lang, "Type what to change on the selected card; the AI adjusts its develop with the full control set and masks cut by content (sky, subject, an object)."));
+                explainer(ui, lang, tr(lang, "Type what to change on the selected card; the AI states how each area should look after it, and a local reverse fit finds the settings."));
                 let _field = prompt_field(
                     ui,
                     &mut self.adjust_edit_prompt,
@@ -582,13 +560,13 @@ impl AutoShadeApp {
                 let asked = ready && !self.adjust_edit_prompt.trim().is_empty();
                 let resp = primary_row(ui, asked, tr(lang, "🤖 AI adjust"))
                     .on_hover_text(tr(lang,
-                        "Adjust the SELECTED card's develop as you ask: the AI sees the card as it looks \
-                         now and its current recipe, returns the complete recipe that replaces it \
-                         (written into the sliders — undoable), uses every develop control, and selects \
-                         parts by content — sky, subject, an object — through masks the local segmenter \
-                         cuts. Same chain and COST as AI Analyze (worst case 11 AI calls; 17 with \
-                         「Deep thinking」 or Strength above 70%), plus seconds of local segmentation \
-                         per mask it asks for. Enabled once the request box has text.",
+                        "Adjust the SELECTED card's develop as you ask: the analysis model sees the card \
+                         as it looks now and states how each area should look after your request, a LOCAL \
+                         reverse fit finds the settings (minutes), and the result is checked against the \
+                         request, revised once when it falls short. The card's crop, lens corrections and \
+                         your own masks are kept. Written into the sliders — undoable. COST: at most 4 \
+                         analysis-model calls with images, and one or two local reverse fits. Enabled once \
+                         the request box has text.",
                     ));
                 #[cfg(test)]
                 {

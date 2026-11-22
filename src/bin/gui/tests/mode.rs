@@ -327,32 +327,44 @@
         }
     }
 
-    /// The AI panel's 「Analysis method」 round-trips through the prefs file,
-    /// a prefs file written before it existed restores `Auto` (the desktop
-    /// default, as a fresh app), and the panel draws the three choices.
+    /// A stand-in for the paid chain: the request is all these tests read.
+    fn unanswered(
+        _photo: &std::path::Path,
+        _req: &autoshade::pipeline::GradeRequest,
+    ) -> anyhow::Result<(EditRecipe, autoshade::advisor::Verdict, Vec<autoshade::rationale::Note>)> {
+        anyhow::bail!("not answered in this test")
+    }
+
+    /// 「AI Analyze」 and 「AI adjust」 both ask for the stated look; a
+    /// box-selected region (a mask at given coordinates) asks for the controls
+    /// analysis; the panel no longer draws an analysis-method choice, and a
+    /// prefs file written while it existed still loads.
     ///
-    /// MUTATION: drop `analysis_approach` from `save` or from `restore_prefs`
-    /// — the Statement / Controls rounds come back as `Auto` and this goes red.
+    /// MUTATION: send an adjust (or a fresh analysis) as `Controls` from
+    /// `start_analyze` — its assertion goes red; draw the old selector again —
+    /// the label assertion goes red.
     #[test]
-    fn the_analysis_method_round_trips_through_the_prefs_and_defaults_to_auto() {
+    fn ai_analyze_and_ai_adjust_ask_for_the_stated_look() {
         use autoshade::pipeline::AnalysisApproach;
-        assert_eq!(AutoShadeApp::default().analysis_approach, AnalysisApproach::Auto);
-        for approach in AnalysisApproach::ALL {
-            let mut storage = PrefsMemory::default();
-            let mut app = AutoShadeApp { analysis_approach: approach, ..Default::default() };
-            eframe::App::save(&mut app, &mut storage);
-            let prefs: Prefs = eframe::get_value(&storage, eframe::APP_KEY).unwrap();
-            let mut back = AutoShadeApp::default();
-            back.restore_prefs(prefs);
-            assert_eq!(back.analysis_approach, approach);
-        }
+        let ask = |adjust: Option<&str>, region: Option<[f32; 4]>| {
+            let mut app = AutoShadeApp {
+                src_path: Some(std::env::temp_dir().join("_gui_mode_statement.jpg")),
+                region,
+                ..Default::default()
+            };
+            app.normal.runner = Some(unanswered);
+            app.start_analyze(adjust.map(str::to_owned));
+            app.normal.last_request.clone().expect("the analysis started").0.approach
+        };
+        assert_eq!(ask(None, None), AnalysisApproach::Statement, "AI Analyze");
+        assert_eq!(ask(Some("make the sign redder"), None), AnalysisApproach::Statement, "AI adjust");
+        assert_eq!(ask(None, Some([0.1, 0.1, 0.4, 0.4])), AnalysisApproach::Controls, "a region");
         let mut storage = PrefsMemory::default();
-        eframe::Storage::set_string(&mut storage, eframe::APP_KEY, "(lang:Zh)".into());
-        let prefs: Prefs = eframe::get_value(&storage, eframe::APP_KEY).expect("an older prefs file still loads");
-        assert_eq!(prefs.analysis_approach, AnalysisApproach::Auto);
+        eframe::Storage::set_string(&mut storage, eframe::APP_KEY, "(lang:Zh, analysis_approach:Auto)".into());
+        let _: Prefs = eframe::get_value(&storage, eframe::APP_KEY).expect("a prefs file with the retired key still loads");
         let mut app = AutoShadeApp::default();
         let seen = tall_frame(&mut app, |a, ui| a.ai_panel(ui));
-        for label in ["Analysis method", "Auto", "Stated look", "Controls"] {
-            assert!(seen.iter().any(|t| t == label), "{label} was not drawn: {seen:?}");
+        for label in ["Analysis method", "Stated look"] {
+            assert!(!seen.iter().any(|t| t == label), "{label} is drawn again: {seen:?}");
         }
     }

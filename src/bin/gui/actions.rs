@@ -83,7 +83,6 @@ impl AutoShadeApp {
         app.fit_level = prefs.fit_level();
         app.send_style_ref_image = prefs.send_style_ref_image;
         app.deep_think = prefs.deep_think;
-        app.analysis_approach = prefs.analysis_approach;
         app.style_embed = prefs.style_embed;
         app.style_describe = prefs.style_describe;
         // Only a folder that still EXISTS is prefilled: a picker opened at
@@ -3795,18 +3794,32 @@ impl AutoShadeApp {
         let lang = self.lang;
         self.busy = true;
         let adjusting = adjust.is_some();
-        self.status = if adjusting {
-            tr(lang, "adjusting the selected variant with AI…").into()
-        } else if self.analysis_approach == autoshade::pipeline::AnalysisApproach::Controls {
-            tr(lang, "analyzing with the analysis model…").into()
-        } else if self.analysis_approach == autoshade::pipeline::AnalysisApproach::Statement {
-            // The statement's reverse fit is local compute that can run for
-            // many minutes; the busy line owns that wait up front.
-            tr(lang, "analyzing with AI… then the stated look and its reverse fit (local, can take many minutes)").into()
+        // The stated look answers every analysis and every adjust; a
+        // box-selected REGION asks for a mask at given frame coordinates,
+        // which no stated area can express, so that one runs the controls
+        // analysis (the web page does the same).
+        let approach = if self.region.is_some() {
+            autoshade::pipeline::AnalysisApproach::Controls
         } else {
-            // `Auto`: the same wait, but only if the visual review scores the
-            // controls develop below 75 of 100.
-            tr(lang, "analyzing with AI… the stated look and its reverse fit follow only if the visual review scores the result below 75 of 100 (local, can take many minutes)").into()
+            autoshade::pipeline::AnalysisApproach::Statement
+        };
+        // The statement's reverse fit is local compute that can run for
+        // minutes; the busy line owns that wait, and the most calls it makes,
+        // up front.
+        let calls = autoshade::pipeline::STATEMENT_MAX_CALLS.to_string();
+        self.status = match (adjusting, approach) {
+            (true, autoshade::pipeline::AnalysisApproach::Statement) => trf(
+                lang,
+                "adjusting the selected variant with AI: the stated look, then a local reverse fit (minutes) — at most {n} analysis-model calls",
+                &[("n", &calls)],
+            ),
+            (false, autoshade::pipeline::AnalysisApproach::Statement) => trf(
+                lang,
+                "analyzing with AI: the stated look, then a local reverse fit (minutes), checked against your instruction — at most {n} analysis-model calls",
+                &[("n", &calls)],
+            ),
+            (true, _) => tr(lang, "adjusting the selected variant with AI…").into(),
+            (false, _) => tr(lang, "analyzing with the analysis model…").into(),
         };
         // Both style inputs travel as one request (R23-2): the strength, and
         // whether the reference photos go along as images. Read
@@ -3836,10 +3849,7 @@ impl AutoShadeApp {
             // The GUI's own 「search the library」 preference, read on the UI
             // thread like every other field above.
             embed: autoshade::library::EmbeddingSwitch::resolve(None, self.style_embed),
-            // The panel's 「Analysis method」, read with the rest. An adjust
-            // runs the controls chain whatever it says (the statement path
-            // needs a fresh analysis of a RAW), so it asks for that directly.
-            approach: if adjusting { autoshade::pipeline::AnalysisApproach::Controls } else { self.analysis_approach },
+            approach,
         };
         // Free-text direction ("warmer, moodier") steers the proposal — only
         // when the direction guides (library OR direction); an adjust's
