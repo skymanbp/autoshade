@@ -109,14 +109,12 @@ enum Command {
         /// family explicitly and names the look it is going for, then critiques
         /// its own answer (printed here in full); its reasoning tier goes up one
         /// step, and the visual judge may run up to 2-3 guided rounds instead of
-        /// one. COSTS MORE: a normal analyze with `--approach controls` is at
-        /// worst 11 API calls (6 with images, 9 high-detail); with --deep at a
-        /// committed strength it is at worst 17 calls (10 with images, 17
-        /// high-detail), plus ~10-20% more output tokens per proposal. The
-        /// default `--approach auto` adds 2 image calls (4 high-detail frames)
-        /// and one local reverse fit only when the visual judge scores the
-        /// controls develop below 75 of 100: 13 calls, 19 with --deep. `batch`
-        /// never does this.
+        /// one. It applies to the controls analysis (`--approach controls`, or
+        /// the fallback where the stated look cannot run): at worst 11 API calls
+        /// (6 with images, 9 high-detail); with --deep at a committed strength at
+        /// worst 17 calls (10 with images, 17 high-detail), plus ~10-20% more
+        /// output tokens per proposal. The default stated look makes at most 4
+        /// analysis-model calls whatever this says. `batch` never does this.
         #[arg(long)]
         deep: bool,
         /// SHOW the model the reference photos, not only their look phrases:
@@ -127,17 +125,17 @@ enum Command {
         /// the standing answer.
         #[arg(long)]
         reference_image: bool,
-        /// How the AI answers: `controls` (it proposes slider values),
-        /// `statement` (it states how each area of the finished picture should
-        /// look, in CIELAB numbers, and a local reverse fit finds the settings),
-        /// or `auto` (the controls answer first; when the visual judge scores it
-        /// below 75 of 100, its own "clearly improvable" band, the stated look
-        /// too, and one visual comparison keeps the better develop, the
-        /// statement's only when it wins). The two extra image calls and the
-        /// local reverse fit happen only then; at 75 or more the controls
-        /// develop stands. `auto` and `statement` need a RAW and the image-model
-        /// key, else `controls` runs.
-        #[arg(long, value_parser = parse_approach, default_value = "auto")]
+        /// How the AI answers: `statement` (the default: the instruction —
+        /// --guidance, or the reference library's look — goes to the analysis
+        /// model, which states how each area of the finished picture should
+        /// look, in CIELAB numbers; a LOCAL reverse fit finds the settings,
+        /// which takes minutes; the result is checked against the instruction
+        /// first and revised at most once, so at most 4 analysis-model calls
+        /// and two reverse fits; the develop is saved whatever the check says,
+        /// and its verdict rides the rationale) or `controls` (the model
+        /// proposes slider values; a diagnostic choice). Where the stated look
+        /// cannot run, `controls` runs and the rationale says why.
+        #[arg(long, value_parser = parse_approach, default_value = "statement")]
         approach: pipeline::AnalysisApproach,
     },
     /// Render an existing EditRecipe onto a RAW and save the developed image.
@@ -1074,9 +1072,9 @@ fn analyze_request(
         // builds its request through `GradeRequest::with_style`, which has no
         // way to reach this flag.
         think: deep,
-        // Today's chain; `analyze` sets its own `--approach` over this, and
-        // the `auto` command keeps the controls answer.
-        approach: pipeline::AnalysisApproach::Controls,
+        // The stated look, for `auto` as for `analyze` (which sets its own
+        // `--approach` over this).
+        approach: pipeline::AnalysisApproach::Statement,
     }
 }
 
@@ -1093,7 +1091,7 @@ fn analyze_cmd(raw: &Path, out: Option<PathBuf>, guidance: Option<String>, req: 
     // "adjust current edit" path is a web-UI affordance. judge = true: an
     // explicitly invoked single-photo analyze gets the visual closed loop
     // (batch passes false — spend never multiplies silently).
-    let (recipe, verdict, _notes) =
+    let (recipe, verdict, notes) =
         pipeline::produce_develop(raw, None, &cfg, true, guidance.as_deref(), None, req, true, autoshade::diag::stderr())?;
     // Remember whether -o redirected the recipe. `-o` POINTING AT the
     // canonical path IS a canonical write — out.is_some() alone let that
@@ -1107,11 +1105,16 @@ fn analyze_cmd(raw: &Path, out: Option<PathBuf>, guidance: Option<String>, req: 
     for reason in &verdict.reasons {
         println!("  - {reason}");
     }
-    // A non-Accept verdict may not auto-save (user decision): the verifier
-    // itself judged the result not ready, so the canonical develop stays
-    // untouched. A redirected -o is an explicit destination that never
-    // touches the develop — it still writes, whatever the verdict.
-    if !redirected && verdict.decision != autoshade::advisor::Decision::Accept {
+    // A non-Accept CONTROLS verdict may not auto-save (user decision): the
+    // verifier itself judged the result not ready, so the canonical develop
+    // stays untouched. A stated-look develop is delivered whatever its check
+    // says — the verdict rides its rationale (`lands_whatever_the_verdict`).
+    // A redirected -o is an explicit destination that never touches the
+    // develop — it still writes, whatever the verdict.
+    if !redirected
+        && verdict.decision != autoshade::advisor::Decision::Accept
+        && !pipeline::lands_whatever_the_verdict(&notes)
+    {
         println!("\nNOT saved: verdict {:?} — a non-Accept verdict never auto-saves.", verdict.decision);
         println!("  keep it anyway: save the JSON above to a file and render it via  autoshade apply,");
         println!("  or steer with  --guidance \"…\"  and re-run analyze.");
@@ -1413,9 +1416,12 @@ fn auto_cmd(
     let req = GradeRequest { guide, ..analyze_request(style, strength, adherence, deep, reference_image, embed, &cfg) };
     // judge = true: `auto` is the explicit one-shot develop of ONE photo —
     // same interactive class as analyze (batch passes false).
-    let (recipe, verdict, _notes) =
-        produce_recipe(raw, None, &cfg, true, guidance.as_deref(), None, req, true, autoshade::diag::stderr())?;
-    let accepted = verdict.decision == autoshade::advisor::Decision::Accept;
+    let (recipe, verdict, notes) =
+        pipeline::produce_develop(raw, None, &cfg, true, guidance.as_deref(), None, req, true, autoshade::diag::stderr())?;
+    // A stated-look develop is delivered whatever its check says; a controls
+    // answer saves only on Accept.
+    let accepted =
+        verdict.decision == autoshade::advisor::Decision::Accept || pipeline::lands_whatever_the_verdict(&notes);
     // Opt-in AI denoise runs inside the render — on the sensor mosaic for a
     // RAW, before demosaic; on the developed pixels for a baked source. An
     // absent strength is the default of that path.
@@ -2779,22 +2785,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dev);
     }
 
-    /// `analyze --approach` parses its three spellings, refuses others (the
-    /// retired `both` included), and defaults to `auto`.
+    /// `analyze --approach` parses its two spellings, refuses others (the
+    /// retired `both` and `auto` included), and defaults to `statement`; the
+    /// `auto` command's request asks for the statement too.
     ///
-    /// MUTATION: default the flag to `controls` — the first assertion goes red.
+    /// MUTATION: default the flag to `controls` (or build `analyze_request`
+    /// with `Controls`) — the first (or the last) assertion goes red.
     #[test]
-    fn the_analyze_approach_flag_parses_and_defaults_to_auto() {
+    fn the_analyze_approach_flag_parses_and_defaults_to_the_statement() {
         let approach = |args: &[&str]| match Cli::try_parse_from(args) {
             Ok(Cli { command: Command::Analyze { approach, .. }, .. }) => Some(approach),
             _ => None,
         };
-        assert_eq!(approach(&["autoshade", "analyze", "p.arw"]), Some(pipeline::AnalysisApproach::Auto));
+        assert_eq!(approach(&["autoshade", "analyze", "p.arw"]), Some(pipeline::AnalysisApproach::Statement));
         assert_eq!(approach(&["autoshade", "analyze", "p.arw", "--approach", "both"]), None);
+        assert_eq!(approach(&["autoshade", "analyze", "p.arw", "--approach", "auto"]), None);
         for a in pipeline::AnalysisApproach::ALL {
             assert_eq!(approach(&["autoshade", "analyze", "p.arw", "--approach", a.as_str()]), Some(a));
         }
         assert_eq!(approach(&["autoshade", "analyze", "p.arw", "--approach", "sliders"]), None);
+        let req = analyze_request(None, None, None, false, false, autoshade::library::EmbeddingSwitch::OFF, &cfg_fixture());
+        assert_eq!(req.approach, pipeline::AnalysisApproach::Statement, "`auto` analyses through the stated look");
     }
 
     #[test]

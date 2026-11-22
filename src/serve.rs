@@ -1808,7 +1808,15 @@ fn api_analyze(request: &mut Request, state: &AppState) -> Result<ResponseBox> {
     // Text reference only: the opt-in reference PHOTO is a GUI switch (R23-2),
     // and a browser session must not start spending an extra image per call
     // through a field nothing in the page can see.
-    let (recipe, verdict, _notes) = pipeline::produce_recipe(
+    // The stated look answers, fresh or as an adjust of `base`; a dragged
+    // REGION asks for a mask at given frame coordinates, which no stated area
+    // can express, so that one request runs the controls analysis.
+    let approach = if req.region.is_some() {
+        pipeline::AnalysisApproach::Controls
+    } else {
+        pipeline::AnalysisApproach::Statement
+    };
+    let (recipe, verdict, notes) = pipeline::produce_develop(
         &raw,
         None,
         &cfg,
@@ -1826,6 +1834,7 @@ fn api_analyze(request: &mut Request, state: &AppState) -> Result<ResponseBox> {
             strength: grade,
             think: req.deep.unwrap_or(false),
             adherence: crate::recipe::DirectionAdherence::from_optional(req.adherence),
+            approach,
             // `..default()` for the resolved-once fields: the browser has
             // no way to set them, and spelling them out here would be a second
             // place that has to agree with `GradeRequest::default`.
@@ -1838,12 +1847,13 @@ fn api_analyze(request: &mut Request, state: &AppState) -> Result<ResponseBox> {
         // this handler already builds below.
         crate::diag::stderr(),
     )?;
-    // A non-Accept verdict may not auto-save (user decision): the verifier
-    // itself judged the result not ready, so the develop on disk stays
-    // untouched and the browser gets the proposal back as an UNSAVED edit —
-    // its saved-baseline machinery shows it as such and asks before
-    // discarding.
-    if verdict.decision != crate::advisor::Decision::Accept {
+    // A non-Accept CONTROLS verdict may not auto-save (user decision): the
+    // verifier itself judged the result not ready, so the develop on disk
+    // stays untouched and the browser gets the proposal back as an UNSAVED
+    // edit — its saved-baseline machinery shows it as such and asks before
+    // discarding. A stated-look develop is delivered whatever its check says:
+    // the verdict rides its rationale.
+    if verdict.decision != crate::advisor::Decision::Accept && !pipeline::lands_whatever_the_verdict(&notes) {
         return Ok(json_response(&json!({
             "recipe": recipe,
             "verdict": verdict,
