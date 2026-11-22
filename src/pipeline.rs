@@ -27,6 +27,7 @@ pub use fit_run::{FitRun, ZonedRun, run_fit};
 // The analysis that states a LOOK and lets the reverse fit find the settings.
 pub mod statement;
 mod statement_cache;
+mod references;
 // The two ways the analysis answers, and the one look that chooses between them.
 mod develop;
 pub use develop::{AnalysisApproach, STATEMENT_MAX_CALLS, lands_whatever_the_verdict, produce_develop};
@@ -395,45 +396,7 @@ pub(crate) fn produce_recipe_judged(
     // stages (`library::query_vector`), so a query and a stored vector are
     // comparable. Nothing here can fail the develop: every gap degrades to no
     // references, and the rationale says why (`style_gap_note`).
-    let mut library_gap: Option<String> = None;
-    let library = match (req.library_style() > 0.0).then(crate::library::load) {
-        Some(crate::library::Loaded::Ready(lib)) => Some(lib),
-        Some(crate::library::Loaded::Unusable(err)) => {
-            // Once per RUN on stderr — the file is unusable for every photo in
-            // it, so naming whichever worker reached it first would misread as
-            // "this photo's library". The per-photo half rides the rationale.
-            static ONCE: std::sync::Once = std::sync::Once::new();
-            let run = diag.rebound(crate::diag::Subject::Run);
-            let msg = err.clone();
-            ONCE.call_once(move || {
-                run.warn(format!(
-                    "reference library unavailable ({msg}) — the Style slider has no effect \
-                     until it is rebuilt"
-                ));
-            });
-            library_gap = Some(err);
-            None
-        }
-        Some(crate::library::Loaded::Absent) | None => None,
-    };
-    let query = match &library {
-        Some(_) if !req.embed.on() => {
-            library_gap = Some("image embedding is switched off, so the library cannot be searched".into());
-            None
-        }
-        Some(_) => {
-            let opts = crate::embed::EmbedOpts::from_config(cfg);
-            match crate::library::query_vector(&opts, &decoded.preview, &crate::store::store_root()) {
-                Ok(q) => Some(q),
-                Err(e) => {
-                    diag.warn(format!("reference search unavailable ({e:#}) — no reference looks for this develop"));
-                    library_gap = Some(crate::rationale::error_line(&e));
-                    None
-                }
-            }
-        }
-        None => None,
-    };
+    let search = references::LibrarySearch::open(cfg, &req, || Ok(std::borrow::Cow::Borrowed(&decoded.preview)), &diag);
     // The full-resolution preview buffer is DEAD from here on — only meta and
     // histogram feed the advise chain, which can stall on the network for
     // minutes. Keeping `decoded` whole pinned hundreds of MB of 61MP pixels
@@ -441,16 +404,10 @@ pub(crate) fn produce_recipe_judged(
     let decode::Decoded { meta, histogram, .. } = decoded;
     // The numbers describe the picture the model is shown.
     let histogram = if calibrated_frame { decode::histogram_of(&preview_img) } else { histogram };
-    let hits: Vec<crate::library::Hit> = match (&library, &query) {
-        (Some(lib), Some(q)) => lib.search(
-            &crate::library::Query { image: q, exclude: Some(raw) },
-            crate::library::REFERENCE_COUNT,
-        ),
-        _ => Vec::new(),
-    };
+    let hits: Vec<crate::library::Hit> = search.hits(raw);
     // The library answered and nothing in it shares this photo's scene and
     // light: the develop goes without references and `style_gap_note` says why.
-    let searched_none = library.is_some() && query.is_some() && hits.is_empty();
+    let searched_none = search.searched_none(&hits);
     // Opt-in: SHOW the model the references, not only their phrases. Each that
     // loads becomes the next image after the develop target; one that does not
     // is named and goes as words, and the rest still go.
@@ -1303,7 +1260,7 @@ pub(crate) fn produce_recipe_judged(
             ),
         );
     }
-    if let Some(note) = style_gap_note(req.library_style(), ref_str, library_gap.as_deref(), searched_none) {
+    if let Some(note) = style_gap_note(req.library_style(), ref_str, search.gap.as_deref(), searched_none) {
         crate::rationale::push_note(&mut recipe.rationale, &mut det_notes, note);
     }
     // Which picture this analysis looked at, when it is not the one the
@@ -3277,6 +3234,37 @@ pub enum TargetGeometry {
     /// really in stays unknown; what is known is the frame the recipe renders,
     /// and a verdict about any other frame is not a verdict about the picture.
     Ambiguous { corrected: f32, as_shot: f32 },
+    /// The target was MADE from the fit's own source, in the source's frame
+    /// (the stated look's moved frame, [`source_frame_target`]): there is no
+    /// geometry to measure. It is paired as it stands and the calibration's
+    /// lens profile stays exactly as it is.
+    SourceFrame,
+}
+
+/// The fit's source in the frame the deliverable renders: a plate in the
+/// sensor frame is moved through the engine's own geometry stage when
+/// `base`'s lens profile (or manual distortion) moves pixels, as the export
+/// moves them; otherwise it is returned as it is.
+///
+/// For a target that is MADE from the source (the stated look): built on this
+/// plate, it is in the frame the photographer sees, and the fit pairs it in
+/// that frame — [`fit_target`]'s measurement would otherwise read a
+/// sensor-frame target "as shot" and switch the profile's distortion and
+/// chromatic-aberration corrections off the recipe (the live cafe and canyon
+/// runs of 2026-11-21: "alignment 0.09 corrected vs 0.97 as shot").
+pub fn plate_in_rendered_frame(plate: crate::render::Plate, base: &EditRecipe) -> crate::render::Plate {
+    let geom = crate::render::geometry_profile(base).into_owned();
+    if !plate.corrected() && crate::render::geometry_moves_frame(&geom, base.lens_distortion) {
+        plate.lens_corrected(&geom, base.lens_distortion)
+    } else {
+        plate
+    }
+}
+
+/// The fit target of a target MADE from the fit's own source plate
+/// ([`TargetGeometry::SourceFrame`]): nothing is measured, nothing moved.
+pub fn source_frame_target(target: &image::DynamicImage) -> FitTarget {
+    FitTarget { image: target.clone(), geometry: TargetGeometry::SourceFrame }
 }
 
 /// The fit's target after [`fit_target`]: the target as it was exported, in
@@ -3511,7 +3499,7 @@ pub fn note_target_geometry(report: &mut crate::fit::FitReport, geometry: Target
     use crate::rationale::{Note, keys};
     let two = |v: f32| format!("{v:.2}");
     let note = match geometry {
-        TargetGeometry::Unmoved => return,
+        TargetGeometry::Unmoved | TargetGeometry::SourceFrame => return,
         TargetGeometry::Corrected { corrected, as_shot } => Note::new(
             keys::TARGET_GEOMETRY_CORRECTED,
             vec![("corrected", two(corrected)), ("as_shot", two(as_shot))],
@@ -7441,10 +7429,10 @@ mod tests {
         // (file, fragment, how many times it must be raised through the sink)
         const SITES: [(&str, &str, usize); 19] = [
             ("src/pipeline.rs", "AI proposer failed", 1),
-            ("src/pipeline.rs", "reference search unavailable", 1),
+            ("src/pipeline/references.rs", "reference search unavailable", 1),
             // The run-scoped `Once` line — 5c had to leave this one
             // un-stamped and say so in a comment; `Subject::Run` states it.
-            ("src/pipeline.rs", "reference library unavailable (", 1),
+            ("src/pipeline/references.rs", "reference library unavailable (", 1),
             ("src/pipeline.rs", "recipe limits discarded {}", 1),
             ("src/pipeline.rs", "warn(msg.clone())", 1),
             // The projection's loss lines, masks and global controls
@@ -9792,7 +9780,8 @@ mod tests {
         assert_eq!(dir.library_style(), 0.0, "a direction-guided develop never searches");
         assert!(style_gap_note(dir.library_style(), None, None, true).is_none(), "and claims no missing reference");
         // The wiring the arithmetic above stands for.
-        let src = crate::source_before_tests(include_str!("pipeline.rs"));
+        let src = crate::source_before_tests(include_str!("pipeline.rs")).to_string()
+            + crate::source_before_tests(include_str!("pipeline/references.rs"));
         for needle in [
             concat!("(req.library_style() > 0.0)", ".then(crate::library::load)"),
             concat!("style_gap_note(req.library_style(), ", "ref_str"),

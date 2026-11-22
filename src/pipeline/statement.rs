@@ -160,7 +160,9 @@ fn production_fit(
     regions: usize,
     sink: &dyn crate::diag::Sink,
 ) -> Result<LookFitResult> {
-    let fitted = super::fit_target(plate, Some(raw), target, base)?;
+    // The target was built on this plate, in its frame (the rendered one,
+    // `plate_in_rendered_frame`): nothing to measure, the profile stays.
+    let fitted = super::source_frame_target(target);
     let seg = crate::segment::SegmentOpts::from_config(cfg, "sky");
     let zoned = LOOK_FIT.zoned.then_some(super::fit_run::ZonedRun { photo: raw, seg: &seg, regions });
     let (report, _claimed) = super::fit_run::run_fit(&super::fit_run::FitRun {
@@ -204,6 +206,35 @@ fn mask_at(mask: &image::GrayImage, w: u32, h: u32) -> image::GrayImage {
         mask.clone()
     } else {
         image::imageops::resize(mask, w, h, image::imageops::FilterType::Triangle)
+    }
+}
+
+/// An area's mask as the stated move reads it: the segmenter's alpha at the
+/// frame's size, then the two steps the zoned fit gives its own semantic
+/// planes before it persists them — the guided refinement (the alpha follows
+/// the frame's own edges) and the smooth-feather widening (the ramp widens
+/// exactly where the frame has no edge to hold it). An area's move then
+/// blends into its neighbour's across a boundary the picture itself does not
+/// draw, and steps only at a real silhouette. Either step that abstains
+/// leaves the alpha it was given.
+///
+/// The segmenter's alphas are close to hard: on the live canyon frame 1.7% of
+/// the sky mask's pixels lie strictly between 0 and 1, on the cafe 5.6%, so
+/// read as they came, two areas' different moves meet in a line.
+fn soft_area_mask(frame: &image::DynamicImage, mask: &image::GrayImage) -> image::GrayImage {
+    let m = mask_at(mask, frame.width(), frame.height());
+    let m = match crate::mask_refine::guided_refine(
+        frame,
+        &m,
+        crate::fit_zoned::MASK_REFINE_RADIUS,
+        crate::fit_zoned::MASK_REFINE_EPSILON,
+    ) {
+        crate::mask_refine::RefineOutcome::Kept { mask, .. } => mask,
+        crate::mask_refine::RefineOutcome::Abstained { .. } => m,
+    };
+    match crate::mask_refine::widen_smooth_feather(frame, &m) {
+        crate::mask_refine::WidenOutcome::Widened { mask, .. } => mask,
+        crate::mask_refine::WidenOutcome::Abstained { .. } => m,
     }
 }
 
@@ -357,6 +388,7 @@ pub struct StatementSession<'a> {
     /// (an adjust whose base carries masks or effects): its Lab.
     fit_frame_lab: Option<Vec<[f32; 3]>>,
     sky: Option<image::GrayImage>,
+    subject: Option<image::GrayImage>,
     measured: Measured,
     references: Vec<PreparedReference>,
     phrases: Vec<Option<String>>,
@@ -381,6 +413,10 @@ impl<'a> StatementSession<'a> {
     ) -> Result<Self> {
         let mut notes: Vec<Note> = Vec::new();
         let (plate, fit_base) = (tools.source)(raw, base).context("develop the frame for the stated look")?;
+        // The frame the photographer sees: lens-corrected when the profile
+        // moves pixels, so the model is shown — and the target is built in —
+        // the frame the deliverable renders.
+        let plate = super::plate_in_rendered_frame(plate, &fit_base);
         let (frame, fit_frame_lab) = match base {
             None => (crate::render::develop_preview(&plate, &fit_base), None),
             Some(b) => {
@@ -392,7 +428,7 @@ impl<'a> StatementSession<'a> {
             }
         };
         let sky = match (tools.sky)(&frame) {
-            Ok(m) => Some(m),
+            Ok(m) => Some(soft_area_mask(&frame, &m)),
             Err(e) => {
                 notes.push(Note::new(keys::STATEMENT_NO_SKY, vec![("e", crate::rationale::error_line(&e))]));
                 None
@@ -400,7 +436,7 @@ impl<'a> StatementSession<'a> {
         };
         // A subject the segmenter cannot cut is simply not an area: the sky
         // and ground (or the frame) still carry the look.
-        let subject = (tools.subject)(&frame).ok();
+        let subject = (tools.subject)(&frame).ok().map(|m| soft_area_mask(&frame, &m));
         let measured = measure_areas(&frame, sky.as_ref(), subject.as_ref());
         let (references, ref_err) =
             if req.send_reference_image && !hits.is_empty() { prepare_references(hits, tools) } else { (Vec::new(), None) };
@@ -426,6 +462,7 @@ impl<'a> StatementSession<'a> {
             frame,
             fit_frame_lab,
             sky,
+            subject,
             measured,
             references,
             phrases,
@@ -504,14 +541,17 @@ impl<'a> StatementSession<'a> {
             image::Rgb(look::rgb8_of(pixels[(y * w + x) as usize]))
         }));
         if let Some(dir) = &self.tools.dump
-            && let Err(e) = dump(dir, &self.frame, self.sky.as_ref(), &target, &statement, &self.measured.looks)
+            && let Err(e) = dump(dir, &self.frame, [self.sky.as_ref(), self.subject.as_ref()], &target, &statement, &self.measured.looks)
         {
             diag.warn(format!("the stated-look dump could not be written ({e:#})"));
         }
         let taken = self.source.borrow_mut().take();
         let (mut plate, mut fit_base) = match taken {
             Some(s) => s,
-            None => (self.tools.source)(self.raw, self.base).context("develop the frame for the stated look")?,
+            None => {
+                let (plate, base) = (self.tools.source)(self.raw, self.base).context("develop the frame for the stated look")?;
+                (super::plate_in_rendered_frame(plate, &base), base)
+            }
         };
         let regions =
             if statement.areas.iter().any(|(n, _)| *n == AreaName::Subject) { LOOK_FIT.subject_regions } else { LOOK_FIT.regions };
@@ -567,13 +607,13 @@ pub fn statement_recipe(
 
 /// The diagnostic dump (`AUTOSHADE_STATEMENT_DUMP`): what one paid statement
 /// produced, enough to fit it again without paying — the frame that was
-/// measured, the sky mask at its size, the synthetic target the fit was
+/// measured, the sky and subject masks at its size (as the move read them), the synthetic target the fit was
 /// handed, and the validated statement with each area's measured numbers
 /// beside its stated ones. No file name, no key, no request text.
 fn dump(
     dir: &Path,
     frame: &image::DynamicImage,
-    sky: Option<&image::GrayImage>,
+    [sky, subject]: [Option<&image::GrayImage>; 2],
     target: &image::DynamicImage,
     statement: &Statement,
     measured: &[(AreaName, AreaLook)],
@@ -582,6 +622,9 @@ fn dump(
     frame.to_rgb8().save(dir.join("statement-frame.png"))?;
     if let Some(m) = sky {
         mask_at(m, frame.width(), frame.height()).save(dir.join("statement-sky.png"))?;
+    }
+    if let Some(m) = subject {
+        mask_at(m, frame.width(), frame.height()).save(dir.join("statement-subject.png"))?;
     }
     target.to_rgb8().save(dir.join("statement-target.png"))?;
     let areas: Vec<serde_json::Value> = statement

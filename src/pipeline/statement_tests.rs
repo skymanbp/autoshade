@@ -307,3 +307,86 @@ fn the_subject_is_an_area_only_above_its_share_and_widens_the_fits_regions() {
     assert!(!text.contains("\"subject\""), "{text}");
     assert_eq!(regions, LOOK_FIT.regions);
 }
+
+/// A base whose lens profile moves pixels (the knots of the fit's own
+/// geometry tests), with the CA correction on too.
+fn distorting_base() -> EditRecipe {
+    EditRecipe {
+        lens_profile: crate::recipe::LensProfile {
+            distortion: vec![
+                1.0, 1.0002441, 1.0008545, 1.0019531, 1.00354, 1.0054932, 1.0078735, 1.0108643, 1.0143433, 1.0183105,
+                1.0228271, 1.027832, 1.0335693, 1.0397949, 1.0466919, 1.0542603,
+            ],
+            distortion_on: true,
+            ca_on: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+/// The stated look keeps the photo's lens corrections: the frame the model is
+/// shown and the target is built in are the LENS-CORRECTED frame the
+/// deliverable renders, the fit is handed that plate, and the calibration it
+/// composes keeps distortion and CA on. (Built on the sensor-frame plate, the
+/// target read "as shot" in the fit's geometry measurement — 0.97 against
+/// 0.09 on the live cafe and canyon runs — which switched both corrections
+/// off the recipe.)
+///
+/// MUTATION: drop `plate_in_rendered_frame` from the session — the plate the
+/// fit receives is in the sensor frame and the first assertion goes red; make
+/// `source_frame_target` measure the geometry — the geometry assertion goes red.
+#[test]
+fn the_stated_look_keeps_the_photos_lens_corrections() {
+    let (url, _seen, handle) = stub_endpoint(vec![(200, "application/json", statement_reply(SKY_GROUND))]);
+    let cfg = crate::pipeline::advise_test_cfg(&url);
+    let target = RefCell::new(None);
+    let seen = std::cell::Cell::new((false, false, false));
+    let mut tools = fakes(Box::new(|f| Ok(sky_mask(f.width(), f.height()))), &target);
+    tools.source = Box::new(|_, _| Ok((crate::render::Plate::baked(frame_image()), distorting_base())));
+    let seen_ref = &seen;
+    tools.fit = Box::new(move |_, plate, base, _, _| {
+        seen_ref.set((plate.corrected(), base.lens_profile.distortion_on, base.lens_profile.ca_on));
+        Ok(LookFitResult { recipe: base.clone(), notes: Vec::new(), err_before: 0.1, err_after: 0.01 })
+    });
+    let out = statement_recipe(Path::new("photo.arw"), &cfg, &super::super::GradeRequest::default(), None, &[], &tools, crate::diag::silent())
+        .expect("the canned statement path completes");
+    join_stub(handle);
+    assert_eq!(seen.get(), (true, true, true), "the fit gets the corrected plate and a calibration with both corrections on");
+    assert!(out.recipe.lens_profile.distortion_on && out.recipe.lens_profile.ca_on);
+    let fitted = crate::pipeline::source_frame_target(&frame_image());
+    assert_eq!(fitted.geometry, crate::pipeline::TargetGeometry::SourceFrame);
+    let mut report = crate::fit::fit_recipe(&frame_image(), &frame_image());
+    let before = report.recipe.rationale.clone();
+    crate::pipeline::note_target_geometry(&mut report, fitted.geometry);
+    assert_eq!(report.recipe.rationale, before, "a target made in the source frame claims no geometry reading");
+}
+
+/// The area masks the move reads are softened the way the zoned fit softens
+/// its own planes: across a boundary the picture does not draw (a flat
+/// field), the segmenter's hard step becomes a ramp, and the moved frame's
+/// largest row-to-row jump there shrinks.
+///
+/// MUTATION: read the segmenter's alpha as it came (drop `soft_area_mask`) —
+/// no pixel lies between the areas and the jump does not shrink.
+#[test]
+fn area_masks_blend_across_a_boundary_the_picture_does_not_draw() {
+    let (w, h) = (256u32, 192u32);
+    let flat = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(w, h, image::Rgb([120, 120, 120])));
+    let hard = sky_mask(w, h);
+    let soft = soft_area_mask(&flat, &hard);
+    let partial = soft.pixels().filter(|p| p.0[0] > 3 && p.0[0] < 252).count();
+    assert!(partial > 0, "the hard step became a ramp");
+    let stated = vec![
+        (AreaName::Sky, look::AreaStatement { l: [70.0, 72.0, 74.0, 76.0, 78.0], ab: [[0.0, -20.0]; 3] }),
+        (AreaName::Ground, look::AreaStatement { l: [20.0, 22.0, 24.0, 26.0, 28.0], ab: [[0.0, 20.0]; 3] }),
+    ];
+    let jump = |mask: &image::GrayImage| {
+        let m = measure_frame(&flat, Some(mask));
+        let moved = look::moved(&m.lab, &m.areas, &stated).unwrap();
+        let lab: Vec<[f32; 3]> = moved.iter().map(crate::fit::cie_lab).collect();
+        (1..h as usize).map(|y| (lab[y * w as usize + 5][0] - lab[(y - 1) * w as usize + 5][0]).abs()).fold(0.0f32, f32::max)
+    };
+    let (step, ramp) = (jump(&hard), jump(&soft));
+    assert!(ramp < step * 0.5, "the move blends across the boundary: largest row jump {step:.1} -> {ramp:.1} L*");
+}
