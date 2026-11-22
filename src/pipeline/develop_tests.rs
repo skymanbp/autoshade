@@ -54,7 +54,7 @@ fn tools(fits: &AtomicUsize) -> StatementTools<'_> {
         subject: Box::new(|_| anyhow::bail!("no subject in these tests")),
         object: Box::new(|_, _, _| anyhow::bail!("no object in these tests")),
         reference: Box::new(|_| anyhow::bail!("no references in these tests")),
-        fit: Box::new(move |_, _, _, _, _| {
+        fit: Box::new(move |_, _, _, _, _, _places| {
             let n = fits.fetch_add(1, Ordering::SeqCst);
             let recipe = EditRecipe { exposure_ev: 0.5 + 0.1 * n as f32, ..Default::default() };
             Ok(LookFitResult { recipe, notes: Vec::new(), err_before: 0.1, err_after: 0.01 })
@@ -263,7 +263,9 @@ fn a_revise_verdict_still_delivers_the_stated_look() {
 /// the fitted recipe while the old fit zone does not.
 ///
 /// MUTATION: drop `carry_base_state` (or send the adjust envelope) — the crop
-/// or the mask assertions (or the no-JSON assertion) go red.
+/// or the mask assertions (or the no-JSON assertion) go red; carry a
+/// `mask-zone-place` raster as the photographer's — the place-zone assertion
+/// goes red.
 #[test]
 fn an_adjust_answers_through_the_statement_and_keeps_the_bases_framing_and_masks() {
     use crate::recipe::{Crop, LocalAdjustment, MaskGeometry, MaskRole};
@@ -279,6 +281,15 @@ fn an_adjust_answers_through_the_statement_and_keeps_the_bases_framing_and_masks
                 role: MaskRole::ZoneSky,
                 amount: 1.0,
                 exposure_ev: -0.3,
+                ..Default::default()
+            },
+            // A place zone an earlier stated look solved: the fit's, not the
+            // photographer's — replaced by this fit's own, never stacked.
+            LocalAdjustment {
+                mask: MaskGeometry::Bitmap { path: "mask-zone-place-2.png".into() },
+                name: "the sign".into(),
+                amount: 1.0,
+                saturation: 40.0,
                 ..Default::default()
             },
         ],
@@ -299,6 +310,7 @@ fn an_adjust_answers_through_the_statement_and_keeps_the_bases_framing_and_masks
     assert_eq!((r.recipe.crop, r.recipe.straighten_deg, r.recipe.lens_distortion), (base.crop, 1.5, 12.0));
     assert!(r.recipe.masks.iter().any(|m| m.name == "sign" && m.saturation == 30.0), "the photographer's mask survives");
     assert!(!r.recipe.masks.iter().any(|m| m.role == MaskRole::ZoneSky), "the old fit zone is the new fit's to replace");
+    assert!(!r.recipe.masks.iter().any(|m| m.name == "the sign" && m.saturation == 40.0), "so is an old place zone: replaced, never stacked");
     let check = text_of(&r.bodies[1]);
     assert!(check.contains("BEFORE the photographer's request") && check.contains(request), "{check}");
     let reds: Vec<u8> = images_of(&r.bodies[1]).iter().map(|u| red_of(u)).collect();

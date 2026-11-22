@@ -66,8 +66,19 @@ type SourceFn<'a> = Box<dyn Fn(&Path, Option<&EditRecipe>) -> Result<(crate::ren
 type MaskFn<'a> = Box<dyn Fn(&image::DynamicImage) -> Result<image::GrayImage> + 'a>;
 type PointMaskFn<'a> = Box<dyn Fn(&image::DynamicImage, f32, f32) -> Result<image::GrayImage> + 'a>;
 type ReferenceFn<'a> = Box<dyn Fn(&Path) -> Result<Vec<u8>> + 'a>;
-type FitFn<'a> =
-    Box<dyn Fn(&Path, &mut crate::render::Plate, &mut EditRecipe, &image::DynamicImage, usize) -> Result<LookFitResult> + 'a>;
+type FitFn<'a> = Box<
+    dyn Fn(&Path, &mut crate::render::Plate, &mut EditRecipe, &image::DynamicImage, usize, &LookPlaces<'_>) -> Result<LookFitResult>
+        + 'a,
+>;
+
+/// The statement's places as the fit receives them: the target WITH their
+/// moves (the fit's own target is the frame without them) and, per place, its
+/// display name and its soft mask at the frame's size. Empty without places,
+/// when `target` is the fit's own target.
+pub struct LookPlaces<'a> {
+    pub target: &'a image::DynamicImage,
+    pub masks: Vec<(String, &'a image::GrayImage)>,
+}
 type RenderFn<'a> = Box<dyn Fn(&Path, &EditRecipe) -> Result<image::DynamicImage> + 'a>;
 
 /// The statement path's contact with the outside world.
@@ -115,7 +126,9 @@ impl<'a> StatementTools<'a> {
                 mask_of(&opts, frame, "object")
             }),
             reference: Box::new(super::reference_preview),
-            fit: Box::new(move |raw, plate, base, target, regions| production_fit(cfg, raw, plate, base, target, regions, sink)),
+            fit: Box::new(move |raw, plate, base, target, regions, places| {
+                production_fit(cfg, raw, plate, base, target, regions, places, sink)
+            }),
             render: Box::new(move |raw, recipe| {
                 let _permit = crate::decode::DecodePermit::acquire();
                 crate::render::render_to_image_in(
@@ -160,7 +173,11 @@ fn mask_of(opts: &crate::segment::SegmentOpts, frame: &image::DynamicImage, tag:
 
 /// The production fit: the target put in the source's frame
 /// ([`super::fit_target`]), then the shared sequence ([`super::fit_run::run_fit`])
-/// with [`LOOK_FIT`]'s settings and `regions` semantic regions.
+/// with [`LOOK_FIT`]'s settings and `regions` semantic regions; then each of
+/// the statement's places solved as a zone of its own inside its mask, on a
+/// freshly claimed `mask-zone-place` raster in the source's frame
+/// (`fit_zoned::places`).
+#[allow(clippy::too_many_arguments)]
 fn production_fit(
     cfg: &Config,
     raw: &Path,
@@ -168,6 +185,7 @@ fn production_fit(
     base: &mut EditRecipe,
     target: &image::DynamicImage,
     regions: usize,
+    places: &LookPlaces<'_>,
     sink: &dyn crate::diag::Sink,
 ) -> Result<LookFitResult> {
     // The target was built on this plate, in its frame (the rendered one,
@@ -184,6 +202,15 @@ fn production_fit(
         reread: Some(raw),
         sink,
     })?;
+    let mut report = report;
+    let mut zones = Vec::with_capacity(places.masks.len());
+    for (k, (name, mask)) in places.masks.iter().enumerate() {
+        let raster = crate::store::OwnedRaster::claim(raw, "mask-zone-place")?
+            .with_frame(crate::render::fit_raster_frame(plate, base));
+        super::guard_readonly(raster.path(), raw)?;
+        zones.push(crate::fit_zoned::places::PlaceZone { label: format!("place-{}", k + 1), name: name.clone(), mask, raster });
+    }
+    crate::fit_zoned::places::attach_place_zones(plate, places.target, &mut report, zones);
     Ok(LookFitResult { recipe: report.recipe, notes: report.notes, err_before: report.err_before, err_after: report.err_after })
 }
 
@@ -541,22 +568,16 @@ impl<'a> StatementSession<'a> {
         // same move laid on the frame without them.
         let measured_on: Vec<&[f32]> = measured_on.iter().map(Vec::as_slice).collect();
         let moved = look::moved_measured_on(&self.measured.lab, &areas, &measured_on, &stated)?;
-        let pixels: Vec<[f32; 3]> = match &self.fit_frame_lab {
-            None => moved,
-            Some(bare) => moved
-                .iter()
-                .zip(&self.measured.lab)
-                .zip(bare)
-                .map(|((m, seen), b)| {
-                    let m = crate::fit::cie_lab(m);
-                    look::srgb_of_lab(std::array::from_fn(|c| f64::from(b[c]) + f64::from(m[c]) - f64::from(seen[c])))
-                })
-                .collect(),
+        let target = self.target_of(moved);
+        // With places, the fit's own target is the frame WITHOUT them (the
+        // base areas' move alone), so neither the colour field nor the tiles
+        // see a small place's change to smear it into its neighbours; each
+        // place is then solved inside its own mask.
+        let fit_target = if places.is_empty() {
+            None
+        } else {
+            Some(self.target_of(look::moved(&self.measured.lab, &self.measured.areas, &statement.areas)?))
         };
-        let (w, h) = (self.frame.width(), self.frame.height());
-        let target = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| {
-            image::Rgb(look::rgb8_of(pixels[(y * w + x) as usize]))
-        }));
         if let Some(dir) = &self.tools.dump
             && let Err(e) = dump(dir, &self.frame, [self.sky.as_ref(), self.subject.as_ref()], &masks, &target, &statement, &self.measured.looks)
         {
@@ -570,12 +591,16 @@ impl<'a> StatementSession<'a> {
                 (super::plate_in_rendered_frame(plate, &base), base)
             }
         };
-        // A stated subject or a place is a local move: the fit may use every
-        // semantic region it has to follow it.
-        let local = statement.areas.iter().any(|(n, _)| *n == AreaName::Subject) || !places.is_empty();
-        let regions = if local { LOOK_FIT.subject_regions } else { LOOK_FIT.regions };
+        // A stated subject is a local move: the fit may use every semantic
+        // region it has to follow it.
+        let subject = statement.areas.iter().any(|(n, _)| *n == AreaName::Subject);
+        let regions = if subject { LOOK_FIT.subject_regions } else { LOOK_FIT.regions };
+        let look_places = LookPlaces {
+            target: &target,
+            masks: places.iter().zip(&masks).map(|(p, m)| (p.name.clone(), m)).collect(),
+        };
         say("reverse-fitting the photo onto the stated look (local compute; this can take many minutes)");
-        let fitted = (self.tools.fit)(self.raw, &mut plate, &mut fit_base, &target, regions)
+        let fitted = (self.tools.fit)(self.raw, &mut plate, &mut fit_base, fit_target.as_ref().unwrap_or(&target), regions, &look_places)
             .context("the reverse fit onto the stated look")?;
         say(&format!("look error {:.3} -> {:.3}", fitted.err_before, fitted.err_after));
         // The recipe as a fit finishes it — the calibration is composed into
@@ -604,6 +629,26 @@ impl<'a> StatementSession<'a> {
             crate::rationale::push_note(&mut recipe.rationale, &mut all_notes, n);
         }
         Ok(StatementOutcome { recipe, look: statement.look, guides: statement.guides, stated: statement.areas, places, notes: all_notes })
+    }
+
+    /// The synthetic target of a moved frame, at the frame's own size — on an
+    /// adjust that carries masks or effects, the same move laid on the frame
+    /// without them.
+    fn target_of(&self, moved: Vec<[f32; 3]>) -> image::DynamicImage {
+        let pixels: Vec<[f32; 3]> = match &self.fit_frame_lab {
+            None => moved,
+            Some(bare) => moved
+                .iter()
+                .zip(&self.measured.lab)
+                .zip(bare)
+                .map(|((m, seen), b)| {
+                    let m = crate::fit::cie_lab(m);
+                    look::srgb_of_lab(std::array::from_fn(|c| f64::from(b[c]) + f64::from(m[c]) - f64::from(seen[c])))
+                })
+                .collect(),
+        };
+        let (w, h) = (self.frame.width(), self.frame.height());
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| image::Rgb(look::rgb8_of(pixels[(y * w + x) as usize]))))
     }
 
     /// The base areas and their stated numbers, with the statement's places
