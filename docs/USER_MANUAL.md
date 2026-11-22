@@ -1521,7 +1521,13 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   what the area measures now: the brightness at five tonal points and the
   colour of its shadows, midtones and highlights. It answers how each area of
   the finished picture should measure, in the same numbers, plus one sentence
-  naming the look; the develop is moved to those numbers, and a LOCAL reverse
+  naming the look. A clause bound to a place or an object ("warm light only on
+  the far mesas", "make the sign redder") is stated on a PLACE of its own: the
+  model names up to three, each cut on your computer — the object under a
+  point (the same local segmenter an AI object mask uses), a band of heights
+  or widths, or an ellipse, each with a soft edge and optionally confined to
+  the sky or the ground — and says how far to move it from what it measures
+  now. The develop is moved to those numbers, and a LOCAL reverse
   fit finds the ordinary recipe that renders it. That fit runs on your
   computer and takes minutes. Then the result is checked against your
   instruction: first whether it was carried out, visibly and far enough for

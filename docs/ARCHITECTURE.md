@@ -1831,6 +1831,22 @@ APPEARANCE through `pipeline::statement::StatementSession`:
    tone curve per area through the anchors, the bands' (a*, b*) offsets
    blended along L*, the areas blended by the soft mask: a synthetic target
    that is the same photograph pixel for pixel;
+   a clause bound to a place or an object is stated on a PLACE of the
+   statement's own (`advisor::place`, at most `MAX_PLACES` = 3, the `places`
+   list of the schema): the object under a point (cut by `StatementTools::object`,
+   the segmenter's `object` target an AI object mask uses), a feathered band of
+   heights or widths, or a feathered ellipse, optionally `within` the sky or
+   the ground; its change is RELATIVE (ΔL* per tonal anchor, Δ(a*, b*) per
+   tonal zone, each within ±40), because the model names the place in the
+   answer that moves it and cannot read its numbers first — one call, not two,
+   which keeps the analysis at `STATEMENT_MAX_CALLS`. The engine cuts and
+   measures each place, turns the change into an absolute look
+   (`place::stated_for`), and the place takes its share of every pixel from
+   the areas under it while those keep the curves their full selections
+   measured (`look::moved_measured_on`), so a place changes only what it
+   covers. A place that is malformed, cannot be cut or selects next to nothing
+   is dropped with a `STATEMENT_PLACE_DROPPED` note; the dump writes each
+   place's mask as `statement-place-<k>.png`;
    the area masks the move reads go through the zoned fit's own guided
    refinement and smooth-feather widening first (`statement::soft_area_mask`),
    so two areas' moves blend wherever the picture itself draws no boundary;
