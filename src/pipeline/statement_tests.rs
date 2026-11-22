@@ -124,36 +124,65 @@ fn without_a_sky_mask_the_frame_is_stated_as_one_area() {
     assert!(out.notes.iter().any(|n| n.key == keys::STATEMENT_NO_SKY));
 }
 
-/// The dump switch: with a directory in `StatementTools::dump` the path
-/// writes the frame it measured, the sky mask at its size, the target and the
-/// validated statement beside the measured numbers — and the target file is
-/// exactly the frame the fit was handed.
+/// The dump switch: with a directory in `StatementTools::dump` each round
+/// writes, in its own folder (`round-1`, `round-2`), the frame it measured,
+/// the sky mask at its size, the target and the validated statement beside
+/// the measured numbers — and the target file is exactly the frame the fit
+/// was handed. A revision round never overwrites the first round's files.
 ///
 /// MUTATION: write the neutral frame as `statement-target.png` (or skip the
-/// dump) — the pixel comparison or the existence checks go red.
+/// dump) — the pixel comparison or the existence checks go red; write every
+/// round into the same folder — round 1 holds the revision's place mask and
+/// its reply, and the round-1 assertions go red.
 #[test]
-fn the_dump_switch_writes_what_one_statement_produced() {
+fn the_dump_switch_writes_what_each_statement_round_produced() {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let dir = std::env::temp_dir().join(format!("autoshade-statement-dump-{}-{nanos}", std::process::id()));
-    let (url, _seen, handle) = stub_endpoint(vec![(200, "application/json", statement_reply(SKY_GROUND))]);
+    let band = place("band", r#""axis":"vertical","from":0.55,"to":0.7,"feather":0.1"#, 10.0);
+    let (url, _seen, handle) = stub_endpoint(vec![
+        (200, "application/json", statement_reply(SKY_GROUND)),
+        (200, "application/json", reply_with_places(&format!("[{band}]"))),
+    ]);
     let cfg = crate::pipeline::advise_test_cfg(&url);
     let target = RefCell::new(None);
     let mut tools = fakes(Box::new(|f| Ok(sky_mask(f.width() / 2, f.height() / 2))), &target);
     tools.dump = Some(dir.clone());
-    statement_recipe(Path::new("photo.arw"), &cfg, &super::super::GradeRequest::default(), None, &[], &tools, crate::diag::silent())
-        .expect("the canned statement path completes");
+    let req = super::super::GradeRequest::default();
+    let session = StatementSession::prepare(Path::new("photo.arw"), &cfg, &req, None, &[], None, &tools, crate::diag::silent())
+        .expect("the frame is measured");
+    let first = session.round(None).expect("the first round completes");
+    let first_target = target.borrow().as_ref().expect("the fit ran").to_rgb8();
+    let revision = Revision {
+        previous: &first.stated,
+        previous_places: &first.places,
+        result_jpeg: &[],
+        result_areas: &[],
+        critique: "the ground is too dark",
+        hint: None,
+    };
+    session.round(Some(revision)).expect("the revision round completes");
     join_stub(handle);
-    for f in ["statement-frame.png", "statement-sky.png", "statement-target.png", "statement-reply.json"] {
-        assert!(dir.join(f).is_file(), "{f} was not written");
+    drop(session);
+    let (one, two) = (dir.join("round-1"), dir.join("round-2"));
+    for d in [&one, &two] {
+        for f in ["statement-frame.png", "statement-sky.png", "statement-target.png", "statement-reply.json"] {
+            assert!(d.join(f).is_file(), "{} was not written", d.join(f).display());
+        }
     }
-    let written = image::open(dir.join("statement-target.png")).unwrap().to_rgb8();
-    assert_eq!(written, target.borrow().as_ref().expect("the fit ran").to_rgb8(), "the target the fit received");
-    let sky = image::open(dir.join("statement-sky.png")).unwrap();
+    let written = image::open(one.join("statement-target.png")).unwrap().to_rgb8();
+    assert_eq!(written, first_target, "round 1 keeps the target its fit received");
+    let written = image::open(two.join("statement-target.png")).unwrap().to_rgb8();
+    assert_eq!(written, target.borrow().as_ref().expect("the fit ran").to_rgb8(), "round 2 the target its fit received");
+    assert!(!one.join("statement-place-1.png").exists() && two.join("statement-place-1.png").is_file(), "each round its own places");
+    let sky = image::open(one.join("statement-sky.png")).unwrap();
     assert_eq!((sky.width(), sky.height()), (96, 64), "the mask at the frame's size");
-    let reply: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("statement-reply.json")).unwrap()).unwrap();
+    let read = |d: &Path| -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(d.join("statement-reply.json")).unwrap()).unwrap() };
+    let reply = read(&one);
     assert_eq!(reply["look"], "a warm dusk");
     assert_eq!(reply["areas"][0]["area"], "sky");
     assert!(reply["areas"][0]["stated"]["l"].is_array() && reply["areas"][0]["measured"]["l"].is_array(), "{reply}");
+    assert_eq!(reply["places"].as_array().map(Vec::len), Some(0), "round 1 named no place");
+    assert_eq!(read(&two)["places"].as_array().map(Vec::len), Some(1), "round 2 named one");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -478,6 +507,26 @@ fn a_band_place_blends_at_its_edge() {
     assert!(beyond.abs() < 0.5, "beyond the feather, none: {beyond}");
 }
 
+/// A place's change is read on top of the areas' move, not against the
+/// neutral frame: a place that asks for no change leaves the target as the
+/// areas alone made it (the canned ground is darkened from the frame's L*
+/// to 5..30), and a +10 place lifts that darkened ground by about 10.
+///
+/// MUTATION: measure the place on the neutral frame (the rule until
+/// 2026-11-22) — the zero-change band comes back at the frame's brightness,
+/// tens of L* above the darkened ground, and both assertions go red.
+#[test]
+fn a_place_changes_the_look_its_areas_were_given() {
+    let (base, _, _) = target_for(statement_reply(SKY_GROUND));
+    let lift = |with: &image::DynamicImage| (0..96).map(|x| l_at(with, x, 40) - l_at(&base, x, 40)).sum::<f32>() / 96.0;
+    let still = place("band", r#""axis":"vertical","from":0.55,"to":0.7,"feather":0.15"#, 0.0);
+    let (with, _, _) = target_for(reply_with_places(&format!("[{still}]")));
+    assert!(lift(&with).abs() < 1.0, "no change asked, none made: {}", lift(&with));
+    let up = place("band", r#""axis":"vertical","from":0.55,"to":0.7,"feather":0.15"#, 10.0);
+    let (with, _, _) = target_for(reply_with_places(&format!("[{up}]")));
+    assert!((lift(&with) - 10.0).abs() < 2.5, "+10 on the darkened ground: {}", lift(&with));
+}
+
 /// A place with a malformed selector is dropped with a note naming why; the
 /// statement and its other places stand.
 ///
@@ -535,154 +584,133 @@ fn the_fit_solves_the_frame_without_its_places_and_each_place_on_its_own() {
     assert_ne!(full.unwrap().as_bytes(), plain_full.unwrap().as_bytes(), "the place's move rides beside it");
 }
 
-/// THE HALO PROBE (a measurement, not a gate): a stated-look dump
-/// (`AUTOSHADE_PLACE_PROBE_DIR` = a folder holding `statement-frame.png`,
-/// `statement-sky.png`, `statement-place-1.png` and `statement-reply.json`
-/// whose `subject` area states the place's look) refitted two ways at
-/// `AUTOSHADE_PLACE_PROBE_EDGE` px (default 640): A — the whole target with
-/// the place in it, as round 3 fitted it; B — the frame without the place,
-/// then the place as a zone of its own. Prints, per way, the mean CIE76
-/// distance of the fitted render from the target in a ring 2–6 % of the
-/// frame width outside the place, inside it, and far from it.
+/// THE PLACE PROBE (a measurement, not a gate) over a stated-look dump:
+/// `AUTOSHADE_PLACE_PROBE_DIR` = a folder holding `statement-frame.png`,
+/// `statement-sky.png` (and `statement-subject.png` when the reply has a
+/// subject area), `statement-place-<k>.png` and `statement-reply.json` with
+/// its `places`. The target is rebuilt from the reply as the CURRENT code
+/// builds it (`StatementSession::with_places`' rule, at
+/// `AUTOSHADE_PLACE_PROBE_EDGE` px, default 640), then fitted the way
+/// `production_fit` fits it — the frame without the places, each place in
+/// its own zones. Prints each place zone's dials and, per place, the mean
+/// CIE76 distance of the render from the target inside it (the frame's own
+/// distance beside it), the render's L* spread over the target's (p10–p90;
+/// under 1 is flattening), the share of its pixels above L* 92 (render /
+/// target), and the ring 2–6 % of the frame width outside it.
 ///
-/// Ignored: two real zoned fits (CPU only; no segmenter is configured, so
-/// the zoned fit reads luminance ranges). Run by name with `--ignored`.
+/// Ignored: one real zoned fit (CPU only; no segmenter is configured, so the
+/// zoned fit reads luminance ranges). Run by name with `--ignored`.
 #[test]
-#[ignore = "a measurement over a stated-look dump; two real reverse fits"]
-fn halo_probe_on_a_dump() {
+#[ignore = "a measurement over a stated-look dump; one real reverse fit"]
+fn place_probe_on_a_dump() {
     let Some(dir) = std::env::var_os("AUTOSHADE_PLACE_PROBE_DIR").map(std::path::PathBuf::from) else {
         eprintln!("AUTOSHADE_PLACE_PROBE_DIR not set — nothing to measure");
         return;
     };
     let edge: u32 = std::env::var("AUTOSHADE_PLACE_PROBE_EDGE").ok().and_then(|s| s.parse().ok()).unwrap_or(640);
-    let load = |name: &str| image::open(dir.join(name)).expect(name);
-    let frame = load("statement-frame.png");
-    let frame = frame.resize(edge, edge, image::imageops::FilterType::Triangle);
+    let load = |name: &str| image::open(dir.join(name)).ok();
+    let frame = load("statement-frame.png").expect("the frame").resize(edge, edge, image::imageops::FilterType::Triangle);
     let (w, h) = (frame.width(), frame.height());
-    let gray = |name: &str| image::imageops::resize(&load(name).to_luma8(), w, h, image::imageops::FilterType::Triangle);
-    let (sky, place_mask) = (gray("statement-sky.png"), gray("statement-place-1.png"));
+    let gray = |name: &str| load(name).map(|i| image::imageops::resize(&i.to_luma8(), w, h, image::imageops::FilterType::Triangle));
     let reply: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("statement-reply.json")).unwrap()).unwrap();
-    let stated_of = |area: &str| -> look::AreaStatement {
-        let a = reply["areas"].as_array().unwrap().iter().find(|a| a["area"] == area).expect(area);
-        serde_json::from_value(a["stated"].clone()).unwrap()
-    };
-    // The base areas without the subject; the subject's stated look becomes
-    // the place's.
-    let m = measure_frame(&frame, Some(&sky));
-    let base_stated: Vec<(AreaName, look::AreaStatement)> = m.areas.iter().map(|a| (a.name, stated_of(a.name.as_str()))).collect();
-    let pw: Vec<f32> = place_mask.pixels().map(|p| f32::from(p.0[0]) / 255.0).collect();
-    let mut areas = m.areas.clone();
-    let measured_on: Vec<Vec<f32>> = areas.iter().map(|a| a.weight.clone()).chain(std::iter::once(pw.clone())).collect();
-    for a in &mut areas {
-        a.weight.iter_mut().zip(&pw).for_each(|(v, q)| *v *= 1.0 - q);
-    }
-    areas.push(look::Area { name: AreaName::Place1, weight: pw.clone() });
-    let mut stated = base_stated.clone();
-    stated.push((AreaName::Place1, stated_of("subject")));
+    let names: Vec<String> = reply["areas"].as_array().unwrap().iter().map(|a| a["area"].as_str().unwrap().to_string()).collect();
+    let subject = if names.iter().any(|n| n == "subject") { gray("statement-subject.png") } else { None };
+    let m = measure_areas(&frame, gray("statement-sky.png").as_ref(), subject.as_ref());
+    let base_stated: Vec<(AreaName, look::AreaStatement)> = m
+        .areas
+        .iter()
+        .map(|a| {
+            let r = reply["areas"].as_array().unwrap().iter().find(|r| r["area"] == a.name.as_str()).expect("the reply states every area");
+            (a.name, serde_json::from_value(r["stated"].clone()).unwrap())
+        })
+        .collect();
+    let places: Vec<(String, Vec<f32>, crate::advisor::place::PlaceChange)> = reply["places"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .filter_map(|(k, p)| {
+            let mask = gray(&format!("statement-place-{}.png", k + 1))?;
+            let c = &p["change"];
+            let arr = |v: &serde_json::Value| -> Vec<f32> { v.as_array().unwrap().iter().map(|x| x.as_f64().unwrap() as f32).collect() };
+            let dl = arr(&c["dl"]);
+            let dab: Vec<Vec<f32>> = c["dab"].as_array().unwrap().iter().map(arr).collect();
+            let change = crate::advisor::place::PlaceChange {
+                dl: std::array::from_fn(|i| dl[i]),
+                dab: std::array::from_fn(|i| [dab[i][0], dab[i][1]]),
+            };
+            Some((p["name"].as_str().unwrap().to_string(), mask.pixels().map(|v| f32::from(v.0[0]) / 255.0).collect(), change))
+        })
+        .collect();
+    assert!(!places.is_empty(), "the dump has places");
     let image_of = |px: Vec<[f32; 3]>| {
         image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| image::Rgb(look::rgb8_of(px[(y * w + x) as usize]))))
     };
-    let on: Vec<&[f32]> = measured_on.iter().map(Vec::as_slice).collect();
-    let full = image_of(look::moved_measured_on(&m.lab, &areas, &on, &stated).unwrap());
-    let base = image_of(look::moved(&m.lab, &m.areas, &base_stated).unwrap());
-    let scratch = std::env::temp_dir().join(format!("autoshade-halo-probe-{}", std::process::id()));
+    let base_moved = look::moved(&m.lab, &m.areas, &base_stated).unwrap();
+    let full = image_of(placed_on(&base_moved, places.iter().map(|(_, wt, c)| (wt.clone(), *c)).collect()).unwrap());
+    let base = image_of(base_moved);
+    let scratch = std::env::temp_dir().join(format!("autoshade-place-probe-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
     let png = scratch.join("frame.png");
     frame.to_rgb8().save(&png).unwrap();
     let cfg = crate::pipeline::advise_test_cfg("http://127.0.0.1:1");
-    let fit = |own: &image::DynamicImage, places: &LookPlaces<'_>| {
-        let (mut plate, mut cal) = super::super::fit_source(&png).expect("a baked plate");
-        let r = production_fit(&cfg, &png, &mut plate, &mut cal, own, LOOK_FIT.regions, places, crate::diag::silent()).expect("fit");
-        for sentence in r.recipe.rationale.split(". ").filter(|s| s.contains("place-1")) {
-            println!("halo probe note: {sentence}");
-        }
-        for m in r.recipe.masks.iter().filter(|m| m.name == "the sign") {
-            println!("halo probe zone: ev {} gains {:?} sat {} hue {} contrast {} amount {}", m.exposure_ev, m.color_gains, m.saturation, m.hue, m.contrast, m.amount);
-        }
-        crate::render::develop_preview(&plate, &r.recipe)
-    };
-    // The zone alone, on an identity fit of the frame (seconds, no fit): how
-    // far the place zone itself carries the place.
-    {
-        let raster_dir = scratch.join("zone-only");
-        std::fs::create_dir_all(&raster_dir).unwrap();
-        let mut report = crate::fit::fit_recipe(&frame, &frame);
-        let raster = crate::store::OwnedRaster::scratch(raster_dir.join("mask-zone-place.png"));
-        crate::fit_zoned::places::attach_place_zones(
-            &frame,
-            &full,
-            &mut report,
-            vec![crate::fit_zoned::places::PlaceZone { label: "place-1".into(), name: "the sign".into(), mask: &place_mask, raster }],
-        );
-        for m in report.recipe.masks.iter().filter(|m| m.name == "the sign") {
-            println!("halo probe zone-only: ev {} gains {:?} sat {} contrast {}", m.exposure_ev, m.color_gains, m.saturation, m.contrast);
-        }
-        for sentence in report.recipe.rationale.split(". ").filter(|s| s.contains("place-1")) {
-            println!("halo probe zone-only note: {sentence}");
-        }
-        let r = crate::render::develop_preview(&frame, &report.recipe);
-        let (l, t) = (look::lab_of_image(&r.to_rgb8()), look::lab_of_image(&full.to_rgb8()));
-        let f = look::lab_of_image(&frame.to_rgb8());
-        let de = |a: &[[f32; 3]], i: usize| ((a[i][0] - t[i][0]).powi(2) + (a[i][1] - t[i][1]).powi(2) + (a[i][2] - t[i][2]).powi(2)).sqrt();
-        let ins: Vec<usize> = (0..pw.len()).filter(|&i| pw[i] > 0.5).collect();
-        let mean = |a: &[[f32; 3]]| ins.iter().map(|&i| de(a, i)).sum::<f32>() / ins.len().max(1) as f32;
-        println!("halo probe zone-only: inside dE frame {:.2} -> zone {:.2}", mean(&f), mean(&l));
-    }
+    let masks: Vec<image::GrayImage> = places
+        .iter()
+        .map(|(_, wt, _)| image::GrayImage::from_fn(w, h, |x, y| image::Luma([(wt[(y * w + x) as usize] * 255.0).round() as u8])))
+        .collect();
     let started = std::time::Instant::now();
-    if std::env::var_os("AUTOSHADE_PLACE_PROBE_ZONE_ONLY").is_some() {
-        return;
+    let (mut plate, mut cal) = super::super::fit_source(&png).expect("a baked plate");
+    let look_places = LookPlaces { target: &full, masks: places.iter().zip(&masks).map(|((n, _, _), mk)| (n.clone(), mk)).collect() };
+    let r = production_fit(&cfg, &png, &mut plate, &mut cal, &base, LOOK_FIT.regions, &look_places, crate::diag::silent()).expect("fit");
+    for mk in r.recipe.masks.iter().filter(|mk| places.iter().any(|(n, _, _)| mk.name.starts_with(n.as_str()))) {
+        println!("place probe zone: {} — ev {} gains {:?} sat {} contrast {}", mk.name, mk.exposure_ev, mk.color_gains, mk.saturation, mk.contrast);
     }
-    let a = fit(&full, &LookPlaces { target: &full, masks: Vec::new() });
-    let b = fit(&base, &LookPlaces { target: &full, masks: vec![("the sign".into(), &place_mask)] });
-    // Distance from the place: a brute 2-pass chamfer over the hard mask.
-    let inside: Vec<bool> = pw.iter().map(|&v| v > 0.5).collect();
-    let mut d = vec![f32::INFINITY; inside.len()];
-    for (i, &v) in inside.iter().enumerate() {
-        if v {
-            d[i] = 0.0;
-        }
+    let render = crate::render::develop_preview(&plate, &r.recipe);
+    if let Some(out) = std::env::var_os("AUTOSHADE_PLACE_PROBE_OUT").map(std::path::PathBuf::from) {
+        std::fs::create_dir_all(&out).unwrap();
+        full.to_rgb8().save(out.join("probe-target.png")).unwrap();
+        render.to_rgb8().save(out.join("probe-render.png")).unwrap();
     }
-    let idx = |x: u32, y: u32| (y * w + x) as usize;
-    for y in 0..h {
-        for x in 0..w {
-            let mut v = d[idx(x, y)];
-            if x > 0 { v = v.min(d[idx(x - 1, y)] + 1.0); }
-            if y > 0 { v = v.min(d[idx(x, y - 1)] + 1.0); }
-            if x > 0 && y > 0 { v = v.min(d[idx(x - 1, y - 1)] + 1.414); }
-            if x + 1 < w && y > 0 { v = v.min(d[idx(x + 1, y - 1)] + 1.414); }
-            d[idx(x, y)] = v;
-        }
-    }
-    for y in (0..h).rev() {
-        for x in (0..w).rev() {
-            let mut v = d[idx(x, y)];
-            if x + 1 < w { v = v.min(d[idx(x + 1, y)] + 1.0); }
-            if y + 1 < h { v = v.min(d[idx(x, y + 1)] + 1.0); }
-            if x + 1 < w && y + 1 < h { v = v.min(d[idx(x + 1, y + 1)] + 1.414); }
-            if x > 0 && y + 1 < h { v = v.min(d[idx(x - 1, y + 1)] + 1.414); }
-            d[idx(x, y)] = v;
-        }
-    }
-    let (r0, r1, far) = (0.02 * w as f32, 0.06 * w as f32, 0.15 * w as f32);
-    let t = look::lab_of_image(&full.to_rgb8());
-    let report = |name: &str, img: &image::DynamicImage| {
-        let l = look::lab_of_image(&img.to_rgb8());
-        let de = |i: usize| ((l[i][0] - t[i][0]).powi(2) + (l[i][1] - t[i][1]).powi(2) + (l[i][2] - t[i][2]).powi(2)).sqrt();
-        let mean = |pick: &dyn Fn(usize) -> bool| {
-            let v: Vec<f32> = (0..l.len()).filter(|&i| pick(i)).map(de).collect();
-            v.iter().sum::<f32>() / v.len().max(1) as f32
-        };
-        println!(
-            "halo probe {name}: ring 2-6% mean dE {:.2}, inside {:.2}, far {:.2}",
-            mean(&|i| d[i] >= r0 && d[i] <= r1),
-            mean(&|i| inside[i]),
-            mean(&|i| d[i] > far)
-        );
+    let (rl, tl, fl) = (look::lab_of_image(&render.to_rgb8()), look::lab_of_image(&full.to_rgb8()), look::lab_of_image(&frame.to_rgb8()));
+    let de = |a: &[[f32; 3]], i: usize| ((a[i][0] - tl[i][0]).powi(2) + (a[i][1] - tl[i][1]).powi(2) + (a[i][2] - tl[i][2]).powi(2)).sqrt();
+    let spread = |a: &[[f32; 3]], ix: &[usize]| {
+        let mut v: Vec<f32> = ix.iter().map(|&i| a[i][0]).collect();
+        v.sort_by(f32::total_cmp);
+        v[v.len() * 9 / 10] - v[v.len() / 10]
     };
-    report("A (whole target, no place zone)", &a);
-    report("B (frame without the place, place as its own zone)", &b);
-    println!("halo probe: {w}x{h}, {:.0} s", started.elapsed().as_secs_f32());
+    for (name, wt, _) in &places {
+        let inside: Vec<usize> = (0..wt.len()).filter(|&i| wt[i] > 0.5).collect();
+        if inside.is_empty() {
+            continue;
+        }
+        let mean = |a: &[[f32; 3]], ix: &[usize]| ix.iter().map(|&i| de(a, i)).sum::<f32>() / ix.len().max(1) as f32;
+        let bright = |a: &[[f32; 3]]| inside.iter().filter(|&&i| a[i][0] > 92.0).count() as f32 / inside.len() as f32;
+        // The ring: pixels within 2–6 % of the width of the place, outside it.
+        let (r0, r1) = ((0.02 * w as f32) as i64, (0.06 * w as f32) as i64);
+        let hard: Vec<bool> = wt.iter().map(|&v| v > 0.5).collect();
+        let near = |i: usize, r: i64| {
+            let (x, y) = ((i % w as usize) as i64, (i / w as usize) as i64);
+            (-r..=r).step_by((r / 4).max(1) as usize).any(|dy| {
+                (-r..=r).step_by((r / 4).max(1) as usize).any(|dx| {
+                    let (xx, yy) = (x + dx, y + dy);
+                    xx >= 0 && yy >= 0 && xx < w as i64 && yy < h as i64 && hard[(yy * w as i64 + xx) as usize]
+                })
+            })
+        };
+        let ring: Vec<usize> = (0..wt.len()).filter(|&i| wt[i] < 0.02 && near(i, r1) && !near(i, r0)).collect();
+        println!(
+            "place probe {name}: inside dE {:.2} (frame {:.2}), L spread render/target {:.2}, L>92 {:.3}/{:.3}, ring dE {:.2} (frame {:.2})",
+            mean(&rl, &inside),
+            mean(&fl, &inside),
+            spread(&rl, &inside) / spread(&tl, &inside).max(1e-3),
+            bright(&rl),
+            bright(&tl),
+            mean(&rl, &ring),
+            mean(&fl, &ring)
+        );
+    }
+    println!("place probe: {w}x{h}, {:.0} s", started.elapsed().as_secs_f32());
     let _ = std::fs::remove_dir_all(crate::store::develop_dir(&png));
     let _ = std::fs::remove_dir_all(scratch);
 }

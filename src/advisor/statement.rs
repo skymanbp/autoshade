@@ -340,7 +340,8 @@ each edge as a fraction of the frame (about 0.05); kind \"radial\" - an ellipse 
 rx (of the width) and ry (of the height), feather the soft part as a fraction of the radius (about 0.3). \
 within \"sky\" or \"ground\" confines it to that area (\"the far mesas\" = a band of heights within \
 \"ground\"), \"any\" does not. You cannot read a place's numbers before you name it, so its change is \
-RELATIVE to what it measures now: dL adds to L* at the five tonal anchors, dab_shadows / dab_mids / \
+RELATIVE, ON TOP of the look your area numbers above give it (0 everywhere = the place looks as the \
+rest of its area): dL adds to L* at the five tonal anchors, dab_shadows / dab_mids / \
 dab_highlights add to its (a*, b*) in its shadows, midtones and highlights, each within -40..40. Fields a \
 kind does not use are null; with no place-bound clause, \"places\" is an empty list.";
 

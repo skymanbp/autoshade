@@ -433,6 +433,8 @@ pub struct StatementSession<'a> {
     phrases: Vec<Option<String>>,
     frame_jpeg: Vec<u8>,
     notes: Vec<Note>,
+    /// The rounds asked so far: the dump keeps each in its own folder.
+    rounds: std::cell::Cell<usize>,
 }
 
 impl<'a> StatementSession<'a> {
@@ -507,6 +509,7 @@ impl<'a> StatementSession<'a> {
             phrases,
             frame_jpeg,
             notes,
+            rounds: std::cell::Cell::new(0),
         })
     }
 
@@ -559,27 +562,36 @@ impl<'a> StatementSession<'a> {
         )
         .map_err(anyhow::Error::from)
         .context("the look statement call")?;
-        // The statement's own places, cut and measured on the frame; each
-        // takes its share of every pixel from the areas under it.
+        // The statement's own places, cut on the frame.
         let mut notes = self.notes.clone();
-        let (areas, measured_on, stated, places, masks) = self.with_places(&statement, &mut notes);
+        let (layers, places, masks) = self.with_places(&statement, &mut notes);
         // The synthetic target, at the frame's own size: the frame moved to
-        // the stated numbers — on an adjust that carries masks or effects, the
-        // same move laid on the frame without them.
-        let measured_on: Vec<&[f32]> = measured_on.iter().map(Vec::as_slice).collect();
-        let moved = look::moved_measured_on(&self.measured.lab, &areas, &measured_on, &stated)?;
-        let target = self.target_of(moved);
+        // the stated numbers, the places laid on top of the areas' move — on
+        // an adjust that carries masks or effects, the same move laid on the
+        // frame without them.
+        let base_moved = look::moved(&self.measured.lab, &self.measured.areas, &statement.areas)?;
         // With places, the fit's own target is the frame WITHOUT them (the
         // base areas' move alone), so neither the colour field nor the tiles
         // see a small place's change to smear it into its neighbours; each
         // place is then solved inside its own mask.
-        let fit_target = if places.is_empty() {
-            None
+        let (target, fit_target) = if places.is_empty() {
+            (self.target_of(base_moved), None)
         } else {
-            Some(self.target_of(look::moved(&self.measured.lab, &self.measured.areas, &statement.areas)?))
+            let moved = placed_on(&base_moved, layers)?;
+            (self.target_of(moved), Some(self.target_of(base_moved)))
         };
+        let round = self.rounds.get() + 1;
+        self.rounds.set(round);
         if let Some(dir) = &self.tools.dump
-            && let Err(e) = dump(dir, &self.frame, [self.sky.as_ref(), self.subject.as_ref()], &masks, &target, &statement, &self.measured.looks)
+            && let Err(e) = dump(
+                &dir.join(format!("round-{round}")),
+                &self.frame,
+                [self.sky.as_ref(), self.subject.as_ref()],
+                &masks,
+                &target,
+                &statement,
+                &self.measured.looks,
+            )
         {
             diag.warn(format!("the stated-look dump could not be written ({e:#})"));
         }
@@ -651,29 +663,21 @@ impl<'a> StatementSession<'a> {
         image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| image::Rgb(look::rgb8_of(pixels[(y * w + x) as usize]))))
     }
 
-    /// The base areas and their stated numbers, with the statement's places
-    /// added: each place cut on the frame (an object by the segmenter, its
-    /// alpha softened as the base areas' are; a band or an ellipse by its own
-    /// feathered geometry), confined to the sky or the ground when it says
-    /// so, measured, and its relative change turned into an absolute look.
-    /// A place takes `w` of every pixel from what the areas before it hold
-    /// there, so the weights still sum to 1 and an extra area blends into its
-    /// surroundings across its soft edge. A place that cannot be cut, or that
-    /// selects next to nothing, is dropped with a note, as is every place the
-    /// reply named and the parser refused. Every area keeps the curve its own
-    /// full selection measured (`look::moved_measured_on`), so a place
-    /// changes only the pixels it covers.
+    /// The statement's places, cut on the frame: an object by the segmenter,
+    /// its alpha softened as the base areas' are; a band or an ellipse by its
+    /// own feathered geometry; confined to the sky or the ground when it says
+    /// so. Returns each kept place's soft weight with its change (laid on by
+    /// [`placed_on`]), the kept places, and their masks. A place that cannot
+    /// be cut, or that selects next to nothing, is dropped with a note, as is
+    /// every place the reply named and the parser refused.
     #[allow(clippy::type_complexity)]
     fn with_places(
         &self,
         statement: &Statement,
         notes: &mut Vec<Note>,
-    ) -> (Vec<look::Area>, Vec<Vec<f32>>, Vec<(AreaName, AreaStatement)>, Vec<crate::advisor::place::Place>, Vec<image::GrayImage>) {
+    ) -> (Vec<(Vec<f32>, crate::advisor::place::PlaceChange)>, Vec<crate::advisor::place::Place>, Vec<image::GrayImage>) {
         use crate::advisor::place::{self, Selector, Within};
-        let mut areas = self.measured.areas.clone();
-        // Each area is measured on the selection the model saw it with.
-        let mut measured_on: Vec<Vec<f32>> = areas.iter().map(|a| a.weight.clone()).collect();
-        let mut stated = statement.areas.clone();
+        let mut layers = Vec::new();
         let mut kept = Vec::new();
         let mut masks = Vec::new();
         let drop = |notes: &mut Vec<Note>, name: &str, why: String| {
@@ -706,25 +710,67 @@ impl<'a> StatementSession<'a> {
                 (_, None) => {}
             }
             let share = weight.iter().map(|&v| f64::from(v)).sum::<f64>() / weight.len().max(1) as f64;
-            let Some(name) = AreaName::place(kept.len()) else { break };
+            if kept.len() == place::MAX_PLACES {
+                break;
+            }
             if share < place::MIN_PLACE_SHARE {
                 drop(notes, &p.name, format!("it selected {:.2}% of the frame, next to nothing", share * 100.0));
                 continue;
             }
-            for a in &mut areas {
-                for (v, &q) in a.weight.iter_mut().zip(&weight) {
-                    *v *= 1.0 - q;
-                }
-            }
-            let measured = look::measure(&self.measured.lab, &weight);
-            stated.push((name, place::stated_for(&measured, &p.change)));
             masks.push(image::GrayImage::from_fn(w, h, |x, y| image::Luma([(weight[(y * w + x) as usize] * 255.0).round() as u8])));
-            measured_on.push(weight.clone());
-            areas.push(look::Area { name, weight });
+            layers.push((weight, p.change));
             kept.push(p.clone());
         }
-        (areas, measured_on, stated, kept, masks)
+        (layers, kept, masks)
     }
+}
+
+/// The statement's places laid ON TOP of the base areas' move: `base` is the
+/// frame moved to the areas' stated numbers (sRGB 0..=1), and each place's
+/// relative change is read against what that move made of its pixels — its
+/// numbers measured on `base`, the change added (`place::stated_for`), the
+/// tone curve and band offsets built from them and laid on with the place's
+/// soft weight, every pixel the places leave keeping `base` as it is. A place
+/// takes `w` of every pixel from the places before it, so overlapping places
+/// share a pixel and never stack.
+///
+/// Why on top of the base move and not of the frame: a place is a clause of
+/// the brief bound to a spot ("the last warm light only on the far mesas"),
+/// a deviation from the look its area is given. Read against the neutral
+/// frame, the same small change UNDID the area's move inside the place: the
+/// live canyon of 2026-11-22 darkened its ground to a blue hour (L* 49 -> 34
+/// at the median) and its sky (82 -> 49), and the two places it named — the
+/// far mesas' warm light and the horizon haze, changes of a few L* — came
+/// back at the neutral frame's brightness, a bright orange band and a pale
+/// strip in a dark frame that the fit could reach only with extreme dials.
+pub(crate) fn placed_on(
+    base: &[[f32; 3]],
+    places: Vec<(Vec<f32>, crate::advisor::place::PlaceChange)>,
+) -> Result<Vec<[f32; 3]>, look::UnstatedArea> {
+    let lab: Vec<[f32; 3]> = base.iter().map(crate::fit::cie_lab).collect();
+    let mut areas: Vec<look::Area> = Vec::with_capacity(places.len());
+    let mut measured_on: Vec<Vec<f32>> = Vec::with_capacity(places.len());
+    let mut stated = Vec::with_capacity(places.len());
+    for (k, (weight, change)) in places.into_iter().enumerate() {
+        let Some(name) = AreaName::place(k) else { break };
+        for a in &mut areas {
+            for (v, &q) in a.weight.iter_mut().zip(&weight) {
+                *v *= 1.0 - q;
+            }
+        }
+        stated.push((name, crate::advisor::place::stated_for(&look::measure(&lab, &weight), &change)));
+        measured_on.push(weight.clone());
+        areas.push(look::Area { name, weight });
+    }
+    let on: Vec<&[f32]> = measured_on.iter().map(Vec::as_slice).collect();
+    let moved = look::moved_measured_on(&lab, &areas, &on, &stated)?;
+    // A pixel no place touches is the areas' move itself, not its round trip
+    // through CIELAB.
+    Ok(moved
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| if areas.iter().all(|a| a.weight[i] <= 0.0) { base[i] } else { p })
+        .collect())
 }
 
 /// The statement path's first round for ONE fresh analysis: measure the
@@ -748,7 +794,9 @@ pub fn statement_recipe(
 }
 
 /// The diagnostic dump (`AUTOSHADE_STATEMENT_DUMP`): what one paid statement
-/// produced, enough to fit it again without paying — the frame that was
+/// round produced, in that round's own folder (`round-1`, `round-2`, so a
+/// revision never overwrites the first round), enough to fit it again
+/// without paying — the frame that was
 /// measured, the sky and subject masks at its size (as the move read them), the synthetic target the fit was
 /// handed, and the validated statement with each area's measured numbers
 /// beside its stated ones. No file name, no key, no request text.
