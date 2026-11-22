@@ -317,6 +317,11 @@ improvement and must not be offered.",
 mod choice;
 pub use choice::{judge_choice, Choice, ChoiceImages};
 
+// The stated-look analysis's judgement: the instruction check first, the
+// technical gate beside it.
+mod instruction;
+pub use instruction::{judge_instruction, InstructionAsk, InstructionJudgement};
+
 pub(super) fn task_instruction(task: JudgeTask, intent: Option<GradeIntent<'_>>) -> String {
     let base = match task {
         JudgeTask::Develop => {
