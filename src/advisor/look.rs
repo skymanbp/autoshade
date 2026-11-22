@@ -68,6 +68,12 @@ pub enum AreaName {
     /// Everything but the subject, when the subject is stated and the rest is
     /// too uniform in sky or ground to split.
     Background,
+    /// The statement's own places ([`super::place`]), in the order it named
+    /// them: never asked for in the `areas` object, cut and measured by the
+    /// engine after the reply.
+    Place1,
+    Place2,
+    Place3,
 }
 
 impl AreaName {
@@ -78,7 +84,15 @@ impl AreaName {
             AreaName::Frame => "frame",
             AreaName::Subject => "subject",
             AreaName::Background => "background",
+            AreaName::Place1 => "place-1",
+            AreaName::Place2 => "place-2",
+            AreaName::Place3 => "place-3",
         }
+    }
+
+    /// The name of the statement's `k`-th place (0-based), when there is one.
+    pub fn place(k: usize) -> Option<Self> {
+        [AreaName::Place1, AreaName::Place2, AreaName::Place3].get(k).copied()
     }
 }
 
@@ -437,10 +451,26 @@ pub fn moved(
     areas: &[Area],
     stated: &[(AreaName, AreaStatement)],
 ) -> Result<Vec<[f32; 3]>, UnstatedArea> {
+    let measured_on: Vec<&[f32]> = areas.iter().map(|a| a.weight.as_slice()).collect();
+    moved_measured_on(lab, areas, &measured_on, stated)
+}
+
+/// [`moved`] where each area's tone curve and band offsets are built from the
+/// numbers it measures on `measured_on[i]` (the weight the model saw it
+/// with) while its move is laid on with `areas[i].weight`. A statement's
+/// places take their share of the pixels from the areas under them: those
+/// areas keep the curves their full selection measured, so a place changes
+/// only the pixels it covers.
+pub fn moved_measured_on(
+    lab: &[[f32; 3]],
+    areas: &[Area],
+    measured_on: &[&[f32]],
+    stated: &[(AreaName, AreaStatement)],
+) -> Result<Vec<[f32; 3]>, UnstatedArea> {
     let mut acc = vec![[0.0f64; 4]; lab.len()]; // weighted L, a, b, and the weight
-    for area in areas {
+    for (i, area) in areas.iter().enumerate() {
         let want = stated.iter().find(|(n, _)| *n == area.name).map(|(_, s)| s).ok_or(UnstatedArea(area.name))?;
-        let m = measure_full(lab, &area.weight);
+        let m = measure_full(lab, measured_on.get(i).copied().unwrap_or(&area.weight));
         let curve = ToneCurve::through(&m.look.l, &want.l);
         let mut centres = Vec::with_capacity(3);
         let mut offsets: [Vec<f64>; 2] = [Vec::with_capacity(3), Vec::with_capacity(3)];

@@ -18,6 +18,7 @@
 use serde_json::{Value, json};
 
 use super::look::{AreaLook, AreaName, AreaStatement};
+use super::place::{DroppedPlace, Place};
 use super::analysis::AnalysisRole;
 use super::{AdvisorError, BoundedUntrustedText, VisionFrame, VisionRequest};
 use crate::config::Config;
@@ -78,6 +79,8 @@ pub struct StatementAsk<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct Revision<'a> {
     pub previous: &'a [(AreaName, AreaStatement)],
+    /// The places the first statement defined.
+    pub previous_places: &'a [Place],
     /// The first statement's fitted result, a JPEG at the advisor's edge: the
     /// request's last image.
     pub result_jpeg: &'a [u8],
@@ -97,6 +100,11 @@ pub struct Statement {
     pub guides: Vec<usize>,
     /// The stated numbers, one per area of the request, in its order.
     pub areas: Vec<(AreaName, AreaStatement)>,
+    /// The places the statement defined for clauses bound to a place or an
+    /// object, validated one by one ([`super::place`]).
+    pub places: Vec<Place>,
+    /// The places it named that could not be used, and why.
+    pub dropped: Vec<DroppedPlace>,
 }
 
 fn one_decimal(v: &[f32]) -> String {
@@ -276,6 +284,9 @@ compared it with the brief and found: \"{}\"",
         for (n, s) in rev.previous {
             text.push_str(&format!("\n    {}", stated_line(*n, s)));
         }
+        for p in rev.previous_places {
+            text.push_str(&format!("\n    {}", super::place::place_line(p)));
+        }
         text.push_str(&format!("\nIMAGE {image} measures:"));
         for (n, a) in rev.result_areas {
             text.push_str(&format!("\n    {}", area_line(*n, a, "it")));
@@ -284,10 +295,11 @@ compared it with the brief and found: \"{}\"",
             "\nState the numbers again, for IMAGE 1's areas as before, so the finished picture carries out the \
 brief FULLY: go FURTHER wherever the brief is under-done (where the result fell short of what you stated, \
 state past it); pull back only where the reviewer named a technical defect (clipping, halos, banding, \
-broken colour).",
+broken colour). You may add, move or drop places as the review asks.",
         );
         frames.push(VisionFrame { b64: b64(rev.result_jpeg), detail: "high" });
     }
+    text.push_str(PLACES_PARAGRAPH);
     let guides = if !ask.phrases.is_empty() {
         "the numbers of the finished photographs you used as direct guides, or an empty list"
     } else {
@@ -296,10 +308,14 @@ broken colour).",
     text.push_str(&format!(
         "\n\nAnswer ONLY one JSON object, no prose around it:\n\
 {{\"look\": \"<one sentence naming the finished look>\", \"guides\": [{guides}], \"areas\": {{<for each of {}>: \
-{{\"L\": [five numbers, the same anchors], \"ab_shadows\": [a, b], \"ab_mids\": [a, b], \"ab_highlights\": [a, b]}}}}}}\n\
+{{\"L\": [five numbers, the same anchors], \"ab_shadows\": [a, b], \"ab_mids\": [a, b], \"ab_highlights\": [a, b]}}}}, \
+\"places\": [<zero to {} places, each {{\"name\", \"kind\", \"x\", \"y\", \"axis\", \"from\", \"to\", \"rx\", \"ry\", \
+\"feather\", \"within\", \"dL\": [five changes], \"dab_shadows\": [da, db], \"dab_mids\": [da, db], \"dab_highlights\": [da, db]}}, \
+null where a kind does not use a field>]}}\n\
 Rules: each L list is non-decreasing; an area keeps a believable tonal range (do not flatten it); \
 highlights stay below 98 unless they are light sources.",
-        names.join(", ")
+        names.join(", "),
+        super::place::MAX_PLACES
     ));
     if let Some(block) = phrases_block(ask.phrases) {
         let block = BoundedUntrustedText::new(&block, super::REFERENCE_BUDGET_BYTES, &[]);
@@ -309,6 +325,24 @@ highlights stay below 98 unless they are light sources.",
     }
     VisionRequest { instruction: text, frames, schema: Some(("look_statement", statement_schema(ask.areas))) }
 }
+
+/// When and how the statement defines a PLACE of its own ([`super::place`]).
+pub(crate) const PLACES_PARAGRAPH: &str = "\n\nPLACES. The areas above are moved by TONE: a change to \
+\"ground highlights\" reaches every bright ground pixel, wherever it is. When a clause of the brief is \
+bound to a PLACE or an OBJECT - \"warm light only on the far mesas\", \"make the sign redder\", \"darken \
+the left foreground\" - define that place in \"places\" (at most 3) and state its change there, and leave \
+the base area's numbers for the rest of it. Do NOT use a place for a mood or a colour that belongs to a \
+whole area or to the whole picture: that is what the areas are for. A place is cut by ONE selector (frame \
+coordinates 0..1, origin top-left): kind \"object\" - the object under the point x, y, cut by a local \
+segmenter (put the point squarely on the object); kind \"band\" - axis \"vertical\" for a range of heights \
+from the top (from, to), \"horizontal\" for a range of widths from the left, feather the soft margin beyond \
+each edge as a fraction of the frame (about 0.05); kind \"radial\" - an ellipse centred at x, y with radii \
+rx (of the width) and ry (of the height), feather the soft part as a fraction of the radius (about 0.3). \
+within \"sky\" or \"ground\" confines it to that area (\"the far mesas\" = a band of heights within \
+\"ground\"), \"any\" does not. You cannot read a place's numbers before you name it, so its change is \
+RELATIVE to what it measures now: dL adds to L* at the five tonal anchors, dab_shadows / dab_mids / \
+dab_highlights add to its (a*, b*) in its shadows, midtones and highlights, each within -40..40. Fields a \
+kind does not use are null; with no place-bound clause, \"places\" is an empty list.";
 
 /// One area's STATED numbers, in the measured line's shape.
 fn stated_line(name: AreaName, s: &AreaStatement) -> String {
@@ -361,11 +395,12 @@ pub(crate) fn statement_schema(areas: &[(AreaName, AreaLook)]) -> Value {
     json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["look", "guides", "areas"],
+        "required": ["look", "guides", "areas", "places"],
         "properties": {
             "look": {"type": "string"},
             "guides": {"type": "array", "items": {"type": "integer"}},
-            "areas": {"type": "object", "additionalProperties": false, "required": required, "properties": props}
+            "areas": {"type": "object", "additionalProperties": false, "required": required, "properties": props},
+            "places": {"type": "array", "items": super::place::place_schema()}
         }
     })
 }
@@ -439,7 +474,8 @@ pub fn parse_statement(
         }
         out.push((name, AreaStatement { l, ab }));
     }
-    Ok(Statement { look, guides, areas: out })
+    let (places, dropped) = super::place::parse_places(v.get("places"), secrets).map_err(refuse)?;
+    Ok(Statement { look, guides, areas: out, places, dropped })
 }
 
 /// ONE statement call on the analysis role: the request built by

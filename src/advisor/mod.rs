@@ -22,6 +22,7 @@ mod heuristic;
 mod judge;
 // The look statement's numbers: what an area measures, and a frame moved to stated numbers.
 pub mod look;
+pub mod place;
 mod openai;
 // The look statement call: the finished appearance of each area, stated in CIELAB numbers.
 pub mod statement;
