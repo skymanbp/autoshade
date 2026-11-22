@@ -1718,11 +1718,13 @@ readers, never by the silent probes.
 
 ### Method
 
-`analyze`/`auto` asks the configured vision role for a structured proposal,
+`analyze`/`auto` asks the analysis role — the one role for every AI call
+except image generation, on the `claude` CLI (subscription) or an
+OpenAI-compatible API — for a structured proposal,
 validates it through the catalogue and schema, clamps it into a bounded
 `EditRecipe`, and renders locally. The optional verifier is data-only—it sees
-the structured proposal, not photo pixels—and all Responses requests set
-`store:false`; a visual judge may buy one guided revision, but the replacement
+the structured proposal, not photo pixels—and all Responses requests on the
+API path set `store:false`; a visual judge may buy one guided revision, but the replacement
 is adopted only when its rescore is at least the original score.
 
 Since v1.18.0 the analysis can also answer APPEARANCE rather than control

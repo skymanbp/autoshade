@@ -1765,11 +1765,26 @@ this trait.)
 > each proposal — the schema does not carry rasters, so the selection is never
 > the model's to draw.
 
-| Role | Provider options | Sees pixels? | Job |
+Settings keep exactly TWO AI roles (owner ruling 2026-11-21): **analysis**
+answers every large-model call except image generation, and **image** only
+generates and edits images (`generative.rs`). Every analysis vision call goes
+through ONE entry, `advisor::analysis::AnalysisRole`, which reads the
+provider, model, key, base URL, tier and API style from the analysis settings
+— no caller picks a model or a credential. `api` sends
+`advisor::post_vision` (the Responses API, or Chat Completions when the
+endpoint has no `/responses` — the analysis role's **API style**); `oauth`
+runs the `claude` CLI with `--input-format stream-json --output-format
+stream-json --verbose` and the pictures as base64 image blocks on stdin, a
+strict schema as `--json-schema`, the answer read from the final `result`
+event's `structured_output` (else `result`) — `advisor/claude_vision.rs`,
+with the verifier's isolation flags and run mechanics.
+
+| Step (all on the analysis role unless marked) | Provider options | Sees pixels? | Job |
 |------|------------------|--------------|-----|
-| **Image advisor** (图像) | OpenAI-compatible vision over HTTP — the Responses API, or Chat Completions when the endpoint has no `/responses` (**API style** in Settings, `advisor::post_vision`; default `gpt-5.5`); Settings offers **API** (a real key) or **OAuth** (a local Codex bridge fronting a ChatGPT subscription) | **yes** (preview) | Look at the photo → emit an `EditRecipe`. The `claude` CLI has no image input in print mode, so this role never uses the claude OAuth path. |
-| **Analyst / verifier** (分析) | **OAuth** (`claude` CLI, default model `opus`) **or** API (OpenAI-compatible chat) | **no** (data only) | Reason over EXIF/histogram; **acceptance-verify** the recipe (ranges sane? consistent with metadata & intent? confidence adequate?) and flag/veto bad recipes. |
-| **Visual judge** (R20, `advisor::judge` — reuses the image role's endpoint/key, not a third credential) | same OpenAI-compatible vision endpoint as the image role | **yes** (reference + candidate renders) | Score a RESULT against a reference (strict-schema `{score, decision, critique, hint}`). Two consumers: the analyze closed loop (proposal rendered → judged → guided revisions, each adopted only when the judge, shown the starting frame, the held render and the candidate render in ONE call (`judge_choice`), prefers the candidate; a tie keeps the held develop) and the reverse-fit's opt-in AI review (target vs fitted render). Since R23-6 the fit review's `hint` is SHOWN (R20 dropped it silently) and, with the opt-in retry (`match --deep`; the GUI's reviewed strength step), is read by `advisor::hint_action` as a CHOICE among the app's own bounded moves (`FitAction`) — never as a parameter value, which is why the closed list lives beside the reply it reads. |
+| **Proposer** (`advisor::openai`, the historical name) | the analysis role: **OAuth** (`claude` CLI, default model `opus`) or **API** (OpenAI-compatible vision; a model id that takes images) | **yes** (preview) | Look at the photo → emit an `EditRecipe`. |
+| **Verifier** (分析) | the analysis role: OAuth (`claude` CLI) **or** API (OpenAI-compatible chat, `/chat/completions`) | **no** (data only) | Reason over EXIF/histogram; **acceptance-verify** the recipe (ranges sane? consistent with metadata & intent? confidence adequate?) and flag/veto bad recipes. |
+| **Image generation** (图像 — the image role) | OpenAI's `/images/edits` or a custom endpoint template over an OpenAI-compatible key, or a local Codex bridge fronting a ChatGPT subscription | **yes** | Reimagine, Generative Fill, AI edit. |
+| **Visual judge** (R20, `advisor::judge`) | the analysis role, like the proposer | **yes** (reference + candidate renders) | Score a RESULT against a reference (strict-schema `{score, decision, critique, hint}`). Two consumers: the analyze closed loop (proposal rendered → judged → guided revisions, each adopted only when the judge, shown the starting frame, the held render and the candidate render in ONE call (`judge_choice`), prefers the candidate; a tie keeps the held develop) and the reverse-fit's opt-in AI review (target vs fitted render). Since R23-6 the fit review's `hint` is SHOWN (R20 dropped it silently) and, with the opt-in retry (`match --deep`; the GUI's reviewed strength step), is read by `advisor::hint_action` as a CHOICE among the app's own bounded moves (`FitAction`) — never as a parameter value, which is why the closed list lives beside the reply it reads. |
 
 > The verifier judges at the **data level** — recipe + histogram/clipping stats +
 > the advisor's rationale — *without* re-doing vision. The R20 judge is the
@@ -1777,7 +1792,7 @@ this trait.)
 > of the look-mutation chain (post style-distillation, WB-anchored by the one
 > hoisted calibration snapshot, refine masks carried into the render clone),
 > and every adopt/keep/failure branch discloses through the rationale. It is
-> a paid vision call, so it is an explicit caller decision: interactive
+> one more analysis call with images, so it is an explicit caller decision: interactive
 > analyze surfaces pass `judge = true`; `batch` and `eval` pass `false`.
 
 **Two ways to answer, and when the second is tried** (v1.18.0, `pipeline::produce_develop`,
@@ -1792,7 +1807,7 @@ and the Normal-mode presets are unchanged). The STATEMENT path
    ground, or one area `frame` when either is under 3% of it;
 3. `advisor::look::measure` reads each area in CIELAB: L* at the 2/25/50/75/98%
    weighted quantiles and the mean (a*, b*) of its three L* terciles;
-4. ONE image-role call (`advisor::statement::ask_statement`, strict schema
+4. ONE analysis-role call (`advisor::statement::ask_statement`, strict schema
    `look_statement`) shows the frame and those numbers and gets back the same
    numbers for the finished picture plus a sentence naming the look. The
    library's hits always go as their look phrases (`library::phrases_line`) in
@@ -1964,11 +1979,12 @@ trait Advisor {                      // one trait, many providers
     // reference, direction, revision hint, WB anchor, grade strength) so a new
     // input cannot be silently dropped by a call site that still compiles.
     fn propose(&self, img: &Preview, meta: &Meta, hist: &Histogram,
-               ctx: &ProposeContext) -> Result<EditRecipe>;                // image role
+               ctx: &ProposeContext) -> Result<EditRecipe>;                // analysis role (vision)
     fn verify(&self, recipe: &EditRecipe, meta: &Meta, hist: &Histogram,
               intent: &GradeIntent) -> Result<Verdict>;                    // analyst role
 }
-// propose: OpenAiProvider (HTTP vision)        |  HeuristicProposer (no-key baseline)
+// propose: OpenAiProvider (analysis::AnalysisRole: HTTP vision | claude CLI stream-json)
+//          |  HeuristicProposer (no-AI baseline)
 // verify:  ClaudeProvider (claude CLI -p OAuth) |  OpenAiVerifier (HTTP chat, OpenAI-compatible)
 ```
 
@@ -2445,7 +2461,9 @@ never hardcoded from memory.
 
 ### 4.3 Claude analyst / verifier (M1)
 
-The verifier (analysis role) runs one of two providers (set in Settings):
+The verifier runs on the analysis role — the same role as the proposer, the
+judge and every other AI call except image generation — with one of two
+providers (set in Settings):
 **OAuth** — the `claude` CLI for non-image reasoning + acceptance verification via
 `claude -p --setting-sources "" --strict-mcp-config --disable-slash-commands
 --output-format json --model <opus>` (default `opus`), reusing Claude Code

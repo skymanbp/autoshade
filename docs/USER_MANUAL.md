@@ -64,8 +64,8 @@ on; if it cannot start, the line says so. The
 folder is kept in Normal's own reference file, so it never replaces the
 reference library you built in Landscape. **Look strength** sets how strong
 the look is (65 by default). The line under it says what happened; without
-an image key set in Settings (⚙) the app uses a simple built-in look instead
-and says so.
+the analysis model set up in Settings (⚙) the app uses a simple built-in look
+instead and says so.
 
 **Fine-tune.** **Brightness**, **Contrast**, **Warmth** and **Vividness** move
 the photo on top of the one-click result. Warmth runs from −100 (cooler) to
@@ -132,7 +132,7 @@ search that finds the person and no face takes the **Face**, **Eyes** and
 **Skin** masks away.
 **✨ AI portrait look** sends the photo to the AI with a short description of a
 portrait look — softer skin, brighter eyes, a calmer background — at the
-**Look strength** you set; it needs an image key in Settings (⚙), and
+**Look strength** you set; it needs the analysis model in Settings (⚙), and
 `Ctrl+Z` goes back. The faces, eyes and background the AI asks for are found
 on this computer the same way, never from coordinates the AI makes up. The
 look replaces the photo's look; the masks the search made come back under it,
@@ -155,7 +155,7 @@ the limits in another mode, or undo back to such an edit; turning it on brings t
 status line says how many. **🤖 Remove blemishes** has the AI find small
 spots and blemishes and heals each from the skin around it, the way
 **🤖 AI heal (auto)** under **Heal (pixel)** does, but only the spots on the face (the heal of a spot at the face's edge
-reaches a little past it); it needs the faces found and an image key in Settings (⚙),
+reaches a little past it); it needs the faces found and the analysis model in Settings (⚙),
 the status line says how many spots were healed on the face, and `Ctrl+Z`
 goes back. When no face was found, this group and the
 next are greyed and say **No face found in this photo**.
@@ -1303,11 +1303,11 @@ Three environment overrides steer the reference library, each read in exactly on
 | `AUTOSHADE_STYLE_DESCRIBE` | `1`/`0` — write look phrases with the local model during `library-build`. Set (any value) beats the GUI preference; `--describe` beats both. |
 | `AUTOSHADE_SEND_REFERENCE_IMAGE` | `1`/`0` — also send the reference photos themselves (not just their phrases) with `analyze`/`auto` proposals; `--reference-image` turns it on per run. Destination-trust: only your own environment or user-level settings can set it — a downloaded photo pack's `.env` cannot, because it decides whether your photograph goes on the wire. `batch` never sends one. |
 
-`match` itself is local inverse rendering and needs no key. Its optional
-`--ai-judge` and `--deep` review paths do (and so does `--level reviewed`);
-`--deep` permits one guided retry.
+`match` itself is local inverse rendering and needs no AI. Its optional
+`--style-prompt`, `--ai-judge` and `--deep` paths use the analysis model (and
+so does `--level reviewed`); `--deep` permits one guided retry.
 `heal` can use a supplied mask offline, while its automatic detector uses the
-vision role.
+analysis model.
 
 ## Lightroom and XMP interoperability
 
@@ -1376,19 +1376,27 @@ whether a newer one is out — [Check for updates](#check-for-updates)). The
 **Save settings** button at the bottom of the Folders, AI models and Advanced
 pages saves those three pages' fields together.
 
-Open the **AI models** page to configure the image/vision role and the analysis-verifier
-role. The image role uses an OpenAI-compatible API for visual proposals and
-generative images: any server that speaks that API works from its base URL
-and a key. **API style** says which request shape the vision calls use —
-**Auto** (the default) tries the Responses API and, when the server answers
-404 or 405 there, sends the same call as a Chat Completion and remembers
-that until the app closes; **Chat Completions** pins that shape for a
-server that serves only `/chat/completions` (most OpenAI-compatible servers
-and local runners); **Responses API** pins the original. A server that
-accepts the Chat shape but not its structured-output contract gets the call
-again without it, and the reply is read as the JSON the prompt asked for.
-Generative edits are the exception: by default they use OpenAI's
-`/images/edits`, which only some providers serve. **Image-gen API** →
+Open the **AI models** page to configure the two AI roles. The **analysis
+model** answers every AI call except image generation: AI Analyze and its
+revision rounds, AI adjust, the AI review (the visual judge and its
+two-develop choice), the stated look, the verifier, the style prompt and
+retouch spot detection. It runs either on your Claude subscription through
+the signed-in `claude` CLI (**OAuth**, the default — the pictures go to the
+CLI on its standard input, and a call counts against the subscription's
+usage rather than a bill) or on an OpenAI-compatible API (**API**: a base
+URL, a key and a model id that takes images; a model the endpoint's listing
+says takes no images is flagged beside the picker). In API mode **API style**
+says which request shape its calls use — **Auto** (the default) tries the
+Responses API and, when the server answers 404 or 405 there, sends the same
+call as a Chat Completion and remembers that until the app closes; **Chat
+Completions** pins that shape for a server that serves only
+`/chat/completions` (most OpenAI-compatible servers and local runners);
+**Responses API** pins the original. A server that accepts the Chat shape but
+not its structured-output contract gets the call again without it, and the
+reply is read as the JSON the prompt asked for. The **image model** only
+generates and edits images (reimagine, Generative Fill, AI edit), on an
+OpenAI-compatible API or a ChatGPT subscription bridge. By default its edits
+use OpenAI's `/images/edits`, which only some providers serve. **Image-gen API** →
 **Custom** describes any other provider's edit call as a JSON template sent
 to the same base URL with the same key — `"path"` is added to the base URL,
 `"body"` is what is sent, with `{model}`, `{prompt}`, `{image}`,
@@ -1411,12 +1419,10 @@ with ChatGPT** the bridge serves OpenAI's call, so the choice is hidden and a
 saved template waits until the API option is chosen again.
 **Fetch models** lists what the endpoint
 serves; where the listing also says which reasoning tiers a model takes
-(Venice, OpenRouter), the **Reasoning effort** picker offers that model's
-own tiers, says so beside it, and a model that takes none is marked so that
-the field is left blank; a vision model the listing says takes no images is
-flagged beside the picker. The verifier defaults to the signed-in
-`claude` CLI over OAuth, receives statistics and recipe data rather than
-image pixels, and can instead use an API provider.
+(Venice, OpenRouter), the analysis model's **Reasoning effort** picker offers
+that model's own tiers, says so beside it, and a model that takes none is
+marked so that the field is left blank. The verifier step of the analysis
+receives statistics and recipe data rather than image pixels.
 
 **Sign in with ChatGPT.** The image role's other option uses a ChatGPT
 subscription through a Codex bridge, CLIProxyAPI, that you install and run
@@ -1428,8 +1434,13 @@ capped at about 1.5 MP by the subscription; for full-resolution edits use
 the API option with a real key.
 
 The same roles can be configured from the environment: `OPENAI_API_KEY` serves
-the image/vision and generative role; `AUTOSHADE_ANALYSIS_API_KEY` is used only
-when the verifier is set to API mode. Settings are saved in the per-user
+the image (generation) role; `AUTOSHADE_ANALYSIS_PROVIDER`, `AUTOSHADE_ANALYSIS_MODEL`,
+`AUTOSHADE_ANALYSIS_EFFORT`, `AUTOSHADE_ANALYSIS_API_FAMILY`, `AUTOSHADE_ANALYSIS_BASE_URL`
+and `AUTOSHADE_ANALYSIS_API_KEY` the analysis role (the key only in API mode).
+A settings file saved by an earlier version may still carry the image role's
+old vision model, effort and API style; they load harmlessly, are ignored,
+and drop out at the next save (`AUTOSHADE_OPENAI_MODEL`, `AUTOSHADE_IMAGE_EFFORT`
+and `AUTOSHADE_IMAGE_API_FAMILY` are no longer read). Settings are saved in the per-user
 `autoshade.local.json`; do not put real credentials in the repository. A
 `./autoshade.local.json` in the current working directory may select
 model/provider preferences but cannot supply API credentials, endpoints,
@@ -1620,20 +1631,20 @@ kept in the local cache rather than committed to the repository.
 
 ## Privacy, trust, and paid-feature boundary
 
-| Runs locally without an API key | Uses the configured vision/generative API role |
+| Runs locally without an API key | Uses a configured AI role (analysis, or image generation) |
 |---|---|
-| Deterministic render and manual develop, including `apply` | Full vision-backed `analyze` / `auto` proposals and visual model review |
+| Deterministic render and manual develop, including `apply` | Full vision-backed `analyze` / `auto` proposals and visual model review (analysis) |
 | Local `match` inverse rendering | `match --style-prompt`, `--ai-judge`, or `--deep` |
-| XMP read/write, masks, curves, and GUI sliders | Generative `reimagine` / `retouch` |
-| AI denoise (DRUNet on the RAW mosaic, SCUNet on baked sources), local BiRefNet/U²-Net, OneFormer, and SAM masks, and the MoGe-2 depth map behind Lens Blur | Automatic target detection in `heal`; a supplied mask works offline |
+| XMP read/write, masks, curves, and GUI sliders | Generative `reimagine` / `retouch` (image) |
+| AI denoise (DRUNet on the RAW mosaic, SCUNet on baked sources), local BiRefNet/U²-Net, OneFormer, and SAM masks, and the MoGe-2 depth map behind Lens Blur | Automatic target detection in `heal` (analysis); a supplied mask works offline |
 | Style indexing and retrieval | |
 
-Without the vision role, the advisor can fall back to its disclosed histogram
+When the analysis model cannot answer, the advisor can fall back to its disclosed histogram
 heuristic, which is not equivalent to the full vision-backed feature; the
 desktop app's status line then says that no AI edit was made, and that result
 is never saved automatically. A key outside the response schema in the model's
 reply is dropped and named in the rationale rather than failing the proposal. The
-data-only verifier defaults to the signed-in `claude` CLI over OAuth, so it does
+analysis model defaults to the signed-in `claude` CLI over OAuth, so it does
 not require an API key, although provider-backed operations may still consume a
 subscription or incur charges.
 
