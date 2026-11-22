@@ -29,7 +29,7 @@ pub mod statement;
 mod statement_cache;
 // The two ways the analysis answers, and the one look that chooses between them.
 mod develop;
-pub use develop::{AnalysisApproach, produce_develop};
+pub use develop::{AnalysisApproach, STATEMENT_MAX_CALLS, lands_whatever_the_verdict, produce_develop};
 // The stub config the analysis tests drive the chain with, for the judge's own tests.
 #[cfg(test)]
 pub(crate) use advise::tests::stub_cfg as advise_test_cfg;
@@ -283,10 +283,8 @@ pub fn produce_recipe(
 /// loop HOLDS at its end: an adopted revision's re-judgement, the one-look
 /// choice's word on a held develop it preferred, else the last absolute
 /// judgement. `None` when no judgement of it exists (the judge switched off,
-/// no model produced the recipe, the judge unavailable). Read by
-/// `produce_develop`'s `auto`, which tries the stated look only when its score
-/// is below `develop::STATEMENT_BELOW_SCORE`; every other caller goes through
-/// [`produce_recipe`] and is unchanged.
+/// no model produced the recipe, the judge unavailable). [`produce_recipe`]
+/// is its one caller and drops the judgement.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn produce_recipe_judged(
     raw: &Path,
@@ -3166,6 +3164,20 @@ pub fn fit_source(raw: &Path) -> Result<(crate::render::Plate, crate::recipe::Ed
         return Ok((fit_source_baked(raw, crate::decode::preview_only(raw)?, &base)?, base));
     }
     Ok((fit_source_of(raw, &base)?, base))
+}
+
+/// [`fit_source`] for an ADJUST: the plate of the photo built under the
+/// calibration the edit `base` itself carries (its base curve, camera profile,
+/// creative Look, lens profile and as-shot anchors — the edit may have changed
+/// any of them since the photo was first calibrated), and that calibration as
+/// the solve's base. A RAW develops its sensor frame, a baked file is fitted
+/// on its own pixels, as [`fit_source`] does.
+pub(crate) fn fit_source_under(raw: &Path, base: &EditRecipe) -> Result<(crate::render::Plate, crate::recipe::EditRecipe)> {
+    let cal = calibration_recipe(PhotoCalibration::of_saved(base.clone()));
+    if !crate::decode::is_raw(raw) {
+        return Ok((fit_source_baked(raw, crate::decode::preview_only(raw)?, &cal)?, cal));
+    }
+    Ok((fit_source_of(raw, &cal)?, cal))
 }
 
 /// [`fit_source`]'s plate of `raw` under `base`.

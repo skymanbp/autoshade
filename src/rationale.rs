@@ -1417,36 +1417,37 @@ pub mod keys {
     /// No sky mask: the whole frame was stated as one area.
     pub const STATEMENT_NO_SKY: &str =
         " [No sky mask for the stated look ({e}) — the whole frame was stated as one area]";
-    /// The one visual judgement of the stated look's render (approach "statement").
+    /// The instruction judge's word on the stated look's develop: how far the
+    /// instruction was carried out (the score, lowered only for a technical
+    /// defect) and its critique.
     pub const STATEMENT_JUDGE: &str =
-        " [AI visual review of the stated look: {score}/100 — {critique}]";
-    /// Approach "auto": the judge, shown the two develops, preferred the stated look.
-    pub const STATEMENT_CHOSEN: &str =
-        " [Shown both develops, the AI judge preferred the stated look over the controls \
-         develop ({score}/100) — {critique}]";
-    /// Approach "auto": the judge kept the controls develop (a tie keeps it too).
-    pub const STATEMENT_NOT_CHOSEN: &str =
-        " [Shown both develops, the AI judge kept the controls develop over the stated look \
-         ({score}/100) — {critique}]";
-    /// Approach "auto": the comparison itself failed; the controls develop stands.
-    pub const STATEMENT_CHOICE_FAILED: &str =
-        " [The stated look could not be compared with the controls develop ({e}) — the \
-         controls develop stands]";
-    /// Approach "auto": the statement path failed; the controls develop stands.
+        " [Instruction check of the stated look: {score}/100 — {critique}]";
+    /// The instruction judge's separate technical gate failed: the defect it named.
+    pub const STATEMENT_DEFECT: &str = " [Technical check of the stated look: {defects}]";
+    /// The one revision round carried out the instruction better and was kept.
+    pub const STATEMENT_REVISED: &str =
+        " [The stated look was revised once with the check's hint: the revision carried out the \
+         instruction better ({score1}/100 → {score2}/100) and was kept]";
+    /// The revision did not carry out the instruction better (a tie included):
+    /// the first develop was kept.
+    pub const STATEMENT_REVISION_NOT_KEPT: &str =
+        " [The stated look was revised once with the check's hint, but the revision did not carry \
+         out the instruction better ({score1}/100 → {score2}/100) — the first develop was kept]";
+    /// The revision round failed (the statement, its fit or its check): the
+    /// first develop was kept.
+    pub const STATEMENT_REVISION_FAILED: &str =
+        " [The revision of the stated look failed ({e}) — the first develop was kept]";
+    /// The develop was not checked against the instruction (the check
+    /// switched off): it is delivered as stated.
+    pub const STATEMENT_NOT_CHECKED: &str =
+        " [The stated look was not checked against the instruction — it is delivered as stated]";
+    /// The statement path failed; the controls analysis ran instead.
     pub const STATEMENT_FAILED: &str =
-        " [The stated-look analysis failed ({e}) — the controls develop stands]";
+        " [The stated-look analysis failed ({e}) — the controls analysis ran instead]";
     /// The statement path cannot run on this develop; the controls analysis ran.
     pub const STATEMENT_UNAVAILABLE: &str =
         " [The stated-look analysis cannot run here ({why}) — the controls analysis ran \
          instead]";
-    /// Approach "auto": the visual judge scored the controls develop good (75
-    /// or more), so it stands and nothing more was spent.
-    pub const STATEMENT_NOT_NEEDED: &str =
-        " [The AI visual review scored the controls develop {score}/100 — good, so the stated look was not tried]";
-    /// Approach "auto": no visual judgement of the controls develop exists (the
-    /// review off, unavailable, or no model proposal), so it stands.
-    pub const STATEMENT_NOT_JUDGED: &str =
-        " [The controls develop was not visually reviewed, so the stated look was not tried]";
     /// R23-4: ONE intermediate round of the multi-round convergence loop. The
     /// terminal round keeps `JUDGE_ADOPTED` (so a single-round analysis — every
     /// default-path one — writes exactly what it wrote before this round), and

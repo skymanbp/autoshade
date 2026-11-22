@@ -31,19 +31,19 @@ const SKY_GROUND: &str = r#""sky":{"L":[50,60,70,80,90],"ab_shadows":[5,10],"ab_
 /// fake given, the fit recording the target it was handed and answering a
 /// recipe with exposure 0.5 and one note of its own.
 fn fakes<'a>(
-    sky: SkyFn<'a>,
+    sky: MaskFn<'a>,
     seen_target: &'a RefCell<Option<image::DynamicImage>>,
 ) -> StatementTools<'a> {
     StatementTools {
-        is_raw: Box::new(|_| true),
-        source: Box::new(|_| Ok((crate::render::Plate::baked(frame_image()), EditRecipe::default()))),
+        source: Box::new(|_, _| Ok((crate::render::Plate::baked(frame_image()), EditRecipe::default()))),
         sky,
+        subject: Box::new(|_| anyhow::bail!("no subject in these tests")),
         reference: Box::new(|_| {
             let mut j = Vec::new();
             frame_image().write_to(&mut std::io::Cursor::new(&mut j), image::ImageFormat::Jpeg)?;
             Ok(j)
         }),
-        fit: Box::new(move |_, _, _, target| {
+        fit: Box::new(move |_, _, _, target, _| {
             *seen_target.borrow_mut() = Some(target.clone());
             let mut recipe = EditRecipe { exposure_ev: 0.5, ..Default::default() };
             let mut notes = Vec::new();
@@ -247,7 +247,7 @@ fn the_real_reverse_fit_reproduces_a_stated_look_on_a_small_frame() {
     let moved = look::moved(&m.lab, &m.areas, &stated).unwrap();
     let (w, h) = (frame.width(), frame.height());
     let target = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| image::Rgb(look::rgb8_of(moved[(y * w + x) as usize]))));
-    let fitted = production_fit(&cfg, &png, &mut plate, &mut base, &target, crate::diag::silent()).expect("the fit runs");
+    let fitted = production_fit(&cfg, &png, &mut plate, &mut base, &target, LOOK_FIT.regions, crate::diag::silent()).expect("the fit runs");
     let render = crate::render::develop_preview(&plate, &fitted.recipe);
     let de = |a: &image::DynamicImage, b: &image::DynamicImage| {
         let (a, b) = (look::lab_of_image(&a.to_rgb8()), look::lab_of_image(&b.to_rgb8()));
@@ -257,4 +257,53 @@ fn the_real_reverse_fit_reproduces_a_stated_look_on_a_small_frame() {
     assert!(end < start * 0.7, "the fit's render is nearer the stated look: mean CIE76 {start:.2} -> {end:.2}");
     super::super::discard_rasters(&fitted.recipe, &EditRecipe::default());
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The SUBJECT is an area of its own only above its share: a subject covering
+/// a fifth of the frame is named in the request beside sky and ground and the
+/// fit is given every semantic region; one covering a sliver is not an area
+/// and the fit keeps the default regions.
+///
+/// MUTATION: state the subject whatever its share (drop the
+/// `SMALLEST_SUBJECT` filter), or keep the default regions for a stated
+/// subject — the sliver run names a subject, or the regions assertion goes red.
+#[test]
+fn the_subject_is_an_area_only_above_its_share_and_widens_the_fits_regions() {
+    let run = |side: u32| {
+        let reply = if side > 20 {
+            statement_reply(&format!(r#"{SKY_GROUND},"subject":{{"L":[20,30,40,50,60],"ab_shadows":[20,10],"ab_mids":[30,15],"ab_highlights":[25,10]}}"#))
+        } else {
+            statement_reply(SKY_GROUND)
+        };
+        let (url, seen, handle) = stub_endpoint(vec![(200, "application/json", reply)]);
+        let cfg = crate::pipeline::advise_test_cfg(&url);
+        let regions = std::cell::Cell::new(0usize);
+        let target = RefCell::new(None);
+        let mut tools = fakes(Box::new(|f| Ok(sky_mask(f.width(), f.height()))), &target);
+        // A centred square `side` px wide on the 96x64 frame.
+        tools.subject = Box::new(move |f| {
+            Ok(image::GrayImage::from_fn(f.width(), f.height(), |x, y| {
+                let inside = (48 - side / 2..48 + side / 2).contains(&x) && (32 - side / 2..32 + side / 2).contains(&y);
+                image::Luma([if inside { 255 } else { 0 }])
+            }))
+        });
+        let regions_seen = &regions;
+        tools.fit = Box::new(move |_, _, _, _, r| {
+            regions_seen.set(r);
+            Ok(LookFitResult { recipe: EditRecipe::default(), notes: Vec::new(), err_before: 0.1, err_after: 0.01 })
+        });
+        statement_recipe(Path::new("photo.arw"), &cfg, &super::super::GradeRequest::default(), None, &[], &tools, crate::diag::silent())
+            .expect("the canned statement path completes");
+        join_stub(handle);
+        let body: serde_json::Value = serde_json::from_str(&seen.lock().unwrap()[0]).unwrap();
+        (body["input"][0]["content"][0]["text"].as_str().unwrap().to_string(), regions.get())
+    };
+    // 36 x 36 of 96 x 64 is 21% of the frame; 10 x 10 is 1.6%.
+    let (text, regions) = run(36);
+    assert!(text.contains("- \"subject\" (21% of the frame)"), "{text}");
+    assert!(text.contains("\"sky\"") && text.contains("\"ground\""), "{text}");
+    assert_eq!(regions, LOOK_FIT.subject_regions);
+    let (text, regions) = run(10);
+    assert!(!text.contains("\"subject\""), "{text}");
+    assert_eq!(regions, LOOK_FIT.regions);
 }

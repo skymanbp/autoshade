@@ -1,41 +1,58 @@
 //! The STATEMENT path of the analysis: the vision model states the finished
-//! LOOK of each area of the neutral frame in CIELAB numbers
+//! LOOK of each area of the frame in CIELAB numbers
 //! ([`crate::advisor::statement`]), the frame is moved to those numbers
 //! ([`crate::advisor::look::moved`]) — a synthetic target that is the same
 //! photograph pixel for pixel — and the ordinary same-scene reverse fit
 //! ([`super::fit_run::run_fit`]) finds the recipe that renders it.
 //!
-//! Only for a RAW analysed fresh: the frame is the fit's own source developed
-//! under the photo's calibration ("the room the solve runs in"), which an
-//! ADJUST, a baked file or caller-supplied pixels do not have.
+//! Two kinds of frame:
+//! * a FRESH analysis — the fit's own source developed under the photo's
+//!   calibration ("the room the solve runs in"), a camera RAW or a baked file
+//!   alike ([`super::fit_source`]);
+//! * an ADJUST — the current edit developed on a source built under that
+//!   edit's own calibration, so the model sees the photograph as it looks
+//!   now and the target is the current look moved. The fit still solves from
+//!   the calibration (it takes no user edits as its base), and the edit's
+//!   non-look state — framing, manual lens corrections, the photographer's
+//!   own masks, the post-crop vignette, retouching, pixel layers and lens
+//!   blur — is carried onto the fitted recipe afterwards ([`carry_base_state`]).
+//!   So that the carried masks and vignette are not applied twice, the fit's
+//!   target is the frame WITHOUT them plus the move the model stated.
 //!
-//! Everything that touches the outside — the RAW's develop, the segmenter,
+//! Everything that touches the outside — the source develop, the segmenter,
 //! the reference pictures, the fit, the deliverable render — goes through
 //! [`StatementTools`], so the tests drive the path with fakes.
 
+use std::cell::RefCell;
 use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use crate::advisor::look::{self, AreaLook, AreaName};
-use crate::advisor::statement::{ShownReference, Statement, StatementAsk};
+use crate::advisor::look::{self, AreaLook, AreaName, AreaStatement};
+use crate::advisor::statement::{Revision, ShownReference, Statement, StatementAsk};
 use crate::config::Config;
 use crate::rationale::{Note, keys};
 use crate::recipe::EditRecipe;
 
 /// The reverse fit's settings on the statement path, in ONE place: full
 /// strength (the statement already says how far to go), local areas on with
-/// the default number of semantic regions, and no correspondence provider —
-/// the target is the same scene pixel for pixel, so there is nothing to pair
-/// across content.
+/// the default number of semantic regions — all of them when a subject area
+/// was stated, so the subject's own class can be a zone of its own — and no
+/// correspondence provider: the target is the same scene pixel for pixel, so
+/// there is nothing to pair across content.
 pub struct LookFitSettings {
     pub strength: f32,
     pub zoned: bool,
     pub regions: usize,
+    pub subject_regions: usize,
 }
 
-pub const LOOK_FIT: LookFitSettings =
-    LookFitSettings { strength: 1.0, zoned: true, regions: crate::fit_zoned::semantic::DEFAULT_SEMANTIC_REGIONS };
+pub const LOOK_FIT: LookFitSettings = LookFitSettings {
+    strength: 1.0,
+    zoned: true,
+    regions: crate::fit_zoned::semantic::DEFAULT_SEMANTIC_REGIONS,
+    subject_regions: crate::fit_zoned::semantic::MAX_SEMANTIC_REGIONS,
+};
 
 /// What the fit hands back to the statement path.
 pub struct LookFitResult {
@@ -45,27 +62,30 @@ pub struct LookFitResult {
     pub err_after: f32,
 }
 
-type SourceFn<'a> = Box<dyn Fn(&Path) -> Result<(crate::render::Plate, EditRecipe)> + 'a>;
-type SkyFn<'a> = Box<dyn Fn(&image::DynamicImage) -> Result<image::GrayImage> + 'a>;
+type SourceFn<'a> = Box<dyn Fn(&Path, Option<&EditRecipe>) -> Result<(crate::render::Plate, EditRecipe)> + 'a>;
+type MaskFn<'a> = Box<dyn Fn(&image::DynamicImage) -> Result<image::GrayImage> + 'a>;
 type ReferenceFn<'a> = Box<dyn Fn(&Path) -> Result<Vec<u8>> + 'a>;
-type FitFn<'a> = Box<dyn Fn(&Path, &mut crate::render::Plate, &mut EditRecipe, &image::DynamicImage) -> Result<LookFitResult> + 'a>;
+type FitFn<'a> =
+    Box<dyn Fn(&Path, &mut crate::render::Plate, &mut EditRecipe, &image::DynamicImage, usize) -> Result<LookFitResult> + 'a>;
 type RenderFn<'a> = Box<dyn Fn(&Path, &EditRecipe) -> Result<image::DynamicImage> + 'a>;
 
 /// The statement path's contact with the outside world.
 pub struct StatementTools<'a> {
-    /// Is this photo a camera RAW (the only source the path runs on)?
-    pub is_raw: Box<dyn Fn(&Path) -> bool + 'a>,
-    /// The fit's source plate of the RAW and the calibration composed into the
-    /// solve ([`super::fit_source`]).
+    /// The fit's source plate and the calibration composed into the solve:
+    /// for a fresh analysis [`super::fit_source`]; for an adjust (`Some(base)`)
+    /// the same source built under the base's own calibration.
     pub source: SourceFn<'a>,
     /// The sky mask of a frame (any size; resized to the frame), or why not.
-    pub sky: SkyFn<'a>,
+    pub sky: MaskFn<'a>,
+    /// The main subject's mask of a frame (the segmenter's `subject` target),
+    /// or why not.
+    pub subject: MaskFn<'a>,
     /// A reference photograph's picture, a JPEG at the advisor's edge.
     pub reference: ReferenceFn<'a>,
     /// The reverse fit of the plate onto the target under the calibration, as
-    /// [`LOOK_FIT`] sets it.
+    /// [`LOOK_FIT`] sets it, with this many semantic regions.
     pub fit: FitFn<'a>,
-    /// The deliverable of a recipe rendered from the RAW at the advisor's edge.
+    /// A recipe rendered from the photo at the advisor's edge.
     pub render: RenderFn<'a>,
     /// Where to write what one statement produced ([`dump`]), or `None`. A
     /// diagnostic switch: production reads `AUTOSHADE_STATEMENT_DUMP` once.
@@ -73,16 +93,19 @@ pub struct StatementTools<'a> {
 }
 
 impl<'a> StatementTools<'a> {
-    /// The production tools: the RAW's own develop, the local segmenter, the
+    /// The production tools: the photo's own develop, the local segmenter, the
     /// library's reference pictures, the shared reverse fit and the export's
     /// render, with progress and disclosures on `sink`.
     pub fn production(cfg: &'a Config, sink: &'a dyn crate::diag::Sink) -> Self {
         StatementTools {
-            is_raw: Box::new(crate::decode::is_raw),
-            source: Box::new(super::fit_source),
-            sky: Box::new(move |frame| sky_of(cfg, frame)),
+            source: Box::new(|raw, base| match base {
+                None => super::fit_source(raw),
+                Some(b) => super::fit_source_under(raw, b),
+            }),
+            sky: Box::new(move |frame| mask_of(cfg, frame, "sky")),
+            subject: Box::new(move |frame| mask_of(cfg, frame, "subject")),
             reference: Box::new(super::reference_preview),
-            fit: Box::new(move |raw, plate, base, target| production_fit(cfg, raw, plate, base, target, sink)),
+            fit: Box::new(move |raw, plate, base, target, regions| production_fit(cfg, raw, plate, base, target, regions, sink)),
             render: Box::new(move |raw, recipe| {
                 let _permit = crate::decode::DecodePermit::acquire();
                 crate::render::render_to_image_in(
@@ -107,14 +130,15 @@ fn scratch(tag: &str, ext: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("autoshade-statement-{tag}-{}-{nanos}-{n}.{ext}", std::process::id()))
 }
 
-/// The sky mask of `frame` by the local segmenter: the frame staged to a temp
-/// PNG, segmented, read back bounded; both temp files removed.
-fn sky_of(cfg: &Config, frame: &image::DynamicImage) -> Result<image::GrayImage> {
+/// The `target` mask ("sky", "subject") of `frame` by the local segmenter:
+/// the frame staged to a temp PNG, segmented, read back bounded; both temp
+/// files removed.
+fn mask_of(cfg: &Config, frame: &image::DynamicImage, target: &str) -> Result<image::GrayImage> {
     let input = scratch("frame", "png");
-    let output = scratch("sky", "png");
+    let output = scratch(target, "png");
     let run = || -> Result<image::GrayImage> {
         frame.to_rgb8().save(&input).context("stage the frame for the segmenter")?;
-        crate::segment::segment_file(&crate::segment::SegmentOpts::from_config(cfg, "sky"), &input, &output)?;
+        crate::segment::segment_file(&crate::segment::SegmentOpts::from_config(cfg, target), &input, &output)?;
         Ok(crate::render::open_mask_bounded(&output)?.to_luma8())
     };
     let mask = run();
@@ -126,18 +150,19 @@ fn sky_of(cfg: &Config, frame: &image::DynamicImage) -> Result<image::GrayImage>
 
 /// The production fit: the target put in the source's frame
 /// ([`super::fit_target`]), then the shared sequence ([`super::fit_run::run_fit`])
-/// with [`LOOK_FIT`]'s settings.
+/// with [`LOOK_FIT`]'s settings and `regions` semantic regions.
 fn production_fit(
     cfg: &Config,
     raw: &Path,
     plate: &mut crate::render::Plate,
     base: &mut EditRecipe,
     target: &image::DynamicImage,
+    regions: usize,
     sink: &dyn crate::diag::Sink,
 ) -> Result<LookFitResult> {
     let fitted = super::fit_target(plate, Some(raw), target, base)?;
     let seg = crate::segment::SegmentOpts::from_config(cfg, "sky");
-    let zoned = LOOK_FIT.zoned.then_some(super::fit_run::ZonedRun { photo: raw, seg: &seg, regions: LOOK_FIT.regions });
+    let zoned = LOOK_FIT.zoned.then_some(super::fit_run::ZonedRun { photo: raw, seg: &seg, regions });
     let (report, _claimed) = super::fit_run::run_fit(&super::fit_run::FitRun {
         plate,
         target: &fitted,
@@ -150,15 +175,18 @@ fn production_fit(
     Ok(LookFitResult { recipe: report.recipe, notes: report.notes, err_before: report.err_before, err_after: report.err_after })
 }
 
-/// What the statement path produced.
+/// What one statement round produced.
 pub struct StatementOutcome {
     /// The fitted recipe: the calibration it was composed with, the fit's own
-    /// rationale and the statement's notes.
+    /// rationale, the statement's notes and (on an adjust) the base's carried
+    /// state.
     pub recipe: EditRecipe,
     /// The model's sentence naming the look.
     pub look: String,
     /// The reference numbers the model used as direct guides.
     pub guides: Vec<usize>,
+    /// The numbers the model stated, per area.
+    pub stated: Vec<(AreaName, AreaStatement)>,
     /// The typed notes rendering the rationale's deterministic suffix.
     pub notes: Vec<Note>,
 }
@@ -179,18 +207,27 @@ fn mask_at(mask: &image::GrayImage, w: u32, h: u32) -> image::GrayImage {
     }
 }
 
-/// Measure `img` in the statement's areas, the sky weight read off `sky`
-/// (resized to the image) or, without one, the whole frame as one area.
-fn measure_frame(img: &image::DynamicImage, sky: Option<&image::GrayImage>) -> Measured {
+fn weights_of(mask: &image::GrayImage, w: u32, h: u32) -> Vec<f32> {
+    mask_at(mask, w, h).pixels().map(|p| f32::from(p.0[0]) / 255.0).collect()
+}
+
+/// Measure `img` in the statement's areas: the sky weight read off `sky`
+/// (resized to the image; without one, no sky), the subject off `subject`
+/// when it covers a meaningful share ([`look::areas_with_subject`]).
+fn measure_areas(img: &image::DynamicImage, sky: Option<&image::GrayImage>, subject: Option<&image::GrayImage>) -> Measured {
     let rgb = img.to_rgb8();
+    let (w, h) = rgb.dimensions();
     let lab = look::lab_of_image(&rgb);
-    let weight: Vec<f32> = match sky {
-        Some(m) => mask_at(m, rgb.width(), rgb.height()).pixels().map(|p| f32::from(p.0[0]) / 255.0).collect(),
-        None => vec![0.0; lab.len()],
-    };
-    let areas = look::areas_of(&weight);
+    let weight = sky.map_or_else(|| vec![0.0; lab.len()], |m| weights_of(m, w, h));
+    let subject = subject.map(|m| weights_of(m, w, h));
+    let areas = look::areas_with_subject(&weight, subject.as_deref());
     let looks = areas.iter().map(|a| (a.name, look::measure(&lab, &a.weight))).collect();
     Measured { lab, areas, looks }
+}
+
+/// [`measure_areas`] with the sky only (the references' measurement).
+fn measure_frame(img: &image::DynamicImage, sky: Option<&image::GrayImage>) -> Measured {
+    measure_areas(img, sky, None)
 }
 
 fn jpeg_of(img: &image::DynamicImage) -> Result<Vec<u8>> {
@@ -238,8 +275,279 @@ fn prepare_references(
     (out, err)
 }
 
-/// The statement path for ONE fresh RAW analysis: measure the neutral frame,
-/// ask for the look, move the frame to it, fit the RAW onto that target.
+/// A user's mask (placed, painted or AI-selected), as opposed to a zone the
+/// reverse fit made: a fit zone role, or a raster the fit claimed
+/// (`mask-zone-*`, `mask-region-*`).
+fn photographers_mask(m: &crate::recipe::LocalAdjustment) -> bool {
+    let fit_raster = |path: &str| {
+        let name = Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("");
+        name.starts_with("mask-zone") || name.starts_with("mask-region")
+    };
+    !m.role.is_zone() && !matches!(&m.mask, crate::recipe::MaskGeometry::Bitmap { path } if fit_raster(path))
+}
+
+/// `r` without its framing (crop, straighten, upright): the fit pairs its
+/// source and target pixel for pixel in the uncropped frame, and the revision
+/// round measures a result in the frame's own areas.
+fn without_framing(r: &EditRecipe) -> EditRecipe {
+    EditRecipe { crop: None, straighten_deg: 0.0, upright_transform: Vec::new(), ..r.clone() }
+}
+
+/// `r` without the state an adjust CARRIES rather than fits (the
+/// photographer's own masks, the post-crop vignette, retouching, pixel layers,
+/// lens blur): the frame the fit's target is built on.
+fn without_carried(r: &EditRecipe) -> EditRecipe {
+    let mut out = r.clone();
+    out.masks.retain(|m| !photographers_mask(m));
+    out.post_crop_vignette = 0.0;
+    out.retouch = Vec::new();
+    out.pixel_layers = Vec::new();
+    out.lens_blur = None;
+    out
+}
+
+/// Put the base's non-look state on a recipe fitted for an adjust: its
+/// framing, its manual lens corrections and profile toggles, the
+/// photographer's own masks (ahead of the fit's zones), the post-crop
+/// vignette, the retouching, the pixel layers and the lens blur. The look —
+/// tone, colour, the fit's zones and colour field — is the fit's.
+pub(crate) fn carry_base_state(recipe: &mut EditRecipe, base: &EditRecipe) {
+    recipe.crop = base.crop;
+    recipe.straighten_deg = base.straighten_deg;
+    recipe.upright_transform = base.upright_transform.clone();
+    recipe.crop_constrain_to_warp = base.crop_constrain_to_warp;
+    recipe.lens_profile = base.lens_profile.clone();
+    recipe.lens_distortion = base.lens_distortion;
+    recipe.lens_vignette = base.lens_vignette;
+    recipe.lens_vignette_mid = base.lens_vignette_mid;
+    recipe.post_crop_vignette = base.post_crop_vignette;
+    recipe.post_crop_vignette_mid = base.post_crop_vignette_mid;
+    recipe.post_crop_vignette_feather = base.post_crop_vignette_feather;
+    recipe.post_crop_vignette_round = base.post_crop_vignette_round;
+    recipe.post_crop_vignette_style = base.post_crop_vignette_style;
+    recipe.post_crop_vignette_hl = base.post_crop_vignette_hl;
+    recipe.retouch = base.retouch.clone();
+    recipe.pixel_layers = base.pixel_layers.clone();
+    recipe.lens_blur = base.lens_blur.clone();
+    let mut masks: Vec<_> = base.masks.iter().filter(|m| photographers_mask(m)).cloned().collect();
+    masks.append(&mut recipe.masks);
+    recipe.masks = masks;
+}
+
+/// A round's result as the revision is shown it: a JPEG and its measured areas.
+pub type ResultView = (Vec<u8>, Vec<(AreaName, AreaLook)>);
+
+/// The statement path for ONE photo: the frame developed and measured once,
+/// then one or two statement rounds ([`Self::round`]) — the second a revision
+/// that sees the first round's result.
+pub struct StatementSession<'a> {
+    raw: &'a Path,
+    cfg: &'a Config,
+    req: &'a super::GradeRequest,
+    direction: Option<&'a str>,
+    hits: &'a [crate::library::Hit<'a>],
+    tools: &'a StatementTools<'a>,
+    sink: &'a dyn crate::diag::Sink,
+    base: Option<&'a EditRecipe>,
+    /// The source and calibration the first round fits with (a round consumes
+    /// them; a later round develops the source again).
+    source: RefCell<Option<(crate::render::Plate, EditRecipe)>>,
+    frame: image::DynamicImage,
+    /// The frame the fit's target is built on, when it differs from `frame`
+    /// (an adjust whose base carries masks or effects): its Lab.
+    fit_frame_lab: Option<Vec<[f32; 3]>>,
+    sky: Option<image::GrayImage>,
+    measured: Measured,
+    references: Vec<PreparedReference>,
+    phrases: Vec<Option<String>>,
+    frame_jpeg: Vec<u8>,
+    notes: Vec<Note>,
+}
+
+impl<'a> StatementSession<'a> {
+    /// Develop and measure the frame: the fresh analysis's neutral frame, or
+    /// (with `base`) the current edit; its sky and subject; the references
+    /// when their pictures go.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare(
+        raw: &'a Path,
+        cfg: &'a Config,
+        req: &'a super::GradeRequest,
+        direction: Option<&'a str>,
+        hits: &'a [crate::library::Hit<'a>],
+        base: Option<&'a EditRecipe>,
+        tools: &'a StatementTools<'a>,
+        sink: &'a dyn crate::diag::Sink,
+    ) -> Result<Self> {
+        let mut notes: Vec<Note> = Vec::new();
+        let (plate, fit_base) = (tools.source)(raw, base).context("develop the frame for the stated look")?;
+        let (frame, fit_frame_lab) = match base {
+            None => (crate::render::develop_preview(&plate, &fit_base), None),
+            Some(b) => {
+                let seen = without_framing(b);
+                let frame = crate::render::develop_preview(&plate, &seen);
+                let bare = without_carried(&seen);
+                let lab = (bare != seen).then(|| look::lab_of_image(&crate::render::develop_preview(&plate, &bare).to_rgb8()));
+                (frame, lab)
+            }
+        };
+        let sky = match (tools.sky)(&frame) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                notes.push(Note::new(keys::STATEMENT_NO_SKY, vec![("e", crate::rationale::error_line(&e))]));
+                None
+            }
+        };
+        // A subject the segmenter cannot cut is simply not an area: the sky
+        // and ground (or the frame) still carry the look.
+        let subject = (tools.subject)(&frame).ok();
+        let measured = measure_areas(&frame, sky.as_ref(), subject.as_ref());
+        let (references, ref_err) =
+            if req.send_reference_image && !hits.is_empty() { prepare_references(hits, tools) } else { (Vec::new(), None) };
+        if let Some(e) = ref_err {
+            notes.push(Note::new(keys::STYLE_REF_IMAGE_FAILED, vec![("e", e)]));
+        }
+        // Each hit's words in the statement's own voice (never the proposer's
+        // reference block, whose steering sentence and settings lines do not
+        // belong in a call that chooses no sliders).
+        let phrases: Vec<Option<String>> = hits.iter().map(crate::library::phrases_line).collect();
+        let edge = super::ADVISOR_PREVIEW_EDGE;
+        let frame_jpeg = jpeg_of(&crate::render::thumbnail(&frame, edge, edge))?;
+        Ok(StatementSession {
+            raw,
+            cfg,
+            req,
+            direction,
+            hits,
+            tools,
+            sink,
+            base,
+            source: RefCell::new(Some((plate, fit_base))),
+            frame,
+            fit_frame_lab,
+            sky,
+            measured,
+            references,
+            phrases,
+            frame_jpeg,
+            notes,
+        })
+    }
+
+    /// The areas the statement speaks in, in order.
+    pub fn areas(&self) -> Vec<AreaName> {
+        self.measured.looks.iter().map(|(n, _)| *n).collect()
+    }
+
+    /// A round's result as the revision is shown it: the recipe rendered
+    /// without its framing, as a JPEG at the advisor's edge, and measured —
+    /// resampled to the frame's size — in the frame's own areas.
+    pub fn result_view(&self, recipe: &EditRecipe) -> Result<ResultView> {
+        let img = (self.tools.render)(self.raw, &without_framing(recipe))?;
+        let (w, h) = (self.frame.width(), self.frame.height());
+        let at = image::imageops::resize(&img.to_rgb8(), w, h, image::imageops::FilterType::Triangle);
+        let lab = look::lab_of_image(&at);
+        let looks = self.measured.areas.iter().map(|a| (a.name, look::measure(&lab, &a.weight))).collect();
+        let edge = super::ADVISOR_PREVIEW_EDGE;
+        Ok((jpeg_of(&crate::render::thumbnail(&img, edge, edge))?, looks))
+    }
+
+    /// ONE statement round: ask for the look (with the revision's material
+    /// when given), move the frame to it, fit the photo onto that target.
+    pub fn round(&self, revision: Option<Revision<'_>>) -> Result<StatementOutcome> {
+        let diag = crate::diag::Diag::about(self.sink, self.raw);
+        let say = |s: &str| diag.emit(crate::diag::Mark::Bare, format!("stated look: {s}"));
+        let shown: Vec<ShownReference<'_>> = self
+            .references
+            .iter()
+            .map(|r| ShownReference { number: r.number, areas: r.areas.as_deref(), jpeg: &r.jpeg })
+            .collect();
+        say(if revision.is_some() {
+            "asking the analysis model to state the look again, with the review of the first result"
+        } else {
+            "asking the analysis model for the finished look of each area"
+        });
+        let statement: Statement = crate::advisor::statement::ask_statement(
+            self.cfg,
+            &StatementAsk {
+                frame_jpeg: &self.frame_jpeg,
+                current: self.base.is_some(),
+                areas: &self.measured.looks,
+                direction: self.direction,
+                adherence: self.req.adherence,
+                strength: self.req.strength,
+                phrases: &self.phrases,
+                shown: &shown,
+                revision,
+            },
+        )
+        .map_err(anyhow::Error::from)
+        .context("the look statement call")?;
+        // The synthetic target, at the frame's own size: the frame moved to
+        // the stated numbers — on an adjust that carries masks or effects, the
+        // same move laid on the frame without them.
+        let moved = look::moved(&self.measured.lab, &self.measured.areas, &statement.areas)?;
+        let pixels: Vec<[f32; 3]> = match &self.fit_frame_lab {
+            None => moved,
+            Some(bare) => moved
+                .iter()
+                .zip(&self.measured.lab)
+                .zip(bare)
+                .map(|((m, seen), b)| {
+                    let m = crate::fit::cie_lab(m);
+                    look::srgb_of_lab(std::array::from_fn(|c| f64::from(b[c]) + f64::from(m[c]) - f64::from(seen[c])))
+                })
+                .collect(),
+        };
+        let (w, h) = (self.frame.width(), self.frame.height());
+        let target = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| {
+            image::Rgb(look::rgb8_of(pixels[(y * w + x) as usize]))
+        }));
+        if let Some(dir) = &self.tools.dump
+            && let Err(e) = dump(dir, &self.frame, self.sky.as_ref(), &target, &statement, &self.measured.looks)
+        {
+            diag.warn(format!("the stated-look dump could not be written ({e:#})"));
+        }
+        let taken = self.source.borrow_mut().take();
+        let (mut plate, mut fit_base) = match taken {
+            Some(s) => s,
+            None => (self.tools.source)(self.raw, self.base).context("develop the frame for the stated look")?,
+        };
+        let regions =
+            if statement.areas.iter().any(|(n, _)| *n == AreaName::Subject) { LOOK_FIT.subject_regions } else { LOOK_FIT.regions };
+        say("reverse-fitting the photo onto the stated look (local compute; this can take many minutes)");
+        let fitted = (self.tools.fit)(self.raw, &mut plate, &mut fit_base, &target, regions)
+            .context("the reverse fit onto the stated look")?;
+        say(&format!("look error {:.3} -> {:.3}", fitted.err_before, fitted.err_after));
+        // The recipe as a fit finishes it — the calibration is composed into
+        // the solve, so nothing is stamped afterwards — with the base's carried
+        // state on an adjust, and the statement's notes.
+        let mut recipe = fitted.recipe;
+        if let Some(b) = self.base {
+            carry_base_state(&mut recipe, b);
+        }
+        let mut all_notes = fitted.notes;
+        let mut notes = self.notes.clone();
+        notes.insert(0, Note::new(keys::STATEMENT_LOOK, vec![("look", statement.look.clone())]));
+        let files: Vec<String> = statement
+            .guides
+            .iter()
+            .filter_map(|&n| self.hits.get(n - 1))
+            .map(|h| super::stem(Path::new(&h.entry.path)).to_string())
+            .collect();
+        if !files.is_empty() {
+            notes.insert(1, Note::new(keys::STATEMENT_GUIDES, vec![("n", files.len().to_string()), ("files", files.join(", "))]));
+        }
+        for n in notes {
+            crate::rationale::push_note(&mut recipe.rationale, &mut all_notes, n);
+        }
+        Ok(StatementOutcome { recipe, look: statement.look, guides: statement.guides, stated: statement.areas, notes: all_notes })
+    }
+}
+
+/// The statement path's first round for ONE fresh analysis: measure the
+/// neutral frame, ask for the look, move the frame to it, fit the photo onto
+/// that target.
 ///
 /// `hits` are the reference library's results for this develop (empty when
 /// the direction guides it or nothing was found); `direction` the
@@ -254,87 +562,12 @@ pub fn statement_recipe(
     tools: &StatementTools<'_>,
     sink: &dyn crate::diag::Sink,
 ) -> Result<StatementOutcome> {
-    let diag = crate::diag::Diag::about(sink, raw);
-    let say = |s: &str| diag.emit(crate::diag::Mark::Bare, format!("stated look: {s}"));
-    let mut notes: Vec<Note> = Vec::new();
-    // 1. The fit's own source and calibration, and the neutral frame they make.
-    let (mut plate, mut fit_base) = (tools.source)(raw).context("develop the neutral frame for the stated look")?;
-    let frame = crate::render::develop_preview(&plate, &fit_base);
-    // 2. The sky of that frame; without one, the frame is one area.
-    let sky = match (tools.sky)(&frame) {
-        Ok(m) => Some(m),
-        Err(e) => {
-            notes.push(Note::new(keys::STATEMENT_NO_SKY, vec![("e", crate::rationale::error_line(&e))]));
-            None
-        }
-    };
-    // 3. Measure the frame; the references too, when their pictures go.
-    let measured = measure_frame(&frame, sky.as_ref());
-    let (references, ref_err) =
-        if req.send_reference_image && !hits.is_empty() { prepare_references(hits, tools) } else { (Vec::new(), None) };
-    if let Some(e) = ref_err {
-        notes.push(Note::new(keys::STYLE_REF_IMAGE_FAILED, vec![("e", e)]));
-    }
-    // Each hit's words in the statement's own voice (never the proposer's
-    // reference block, whose steering sentence and settings lines do not
-    // belong in a call that chooses no sliders).
-    let phrases: Vec<Option<String>> = hits.iter().map(crate::library::phrases_line).collect();
-    let shown: Vec<ShownReference<'_>> = references
-        .iter()
-        .map(|r| ShownReference { number: r.number, areas: r.areas.as_deref(), jpeg: &r.jpeg })
-        .collect();
-    // 4. ONE image-role call, the frame at the advisor's edge.
-    let edge = super::ADVISOR_PREVIEW_EDGE;
-    let frame_jpeg = jpeg_of(&crate::render::thumbnail(&frame, edge, edge))?;
-    say("asking the image model for the finished look of each area");
-    let statement: Statement = crate::advisor::statement::ask_statement(
-        cfg,
-        &StatementAsk {
-            frame_jpeg: &frame_jpeg,
-            areas: &measured.looks,
-            direction,
-            adherence: req.adherence,
-            strength: req.strength,
-            phrases: &phrases,
-            shown: &shown,
-        },
-    )
-    .map_err(anyhow::Error::from)
-    .context("the look statement call")?;
-    // 5. The synthetic target: the frame at the plate's own size, moved.
-    let moved = look::moved(&measured.lab, &measured.areas, &statement.areas)?;
-    let (w, h) = (frame.width(), frame.height());
-    let target = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| {
-        image::Rgb(look::rgb8_of(moved[(y * w + x) as usize]))
-    }));
-    if let Some(dir) = &tools.dump
-        && let Err(e) = dump(dir, &frame, sky.as_ref(), &target, &statement, &measured.looks)
-    {
-        diag.warn(format!("the stated-look dump could not be written ({e:#})"));
-    }
-    // 6. The reverse fit onto it.
-    say("reverse-fitting the RAW onto the stated look (local compute; this can take many minutes)");
-    let fitted = (tools.fit)(raw, &mut plate, &mut fit_base, &target).context("the reverse fit onto the stated look")?;
-    say(&format!("look error {:.3} -> {:.3}", fitted.err_before, fitted.err_after));
-    // 7. The recipe as a fit finishes it — the calibration is composed into
-    // the solve, so nothing is stamped afterwards — with the statement's notes.
-    let mut recipe = fitted.recipe;
-    let mut all_notes = fitted.notes;
-    notes.insert(0, Note::new(keys::STATEMENT_LOOK, vec![("look", statement.look.clone())]));
-    let files: Vec<String> =
-        statement.guides.iter().filter_map(|&n| hits.get(n - 1)).map(|h| super::stem(Path::new(&h.entry.path)).to_string()).collect();
-    if !files.is_empty() {
-        notes.insert(1, Note::new(keys::STATEMENT_GUIDES, vec![("n", files.len().to_string()), ("files", files.join(", "))]));
-    }
-    for n in notes {
-        crate::rationale::push_note(&mut recipe.rationale, &mut all_notes, n);
-    }
-    Ok(StatementOutcome { recipe, look: statement.look, guides: statement.guides, notes: all_notes })
+    StatementSession::prepare(raw, cfg, req, direction, hits, None, tools, sink)?.round(None)
 }
 
 /// The diagnostic dump (`AUTOSHADE_STATEMENT_DUMP`): what one paid statement
-/// produced, enough to fit it again without paying — the neutral frame that
-/// was measured, the sky mask at its size, the synthetic target the fit was
+/// produced, enough to fit it again without paying — the frame that was
+/// measured, the sky mask at its size, the synthetic target the fit was
 /// handed, and the validated statement with each area's measured numbers
 /// beside its stated ones. No file name, no key, no request text.
 fn dump(

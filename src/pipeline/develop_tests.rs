@@ -1,11 +1,13 @@
-//! When the stated look is tried and how it is chosen, over canned replies on a loopback stub
-//! and fakes for the segmenter, the fit and the renders.
+//! The stated-look analysis end to end — the statement, its instruction
+//! check, the one revision round and the delivery — over canned replies on a
+//! loopback stub and fakes for the segmenter, the fit and the renders.
 
 use super::*;
 use crate::advisor::tests::{join_stub, stub_endpoint};
 use crate::pipeline::advise::tests::{fixture_png, propose_reply, stub_cfg, verdict_reply};
 use crate::pipeline::statement::LookFitResult;
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const SKY_GROUND: &str = r#""sky":{"L":[50,60,70,80,90],"ab_shadows":[5,10],"ab_mids":[8,14],"ab_highlights":[10,20]},"ground":{"L":[5,10,15,20,30],"ab_shadows":[0,0],"ab_mids":[0,0],"ab_highlights":[0,0]}"#;
 
@@ -14,17 +16,23 @@ fn statement_reply() -> String {
     json!({ "output": [{ "content": [{ "type": "output_text", "text": inner }] }] }).to_string()
 }
 
-fn judgement(decision: &str, score: u32, hint: Option<&str>) -> String {
-    propose_reply(json!({ "score": score, "decision": decision, "critique": "seen", "hint": hint }))
-}
-
-fn choice(preferred: &str) -> String {
-    propose_reply(json!({ "preferred": preferred, "score": 88, "decision": "accept", "critique": "the warmer one", "hint": null }))
+/// One instruction judgement: the instruction score `carried_out`, the
+/// technical gate, the decision and a hint.
+fn checked(decision: &str, carried_out: u32, technical_ok: bool, hint: Option<&str>) -> String {
+    propose_reply(json!({
+        "carried_out": carried_out,
+        "technical_ok": technical_ok,
+        "defects": if technical_ok { Value::Null } else { json!("the highlights are clipped") },
+        "score": carried_out,
+        "decision": decision,
+        "critique": "the clouds are barely orange",
+        "hint": hint,
+    }))
 }
 
 /// A solid frame whose red channel tells which recipe it renders:
-/// 200 × exposure (the calibration-only reference 0, today's 0.3 → 60, the
-/// statement's 0.5 → 100).
+/// 200 × exposure (the calibration-only reference 0, the first fit's 0.5 →
+/// 100, the revision's 0.6 → 120).
 fn tagged(r: &EditRecipe) -> image::DynamicImage {
     let red = (r.exposure_ev * 200.0).round().clamp(0.0, 255.0) as u8;
     image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(32, 24, image::Rgb([red, 90, 90])))
@@ -36,378 +44,309 @@ fn frame_image() -> image::DynamicImage {
     }))
 }
 
-/// Fakes: a RAW (by the seam's word), a sky over a ground, a fit answering
-/// exposure 0.5, renders tagged by exposure.
-fn tools(is_raw: bool) -> StatementTools<'static> {
+/// Fakes: a sky over a ground, no subject, a fit answering exposure 0.5 on
+/// its first call and 0.6 on the next (counted in `fits`), renders tagged by
+/// exposure.
+fn tools(fits: &AtomicUsize) -> StatementTools<'_> {
     StatementTools {
-        is_raw: Box::new(move |_| is_raw),
-        source: Box::new(|_| Ok((crate::render::Plate::baked(frame_image()), EditRecipe::default()))),
+        source: Box::new(|_, _| Ok((crate::render::Plate::baked(frame_image()), EditRecipe::default()))),
         sky: Box::new(|f| Ok(image::GrayImage::from_fn(f.width(), f.height(), |_, y| image::Luma([if y < f.height() / 2 { 255 } else { 0 }])))),
+        subject: Box::new(|_| anyhow::bail!("no subject in these tests")),
         reference: Box::new(|_| anyhow::bail!("no references in these tests")),
-        fit: Box::new(|_, _, _, _| {
-            Ok(LookFitResult { recipe: EditRecipe { exposure_ev: 0.5, ..Default::default() }, notes: Vec::new(), err_before: 0.1, err_after: 0.01 })
+        fit: Box::new(move |_, _, _, _, _| {
+            let n = fits.fetch_add(1, Ordering::SeqCst);
+            let recipe = EditRecipe { exposure_ev: 0.5 + 0.1 * n as f32, ..Default::default() };
+            Ok(LookFitResult { recipe, notes: Vec::new(), err_before: 0.1, err_after: 0.01 })
         }),
         render: Box::new(|_, r| Ok(tagged(r))),
         dump: None,
     }
 }
 
-fn run(approach: AnalysisApproach, script: Vec<String>, judge: bool, is_raw: bool) -> (EditRecipe, Verdict, Vec<Note>, Vec<String>) {
+/// What one run asks.
+#[derive(Default)]
+struct Ask<'a> {
+    guidance: Option<&'a str>,
+    base: Option<&'a EditRecipe>,
+    pixels: Option<&'a std::path::Path>,
+    no_judge: bool,
+}
+
+struct Ran {
+    recipe: EditRecipe,
+    verdict: Verdict,
+    notes: Vec<Note>,
+    bodies: Vec<String>,
+    fits: usize,
+}
+
+fn run(approach: AnalysisApproach, script: Vec<String>, ask: Ask<'_>) -> Ran {
     let (url, seen, handle) = stub_endpoint(script.into_iter().map(|b| (200, "application/json", b)).collect());
     let (dir, png) = fixture_png(&format!("e4-{}", approach.as_str()));
-    let req = GradeRequest { approach, ..GradeRequest::default() };
-    let t = tools(is_raw);
-    let (recipe, verdict, notes) =
-        produce_develop_with(&png, None, &stub_cfg(&url), false, None, None, req, judge, crate::diag::silent(), &t)
-            .expect("the canned chain completes");
+    let guide = if ask.guidance.is_some() { Guide::Direction } else { Guide::Library };
+    let req = GradeRequest { approach, guide, ..GradeRequest::default() };
+    let fits = AtomicUsize::new(0);
+    let t = tools(&fits);
+    let (recipe, verdict, notes) = produce_develop_with(
+        &png,
+        ask.pixels,
+        &stub_cfg(&url),
+        false,
+        ask.guidance,
+        ask.base,
+        req,
+        !ask.no_judge,
+        crate::diag::silent(),
+        &t,
+    )
+    .expect("the canned chain completes");
     join_stub(handle);
     let bodies = seen.lock().unwrap().clone();
     let _ = std::fs::remove_dir_all(dir);
-    (recipe, verdict, notes, bodies)
+    Ran { recipe, verdict, notes, bodies, fits: fits.load(Ordering::SeqCst) }
 }
 
-/// Today's chain with the judge's first look accepting: propose, verify, judge.
-fn controls_script() -> Vec<String> {
-    vec![
-        propose_reply(json!({ "exposure_ev": 0.3, "rationale": "first" })),
-        verdict_reply("accept", None),
-        judgement("accept", 90, None),
-    ]
+/// Does this request body ask for this reply schema?
+fn asks(body: &str, schema: &str) -> bool {
+    body.contains(&format!("\"name\":\"{schema}\""))
 }
 
-/// `Controls` is today's flow, byte for byte: the same requests in the same
-/// order and the same recipe, verdict and notes as `produce_recipe` itself.
-///
-/// MUTATION: route `Controls` through the statement path (or add a call) — the
-/// stub's script is not consumed exactly, or the bodies differ, and this goes red.
-#[test]
-fn controls_is_byte_for_byte_todays_flow() {
-    let (url, seen, handle) = stub_endpoint(controls_script().into_iter().map(|b| (200, "application/json", b)).collect());
-    let (dir, png) = fixture_png("e4-today");
-    let today = crate::pipeline::produce_recipe(&png, None, &stub_cfg(&url), false, None, None, GradeRequest::default(), true, crate::diag::silent())
-        .expect("today's chain");
-    join_stub(handle);
-    let today_bodies = seen.lock().unwrap().clone();
-    let _ = std::fs::remove_dir_all(dir);
-    let (recipe, verdict, notes, bodies) = run(AnalysisApproach::Controls, controls_script(), true, true);
-    assert_eq!(bodies.len(), 3);
-    assert_eq!(bodies, today_bodies, "the same requests, byte for byte");
-    assert_eq!((recipe, verdict, notes.len()), (today.0, today.1, today.2.len()));
+/// The instruction text of a request body.
+fn text_of(body: &str) -> String {
+    let v: Value = serde_json::from_str(body).unwrap();
+    v["input"][0]["content"][0]["text"].as_str().unwrap_or_default().to_string()
 }
 
-/// Today's chain whose judge scores it clearly improvable: propose, verify, a
-/// revise at 69 with no instruction (so no guided round is bought — R20's rule).
-fn revise_script() -> Vec<String> {
-    vec![
-        propose_reply(json!({ "exposure_ev": 0.3, "rationale": "first" })),
-        verdict_reply("accept", None),
-        judgement("revise", 69, None),
-    ]
-}
-
-fn auto_script(statement: String, choice_reply: String) -> Vec<String> {
-    let mut s = revise_script();
-    s.push(statement);
-    s.push(choice_reply);
-    s
-}
-
-/// Today's chain with ONE first judgement and no guided round (no hint).
-fn judged_script(decision: &str, score: u32) -> Vec<String> {
-    vec![
-        propose_reply(json!({ "exposure_ev": 0.3, "rationale": "first" })),
-        verdict_reply("accept", None),
-        judgement(decision, score, None),
-    ]
-}
-
-/// The 86-revise case: the first look says revise at 86 with a polish hint,
-/// the guided round's revision is shown beside the held develop, and the
-/// choice keeps the held one — scored 86, decision still REVISE.
-fn polish_script() -> Vec<String> {
-    vec![
-        propose_reply(json!({ "exposure_ev": 0.3, "rationale": "first" })),
-        verdict_reply("accept", None),
-        judgement("revise", 86, Some("reduce sharpening to ~30")),
-        propose_reply(json!({ "exposure_ev": 0.4, "rationale": "second" })),
-        verdict_reply("accept", None),
-        propose_reply(json!({ "preferred": "A", "score": 86, "decision": "revise", "critique": "the held one", "hint": "reduce sharpening" })),
-    ]
-}
-
-/// Does any request body ask for this reply schema?
-fn asks(bodies: &[String], schema: &str) -> bool {
-    bodies.iter().any(|b| b.contains(&format!("\"name\":\"{schema}\"")))
-}
-
-/// `Auto` with the judge scoring today's develop 86 and saying REVISE (a
-/// polish hint, the guided revision not preferred): 86 is in the rubric's
-/// "good" band, so nothing more is spent — no statement request, no choice
-/// beyond the guided round's own — today's develop is returned and the note
-/// gives the score.
-///
-/// MUTATION: turn the gate back into the decision rule (tried whenever the
-/// decision is not accept) — the statement call is made, finds no scripted
-/// reply and fails, so the not-needed note is missing and this goes red.
-#[test]
-fn auto_spends_nothing_more_when_the_judge_scores_todays_develop_good_even_on_a_revise() {
-    let (recipe, verdict, notes, bodies) = run(AnalysisApproach::Auto, polish_script(), true, true);
-    assert_eq!(bodies.len(), 6, "propose, verify, judge, and the guided round's propose, verify, choice");
-    assert!(!asks(&bodies, "look_statement"));
-    assert_eq!(bodies.iter().filter(|b| b.contains("\"name\":\"judge_choice\"")).count(), 1, "the guided round's own choice only");
-    assert_eq!(recipe.exposure_ev, 0.3, "the held develop is returned");
-    assert_eq!(verdict.decision, Decision::Accept, "the verifier's word on the held develop");
-    assert!(notes.iter().any(|n| n.key == keys::STATEMENT_NOT_NEEDED), "{}", recipe.rationale);
-    assert!(recipe.rationale.contains("scored the controls develop 86/100 — good"), "{}", recipe.rationale);
-    assert!(!notes.iter().any(|n| n.key == keys::STATEMENT_FAILED), "{}", recipe.rationale);
-}
-
-/// The band the gate reads is the one the judge is told: the Develop rubric
-/// (the first look) and the choice prompt (the guided round) both still carry
-/// "75-89 good with minor polish left; 50-74 clearly improvable".
-///
-/// MUTATION: edit either prompt's band sentence (or move the band edge) —
-/// this goes red, and `STATEMENT_BELOW_SCORE` must be revisited with it.
-#[test]
-fn the_rubric_the_judge_is_sent_carries_the_band_the_gate_reads() {
-    let (_, _, _, bodies) = run(AnalysisApproach::Auto, polish_script(), true, true);
-    let band = "75-89 good with minor polish left; 50-74 clearly improvable";
-    assert!(bodies[2].contains("\"name\":\"judgement\"") && bodies[2].contains(band), "the Develop rubric");
-    assert!(bodies[5].contains("\"name\":\"judge_choice\"") && bodies[5].contains(band), "the choice prompt");
-    assert_eq!(STATEMENT_BELOW_SCORE, 75.0, "the gate sits on the band edge the prompts name");
-}
-
-/// `Auto` with the judge scoring 91 and accepting: same — no statement.
-///
-/// MUTATION: try the statement whatever the score — it fails on the exhausted
-/// script and this goes red.
-#[test]
-fn auto_spends_nothing_more_when_the_judge_accepts_at_91() {
-    let (recipe, _, _, bodies) = run(AnalysisApproach::Auto, judged_script("accept", 91), true, true);
-    assert_eq!(bodies.len(), 3);
-    assert!(!asks(&bodies, "look_statement") && !asks(&bodies, "judge_choice"));
-    assert_eq!(recipe.exposure_ev, 0.3);
-    assert!(recipe.rationale.contains("91/100 — good"), "{}", recipe.rationale);
-}
-
-/// Exactly on the band edge (75) the develop is "good": it stands.
-///
-/// MUTATION: compare with `<=` instead of `<` — the statement is tried at
-/// 75, fails on the exhausted script, and this goes red.
-#[test]
-fn auto_at_exactly_75_keeps_todays_develop() {
-    let (recipe, _, notes, bodies) = run(AnalysisApproach::Auto, judged_script("revise", 75), true, true);
-    assert_eq!(bodies.len(), 3);
-    assert!(!asks(&bodies, "look_statement"));
-    assert!(notes.iter().any(|n| n.key == keys::STATEMENT_NOT_NEEDED), "{}", recipe.rationale);
-}
-
-/// The band rules, not the decision: at 74 with an ACCEPT the develop is
-/// "clearly improvable", so the statement IS tried (and here preferred).
-///
-/// MUTATION: skip the statement on an accept — this run asks no statement
-/// and goes red.
-#[test]
-fn auto_tries_the_statement_at_74_even_on_an_accept() {
-    let mut s = judged_script("accept", 74);
-    s.push(statement_reply());
-    s.push(choice("B"));
-    let (recipe, _, notes, bodies) = run(AnalysisApproach::Auto, s, true, true);
-    assert_eq!(bodies.len(), 5, "propose, verify, judge, statement, choice");
-    assert!(asks(&bodies[3..4], "look_statement") && asks(&bodies[4..], "judge_choice"));
-    assert_eq!(recipe.exposure_ev, 0.5);
-    assert!(notes.iter().any(|n| n.key == keys::STATEMENT_CHOSEN));
-}
-
-/// Today's chain with a guided round bought: the first look says revise at
-/// `first` with an instruction, the revision (exposure 0.4) passes the
-/// verifier, and the ONE look at both develops prefers `preferred` ("A" the
-/// held develop, "B" the revision) and scores it `second`.
-fn guided_script(first: u32, preferred: &str, second: u32) -> Vec<String> {
-    vec![
-        propose_reply(json!({ "exposure_ev": 0.3, "rationale": "first" })),
-        verdict_reply("accept", None),
-        judgement("revise", first, Some("lift the shadows a little")),
-        propose_reply(json!({ "exposure_ev": 0.4, "rationale": "second" })),
-        verdict_reply("accept", None),
-        propose_reply(json!({ "preferred": preferred, "score": second, "decision": "revise", "critique": "seen both", "hint": null })),
-    ]
-}
-
-/// The gate reads the LAST judgement of the develop the loop holds, not the
-/// first look's: 70 at first, the revision not preferred, and the one look
-/// scores the held develop 80 — good, so it stands and nothing more is spent.
-///
-/// MUTATION: drop the `KeptHeld` arm's refresh of the held judgement — the
-/// gate reads the first look's 70, the statement call is made on the exhausted
-/// script, and this goes red.
-#[test]
-fn auto_reads_the_one_looks_score_of_a_kept_develop_not_the_first_looks() {
-    let (recipe, _, notes, bodies) = run(AnalysisApproach::Auto, guided_script(70, "A", 80), true, true);
-    assert_eq!(bodies.len(), 6, "propose, verify, judge, and the guided round's propose, verify, choice");
-    assert!(!asks(&bodies, "look_statement"));
-    assert_eq!(recipe.exposure_ev, 0.3, "the held develop is returned");
-    assert!(notes.iter().any(|n| n.key == keys::STATEMENT_NOT_NEEDED), "{}", recipe.rationale);
-    assert!(recipe.rationale.contains("scored the controls develop 80/100 — good"), "{}", recipe.rationale);
-}
-
-/// The same reading on the other side of the band edge: 86 at first, the
-/// revision not preferred, and the one look scores the held develop 70 —
-/// clearly improvable, so the stated look IS tried (and here preferred).
-///
-/// MUTATION: the same dropped refresh — the gate reads the first look's 86,
-/// no statement is asked for, and this goes red.
-#[test]
-fn auto_tries_the_statement_when_the_one_look_scores_a_kept_develop_below_the_band() {
-    let mut s = guided_script(86, "A", 70);
-    s.push(statement_reply());
-    s.push(choice("B"));
-    let (recipe, _, notes, bodies) = run(AnalysisApproach::Auto, s, true, true);
-    assert_eq!(bodies.len(), 8, "the guided round's six, then the statement and the choice of the two develops");
-    assert!(asks(&bodies[6..7], "look_statement") && asks(&bodies[7..], "judge_choice"));
-    assert_eq!(recipe.exposure_ev, 0.5, "the statement's develop is adopted");
-    assert!(notes.iter().any(|n| n.key == keys::STATEMENT_CHOSEN), "{}", recipe.rationale);
-}
-
-/// An ADOPTED revision is judged by the look that adopted it: 70 at first,
-/// the revision preferred and scored 82 — the revision stands and nothing
-/// more is spent.
-///
-/// MUTATION: drop the `Adopted` arm's refresh of the held judgement — the gate
-/// reads the 70 of the develop that was replaced, the statement call is made
-/// on the exhausted script, and this goes red.
-#[test]
-fn auto_reads_an_adopted_revisions_own_score() {
-    let (recipe, _, notes, bodies) = run(AnalysisApproach::Auto, guided_script(70, "B", 82), true, true);
-    assert_eq!(bodies.len(), 6);
-    assert!(!asks(&bodies, "look_statement"));
-    assert_eq!(recipe.exposure_ev, 0.4, "the adopted revision is returned");
-    assert!(notes.iter().any(|n| n.key == keys::STATEMENT_NOT_NEEDED), "{}", recipe.rationale);
-    assert!(recipe.rationale.contains("scored the controls develop 82/100 — good"), "{}", recipe.rationale);
-}
-
-/// `Auto` with the judge switched off: no judgement exists, today's develop
-/// stands and no statement is asked for.
-///
-/// MUTATION: treat "no judgement" like a low score — the statement call is
-/// made and fails, and this goes red.
-#[test]
-fn auto_without_a_judge_keeps_todays_develop_and_asks_no_statement() {
-    let script = vec![propose_reply(json!({ "exposure_ev": 0.3, "rationale": "first" })), verdict_reply("accept", None)];
-    let (recipe, _, notes, bodies) = run(AnalysisApproach::Auto, script, false, true);
-    assert_eq!(bodies.len(), 2, "propose, verify");
-    assert!(!asks(&bodies, "look_statement"));
-    assert_eq!(recipe.exposure_ev, 0.3);
-    assert!(notes.iter().any(|n| n.key == keys::STATEMENT_NOT_JUDGED), "{}", recipe.rationale);
-}
-
-/// `Auto` with the judge scoring 69 (revise) scripts propose → verify → judge →
-/// statement → choice, and adopts the statement's develop when the judge
-/// prefers it ("B").
-///
-/// MUTATION: adopt the statement whatever the choice says (or never) — one of
-/// the two runs comes back with the wrong exposure.
-#[test]
-fn auto_adopts_the_statement_only_when_the_judge_prefers_it() {
-    let (recipe, verdict, notes, bodies) = run(AnalysisApproach::Auto, auto_script(statement_reply(), choice("B")), true, true);
-    assert_eq!(bodies.len(), 5, "propose, verify, judge, statement, choice");
-    assert!(asks(&bodies[3..4], "look_statement") && asks(&bodies[4..], "judge_choice"));
-    assert_eq!(recipe.exposure_ev, 0.5, "the statement's develop is adopted");
-    assert_eq!(verdict.decision, Decision::Accept, "the choice's verdict describes it");
-    assert!(recipe.rationale.contains(" [Stated look: a warm dusk]"), "{}", recipe.rationale);
-    assert!(notes.iter().any(|n| n.key == keys::STATEMENT_CHOSEN));
-    let (recipe, _, notes, _) = run(AnalysisApproach::Auto, auto_script(statement_reply(), choice("A")), true, true);
-    assert_eq!(recipe.exposure_ev, 0.3, "today's develop is kept");
-    assert!(notes.iter().any(|n| n.key == keys::STATEMENT_NOT_CHOSEN));
-    assert!(!recipe.rationale.contains("Stated look"), "the loser's notes do not ride: {}", recipe.rationale);
-}
-
-/// A failed statement call, or a failed choice call, keeps today's develop
-/// and says why.
-///
-/// MUTATION: propagate the statement's error (`?`) instead of keeping today's
-/// develop — the first run fails on the `expect`.
-#[test]
-fn auto_keeps_todays_develop_when_the_statement_or_the_choice_fails() {
-    let refused = json!({ "output": [{ "content": [{ "type": "output_text", "text": r#"{"look":"x","guides":[],"areas":{}}"# }] }] }).to_string();
-    let mut s = revise_script();
-    s.push(refused);
-    let (recipe, _, notes, bodies) = run(AnalysisApproach::Auto, s, true, true);
-    assert_eq!(bodies.len(), 4, "no choice without a statement");
-    assert_eq!(recipe.exposure_ev, 0.3);
-    assert!(notes.iter().any(|n| n.key == keys::STATEMENT_FAILED), "{}", recipe.rationale);
-    let garbage = propose_reply(json!({ "nonsense": true }));
-    let (recipe, _, notes, _) = run(AnalysisApproach::Auto, auto_script(statement_reply(), garbage), true, true);
-    assert_eq!(recipe.exposure_ev, 0.3);
-    assert!(notes.iter().any(|n| n.key == keys::STATEMENT_CHOICE_FAILED), "{}", recipe.rationale);
+fn images_of(body: &str) -> Vec<String> {
+    let v: Value = serde_json::from_str(body).unwrap();
+    v["input"][0]["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["type"] == "input_image")
+        .map(|c| c["image_url"].as_str().unwrap().to_string())
+        .collect()
 }
 
 fn red_of(data_url: &str) -> u8 {
     use base64::Engine;
     let b64 = data_url.split_once(',').expect("a data URL").1;
     let bytes = base64::engine::general_purpose::STANDARD.decode(b64).expect("base64");
-    image::load_from_memory(&bytes).expect("a JPEG").to_rgb8().get_pixel(16, 12).0[0]
+    let img = image::load_from_memory(&bytes).expect("a JPEG").to_rgb8();
+    img.get_pixel(img.width() / 2, img.height() / 2).0[0]
 }
 
-/// The choice request carries three frames in the order reference (the
-/// calibration-only develop), today's develop, the statement's — each the
-/// deliverable rendered from the RAW.
+/// The old chain with the judge's first look accepting: propose, verify, judge.
+fn controls_script() -> Vec<String> {
+    vec![
+        propose_reply(json!({ "exposure_ev": 0.3, "rationale": "first" })),
+        verdict_reply("accept", None),
+        propose_reply(json!({ "score": 90, "decision": "accept", "critique": "seen", "hint": null })),
+    ]
+}
+
+/// `Controls` is the old flow, byte for byte: the same requests in the same
+/// order and the same recipe, verdict and notes as `produce_recipe` itself.
 ///
-/// MUTATION: swap the held and candidate renders in `ChoiceImages` — the red
-/// tags come back 0 / 100 / 60 and this goes red.
+/// MUTATION: route `Controls` through the statement path (or add a call) — the
+/// stub's script is not consumed exactly, or the bodies differ, and this goes red.
 #[test]
-fn the_choice_shows_the_reference_then_todays_then_the_statements_develop() {
-    let (_, _, _, bodies) = run(AnalysisApproach::Auto, auto_script(statement_reply(), choice("A")), true, true);
-    let v: Value = serde_json::from_str(&bodies[4]).unwrap();
-    let reds: Vec<u8> = v["input"][0]["content"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|c| c["type"] == "input_image")
-        .map(|c| red_of(c["image_url"].as_str().unwrap()))
-        .collect();
-    assert_eq!(reds.len(), 3);
-    assert!(reds[0] < 10 && (50..70).contains(&reds[1]) && (90..110).contains(&reds[2]), "reference, today's, statement's: {reds:?}");
+fn controls_is_byte_for_byte_the_old_flow() {
+    let (url, seen, handle) = stub_endpoint(controls_script().into_iter().map(|b| (200, "application/json", b)).collect());
+    let (dir, png) = fixture_png("e4-today");
+    let today = crate::pipeline::produce_recipe(&png, None, &stub_cfg(&url), false, None, None, GradeRequest::default(), true, crate::diag::silent())
+        .expect("the old chain");
+    join_stub(handle);
+    let today_bodies = seen.lock().unwrap().clone();
+    let _ = std::fs::remove_dir_all(dir);
+    let r = run(AnalysisApproach::Controls, controls_script(), Ask::default());
+    assert_eq!(r.bodies.len(), 3);
+    assert_eq!(r.bodies, today_bodies, "the same requests, byte for byte");
+    assert_eq!((r.recipe, r.verdict, r.notes.len()), (today.0, today.1, today.2.len()));
 }
 
-/// `Statement` answers the statement's develop under the judge's own
-/// decision, from ONE look at it.
+/// A fresh analysis of a photo answers through the statement — here a BAKED
+/// file (the fixture is a PNG): the first request is the look statement, the
+/// second the instruction check, and an accepting check ends it after ONE
+/// reverse fit.
 ///
-/// MUTATION: return Accept for the statement whatever the judge said — the
-/// verdict assertion goes red.
+/// MUTATION: refuse the statement on a non-RAW again (or route a fresh
+/// analysis to the controls) — the first request is a proposal and this goes red.
 #[test]
-fn statement_returns_the_judges_decision_as_the_verdict() {
-    let script = vec![statement_reply(), judgement("revise", 64, Some("lift the ground"))];
-    let (recipe, verdict, notes, bodies) = run(AnalysisApproach::Statement, script, true, true);
-    assert_eq!(bodies.len(), 2, "one statement, one judgement");
-    assert_eq!(recipe.exposure_ev, 0.5);
-    assert_eq!(verdict.decision, Decision::Revise);
-    assert_eq!(verdict.revised_hint.as_deref(), Some("lift the ground"));
-    assert!(notes.iter().any(|n| n.key == keys::STATEMENT_JUDGE));
+fn a_fresh_analysis_of_a_baked_file_answers_through_the_statement() {
+    let r = run(AnalysisApproach::Statement, vec![statement_reply(), checked("accept", 92, true, None)], Ask::default());
+    assert_eq!(r.bodies.len(), 2, "the statement and its check");
+    assert!(asks(&r.bodies[0], "look_statement") && asks(&r.bodies[1], "instruction_judgement"));
+    assert_eq!((r.fits, r.recipe.exposure_ev), (1, 0.5));
+    assert_eq!(r.verdict.decision, Decision::Accept);
+    assert!(r.notes.iter().any(|n| n.key == keys::STATEMENT_JUDGE), "{}", r.recipe.rationale);
+    assert!(text_of(&r.bodies[0]).contains("developed NEUTRALLY"), "a fresh frame");
 }
 
-/// Where the statement path cannot run (here: not a RAW) `Auto` is today's
-/// analysis, and one note says why.
+/// The check's request LEADS with the instruction check and carries the
+/// photographer's own words; its IMAGE 1 is the calibration-only develop and
+/// IMAGE 2 the statement's develop, both rendered from the photo.
 ///
-/// MUTATION: try the statement anyway — the script has no reply for it and
-/// this goes red.
+/// MUTATION: send the check without the direction, or swap its two images —
+/// the containment or the red tags go red.
 #[test]
-fn where_the_statement_cannot_run_auto_is_todays_analysis_with_a_note() {
-    let (recipe, _, notes, bodies) = run(AnalysisApproach::Auto, revise_script(), true, false);
-    assert_eq!(bodies.len(), 3);
-    assert_eq!(recipe.exposure_ev, 0.3);
-    assert!(recipe.rationale.contains("the photo is not a camera RAW"), "{}", recipe.rationale);
-    assert!(notes.iter().any(|n| n.key == keys::STATEMENT_UNAVAILABLE));
+fn the_check_leads_with_the_instruction_and_carries_its_words() {
+    let words = "golden-hour light: warm orange clouds, teal sky, deep contrast";
+    let r = run(AnalysisApproach::Statement, vec![statement_reply(), checked("accept", 90, true, None)], Ask { guidance: Some(words), ..Ask::default() });
+    let statement = text_of(&r.bodies[0]);
+    assert!(statement.contains(&format!("THE BRIEF - the photographer's instruction for this picture: \"{words}\"")), "{statement}");
+    let check = text_of(&r.bodies[1]);
+    let at = check.find(words).expect("the instruction rides the check");
+    assert!(at < check.find("FIRST - the instruction check").unwrap(), "{check}");
+    assert!(check.find("FIRST - the instruction check").unwrap() < check.find("SECOND - the technical gate").unwrap(), "{check}");
+    let reds: Vec<u8> = images_of(&r.bodies[1]).iter().map(|u| red_of(u)).collect();
+    assert!(reds.len() == 2 && reds[0] < 10 && (90..110).contains(&reds[1]), "before, after: {reds:?}");
 }
 
-/// The approach's spellings round-trip, the retired `both` is refused, and
-/// the struct default is today's.
+/// An under-done first develop buys ONE revision: the second statement sees
+/// the first one's result and the hint, the fit runs again, and the check of
+/// the revision decides — kept when it carries the instruction out better,
+/// the first kept on a tie. Never a third statement.
+///
+/// MUTATION: adopt the revision on a tie (`>=`), or loop again on a second
+/// revise — the tie run keeps exposure 0.6, or the stub has no reply for a
+/// fifth call and the `expect` fails.
+#[test]
+fn one_revision_at_most_and_the_better_develop_is_kept() {
+    let hint = "the clouds need far more orange in their highlights";
+    let script = |second: u32| vec![statement_reply(), checked("revise", 60, true, Some(hint)), statement_reply(), checked("revise", second, true, Some("more"))];
+    let better = run(AnalysisApproach::Statement, script(80), Ask::default());
+    assert_eq!(better.bodies.len(), 4, "statement, check, revised statement, its check — and no more");
+    assert_eq!(better.fits, 2);
+    assert_eq!(better.recipe.exposure_ev, 0.6, "the revision carried it out better and is kept");
+    assert!(better.notes.iter().any(|n| n.key == keys::STATEMENT_REVISED), "{}", better.recipe.rationale);
+    let revision = text_of(&better.bodies[2]);
+    assert!(revision.contains("REVISION.") && revision.contains(hint), "{revision}");
+    assert!(revision.contains("Your first statement was:") && revision.contains("IMAGE 2 measures:"), "{revision}");
+    let imgs = images_of(&better.bodies[2]);
+    assert_eq!(imgs.len(), 2, "the frame, then the first result");
+    assert!((90..110).contains(&red_of(&imgs[1])), "the first fit's result goes back");
+    let tie = run(AnalysisApproach::Statement, script(60), Ask::default());
+    assert_eq!(tie.bodies.len(), 4);
+    assert_eq!(tie.recipe.exposure_ev, 0.5, "a tie keeps the first develop");
+    assert!(tie.notes.iter().any(|n| n.key == keys::STATEMENT_REVISION_NOT_KEPT), "{}", tie.recipe.rationale);
+    assert!(!tie.recipe.rationale.contains("[Stated look: a warm dusk] [Stated look"), "{}", tie.recipe.rationale);
+}
+
+/// A develop the check calls Revise is still DELIVERED: the verdict and the
+/// critique ride the rationale, and `lands_whatever_the_verdict` says so to
+/// every saver; a controls answer keeps the old rule.
+///
+/// MUTATION: make `lands_whatever_the_verdict` look for a note the statement
+/// path does not write — the first assertion goes red, and the CLI, the web
+/// and the desktop app go back to not saving it.
+#[test]
+fn a_revise_verdict_still_delivers_the_stated_look() {
+    let r = run(
+        AnalysisApproach::Statement,
+        vec![statement_reply(), checked("revise", 55, false, Some("go further")), statement_reply(), checked("revise", 50, false, None)],
+        Ask::default(),
+    );
+    assert_eq!(r.verdict.decision, Decision::Revise);
+    assert!(lands_whatever_the_verdict(&r.notes), "{}", r.recipe.rationale);
+    assert!(r.notes.iter().any(|n| n.key == keys::STATEMENT_DEFECT), "the technical gate rides: {}", r.recipe.rationale);
+    let c = run(AnalysisApproach::Controls, controls_script(), Ask::default());
+    assert!(!lands_whatever_the_verdict(&c.notes), "a controls answer saves on Accept only");
+}
+
+/// An ADJUST answers through the statement too: the model sees the current
+/// edit (no recipe JSON in the prompt), the request is the brief, and the
+/// base's crop, lens corrections and the photographer's own masks survive on
+/// the fitted recipe while the old fit zone does not.
+///
+/// MUTATION: drop `carry_base_state` (or send the adjust envelope) — the crop
+/// or the mask assertions (or the no-JSON assertion) go red.
+#[test]
+fn an_adjust_answers_through_the_statement_and_keeps_the_bases_framing_and_masks() {
+    use crate::recipe::{Crop, LocalAdjustment, MaskGeometry, MaskRole};
+    let base = EditRecipe {
+        exposure_ev: 0.2,
+        crop: Some(Crop { left: 0.1, top: 0.05, right: 0.9, bottom: 0.95 }),
+        straighten_deg: 1.5,
+        lens_distortion: 12.0,
+        masks: vec![
+            LocalAdjustment { name: "sign".into(), amount: 1.0, saturation: 30.0, ..Default::default() },
+            LocalAdjustment {
+                mask: MaskGeometry::Bitmap { path: "mask-zone-sky-1.png".into() },
+                role: MaskRole::ZoneSky,
+                amount: 1.0,
+                exposure_ev: -0.3,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let request = "make the sign redder";
+    let r = run(
+        AnalysisApproach::Statement,
+        vec![statement_reply(), checked("accept", 88, true, None)],
+        Ask { guidance: Some(request), base: Some(&base), ..Ask::default() },
+    );
+    assert!(asks(&r.bodies[0], "look_statement"), "the adjust is a statement");
+    let t = text_of(&r.bodies[0]);
+    assert!(t.contains("AS IT LOOKS NOW") && t.contains(&format!("the photographer's request for this picture: \"{request}\"")), "{t}");
+    assert!(!t.contains("EditRecipe") && !t.contains("exposure_ev") && !t.contains("CURRENT EDIT"), "no recipe JSON: {t}");
+    assert!(t.contains("keeps the numbers it measures now"), "{t}");
+    assert_eq!(r.recipe.exposure_ev, 0.5, "the look is the fit's");
+    assert_eq!((r.recipe.crop, r.recipe.straighten_deg, r.recipe.lens_distortion), (base.crop, 1.5, 12.0));
+    assert!(r.recipe.masks.iter().any(|m| m.name == "sign" && m.saturation == 30.0), "the photographer's mask survives");
+    assert!(!r.recipe.masks.iter().any(|m| m.role == MaskRole::ZoneSky), "the old fit zone is the new fit's to replace");
+    let check = text_of(&r.bodies[1]);
+    assert!(check.contains("BEFORE the photographer's request") && check.contains(request), "{check}");
+    let reds: Vec<u8> = images_of(&r.bodies[1]).iter().map(|u| red_of(u)).collect();
+    assert!((30..50).contains(&reds[0]), "IMAGE 1 of an adjust's check is the current edit: {reds:?}");
+}
+
+/// Without the check (the judge off) the statement's develop is delivered
+/// unchecked, said so, after ONE call.
+///
+/// MUTATION: make a check call anyway — the stub has no reply and this goes red.
+#[test]
+fn without_the_check_the_stated_look_is_delivered_unchecked() {
+    let r = run(AnalysisApproach::Statement, vec![statement_reply()], Ask { no_judge: true, ..Ask::default() });
+    assert_eq!(r.bodies.len(), 1);
+    assert_eq!(r.recipe.exposure_ev, 0.5);
+    assert!(r.notes.iter().any(|n| n.key == keys::STATEMENT_NOT_CHECKED));
+    assert!(lands_whatever_the_verdict(&r.notes));
+}
+
+/// A statement that fails, and generated pixels, both run the controls
+/// analysis with a note saying why.
+///
+/// MUTATION: propagate the statement's error (`?`) instead of falling back —
+/// the first run fails on the `expect`.
+#[test]
+fn where_the_statement_fails_or_cannot_run_the_controls_analysis_runs_with_a_note() {
+    let refused = json!({ "output": [{ "content": [{ "type": "output_text", "text": r#"{"look":"x","guides":[],"areas":{}}"# }] }] }).to_string();
+    let mut s = vec![refused];
+    s.extend(controls_script());
+    let r = run(AnalysisApproach::Statement, s, Ask::default());
+    assert_eq!(r.bodies.len(), 4, "the refused statement, then propose, verify, judge");
+    assert_eq!(r.recipe.exposure_ev, 0.3);
+    assert!(r.notes.iter().any(|n| n.key == keys::STATEMENT_FAILED), "{}", r.recipe.rationale);
+    let (dir, generated) = fixture_png("e4-generated");
+    let r = run(AnalysisApproach::Statement, controls_script(), Ask { pixels: Some(&generated), ..Ask::default() });
+    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(r.bodies.len(), 3);
+    assert!(r.recipe.rationale.contains("the develop is on generated pixels"), "{}", r.recipe.rationale);
+    assert!(r.notes.iter().any(|n| n.key == keys::STATEMENT_UNAVAILABLE));
+}
+
+/// The approach's spellings round-trip, the retired `auto` and `both` are
+/// refused, and the struct default is the controls (batch and eval).
 #[test]
 fn the_approach_spellings_round_trip_and_the_default_is_controls() {
     for a in AnalysisApproach::ALL {
         assert_eq!(AnalysisApproach::parse(a.as_str()).unwrap(), a);
     }
-    assert!(AnalysisApproach::parse("sliders").is_err());
-    assert!(AnalysisApproach::parse("both").is_err());
+    for retired in ["auto", "both", "sliders"] {
+        assert!(AnalysisApproach::parse(retired).is_err(), "{retired}");
+    }
     assert_eq!(GradeRequest::default().approach, AnalysisApproach::Controls);
+    assert_eq!(STATEMENT_MAX_CALLS, 4, "the statement and its check, twice at most");
 }
