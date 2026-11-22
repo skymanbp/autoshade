@@ -1527,7 +1527,8 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   point (the same local segmenter an AI object mask uses), a band of heights
   or widths, or an ellipse, each with a soft edge and optionally confined to
   the sky or the ground — and says how far to move it from what it measures
-  now. The develop is moved to those numbers, and a LOCAL reverse
+  now; each place is then solved inside its own soft mask, so its change does
+  not spread into the picture around it. The develop is moved to those numbers, and a LOCAL reverse
   fit finds the ordinary recipe that renders it. That fit runs on your
   computer and takes minutes. Then the result is checked against your
   instruction: first whether it was carried out, visibly and far enough for

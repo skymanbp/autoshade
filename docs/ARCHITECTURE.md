@@ -1844,7 +1844,16 @@ APPEARANCE through `pipeline::statement::StatementSession`:
    (`place::stated_for`), and the place takes its share of every pixel from
    the areas under it while those keep the curves their full selections
    measured (`look::moved_measured_on`), so a place changes only what it
-   covers. A place that is malformed, cannot be cut or selects next to nothing
+   covers. The FIT then takes the frame WITHOUT the places as its own target
+   (so neither the 12-column colour field nor the spatial tiles see a small
+   place's change and smear it into its neighbours), and each place is solved
+   afterwards as a zone of its own inside its soft mask
+   (`fit_zoned::places::attach_place_zones`: the zone estimator every
+   semantic zone uses, on a freshly claimed `mask-zone-place` raster in the
+   source's frame), so the deliverable renders the place's change only
+   through that mask. An adjust treats an earlier `mask-zone-place` as the
+   fit's, not the photographer's: it is replaced, never stacked. Without
+   places the fit is the frame's alone, unchanged. A place that is malformed, cannot be cut or selects next to nothing
    is dropped with a `STATEMENT_PLACE_DROPPED` note; the dump writes each
    place's mask as `statement-place-<k>.png`;
    the area masks the move reads go through the zoned fit's own guided
