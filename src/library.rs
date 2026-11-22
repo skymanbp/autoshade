@@ -10,8 +10,14 @@
 //!   photographer types a request ("warm, faded, low contrast"), the words
 //!   the advisor reads beside each reference image.
 //!
-//! A search asks one thing of every entry ([`search`]): is its scene like
-//! this photo. The best few go to the advisor as images and as words. A
+//! A search asks two things of every entry ([`search`]): is its scene like
+//! this photo, and is its LIGHT ([`light`]: daylight, golden hour, dusk,
+//! night, overcast — read zero-shot off the same image vector). Only an
+//! entry that clears a floor on both is a reference, so a photo may get
+//! fewer than three, or none (owner's ruling 2026-11-21) — except that the
+//! photographer's own finish of this same frame is exempt from the light
+//! floor. The best few go to
+//! the advisor as images and as words. A
 //! develop is guided EITHER by the library OR by a typed direction, never
 //! both (user ruling 2026-10-14, [`crate::pipeline::Guide`]), so no typed
 //! text ever meets the library.
@@ -34,6 +40,7 @@ use serde::{Deserialize, Serialize};
 
 mod build;
 mod frames;
+pub mod light;
 mod search;
 mod settings;
 mod switches;
@@ -41,7 +48,7 @@ mod voice;
 
 pub use build::{BuildProgress, BuildStage, Sidecars, build};
 pub use frames::query_vector;
-pub use search::{Hit, Query, REFERENCE_COUNT};
+pub use search::{Candidate, Hit, LIGHT_FLOOR, Query, REFERENCE_COUNT, SCENE_FLOOR};
 pub use settings::{MATCH_DE_MAX, MAX_SETTINGS_CHARS, Settings, settings_line};
 pub use switches::{DescribeSwitch, EmbeddingSwitch};
 pub use voice::{STYLE_TARGET_MIN, StyleVoice, look_summary, phrases_line, reference_block};

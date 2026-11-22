@@ -1259,7 +1259,12 @@ phrases, S with settings)`. `--describe` and `--raw-root` are described under
 [Configure and use the AI features](#configure-and-use-the-ai-features).
 `library-search <photo>` is the offline diagnostic: it prints which references
 a library-guided develop of that photo would get, in the search's own numbers,
-and never calls a paid model.
+and never calls a paid model. It shows the photo's light (daylight, golden
+hour, dusk, night, overcast), then the finished photos closest in scene with their
+scene and light scores and whether each clears its floor — a reference must
+clear both, so a photo may get fewer than three references, or none. Your own
+finished version of the same frame is the one exception to the light floor
+(shown as `same frame: light floor waived`).
 
 ### Where your `.xmp` sidecars are — `--xmp-dir`
 
@@ -1566,14 +1571,20 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   pass `--describe`) to have a local model write a few phrases per photo about
   its grade, which go to the model beside each reference. A rebuild measures
   only new or changed photos. Each analysis guided by the library then
-  searches it and gives the model the 3 closest references (versions of one shot —
+  searches it and gives the model up to 3 references (versions of one shot —
   an export and its re-edit — count once) as words, and — with
   **Also show the model the reference photos** — as pictures, one extra image
   each on every call. The **Style** control sets how closely they are followed:
   below 85 % they are a ceiling, at 85 % or above a target, and at 0 the library
   is not read (only the two switches that feed an analysis go grey; building
-  stays available). `autoshade library-search <photo>` shows which references
-  a develop would get, with no paid call. Strength independently controls the
+  stays available). A reference must be close to this photo in scene AND in
+  light — the same kind of daylight, golden hour, dusk, night or overcast sky;
+  when no finished photo is, the develop goes without references and its
+  notes say so, rather than following a look made in other light. Your own
+  finished version of the same frame always counts, whatever light you graded
+  it into.
+  `autoshade library-search <photo>` shows which references a develop would
+  get, and why, with no paid call. Strength independently controls the
   fit budget and confidence cap; Direction adherence chooses Hint, Direct, or
   Brief wording when a Direction guides.
 - **Library or Direction — one or the other:** an analysis is guided EITHER

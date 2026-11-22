@@ -3001,6 +3001,8 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         " [有一张参考照片没能准备好（{e}）——它只以文字发送]"),
     (" [no reference look was available for this photo — the Style slider ({pct}%) had no effect on this develop. Build your reference library in the AI panel → Reference library: a folder of finished photos whose look you like]",
         " [这张照片没有可用的参考外观——本次显影中风格滑杆（{pct}%）未起作用。请在 AI 面板 → 参考图库 中建库：选一个装着你喜欢的成片的文件夹]"),
+    (" [no finished photo in your reference library is close enough to this photo in both scene and light — this develop went without references, so the Style slider ({pct}%) had no effect]",
+        " [你的参考图库里没有哪张成片在场景和光线上都与这张足够接近——本次显影没有用参考，风格滑杆（{pct}%）未起作用]"),
     (" [reference library unavailable ({e}) — the Style slider had no effect on this develop]",
         " [参考图库不可用（{e}）——本次显影中风格滑杆未起作用]"),
     (" [reference looks: {files} — the {n} closest finished photos in your reference library]",

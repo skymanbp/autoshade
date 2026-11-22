@@ -804,8 +804,12 @@ fn embed_switch(embed: bool, no_embed: bool) -> autoshade::library::EmbeddingSwi
     autoshade::library::EmbeddingSwitch::resolve(flag, false)
 }
 
+/// How many of the closest-scene library entries the search diagnostic lists.
+const SEARCH_CANDIDATES_SHOWN: usize = 8;
+
 /// The offline search diagnostic: the develop's own search, block and note
-/// for one photo, through the same calls `produce_recipe` makes.
+/// for one photo, through the same calls `produce_recipe` makes — plus how
+/// the closest-scene entries scored on scene and light against the two floors.
 fn library_search_cmd(photo: &Path, style: f32) -> Result<()> {
     use autoshade::library;
     let lib = match library::load() {
@@ -817,8 +821,33 @@ fn library_search_cmd(photo: &Path, style: f32) -> Result<()> {
     anyhow::ensure!(opts.available(), "the embedding sidecar is not present, so the library cannot be searched");
     let decoded = decode::decode_any(photo)?;
     let image = library::query_vector(&opts, &decoded.preview, &autoshade::store::store_root())?;
-    let hits = lib.search(&library::Query { image: &image, exclude: Some(photo) }, library::REFERENCE_COUNT);
+    let query = library::Query { image: &image, exclude: Some(photo) };
+    let hits = lib.search(&query, library::REFERENCE_COUNT);
+    let (light, mut candidates) = lib.candidates(&query);
+    // Closest scene first: the order the search used before it asked about
+    // light, so the list shows what each floor turned away.
+    candidates.sort_by(|a, b| b.scene.total_cmp(&a.scene));
     println!("library: {} ({} finished photos from {})", library::path().display(), lib.entries.len(), lib.dir);
+    println!("this photo's light: {}", light.describe());
+    println!(
+        "floors: scene >= {:.2} and light >= {:.2} (both must pass; references rank by scene x light); closest scenes:",
+        library::SCENE_FLOOR,
+        library::LIGHT_FLOOR
+    );
+    let verdict = |ok: bool| if ok { "pass" } else { "FAIL" };
+    for c in candidates.iter().take(SEARCH_CANDIDATES_SHOWN) {
+        let used = if hits.iter().any(|h| std::ptr::eq(h.entry, c.entry)) { "  <- reference" } else { "" };
+        let light_verdict = if c.light_waived() { "(same frame: light floor waived)" } else { verdict(c.light_passes()) };
+        println!(
+            "  {} scene={:.3} {} light={:.3} {light_verdict} ({}){used}",
+            stem(Path::new(&c.entry.path)),
+            c.scene,
+            verdict(c.scene_passes()),
+            c.light_overlap,
+            c.light.describe()
+        );
+    }
+    println!("references: {}", hits.len());
     for h in &hits {
         let phrases: String = h.entry.phrases.as_deref().unwrap_or("–").chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
         println!("  {} scene={:.3} phrases=\"{phrases}\"", stem(Path::new(&h.entry.path)), h.scene);
@@ -835,6 +864,9 @@ fn library_search_cmd(photo: &Path, style: f32) -> Result<()> {
     println!("disclosure notes:");
     let files: Vec<String> = hits.iter().map(|h| stem(Path::new(&h.entry.path)).to_string()).collect();
     if let Some(note) = pipeline::references_note(&files) {
+        println!("  {}", autoshade::rationale::render_one(&note).trim());
+    }
+    if let Some(note) = pipeline::style_gap_note(style, block.as_deref(), None, hits.is_empty()) {
         println!("  {}", autoshade::rationale::render_one(&note).trim());
     }
     Ok(())
@@ -3959,7 +3991,7 @@ mod tests {
             .split("\nfn ")
             .next()
             .unwrap();
-        for call in ["pipeline::references_note(", "library::reference_block(", "lib.search("] {
+        for call in ["pipeline::references_note(", "pipeline::style_gap_note(", "library::reference_block(", "lib.search("] {
             assert!(body.contains(call), "the diagnostic must call {call}");
         }
     }
