@@ -1999,7 +1999,7 @@ impl AutoShadeApp {
                         // is never saved automatically (the verifier happily
                         // accepts a plain baseline).
                         let fell_back = autoshade::pipeline::analysis_fell_back(&rationale_notes);
-                        // A stated-look develop is delivered whatever its
+                        // An AI-edit develop is delivered whatever its
                         // instruction check says (the verdict rides its
                         // rationale); a controls answer saves on Accept only.
                         let accepted = (verdict.decision == autoshade::advisor::Decision::Accept

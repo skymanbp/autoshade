@@ -109,12 +109,12 @@ enum Command {
         /// family explicitly and names the look it is going for, then critiques
         /// its own answer (printed here in full); its reasoning tier goes up one
         /// step, and the visual judge may run up to 2-3 guided rounds instead of
-        /// one. It applies to the controls analysis (`--approach controls`, or
-        /// the fallback where the stated look cannot run): at worst 11 API calls
-        /// (6 with images, 9 high-detail); with --deep at a committed strength at
-        /// worst 17 calls (10 with images, 17 high-detail), plus ~10-20% more
-        /// output tokens per proposal. The default stated look makes at most 4
-        /// analysis-model calls whatever this says. `batch` never does this.
+        /// one. It applies only to the controls analysis, the fallback where
+        /// the AI edit cannot run: at worst 11 API calls (6 with images, 9
+        /// high-detail); with --deep at a committed strength at worst 17 calls
+        /// (10 with images, 17 high-detail), plus ~10-20% more output tokens
+        /// per proposal. The AI edit makes at most 4 analysis-model calls
+        /// whatever this says. `batch` never does this.
         #[arg(long)]
         deep: bool,
         /// SHOW the model the reference photos, not only their look phrases:
@@ -125,18 +125,6 @@ enum Command {
         /// the standing answer.
         #[arg(long)]
         reference_image: bool,
-        /// How the AI answers: `statement` (the default: the instruction —
-        /// --guidance, or the reference library's look — goes to the analysis
-        /// model, which states how each area of the finished picture should
-        /// look, in CIELAB numbers; a LOCAL reverse fit finds the settings,
-        /// which takes minutes; the result is checked against the instruction
-        /// first and revised at most once, so at most 4 analysis-model calls
-        /// and two reverse fits; the develop is saved whatever the check says,
-        /// and its verdict rides the rationale) or `controls` (the model
-        /// proposes slider values; a diagnostic choice). Where the stated look
-        /// cannot run, `controls` runs and the rationale says why.
-        #[arg(long, value_parser = parse_approach, default_value = "statement")]
-        approach: pipeline::AnalysisApproach,
     },
     /// Render an existing EditRecipe onto a RAW and save the developed image.
     /// The recipe may be the JSON `analyze` writes, or a Lightroom / Camera Raw
@@ -608,9 +596,9 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Command::Decode { raw, out } => decode_cmd(&raw, out),
-        Command::Analyze { raw, out, guidance, guide, style, strength, adherence, embed, no_embed, deep, reference_image, approach } => {
+        Command::Analyze { raw, out, guidance, guide, style, strength, adherence, embed, no_embed, deep, reference_image } => {
             let guide = pipeline::Guide::resolve(guide, guidance.as_deref())?;
-            let req = GradeRequest { guide, approach, ..analyze_request(style, strength, adherence, deep, reference_image, embed_switch(embed, no_embed), &Config::load()) };
+            let req = GradeRequest { guide, ..analyze_request(style, strength, adherence, deep, reference_image, embed_switch(embed, no_embed), &Config::load()) };
             analyze_cmd(&raw, out, guidance, req)
         }
         Command::Apply { raw, recipe, out, long_edge } => {
@@ -941,10 +929,6 @@ fn parse_guide(s: &str) -> Result<pipeline::Guide, String> {
     pipeline::Guide::parse(s).map_err(|e| e.to_string())
 }
 
-fn parse_approach(s: &str) -> Result<pipeline::AnalysisApproach, String> {
-    pipeline::AnalysisApproach::parse(s).map_err(|e| e.to_string())
-}
-
 /// Same file? canonicalize when it exists (kills case/alias spellings — the
 /// dangerous overwrite case implies existence), else lexical absolute. The
 /// canonical-vs-`-o` decision must not depend on how the path was spelled.
@@ -1104,9 +1088,6 @@ fn analyze_request(
         // builds its request through `GradeRequest::with_style`, which has no
         // way to reach this flag.
         think: deep,
-        // The stated look, for `auto` as for `analyze` (which sets its own
-        // `--approach` over this).
-        approach: pipeline::AnalysisApproach::Statement,
     }
 }
 
@@ -2817,27 +2798,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dev);
     }
 
-    /// `analyze --approach` parses its two spellings, refuses others (the
-    /// retired `both` and `auto` included), and defaults to `statement`; the
-    /// `auto` command's request asks for the statement too.
+    /// `analyze` has ONE way to answer — the AI edit — so the retired
+    /// `--approach` flag is refused with every spelling it took.
     ///
-    /// MUTATION: default the flag to `controls` (or build `analyze_request`
-    /// with `Controls`) — the first (or the last) assertion goes red.
+    /// MUTATION: bring the flag back (a second path for the analysis) — the
+    /// refusal assertions go red.
     #[test]
-    fn the_analyze_approach_flag_parses_and_defaults_to_the_statement() {
-        let approach = |args: &[&str]| match Cli::try_parse_from(args) {
-            Ok(Cli { command: Command::Analyze { approach, .. }, .. }) => Some(approach),
-            _ => None,
-        };
-        assert_eq!(approach(&["autoshade", "analyze", "p.arw"]), Some(pipeline::AnalysisApproach::Statement));
-        assert_eq!(approach(&["autoshade", "analyze", "p.arw", "--approach", "both"]), None);
-        assert_eq!(approach(&["autoshade", "analyze", "p.arw", "--approach", "auto"]), None);
-        for a in pipeline::AnalysisApproach::ALL {
-            assert_eq!(approach(&["autoshade", "analyze", "p.arw", "--approach", a.as_str()]), Some(a));
+    fn the_analyze_command_has_no_approach_flag() {
+        let parses = |args: &[&str]| Cli::try_parse_from(args).is_ok();
+        assert!(parses(&["autoshade", "analyze", "p.arw"]));
+        for a in ["statement", "controls", "both", "auto"] {
+            assert!(!parses(&["autoshade", "analyze", "p.arw", "--approach", a]), "--approach {a} is refused");
         }
-        assert_eq!(approach(&["autoshade", "analyze", "p.arw", "--approach", "sliders"]), None);
-        let req = analyze_request(None, None, None, false, false, autoshade::library::EmbeddingSwitch::OFF, &cfg_fixture());
-        assert_eq!(req.approach, pipeline::AnalysisApproach::Statement, "`auto` analyses through the stated look");
     }
 
     #[test]

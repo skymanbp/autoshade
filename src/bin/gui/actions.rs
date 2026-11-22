@@ -3794,32 +3794,15 @@ impl AutoShadeApp {
         let lang = self.lang;
         self.busy = true;
         let adjusting = adjust.is_some();
-        // The stated look answers every analysis and every adjust; a
-        // box-selected REGION asks for a mask at given frame coordinates,
-        // which no stated area can express, so that one runs the controls
-        // analysis (the web page does the same).
-        let approach = if self.region.is_some() {
-            autoshade::pipeline::AnalysisApproach::Controls
-        } else {
-            autoshade::pipeline::AnalysisApproach::Statement
-        };
-        // The statement's reverse fit is local compute that can run for
-        // minutes; the busy line owns that wait, and the most calls it makes,
+        // ONE mechanism answers every analysis and every adjust — the AI edit
+        // of the controls; a box-selected REGION rides the guidance below and
+        // becomes a mask over it. The busy line names the most calls it makes,
         // up front.
-        let calls = autoshade::pipeline::STATEMENT_MAX_CALLS.to_string();
-        self.status = match (adjusting, approach) {
-            (true, autoshade::pipeline::AnalysisApproach::Statement) => trf(
-                lang,
-                "adjusting the selected variant with AI: the stated look, then a local reverse fit (minutes) — at most {n} analysis-model calls",
-                &[("n", &calls)],
-            ),
-            (false, autoshade::pipeline::AnalysisApproach::Statement) => trf(
-                lang,
-                "analyzing with AI: the stated look, then a local reverse fit (minutes), checked against your instruction — at most {n} analysis-model calls",
-                &[("n", &calls)],
-            ),
-            (true, _) => tr(lang, "adjusting the selected variant with AI…").into(),
-            (false, _) => tr(lang, "analyzing with the analysis model…").into(),
+        let calls = autoshade::pipeline::EDIT_MAX_CALLS.to_string();
+        self.status = if adjusting {
+            trf(lang, "adjusting the selected variant with AI: control edits, measured and dosed on this computer — at most {n} analysis-model calls", &[("n", &calls)])
+        } else {
+            trf(lang, "analyzing with AI: control edits, measured and dosed on this computer, checked against your instruction — at most {n} analysis-model calls", &[("n", &calls)])
         };
         // Both style inputs travel as one request (R23-2): the strength, and
         // whether the reference photos go along as images. Read
@@ -3849,7 +3832,6 @@ impl AutoShadeApp {
             // The GUI's own 「search the library」 preference, read on the UI
             // thread like every other field above.
             embed: autoshade::library::EmbeddingSwitch::resolve(None, self.style_embed),
-            approach,
         };
         // Free-text direction ("warmer, moodier") steers the proposal — only
         // when the direction guides (library OR direction); an adjust's

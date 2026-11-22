@@ -248,11 +248,6 @@ impl AutoShadeApp {
                     think: false,
                     adherence: autoshade::recipe::DirectionAdherence::new(PRESET_ADHERENCE),
                     embed: autoshade::library::EmbeddingSwitch::OFF,
-                    // A style card's text is written in controls (it names
-                    // the grayscale switch, the grey bands, the portrait's
-                    // face and eye masks), which no stated area can express:
-                    // the slider-value analysis carries it out.
-                    approach: autoshade::pipeline::AnalysisApproach::Controls,
                 },
                 autoshade::advisor::presets::preset_guidance(id).map(str::to_owned),
             ),
@@ -267,9 +262,6 @@ impl AutoShadeApp {
                     // The folder was just read by the same model, so its
                     // download is done; the environment override still wins.
                     embed: autoshade::library::EmbeddingSwitch::resolve(None, true),
-                    // The references' look is the brief: the stated look
-                    // carries it out, as AI Analyze does.
-                    approach: autoshade::pipeline::AnalysisApproach::Statement,
                 },
                 None,
             ),

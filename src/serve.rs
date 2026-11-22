@@ -1808,14 +1808,8 @@ fn api_analyze(request: &mut Request, state: &AppState) -> Result<ResponseBox> {
     // Text reference only: the opt-in reference PHOTO is a GUI switch (R23-2),
     // and a browser session must not start spending an extra image per call
     // through a field nothing in the page can see.
-    // The stated look answers, fresh or as an adjust of `base`; a dragged
-    // REGION asks for a mask at given frame coordinates, which no stated area
-    // can express, so that one request runs the controls analysis.
-    let approach = if req.region.is_some() {
-        pipeline::AnalysisApproach::Controls
-    } else {
-        pipeline::AnalysisApproach::Statement
-    };
+    // The AI edit answers, fresh or as an adjust of `base`; a dragged REGION
+    // rides the guidance and becomes a mask over it.
     let (recipe, verdict, notes) = pipeline::produce_develop(
         &raw,
         None,
@@ -1834,7 +1828,6 @@ fn api_analyze(request: &mut Request, state: &AppState) -> Result<ResponseBox> {
             strength: grade,
             think: req.deep.unwrap_or(false),
             adherence: crate::recipe::DirectionAdherence::from_optional(req.adherence),
-            approach,
             // `..default()` for the resolved-once fields: the browser has
             // no way to set them, and spelling them out here would be a second
             // place that has to agree with `GradeRequest::default`.

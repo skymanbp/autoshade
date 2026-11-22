@@ -1528,12 +1528,11 @@ async function analyze() {
   const gi = document.querySelector(".guidance");
   const guidance = guide === "direction" && gi && gi.value.trim() ? gi.value.trim() : null;
   const refine = document.querySelector(".refine")?.checked || false;
-  // The stated look answers both (a region asks for the slider values):
-  // up to 4 analysis-model calls and a local reverse fit that takes minutes.
-  setStatus(state.region
-    ? (refine ? "refining your current edit with AI…" : "analyzing with AI… (~10-30s)")
-    : (refine ? "adjusting your current edit with AI: the stated look, then a local reverse fit (minutes) — at most 4 analysis-model calls"
-              : "analyzing with AI: the stated look, then a local reverse fit (minutes), checked against your instruction — at most 4 analysis-model calls"));
+  // One mechanism answers both — the AI edits the controls, measured and
+  // dosed on this computer (a region becomes a mask over it): at most 4
+  // analysis-model calls.
+  setStatus(refine ? "adjusting your current edit with AI: control edits, measured and dosed on this computer — at most 4 analysis-model calls"
+                   : "analyzing with AI: control edits, measured and dosed on this computer, checked against your instruction — at most 4 analysis-model calls");
   const btn = $(".analyze"); btn.disabled = true;
   // The photo this analysis belongs to. Analyze takes 10-30s and the gallery
   // stays clickable, so WITHOUT this the answer would be applied to whatever is
