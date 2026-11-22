@@ -45,6 +45,7 @@ mod spatial;
 mod subzones;
 mod tint;
 pub mod semantic;
+pub mod places;
 mod accept;
 mod attach;
 mod boundary;

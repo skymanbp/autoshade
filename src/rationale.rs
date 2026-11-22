@@ -1430,6 +1430,10 @@ pub mod keys {
     /// defect) and its critique.
     pub const STATEMENT_JUDGE: &str =
         " [Instruction check of the stated look: {score}/100 — {critique}]";
+    /// A stated look's place zone matched in closed-loop rounds of its own
+    /// (`fit_zoned::places`).
+    pub const PLACE_ZONE_CONVERGED: &str =
+        " [The place {label} was matched in {n} closed-loop round(s) of its own: zone error {before} → {after}]";
     /// The places the statement defined for clauses bound to a place or an
     /// object (bounded model names).
     pub const STATEMENT_PLACES: &str = " [The stated look moved {n} place(s) of its own: {names}]";

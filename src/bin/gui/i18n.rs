@@ -2620,6 +2620,8 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         " [描述观感时没有天空蒙版（{e}）——整幅画面按一个区域描述]"),
     (" [Instruction check of the stated look: {score}/100 — {critique}]",
         " [描述的观感是否按要求做到：{score}/100——{critique}]"),
+    (" [The place {label} was matched in {n} closed-loop round(s) of its own: zone error {before} → {after}]",
+         " [区域 {label} 单独调整了 {n} 轮：区域误差 {before} → {after}]"),
     (" [The stated look moved {n} place(s) of its own: {names}]",
         " [描述的观感另外调整了 {n} 个区域：{names}]"),
     (" [A place the stated look named was not used ({name}: {why})]",
