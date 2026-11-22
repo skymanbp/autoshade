@@ -1,7 +1,7 @@
 //! The zoned fit's limits: the layer options, zone share and pixel floors, the per-zone budgets, the boundary maxima and the acceptance ratios.
 
-pub(super) const MASK_REFINE_RADIUS: u32 = 8;
-pub(super) const MASK_REFINE_EPSILON: f32 = (4.0 / 255.0) * (4.0 / 255.0);
+pub(crate) const MASK_REFINE_RADIUS: u32 = 8;
+pub(crate) const MASK_REFINE_EPSILON: f32 = (4.0 / 255.0) * (4.0 / 255.0);
 
 #[derive(Clone, Copy)]
 pub(super) struct ZonedLayerOpts {

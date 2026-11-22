@@ -29,11 +29,23 @@ pub const ANCHOR_QUANTILES: [f64; 5] = [0.02, 0.25, 0.50, 0.75, 0.98];
 pub const SMALLEST_AREA: f64 = 0.03;
 
 /// A subject whose mean share of the frame is under this has no look of its
-/// own to state (it rides the areas around it); one over `1 - SMALLEST_AREA`
-/// IS the frame. Larger than [`SMALLEST_AREA`]: a subject is a selection the
+/// own to state (it rides the areas around it); one at [`LARGEST_SUBJECT`] or
+/// over is the scene, not a subject. Larger than [`SMALLEST_AREA`]: a subject is a selection the
 /// fit has to follow with its local zones, and a sliver of the frame is not
 /// one the zoned fit can isolate.
 pub const SMALLEST_SUBJECT: f64 = 0.05;
+
+/// A "subject" covering this share of the frame or more is not a subject: it
+/// is the scene. A subject is an object set against the rest of the picture,
+/// so it is smaller than that rest; past half the frame the segmenter has
+/// picked the landscape itself, and stating it as the subject leaves the
+/// sky and the ground only slivers to carry their looks. Measured on the two
+/// live frames of 2026-11-21 (`statement-reply.json` of each dump): the cafe's
+/// sign, an object, read 0.115 of the frame; on the canyon the segmenter
+/// returned the whole canyon, 0.79, leaving the ground 0.10 — the model's
+/// "warm light only on the far mesas" then became a ground-highlights move
+/// that painted the whole far plain strip yellow.
+pub const LARGEST_SUBJECT: f64 = 0.5;
 
 /// Anchors nearer than this (in L*) are one point of the tone curve.
 const TOGETHER: f64 = 0.25;
@@ -102,7 +114,7 @@ fn mean_of(w: &[f32]) -> f64 {
 
 /// The areas a frame is stated in when the local segmenter also cut a SUBJECT
 /// (its weight, one value per pixel, 0..=1): the subject is its own area when
-/// its share is at least [`SMALLEST_SUBJECT`] and below `1 - SMALLEST_AREA`;
+/// its share is at least [`SMALLEST_SUBJECT`] and below [`LARGEST_SUBJECT`];
 /// the rest of the frame is then split into sky and ground by the sky weight
 /// (sky = sky x (1 - subject), ground = (1 - sky) x (1 - subject)), or kept
 /// as ONE area named [`AreaName::Background`] when either half is under
@@ -112,7 +124,7 @@ fn mean_of(w: &[f32]) -> f64 {
 pub fn areas_with_subject(sky: &[f32], subject: Option<&[f32]>) -> Vec<Area> {
     let subject = subject.filter(|s| s.len() == sky.len() && !s.is_empty()).filter(|s| {
         let m = mean_of(s);
-        (SMALLEST_SUBJECT..1.0 - SMALLEST_AREA).contains(&m)
+        (SMALLEST_SUBJECT..LARGEST_SUBJECT).contains(&m)
     });
     let Some(s) = subject else { return areas_of(sky) };
     let s: Vec<f32> = s.iter().map(|w| w.clamp(0.0, 1.0)).collect();
