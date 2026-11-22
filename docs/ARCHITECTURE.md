@@ -278,10 +278,9 @@
 > build; the library result is 2054 pass + 23 `#[ignore]`d forensic probes and
 > the GUI result is 371 pass + twelve ignored (an explicit scratch-recipe export
 > probe, a table of a selected mask's row widths and the offline panel, window, mode-workspace, Settings, controls-width, library, Versions-section, .xmp-question, selected-mask and Updates-row screenshots) in the ordinary battery. One of the
-> ignored library names is not a probe:
-> `the_real_reverse_fit_reproduces_a_stated_look_on_a_small_frame` is the production reverse fit end to
-> end on a small synthetic pair, ignored for its duration (most of an hour) and run by name for a
-> release. The one CLI name added for v1.6.2 is the `--negative`
+> ignored library names was not a probe: the production reverse fit end to end on a small
+> synthetic stated-look pair, ignored for its duration (most of an hour) and run by name for a
+> release (retired with the stated look in 2026-11). The one CLI name added for v1.6.2 is the `--negative`
 > refusal pair (a RAW source, a baked negative); the library and GUI lists are
 > v1.6.1's. For v1.6.3, four library names (decode: the 16-bit profile lattice
 > hands an identity transform its pixels back, a file tagged with the engine's
@@ -1795,133 +1794,90 @@ with the verifier's isolation flags and run mechanics.
 > one more analysis call with images, so it is an explicit caller decision: interactive
 > analyze surfaces pass `judge = true`; `batch` and `eval` pass `false`.
 
-**The stated look answers; the controls are the fallback** (`pipeline::produce_develop`,
-`GradeRequest::approach`). The chain above answers CONTROL VALUES
-(`AnalysisApproach::Controls`, the struct default, so batch and eval are
-unchanged). Every interactive surface — the desktop's AI Analyze and AI
-adjust, the web UI's analyze and refine, `analyze`/`auto`, Normal's one-click
-reference look — asks for `AnalysisApproach::Statement`, which answers
-APPEARANCE through `pipeline::statement::StatementSession`:
+**The AI edit answers; the controls chain is the fallback** (`pipeline::produce_develop`;
+owner's ruling 2026-11-22: AI analysis does NOT use the reverse fit, and AI
+Analyze and AI adjust are ONE mechanism that edits controls). The chain above
+answers a COMPLETE recipe and still serves batch, eval and the fallback.
+Every interactive surface — the desktop's AI Analyze and AI adjust, the web
+UI's analyze and refine, `analyze`/`auto`/`refine`, Normal's one-click looks,
+a box-selected region (its guidance asks for a mask over the box) — goes
+through `pipeline::edit::EditSession`:
 
-1. the fit's own source and calibration make the frame — for a fresh analysis
-   `pipeline::fit_source` (a RAW's sensor develop or a baked file's own
-   pixels), the room the reverse fit solves in; for an ADJUST
-   `pipeline::fit_source_under` builds the source under the edit's own
-   calibration and the frame is the edit developed on it (framing off);
+1. the START: for an analysis the photo's initial develop
+   (`pipeline::fit_source`'s calibration-only recipe on its plate); for an
+   ADJUST the variant's current recipe on a plate built under its own
+   calibration (`pipeline::fit_source_under`) — hand-edited, reverse-fitted
+   or AI-analysed alike. The start is rendered (framing off, in the frame the
+   deliverable renders, `plate_in_rendered_frame`) and measured at
+   `dose::DOSE_EDGE` (640 px);
 2. the local segmenter cuts its sky and its main subject;
    `advisor::look::areas_with_subject` makes sky and ground (or one area
    `frame` when either is under 3% of it), with the subject its own area when
    it covers at least `look::SMALLEST_SUBJECT` (5%) and less than
-   `look::LARGEST_SUBJECT` (half) of the frame — past half the segmenter has
-   picked the scene, not an object in it; the rest
-   then sky and ground, or one `background`;
-3. `advisor::look::measure` reads each area in CIELAB: L* at the 2/25/50/75/98%
-   weighted quantiles and the mean (a*, b*) of its three L* terciles;
-4. ONE analysis-role call (`advisor::statement::ask_statement`, strict schema
-   `look_statement`) shows the frame and those numbers and gets back the same
-   numbers for the finished picture plus a sentence naming the look. The
-   library's hits always go as their look phrases (`library::phrases_line`) in
-   the statement's own fenced PHRASES block — never the proposer's reference
-   block, whose steering sentence and settings lines would tell it to follow
-   every reference whatever its light — with a rule that only a photograph of
-   the same kind of scene and light is a guide for hue and brightness; with the
-   reference-photo opt-in they also go as pictures beside their own measured
-   numbers (cached per entry in the store's `look-cache/`);
-5. `advisor::look::moved` moves the frame to the statement — a monotone PCHIP
-   tone curve per area through the anchors, the bands' (a*, b*) offsets
-   blended along L*, the areas blended by the soft mask: a synthetic target
-   that is the same photograph pixel for pixel;
-   a clause bound to a place or an object is stated on a PLACE of the
-   statement's own (`advisor::place`, at most `MAX_PLACES` = 3, the `places`
-   list of the schema): the object under a point (cut by `StatementTools::object`,
-   the segmenter's `object` target an AI object mask uses), a feathered band of
-   heights or widths, or a feathered ellipse, optionally `within` the sky or
-   the ground; its change is RELATIVE (ΔL* per tonal anchor, Δ(a*, b*) per
-   tonal zone, each within ±40), because the model names the place in the
-   answer that moves it and cannot read its numbers first — one call, not two,
-   which keeps the analysis at `STATEMENT_MAX_CALLS`. The change is read ON
-   TOP of the look the areas' numbers give the place (`statement::placed_on`):
-   the frame is first moved by the areas alone, each place is measured on
-   that moved frame, its change added (`place::stated_for`), and its curve
-   laid on with its soft weight, every pixel the places leave keeping the
-   areas' move — so a place that asks for nothing looks as the rest of its
-   area, and overlapping places share a pixel, never stack. (Read against the
-   neutral frame, as until 2026-11-22, a small change undid the area's move
-   inside the place: the live canyon's blue-hour ground came back at the
-   neutral frame's brightness in its two bands, an orange band and a pale
-   strip in a dark frame.) The FIT then takes the frame WITHOUT the places as its own target
-   (so neither the 12-column colour field nor the spatial tiles see a small
-   place's change and smear it into its neighbours), and each place is solved
-   afterwards as a zone of its own inside its soft mask
-   (`fit_zoned::places::attach_place_zones`: the place split into its
-   shadows, midtones and highlights by the source's L* terciles, soft-edged,
-   each band a zone of the estimator every semantic zone uses, on a freshly
-   claimed `mask-zone-place` / `mask-zone-place-band` raster in the source's
-   frame, its exposure and gains chased in closed-loop rounds; every round,
-   and the band zone itself, kept only when it brings the band's own PIXELS
-   at least 1 % nearer the target in mean CIE76 ΔE — the zone moments alone
-   let a heterogeneous band hit its mean by blowing half of it out — else
-   the band is left to the rest of the fit with a `PLACE_ZONE_DROPPED`
-   note), so the deliverable renders the place's change only
-   through that mask. An adjust treats an earlier `mask-zone-place` as the
-   fit's, not the photographer's: it is replaced, never stacked. Without
-   places the fit is the frame's alone, unchanged. A place that is malformed, cannot be cut or selects next to nothing
-   is dropped with a `STATEMENT_PLACE_DROPPED` note; the dump writes each
-   round into its own folder (`round-1/`, `round-2/`) and each place's mask
-   as `statement-place-<k>.png` there;
-   the area masks the move reads go through the zoned fit's own guided
-   refinement and smooth-feather widening first (`statement::soft_area_mask`),
-   so two areas' moves blend wherever the picture itself draws no boundary;
-   the source plate is in the frame the deliverable renders
-   (`pipeline::plate_in_rendered_frame`: lens-corrected when the profile moves
-   pixels), so the model sees, and the target is built in, the frame the
-   photographer sees;
-6. the shared reverse-fit sequence (`pipeline::run_fit`, the one `match` and
-   the desktop's reverse fit also run) fits the photo onto it — the target
-   handed over as `TargetGeometry::SourceFrame` (`pipeline::source_frame_target`:
-   made from the source, so no geometry is measured and the lens profile's
-   distortion and CA corrections stay on) — with
-   `statement::LOOK_FIT` (full strength, local areas, the default semantic
-   regions — all of them when a subject was stated, so its class can be a
-   zone of its own — no correspondence provider), and the fitted recipe,
-   which carries the calibration by construction, is the answer. On an adjust
-   the fit still solves from the calibration (its base takes no user edits),
-   so the edit's non-look state — framing, manual lens corrections, the
-   photographer's own masks, the post-crop vignette, retouching, pixel layers,
-   lens blur — is carried onto the fitted recipe afterwards
-   (`statement::carry_base_state`), and the fit's target is the frame WITHOUT
-   those masks and effects plus the move the model stated, so they are not
-   applied twice. No recipe JSON goes to the model on this path.
+   `look::LARGEST_SUBJECT` (half) of the frame; `advisor::look::measure` reads
+   each in CIELAB (L* at the 2/25/50/75/98% weighted quantiles, the mean
+   (a*, b*) of its three L* terciles);
+3. the library's hits, when it guides, are measured in the same areas (cached
+   per entry in the store's `look-cache/`) and become TARGETS
+   (`edit::reference_targets`): the references' areas averaged by their scene
+   similarity and mixed with the start by the strength;
+4. ONE analysis-role call (`advisor::edits::ask_edits`, strict schema
+   `control_edits`) shows the start render, the start's controls compact
+   (`advisor::controls_text::describe` — values away from their defaults,
+   each mask by name, kind and adjustments; a reverse fit's colour field and
+   zones, pixel layers, retouching and framing as one "present, kept as is"
+   line each, never as data), the areas' numbers, the instruction, the
+   references' words, numbers and targets (pictures with the opt-in), and
+   gets back EDITS relative to the start — global sliders, HSL cells,
+   colour-grading fields, point curves, masks to add / change / remove in the
+   controls proposer's own selection vocabulary (`ai` sky / subject / object
+   at a point / face / eyes / background, linear, radial, a range) — the look
+   each touched area or mask should have, and any departure from a
+   reference target with its reason. A clause bound to a place or an object
+   is a mask, never a global move. A single unusable edit is dropped with its
+   reason (`EDIT_DROPPED`), the rest stands;
+5. `pipeline::edit_apply::apply` lays the edits on the start's JSON —
+   every control the edits do not mention is the start's byte for byte, at
+   every dose — and new selections are cut locally
+   (`pipeline::resolve_develop_masks`);
+6. `pipeline::dose::dose` renders, measures each GOAL (a base area: the
+   references' target unless the model named a departure, else its stated
+   look; a mask: its stated look over its coverage) and scales each GROUP of
+   edits (the globals as one, each mask as one) by ONE factor on its deltas
+   from the start: the least-squares point of its goals along the change it
+   makes, a halving line search when a try reads worse, bounded
+   `DOSE_MIN`..`DOSE_MAX` (0.25..2.5), at most `DOSE_ROUNDS` (6) renders after
+   the first, the render nearest its goals kept. A scale-up that clips more
+   than `CLIP_GROWTH_MAX` of a region beyond the model's own edit is held,
+   and `dose::hold_haloes` halves a mask's dose while its edits change the
+   ring just outside it by more than `HALO_RING_DE_MAX` (1.0 ΔE). The
+   factors (`EDIT_DOSE`) and how far each goal went (`EDIT_READING`, "sky:
+   72% of the way to the references' sky") ride the rationale.
 
-The INSTRUCTION is the brief of the statement request
-(`advisor::statement::brief_paragraph`): the typed direction or the adjust
-request, else the library's look, else "commit to a look"; the strength line
-says how far, never whether. The answer is then checked by
-`advisor::judge_instruction` (schema `instruction_judgement`): FIRST whether
-the develop carried out the instruction, visibly and far enough for the
-strength (`carried_out`), SECOND a separate technical gate (`technical_ok`,
-`defects`); its hint must name what is missing relative to the instruction,
-never walk it back. A develop not accepted buys ONE revision round: the
-first result (rendered without framing, measured in the same areas) and the
-hint go back to the statement call (`advisor::statement::Revision`), the fit
-runs again, and `InstructionJudgement::bettered_by` keeps the revision only
-when it passes the technical gate the first failed, or carries out the
-instruction strictly better on the same side of the gate (a tie keeps the
-first); the loser's claimed rasters are released (`pipeline::discard_rasters`).
-When the revision loses only on the technical gate, the kept develop's
-`STATEMENT_REVISION_DEFECT` note names the revision's defect; otherwise
-`STATEMENT_REVISION_NOT_KEPT` says its score was not higher. A develop the
-library guides goes through the same search as the controls chain
-(`pipeline::references::LibrarySearch`) and, without a reference, writes the
-same `style_gap_note`. At most `STATEMENT_MAX_CALLS` (4) analysis-model calls and two fits. The
-develop is delivered whatever the verdict: `pipeline::lands_whatever_the_verdict`
-tells the CLI, the web and the desktop app to save it, its verdict riding the
-rationale. Generated pixels (the look is baked into them while the develop is
-saved as the RAW's), an analysis model that is not set up, or a first round
-that fails run the controls chain with a `STATEMENT_UNAVAILABLE` /
-`STATEMENT_FAILED` note; a box-selected region and Normal's one-click styles
-ask for the controls by name. The pipeline tests reach the segmenter, the fit
-and the renders through `pipeline::statement::StatementTools`.
+The INSTRUCTION is the brief (`advisor::edits::brief_paragraph`): the typed
+direction or the adjust request, else the library's look, else "commit to a
+look"; the strength line says how far, never whether. The answer is checked
+by `advisor::judge_instruction` (schema `instruction_judgement`), which
+carries the WHOLE instruction — the words, the references' words, numbers
+and targets, their pictures with the opt-in — and the engine's reading:
+FIRST whether the develop carried out the instruction, visibly and far
+enough for the strength, SECOND a separate technical gate. A develop not
+accepted buys ONE revision round: the first result, the edits as applied, the
+reading and the hint go back to the same edit call
+(`advisor::edits::EditRevision`), which answers edits relative to the start
+again, dosed the same way, and `InstructionJudgement::bettered_by` keeps the
+revision only when it passes the technical gate the first failed, or carries
+out the instruction strictly better on the same side of the gate (a tie
+keeps the first); `EDIT_REVISION_DEFECT` / `EDIT_REVISION_NOT_KEPT` say why
+the first stood. At most `EDIT_MAX_CALLS` (4) analysis-model calls; no
+reverse fit. The develop is delivered whatever the verdict
+(`pipeline::lands_whatever_the_verdict`). Generated pixels, an analysis model
+that is not set up, or a first round that fails run the controls chain with
+an `EDIT_UNAVAILABLE` / `EDIT_FAILED` note. `AUTOSHADE_EDIT_DUMP` writes each
+round's start, masks, result and parsed reply with its dose into
+`round-<n>/`; `AUTOSHADE_DOSE_TRACE` prints every dose tried. The pipeline
+tests reach the segmenter, the mask cutter, the references and the renders
+through `pipeline::edit::EditTools`.
 >
 > **Ordering, and its one revision.** R20 decided the REVERSE-FIT's review
 > runs AFTER the persist — informational, never gating, every failure a

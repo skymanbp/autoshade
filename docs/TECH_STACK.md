@@ -1727,27 +1727,35 @@ the structured proposal, not photo pixels—and all Responses requests on the
 API path set `store:false`; a visual judge may buy one guided revision, but the replacement
 is adopted only when its rescore is at least the original score.
 
-The analysis answers APPEARANCE rather than control values (since v1.18.0 as
-an option; the default on every interactive surface since the stated look
-replaced the controls answer there; `analyze --approach controls` keeps the
-older answer for diagnostics). The model is shown the neutral develop (on an
-adjust, the current edit) and, for the sky, the ground and the main subject
-when it covers at least 5% and less than half of the frame (past half the
-segmenter has picked the scene, not an object in it), L* at
+The interactive analysis EDITS CONTROLS (owner's ruling 2026-11-22; it
+replaced the stated look, whose synthetic target was reproduced by a local
+reverse fit — the analysis no longer calls the reverse fit at all). AI
+Analyze and AI adjust are one mechanism with two starts: the photo's initial
+develop, or the variant's current recipe (`pipeline::edit`). The model is
+shown the start rendered, its controls as a compact list
+(`advisor::controls_text`: values away from their defaults, each mask by
+name, kind and adjustments; a reverse fit's colour field and zones as one
+"present, kept as is" line each), and, for the sky, the ground and the main
+subject when it covers at least 5% and less than half of the frame, L* at
 five weighted tonal quantiles and the mean (a*, b*) of the three L* terciles
-(`advisor::look`, CIELAB D65 through the objective's own conversion), and
-answers the same numbers for the finished picture under a strict schema. The
-frame is moved to them — a monotone piecewise-cubic (PCHIP) tone curve per area
-through the anchors, the band colour offsets blended along L*, the areas
-blended by the area masks after the zoned fit's own guided refinement and
-smooth-feather widening, so two areas' moves blend wherever the picture does
-not itself draw the boundary — and the same-scene reverse fit reproduces that
-synthetic target as an ordinary recipe. An instruction judge then scores
-first whether the develop carried out the instruction far enough for the
-strength and separately for technical defects; one revision round at most
-re-states the numbers with its hint, and the develop that carries out the
-instruction better is kept. The numeric core was specified by a
-NumPy prototype first; its closed-form 96x64 golden file
+(`advisor::look`, CIELAB D65 through the objective's own conversion). It
+answers EDITS relative to the start under a strict schema
+(`advisor::edits`: global sliders, HSL cells, colour-grading fields, point
+curves, masks to add / change / remove with the controls proposer's own
+selection vocabulary) and the look each touched area or mask should have.
+`pipeline::edit_apply` lays the edits on the start's JSON — an unmentioned
+control is the start's byte for byte — and `pipeline::dose` renders at 640
+px, measures each goal and scales each group's deltas by one factor (the
+least-squares point along the change it makes, with a halving line search,
+bounded 0.25..2.5, at most six renders), holding a scale-up that clips more
+of a region or rings a mask with a halo. With the library guiding, the
+references' measured areas, mixed with the start by the strength, are the
+goals. An instruction judge then scores first whether the develop carried
+out the instruction far enough for the strength (with the engine's own
+reading) and separately for technical defects; one revision round at most
+answers the edits again with its hint, and the develop that carries out the
+instruction better is kept. The area measurement was specified by a NumPy
+prototype first; its closed-form 96x64 golden file
 (`src/fixtures/stmt-golden.json`) is reproduced by the Rust tests.
 
 The schema is derived from the control registry (`advisor::catalogue`), and

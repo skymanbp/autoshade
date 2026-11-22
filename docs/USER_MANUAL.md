@@ -1154,7 +1154,7 @@ The following commands and flags match the command definitions in
 
 ```text
 autoshade decode <src> [-o|--out FILE]
-autoshade analyze <src> [-o|--out FILE] [--guidance TEXT] [--guide library|direction] [--style 0..1] [--strength 0..1] [--adherence 0..1] [--embed|--no-embed] [--deep] [--reference-image] [--approach statement|controls]
+autoshade analyze <src> [-o|--out FILE] [--guidance TEXT] [--guide library|direction] [--style 0..1] [--strength 0..1] [--adherence 0..1] [--embed|--no-embed] [--deep] [--reference-image]
 autoshade apply <src> <recipe.json> (-o|--out) FILE [--long-edge N]
 autoshade auto <src> [-o|--out FILE] [--guidance TEXT] [--guide library|direction] [--style 0..1] [--strength 0..1] [--adherence 0..1] [--embed|--no-embed] [--deep] [--reference-image] [--denoise] [--denoise-strength 0..1] [--denoise-model NAME] [--long-edge N]
 autoshade denoise <src> [-o|--out FILE] [--strength 0..1] [--model NAME]
@@ -1384,7 +1384,7 @@ pages saves those three pages' fields together.
 Open the **AI models** page to configure the two AI roles. The **analysis
 model** answers every AI call except image generation: AI Analyze and its
 revision rounds, AI adjust, the AI review (the visual judge, its
-two-develop choice and the stated look's instruction check), the stated look,
+two-develop choice and the AI edit's instruction check), the AI edit,
 the verifier, the style prompt and retouch spot detection. It runs either on your Claude subscription through
 the signed-in `claude` CLI (**OAuth**, the default — the pictures go to the
 CLI on its standard input, and a call counts against the subscription's
@@ -1510,61 +1510,69 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   radius/detail/mask, the noise-reduction shaping axes, chromatic aberration,
   de-fringe, Transform, HDR or the profile names: those are either structure
   its preview cannot show or the photographer's own setup.
-- **How AI Analyze answers: the stated look.** AI Analyze (and
-  `autoshade analyze` / `auto`, and Normal's one-click reference look) does
-  not ask the model for slider values. Your instruction — the Direction you
-  typed, or the look of your reference library — is the brief, and Strength
-  says how far to go. The model is shown the neutral develop and, for each
-  area of it — the sky and the ground (or the whole frame when either is under
-  3% of it), and the main subject when it covers at least 5% and less than
-  half of the frame (larger, the segmenter has picked the scene, not an object) —
-  what the area measures now: the brightness at five tonal points and the
-  colour of its shadows, midtones and highlights. It answers how each area of
-  the finished picture should measure, in the same numbers, plus one sentence
-  naming the look. A clause bound to a place or an object ("warm light only on
-  the far mesas", "make the sign redder") is stated on a PLACE of its own: the
-  model names up to three, each cut on your computer — the object under a
-  point (the same local segmenter an AI object mask uses), a band of heights
-  or widths, or an ellipse, each with a soft edge and optionally confined to
-  the sky or the ground — and says how far to move it from what it measures
-  now; each place is then solved inside its own soft mask, so its change does
-  not spread into the picture around it. The develop is moved to those numbers, and a LOCAL reverse
-  fit finds the ordinary recipe that renders it. That fit runs on your
-  computer and takes minutes. Then the result is checked against your
-  instruction: first whether it was carried out, visibly and far enough for
-  the Strength; separately, whether it has a technical defect (clipping,
-  halos, banding, broken colour). When the check finds it short, the model
-  sees the result and the check's hint and states the numbers once more, the
-  fit runs again, and the check keeps whichever of the two develops carries
-  out the instruction better (a tie keeps the first). So one analysis makes at
-  most 4 analysis-model calls with pictures and one or two reverse fits. The
-  develop is written into the sliders and saved whatever the check says; the
-  check's score and critique are in the rationale. The slider-value analysis
-  described above runs instead only where the stated look cannot: on a card on
-  AI-generated pixels, for a box-selected region (a mask at given coordinates,
-  which no stated area expresses), for Normal's one-click styles (their text
-  names controls such as the grayscale switch), and when the stated look
-  itself fails — the rationale says why. `analyze --approach controls` asks
-  for it by name. With **Send reference photos** on, the reference photos also
-  go as pictures beside their own measured numbers (measured once per library
-  photo and cached in the develop store); off, they go as their look phrases
-  only.
+- **How AI Analyze answers: it edits the controls.** AI Analyze (and
+  `autoshade analyze` / `auto`, Normal's one-click looks, and AI adjust below)
+  is ONE mechanism: the model changes the develop's CONTROLS — sliders, the
+  colour mixer and grading, curves, and masks — and nothing else; the result
+  is an ordinary develop you can read and keep tweaking by hand. No reverse
+  fit runs. AI Analyze starts from the photo's initial develop; AI adjust from
+  the selected card's current develop. The model is shown that start, its
+  controls in a short readable list (only the values away from their
+  defaults, each mask with its name, its kind and its adjustments; what a
+  reverse fit made — a colour field, its zones — is named as "present, kept
+  as is", never sent as data), and what each area of it measures now — the
+  sky and the ground (or the whole frame when either is under 3% of it), and
+  the main subject when it covers at least 5% and less than half of the
+  frame: the brightness at five tonal points and the colour of its shadows,
+  midtones and highlights. Your instruction — the Direction you typed, or the
+  look of your reference library — is the brief, and Strength says how far to
+  go. It answers EDITS relative to that start (every control it does not
+  mention stays exactly as it was) and how each area or mask it touched
+  should look afterwards, in the same numbers. A clause bound to a place or an
+  object ("warm light only on the far mesas", "make the sign redder") becomes
+  a MASK selecting it — an AI selection of the sky, the subject, the object
+  under a point, a face, the eyes or the background, cut on your computer, or
+  a linear or radial gradient — never a change to the whole picture. Your
+  computer then renders the edits, MEASURES each area and mask against the
+  look the model stated, and scales each group of edits (the global controls
+  as one, each mask as one) up or down until the result gets there — the
+  rationale gives each group's factor and how far each area went. A scale-up
+  stops before it clips more of the picture or puts a halo around a mask.
+  When the reference library guides, its photos' own measured areas, mixed
+  with the start by the Strength, are the numbers each area should reach: the
+  model may depart from them only with a reason the rationale shows, and the
+  scaling pushes toward them, so a reference is used, not just looked at.
+  Then the result is checked against your whole instruction (with the
+  references' words, numbers and, if you send them, pictures, and with the
+  measured reading): first whether it was carried out, visibly and far
+  enough for the Strength; separately, whether it has a technical defect
+  (clipping, halos, banding, broken colour). When the check finds it short,
+  the model sees the result, the edits as applied and the check's hint and
+  makes the edits once more, and the check keeps whichever of the two
+  develops carries out the instruction better (a tie keeps the first). So one
+  analysis makes at most 4 analysis-model calls with pictures. The develop is
+  written into the sliders and saved whatever the check says; the check's
+  score and critique are in the rationale. The slider-value analysis
+  described above runs instead only on a card on AI-generated pixels and when
+  the AI edit itself fails — the rationale says why. With **Send reference
+  photos** on, the reference photos also go as pictures beside their
+  measured numbers (measured once per library photo and cached in the
+  develop store); off, they go as their look phrases and numbers.
 - **Adjust the selected variant · paid API:** the fold under Analysis. Type
   what to change on the card you are looking at ("darken the sky a little,
-  warm the faces") and click **🤖 AI adjust**. It answers through the stated
-  look too: the model sees the card as it looks now and what each area of it
-  measures (sky, ground, the main subject), states how each area should look
-  after your request — an area the request does not concern keeps its
-  numbers — and the local reverse fit finds the settings (minutes); the check
-  and its one revision work as for Analyze, at most 4 analysis-model calls.
-  The card's crop and straighten, its lens corrections, your own masks, the
-  post-crop vignette, retouching and lens blur are kept as they are. It lands
-  like an analysis: into the sliders, undoable, and as a new **✎** card when
-  the selected card is a pristine **✨** one. A card on AI-generated pixels,
-  or a request with a box-selected region, is adjusted by the slider-value
-  analysis: the model sees the card and its current recipe and returns the
-  complete recipe that replaces it, a part it names selected by a content mask
-  the local segmenter cuts.
+  warm the faces") and click **🤖 AI adjust**. It is the same mechanism as AI
+  Analyze, started from this card's current develop — hand-edited,
+  reverse-fitted or AI-analysed alike: the model changes the card's controls
+  toward your request and keeps every other control as it is, your computer
+  measures and scales the change, and the check and its one revision work as
+  for Analyze, at most 4 analysis-model calls. The card's crop and
+  straighten, its lens corrections, your own masks, the post-crop vignette,
+  retouching, lens blur and a reverse fit's colour field and zones are kept
+  as they are. It lands like an analysis: into the sliders, undoable, and as a
+  new **✎** card when the selected card is a pristine **✨** one. A card on
+  AI-generated pixels is adjusted by the slider-value analysis: the model sees
+  the card and its current recipe and returns the complete recipe that
+  replaces it.
 - **Reference library:** pick a folder of finished photos whose look you like
   (JPEG, TIFF or PNG exports — yours or anyone's) under **AI analysis & auto
   develop › Reference library**
