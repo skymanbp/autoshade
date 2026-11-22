@@ -95,13 +95,11 @@ impl AutoShadeApp {
             analysis_api_key: String::new(),
             analysis_key_present: cfg.analysis_api_key.is_some(),
             analysis_effort: cfg.analysis_effort.clone().unwrap_or_default(),
-            image_model: cfg.openai_model.clone(),
+            analysis_api_family: cfg.analysis_api_family.clone(),
             image_base_url: cfg.openai_base_url.clone(),
             image_gen_model: cfg.openai_image_model.clone(),
             image_api_key: String::new(),
             image_key_present: cfg.openai_api_key.is_some(),
-            image_effort: cfg.image_effort.clone().unwrap_or_default(),
-            image_api_family: cfg.image_api_family.clone(),
             image_gen_custom: cfg.image_gen_endpoint.is_some(),
             image_gen_endpoint: cfg.image_gen_endpoint.clone().unwrap_or_default(),
             // The FILE's own spelling, not the resolved root: this is the
@@ -181,15 +179,13 @@ impl AutoShadeApp {
                 Some(if form.image_provider_oauth { "oauth" } else { "api" }.to_string());
             cur.analysis_model = Some(form.analysis_model.trim().to_string());
             cur.analysis_base_url = Some(form.analysis_base_url.trim().to_string());
-            cur.image_model = Some(form.image_model.trim().to_string());
             cur.image_base_url = Some(form.image_base_url.trim().to_string());
             cur.image_gen_model = Some(form.image_gen_model.trim().to_string());
             // Effort: an empty field is a real choice — "let the provider
             // decide" — so it is stored as empty rather than skipped, or
             // clearing the field could never take effect.
             cur.analysis_effort = Some(form.analysis_effort.trim().to_string());
-            cur.image_effort = Some(form.image_effort.trim().to_string());
-            cur.image_api_family = Some(form.image_api_family.trim().to_string());
+            cur.analysis_api_family = Some(form.analysis_api_family.trim().to_string());
             // Stored blank for OpenAI's call, so the choice can undo a template.
             cur.image_gen_endpoint = Some(if form.image_gen_custom {
                 form.image_gen_endpoint.trim().to_string()
@@ -238,8 +234,9 @@ impl AutoShadeApp {
                 let cfg = autoshade::config::Config::load();
                 self.settings.analysis_key_present = cfg.analysis_api_key.is_some();
                 self.settings.image_key_present = cfg.openai_api_key.is_some();
-                // Normal's sidebar says whether its looks use the AI.
-                self.normal.key_present = Some(cfg.openai_api_key.is_some());
+                // Normal's sidebar says whether its looks use the AI — the
+                // analysis role's, as every AI look is.
+                self.normal.key_present = Some(cfg.analysis_ready());
                 // A key that cannot appear in an HTTP header is REFUSED by
                 // Config::load (`header_safe_key` — a newline or space from a
                 // paste is the usual cause). The refusal only prints to

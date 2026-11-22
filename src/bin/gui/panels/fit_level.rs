@@ -39,7 +39,7 @@ pub(crate) fn fit_level_summary(lang: Lang, level: FitLevel) -> String {
         trf(lang, "Whole-frame fit at {pct}% + local areas", &[("pct", &pct)])
     };
     if s.ai_judge {
-        line.push_str(tr(lang, " + AI review, retry once · paid API: up to two vision calls"));
+        line.push_str(tr(lang, " + AI review, retry once · up to two AI calls"));
     }
     line
 }
@@ -59,7 +59,7 @@ fn fit_level_tooltip(lang: Lang) -> String {
     ));
     tip.push_str("\n\n");
     tip.push_str(tr(lang,
-        "AI review (step 5): before saving, the vision model scores how well the fitted render matches the target; if it suggests a fix, the fit tries it once and keeps whichever scores higher. Needs the image API key; the save waits for it and there is no cancel.",
+        "AI review (step 5): before saving, the analysis model scores how well the fitted render matches the target; if it suggests a fix, the fit tries it once and keeps whichever scores higher. Needs the analysis model; the save waits for it and there is no cancel.",
     ));
     tip.push_str("\n\n");
     tip.push_str(tr(lang, "Double-click to reset to 2 · Standard."));

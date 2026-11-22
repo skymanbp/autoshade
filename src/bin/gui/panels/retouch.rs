@@ -1320,7 +1320,7 @@ impl AutoShadeApp {
                         // AI-panel cross-reference — this stays HERE, at
                         // the pixels it heals.
                         if action_in(ui, cell, true, tr(lang, "🤖 AI heal (auto)"))
-                            .on_hover_text(ai_xref(lang, tr(lang, "A vision model finds small dust spots / blemishes (API call), then each is healed from surrounding REAL pixels — never generated")))
+                            .on_hover_text(ai_xref(lang, tr(lang, "The analysis model finds small dust spots / blemishes (an AI call), then each is healed from surrounding REAL pixels — never generated")))
                             .clicked()
                         {
                             self.start_heal(false, None);

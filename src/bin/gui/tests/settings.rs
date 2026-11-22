@@ -116,7 +116,7 @@
             let marker = |tab: SettingsTab| match tab {
                 SettingsTab::General => tr(lang, "Accent colour"),
                 SettingsTab::Folders => tr(lang, "Delivery folder"),
-                SettingsTab::Models => tr(lang, "Vision model"),
+                SettingsTab::Models => tr(lang, "API style"),
                 SettingsTab::Advanced => tr(lang, "Python interpreter"),
                 SettingsTab::About => tr(lang, "Version"),
             };
@@ -175,7 +175,6 @@
                         tr(lang, "API Key"),
                         tr(lang, "Model"),
                         tr(lang, "Reasoning effort"),
-                        tr(lang, "Vision model"),
                         tr(lang, "API style"),
                         tr(lang, "Image-gen model"),
                         tr(lang, "Image-gen API"),
@@ -234,12 +233,11 @@
                 (
                     SettingsTab::Models,
                     vec![
-                        tr(lang, "Analysis model — used by AI Analyze, AI adjust and AI review"),
-                        tr(lang, "Image model — looks at your photo, and generates or edits images"),
+                        tr(lang, "Analysis model — every AI call except image generation: AI Analyze, AI adjust, the AI review, spot detection"),
+                        tr(lang, "Image model — generates or edits images"),
                         tr(lang, "Provider"),
                         tr(lang, "Model"),
                         tr(lang, "Reasoning effort"),
-                        tr(lang, "Vision model"),
                         tr(lang, "API style"),
                         tr(lang, "Image-gen model"),
                         tr(lang, "Image-gen API"),

@@ -78,8 +78,8 @@ fn statement_unavailable(
         Some("the develop is on generated pixels")
     } else if !(tools.is_raw)(raw) {
         Some("the photo is not a camera RAW")
-    } else if cfg.openai_api_key.is_none() {
-        Some("no image-model key is configured")
+    } else if !cfg.analysis_ready() {
+        Some("the analysis model is not set up")
     } else {
         None
     }
@@ -173,7 +173,7 @@ fn push(recipe: &mut EditRecipe, notes: &mut Vec<Note>, note: Note) {
 ///   today's answer. The loser's claimed rasters are released.
 ///
 /// Where the statement path cannot run (an ADJUST, generated pixels, a baked
-/// file, no image-model key) `Auto` and `Statement` run as `Controls` and one
+/// file, the analysis model not set up) `Auto` and `Statement` run as `Controls` and one
 /// note says why.
 #[allow(clippy::too_many_arguments)]
 pub fn produce_develop(

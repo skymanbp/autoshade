@@ -154,8 +154,8 @@ pub fn serve(dir: &Path, port: u16) -> Result<()> {
     sweep_stale_temp_files();
     println!("AutoShade UI: {n} source(s) under {}", dir.display());
     println!("  open  →  http://{addr}");
-    if state.config().openai_api_key.is_none() {
-        println!("  note: no image API key set — Analyze will use the heuristic baseline.");
+    if !state.config().analysis_ready() {
+        println!("  note: the analysis provider is 'api' with no analysis API key — Analyze cannot run.");
         println!("        configure providers + keys in the in-app Settings (⚙) panel.");
     }
 
@@ -3135,22 +3135,22 @@ fn api_settings_get(_state: &AppState) -> Result<ResponseBox> {
             // "" means "send no effort parameter" — a real choice, not a
             // missing value (see `config::LocalSettings::analysis_effort`).
             "effort": cfg.analysis_effort.clone().unwrap_or_default(),
+            // `auto` / `responses` / `chat`: the request shape of the vision
+            // calls on `api` (see `config::Config::analysis_api_family`).
+            "api_family": cfg.analysis_api_family,
         },
+        // Image generation and edits only — every other AI call is the
+        // analysis role's.
         "image": {
-            "model": cfg.openai_model,
             "base_url": cfg.openai_base_url,
             "gen_model": cfg.openai_image_model,
             "key_present": cfg.openai_api_key.is_some(),
-            "effort": cfg.image_effort.clone().unwrap_or_default(),
-            // `auto` / `responses` / `chat`: the request shape (see
-            // `config::Config::image_api_family`).
-            "api_family": cfg.image_api_family,
             // The custom image-edit template, "" for OpenAI's call
             // (`config::Config::image_gen_endpoint`).
             "gen_endpoint": cfg.image_gen_endpoint.clone().unwrap_or_default(),
         },
-        // The `claude` CLI has no image input in print mode → image-via-OAuth is
-        // not available; the image role always uses an OpenAI-compatible API.
+        // The image role's subscription preset (a local Codex bridge) is
+        // configured in the desktop app, not from this page.
         "image_oauth_supported": false,
         "settings_file": crate::config::local_settings_path().display().to_string(),
     });
@@ -3178,9 +3178,6 @@ fn api_settings_post(request: &mut Request, state: &AppState) -> Result<Response
         if inc.analysis_base_url.is_some() {
             cur.analysis_base_url = inc.analysis_base_url;
         }
-        if inc.image_model.is_some() {
-            cur.image_model = inc.image_model;
-        }
         if inc.image_base_url.is_some() {
             cur.image_base_url = inc.image_base_url;
         }
@@ -3193,11 +3190,8 @@ fn api_settings_post(request: &mut Request, state: &AppState) -> Result<Response
         if inc.analysis_effort.is_some() {
             cur.analysis_effort = inc.analysis_effort;
         }
-        if inc.image_effort.is_some() {
-            cur.image_effort = inc.image_effort;
-        }
-        if inc.image_api_family.is_some() {
-            cur.image_api_family = inc.image_api_family;
+        if inc.analysis_api_family.is_some() {
+            cur.analysis_api_family = inc.analysis_api_family;
         }
         if inc.image_gen_endpoint.is_some() {
             cur.image_gen_endpoint = inc.image_gen_endpoint;

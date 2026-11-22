@@ -1,11 +1,13 @@
 //! The AI advisor layer — the unified provider framework (统一 API 框架).
 //!
-//! One [`Advisor`] trait, two roles (see `docs/ARCHITECTURE.md` §3):
+//! One [`Advisor`] trait, two steps (see `docs/ARCHITECTURE.md` §3), both on
+//! the ANALYSIS role — every AI call except image generation is (`analysis.rs`):
 //!   * **propose** — a vision model looks at the preview and emits an
-//!     [`EditRecipe`] (GPT in production; [`HeuristicProposer`] as a no-key
-//!     baseline).
-//!   * **verify** — Claude, data-only, acceptance-checks the recipe before it
-//!     is applied (the "收货验证" role), via the `claude` CLI over OAuth.
+//!     [`EditRecipe`] (the analysis model; [`HeuristicProposer`] as the
+//!     no-AI baseline).
+//!   * **verify** — the same role, data-only, acceptance-checks the recipe
+//!     before it is applied (the "收货验证" step): the `claude` CLI over OAuth,
+//!     or an OpenAI-compatible API.
 //!
 //! M1 is synchronous: a single image flows propose → verify sequentially, so we
 //! avoid the cost/complexity of an async runtime + `async_trait`. Concurrency
@@ -13,7 +15,9 @@
 
 pub mod catalogue;
 pub mod presets;
+pub mod analysis;
 mod claude;
+mod claude_vision;
 mod heuristic;
 mod judge;
 // The look statement's numbers: what an area measures, and a frame moved to stated numbers.
@@ -1033,8 +1037,9 @@ pub(crate) enum SseFamily {
     Chat,
 }
 
-/// Which endpoint family the IMAGE role is configured to speak — the setting
-/// `image_api_family` as the user wrote it (`config::api_family`).
+/// Which endpoint family the ANALYSIS role's vision calls speak on `api` —
+/// the setting `analysis_api_family` as the user wrote it
+/// (`config::api_family`).
 ///
 /// `Auto` is the default and the point of the setting: the Responses API
 /// first, the request every release since v0.14 has sent, and when the
@@ -1043,8 +1048,8 @@ pub(crate) enum SseFamily {
 /// per base URL for the rest of the process so later calls pay no probe.
 /// Most OpenAI-compatible servers (local runners, relays, the other vendors'
 /// compatibility layers) serve `/chat/completions` only; a user who pastes
-/// such a base URL and a key gets a working image role without knowing which
-/// of the two shapes it speaks. The explicit values pin one family and skip
+/// such a base URL and a key gets a working analysis role without knowing
+/// which of the two shapes it speaks. The explicit values pin one family and skip
 /// the probe.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum ApiFamily {
@@ -1074,16 +1079,18 @@ pub(crate) struct VisionFrame {
     pub(crate) detail: &'static str,
 }
 
-/// What a vision call of the image role sends, independent of the family:
-/// the model, the instruction, the frames in order, and the JSON schema the
-/// answer must take (its name and the schema), if the call has one.
+/// What a vision call of the analysis role sends, independent of the
+/// provider and the family: the instruction, the frames in order, and the
+/// JSON schema the answer must take (its name and the schema), if the call
+/// has one. The MODEL is not here: the role supplies it
+/// (`analysis::AnalysisRole`), so no caller can pick one.
 ///
-/// The four callers (the proposer, the style description, the visual judge,
-/// the retouch spot finder) used to each write the Responses body by hand;
-/// one description here is what lets [`vision_body`] spell it for either
-/// family without any of them knowing which one answered.
-pub(crate) struct VisionRequest<'a> {
-    pub(crate) model: &'a str,
+/// The callers (the proposer, the style description, the visual judge and its
+/// choice, the stated look, the retouch spot finder) used to each write the
+/// Responses body by hand; one description here is what lets [`vision_body`]
+/// spell it for either family, and the subscription path send it as
+/// stream-json, without any of them knowing which one answered.
+pub(crate) struct VisionRequest {
     pub(crate) instruction: String,
     pub(crate) frames: Vec<VisionFrame>,
     pub(crate) schema: Option<(&'static str, serde_json::Value)>,
@@ -1100,7 +1107,7 @@ pub(crate) struct VisionRequest<'a> {
 /// and the detail tier inside the `image_url` object) and the schema as
 /// `response_format.json_schema`. No `store` on the Chat side: that API does
 /// not keep responses unless asked.
-pub(crate) fn vision_body(family: SseFamily, req: &VisionRequest<'_>) -> serde_json::Value {
+pub(crate) fn vision_body(family: SseFamily, model: &str, req: &VisionRequest) -> serde_json::Value {
     use serde_json::json;
     match family {
         SseFamily::Responses => {
@@ -1111,7 +1118,7 @@ pub(crate) fn vision_body(family: SseFamily, req: &VisionRequest<'_>) -> serde_j
                                      "detail": f.detail }));
             }
             let mut body = json!({
-                "model": req.model,
+                "model": model,
                 // The Responses API STORES responses (input images included)
                 // in the key owner's account by default — under a key planted
                 // by a photo pack's .env, that is a photo-exfiltration channel.
@@ -1138,7 +1145,7 @@ pub(crate) fn vision_body(family: SseFamily, req: &VisionRequest<'_>) -> serde_j
                                          "detail": f.detail } }));
             }
             let mut body = json!({
-                "model": req.model,
+                "model": model,
                 "messages": [{ "role": "user", "content": content }]
             });
             if let Some((name, schema)) = &req.schema {
@@ -1152,7 +1159,7 @@ pub(crate) fn vision_body(family: SseFamily, req: &VisionRequest<'_>) -> serde_j
     }
 }
 
-/// What the image role has LEARNED about each base URL in this process:
+/// What the analysis role has LEARNED about each base URL in this process:
 /// the family that answered. Written only by `Auto` mode, read only by it.
 static FAMILY_CACHE: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, SseFamily>>,
@@ -1168,7 +1175,8 @@ fn learn_family(base: &str, family: SseFamily) {
     }
 }
 
-/// POST one vision call of the image role and answer the model's TEXT — the
+/// POST one vision call of the analysis role's `api` provider and answer the
+/// model's TEXT — the
 /// JSON of a structured call, the prose of a plain one — with a refusal told
 /// apart from a missing answer as [`output_text_or_refusal`] does.
 ///
@@ -1179,10 +1187,12 @@ fn learn_family(base: &str, family: SseFamily) {
 /// a 400 is the endpoint objecting to a parameter, which [`post_ai_json`]
 /// negotiates knob by knob inside the family; a 401 or 429 is the key or the
 /// quota, which no other shape would cure.
+#[allow(clippy::too_many_arguments)] // one call's whole description; `analysis.rs` is the only caller
 pub(crate) fn post_vision(
     base_url: &str,
     key: &str,
-    req: &VisionRequest<'_>,
+    model: &str,
+    req: &VisionRequest,
     budget_secs: u64,
     effort: Option<&str>,
     choice: ApiFamily,
@@ -1202,7 +1212,7 @@ pub(crate) fn post_vision(
         post_ai_json(
             &format!("{base}/{path}"),
             key,
-            vision_body(family, req),
+            vision_body(family, model, req),
             budget_secs,
             family,
             effort,

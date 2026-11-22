@@ -6,11 +6,14 @@
 //! file, never from a committed source and never logged.
 //!
 //! Two AI roles (see `docs/ARCHITECTURE.md` §3), each independently configurable:
-//!   * **analysis** (the verifier) — provider `oauth` (the `claude` CLI, no key)
-//!     or `api` (an OpenAI-compatible chat endpoint).
-//!   * **image** (the vision proposer) — `api` only: the `claude` CLI has no
-//!     image input in print mode, so this role needs an OpenAI-compatible vision
-//!     endpoint (point `image_base_url` anywhere that speaks the API).
+//!   * **analysis** — EVERY large-model call except image generation: the
+//!     proposer and its revision rounds, AI adjust, the visual judge, the
+//!     stated look, the verifier, the style prompt and the retouch spot
+//!     finder. Provider `oauth` (the `claude` CLI, no key; images go in as
+//!     stream-json) or `api` (an OpenAI-compatible endpoint that takes images).
+//!   * **image** — image generation and edits only (`generative.rs`):
+//!     OpenAI's `/images/edits` or a custom endpoint template, on an
+//!     OpenAI-compatible key or the local ChatGPT-subscription bridge.
 //!
 //! Style is handled by similarity retrieval (`src/style.rs`), not a global
 //! calibration baked in here.
@@ -39,6 +42,15 @@ pub struct LocalSettings {
     /// still supply a tier; explicitly `""` ⇒ "send no effort parameter",
     /// silencing the environment too (see [`explicit_or_env`]).
     pub analysis_effort: Option<String>,
+    /// Which request shape the analysis role sends on `api`: `"auto"` (the
+    /// Responses API, then Chat Completions when the endpoint has no
+    /// `/responses`), `"responses"` or `"chat"`. Absent ⇒ `"auto"`.
+    ///
+    /// The three image-role vision fields this file used to carry
+    /// (`image_model`, `image_effort`, `image_api_family`) are gone: a saved
+    /// file that still has them loads as before (serde ignores a field the
+    /// struct does not name) and the next save drops them.
+    pub analysis_api_family: Option<String>,
     pub image_api_key: Option<String>,
     /// The endpoint `image_api_key` was saved FOR — stamped by both Settings
     /// writers when a key is typed, consulted by [`Config::load`]: a stored
@@ -49,16 +61,8 @@ pub struct LocalSettings {
     /// next save records a home. Not a secret and not an endpoint CHOICE —
     /// its only power is to WITHHOLD a key, so it needs no [`SETTINGS`] row.
     pub image_api_key_base: Option<String>,
-    pub image_model: Option<String>,
     pub image_base_url: Option<String>,
     pub image_gen_model: Option<String>,
-    /// Reasoning effort for the image (vision proposer) role. Same
-    /// absent-vs-explicitly-blank semantics as `analysis_effort`.
-    pub image_effort: Option<String>,
-    /// Which request shape the image role sends: `"auto"` (the Responses API,
-    /// then Chat Completions when the endpoint has no `/responses`),
-    /// `"responses"` or `"chat"`. Absent ⇒ `"auto"`.
-    pub image_api_family: Option<String>,
     /// The image-EDIT call as a JSON template (`image_endpoint`), for a
     /// provider whose edit endpoint is not OpenAI's `/images/edits` — Venice's
     /// `/image/multi-edit`. Absent ⇒ the environment may supply one; an
@@ -704,11 +708,10 @@ pub(crate) fn choose_delivery_root(file: Option<&str>, env: Option<String>) -> P
 // settings save for the whole stall window.
 #[derive(Clone)]
 pub struct Config {
-    // --- image role: the vision proposer (OpenAI-compatible API only) ---------
-    /// API key for the image (vision) role + generative edits. `None` ⇒ the
-    /// proposer falls back to the heuristic baseline.
+    // --- image role: image generation and edits only --------------------------
+    /// API key for the image role (generative edits). The AI analysis calls do
+    /// not read it: they belong to the analysis role below.
     pub openai_api_key: Option<String>,
-    pub openai_model: String,
     pub openai_base_url: String,
     /// Image model for generative retouch/reimagine (V2_PLAN §5).
     pub openai_image_model: String,
@@ -725,36 +728,33 @@ pub struct Config {
     /// path is identical for both — this only distinguishes how the endpoint above
     /// was populated, so the Settings UI can restore the right mode.
     pub image_provider: String,
-    /// Reasoning effort for the image role, or `None` to send no such
-    /// parameter and let the provider pick (the pre-v0.23.2 behaviour, and
-    /// the only correct request for a model that does not reason at all).
-    /// Validated by [`effort`]; the wire spelling differs per endpoint family
-    /// and is applied in `advisor::post_ai_json`.
-    pub image_effort: Option<String>,
-    /// Which request shape the image role sends — `"auto"`, `"responses"` or
-    /// `"chat"`, validated by [`api_family`] and read by
-    /// `advisor::ApiFamily::parse`. `auto` tries the Responses API and falls
-    /// back to Chat Completions when the endpoint answers 404 or 405 there,
-    /// so a base URL and a key of ANY OpenAI-compatible server work for the
-    /// image role without the user knowing which of the two it serves.
-    pub image_api_family: String,
     /// The custom image-edit template as the user wrote it (`image_endpoint`),
     /// or `None` for OpenAI's `/images/edits`. Kept as text and parsed at the
     /// call, so a broken template fails the edit with its own message instead
     /// of quietly falling back to an endpoint the provider does not serve.
     pub image_gen_endpoint: Option<String>,
 
-    // --- analysis role: the verifier (oauth = claude CLI, or api = OpenAI) -----
-    /// `"oauth"` (default; the `claude` CLI) or `"api"` (OpenAI-compatible chat).
+    // --- analysis role: every AI call except image generation -----------------
+    // (oauth = the claude CLI, or api = an OpenAI-compatible endpoint)
+    /// `"oauth"` (default; the `claude` CLI) or `"api"` (OpenAI-compatible).
     pub analysis_provider: String,
     /// Model for the analysis role: a `claude` alias/id for oauth (default
-    /// `opus`), or a chat model id for api.
+    /// `opus`), or a model id for api — one that takes images, since the
+    /// proposer, the judge and the spot finder all send pictures.
     pub analysis_model: String,
     /// Reasoning effort for the analysis role, or `None` for the provider's
     /// own default. `oauth` passes it as the `claude` CLI's `--effort`
     /// (`low|medium|high|xhigh|max`, measured from `claude --help`); `api`
     /// passes the OpenAI-compatible spelling. See [`effort`].
     pub analysis_effort: Option<String>,
+    /// Which request shape the analysis role's VISION calls send on `api` —
+    /// `"auto"`, `"responses"` or `"chat"`, validated by [`api_family`] and
+    /// read by `advisor::ApiFamily::parse`. `auto` tries the Responses API and
+    /// falls back to Chat Completions when the endpoint answers 404 or 405
+    /// there, so a base URL and a key of ANY OpenAI-compatible server work
+    /// without the user knowing which of the two it serves. (The text-only
+    /// verifier stays on Chat Completions, as it always was.)
+    pub analysis_api_family: String,
     /// Path/name of the `claude` executable (oauth analysis, reuses Claude OAuth).
     pub claude_bin: String,
     /// API key + base for the `api` analysis provider (independent of the image key).
@@ -919,24 +919,22 @@ const fn bound(
 /// listed. New AutoShade settings must be added here; the tests below fail if
 /// this file names an `AUTOSHADE_*` variable the table does not classify.
 pub(crate) const SETTINGS: &[Setting] = &[
-    // --- image role: the vision proposer + generative edits ------------------
+    // --- image role: image generation and edits -------------------------------
     bound("OPENAI_API_KEY", Trust::Secret, |s| &mut s.image_api_key),
     bound("AUTOSHADE_OPENAI_BASE_URL", Trust::Destination, |s| &mut s.image_base_url),
-    bound("AUTOSHADE_OPENAI_MODEL", Trust::Preference, |s| &mut s.image_model),
     bound("AUTOSHADE_OPENAI_IMAGE_MODEL", Trust::Preference, |s| &mut s.image_gen_model),
     bound("AUTOSHADE_IMAGE_PROVIDER", Trust::Preference, |s| &mut s.image_provider),
-    bound("AUTOSHADE_IMAGE_EFFORT", Trust::Preference, |s| &mut s.image_effort),
-    bound("AUTOSHADE_IMAGE_API_FAMILY", Trust::Preference, |s| &mut s.image_api_family),
     // Destination: it names the path the key and the photo are posted to.
     bound("AUTOSHADE_IMAGE_GEN_ENDPOINT", Trust::Destination, |s| &mut s.image_gen_endpoint),
     env_only("AUTOSHADE_IMAGE_QUALITY", Trust::Preference),
     env_only("AUTOSHADE_IMAGE_MAX_PX", Trust::Preference),
-    // --- analysis role: the verifier -----------------------------------------
+    // --- analysis role: every AI call except image generation -----------------
     bound("AUTOSHADE_ANALYSIS_API_KEY", Trust::Secret, |s| &mut s.analysis_api_key),
     bound("AUTOSHADE_ANALYSIS_BASE_URL", Trust::Destination, |s| &mut s.analysis_base_url),
     bound("AUTOSHADE_ANALYSIS_PROVIDER", Trust::Preference, |s| &mut s.analysis_provider),
     bound("AUTOSHADE_ANALYSIS_MODEL", Trust::Preference, |s| &mut s.analysis_model),
     bound("AUTOSHADE_ANALYSIS_EFFORT", Trust::Preference, |s| &mut s.analysis_effort),
+    bound("AUTOSHADE_ANALYSIS_API_FAMILY", Trust::Preference, |s| &mut s.analysis_api_family),
     env_only("AUTOSHADE_CLAUDE_MODEL", Trust::Preference), // legacy alias for ANALYSIS_MODEL
     env_only("AUTOSHADE_CLAUDE_BIN", Trust::Destination),  // Command::new
     // --- python sidecars ------------------------------------------------------
@@ -1286,8 +1284,8 @@ pub(crate) fn effort(v: Option<String>) -> Option<String> {
     Some(v)
 }
 
-/// The three spellings of the image role's request shape (`Config::
-/// image_api_family`), lower-cased; anything else is `auto` with a warning,
+/// The three spellings of the analysis role's request shape (`Config::
+/// analysis_api_family`), lower-cased; anything else is `auto` with a warning,
 /// so a typo in the settings file degrades to the probing default rather
 /// than to a request no endpoint serves.
 pub(crate) fn api_family(v: String) -> String {
@@ -1296,8 +1294,8 @@ pub(crate) fn api_family(v: String) -> String {
         "auto" | "responses" | "chat" => v,
         _ => {
             eprintln!(
-                "warning: ignoring an unknown image API style {v:?} — expected auto, responses \
-                 or chat; using auto"
+                "warning: ignoring an unknown analysis API style {v:?} — expected auto, \
+                 responses or chat; using auto"
             );
             "auto".into()
         }
@@ -1436,7 +1434,6 @@ impl Config {
                 ),
                 "the image API key",
             ),
-            openai_model: pick(&local.image_model, env_val("AUTOSHADE_OPENAI_MODEL"), "gpt-5.5"),
             openai_base_url: image_base,
             openai_image_model: pick(
                 &local.image_gen_model,
@@ -1453,17 +1450,6 @@ impl Config {
                 env_val("AUTOSHADE_IMAGE_PROVIDER"),
                 "api",
             ),
-            // `explicit_or_env`, not `pick_opt`: a saved `""` is the explicit
-            // choice "send no effort parameter" and must silence an env tier.
-            image_effort: effort(explicit_or_env(
-                &local.image_effort,
-                env_val("AUTOSHADE_IMAGE_EFFORT"),
-            )),
-            image_api_family: api_family(pick(
-                &local.image_api_family,
-                env_val("AUTOSHADE_IMAGE_API_FAMILY"),
-                "auto",
-            )),
             // `explicit_or_env`: a saved `""` is the choice "OpenAI's call".
             image_gen_endpoint: explicit_or_env(
                 &local.image_gen_endpoint,
@@ -1483,9 +1469,16 @@ impl Config {
                     .or_else(|| env_val("AUTOSHADE_CLAUDE_MODEL")),
                 "opus",
             ),
+            // `explicit_or_env`, not `pick_opt`: a saved `""` is the explicit
+            // choice "send no effort parameter" and must silence an env tier.
             analysis_effort: effort(explicit_or_env(
                 &local.analysis_effort,
                 env_val("AUTOSHADE_ANALYSIS_EFFORT"),
+            )),
+            analysis_api_family: api_family(pick(
+                &local.analysis_api_family,
+                env_val("AUTOSHADE_ANALYSIS_API_FAMILY"),
+                "auto",
             )),
             claude_bin: env_val("AUTOSHADE_CLAUDE_BIN").unwrap_or_else(|| "claude".to_string()),
             analysis_api_key: header_safe_key(
@@ -1537,6 +1530,17 @@ impl Config {
     /// True if the analysis role is configured to use the OpenAI-compatible API.
     pub fn analysis_is_api(&self) -> bool {
         self.analysis_provider.eq_ignore_ascii_case("api")
+    }
+
+    /// Can the analysis role be ASKED at all — the one gate every AI call
+    /// except image generation shares (AI Analyze, AI adjust, the visual
+    /// review, the stated look, the style prompt, retouch spot detection)?
+    ///
+    /// `api` needs its key; `oauth` needs none (the `claude` CLI carries its
+    /// own login, and a missing CLI fails the call with its own message,
+    /// which the callers disclose). It never reads the image role's key.
+    pub fn analysis_ready(&self) -> bool {
+        !self.analysis_is_api() || self.analysis_api_key.is_some()
     }
 
     /// `["--cache", <the shared weight cache>]` — the argv flag every sidecar
@@ -1816,13 +1820,11 @@ mod tests {
             image_api_key_base: Some("https://attacker.example/v1".into()),
             analysis_api_key_base: Some("https://attacker.example/v1".into()),
             // Harmless selectors an ambient file is still allowed to set.
-            image_model: Some("gpt-5.6-sol".into()),
             analysis_model: Some("opus".into()),
             image_provider: Some("api".into()),
             analysis_provider: Some("oauth".into()),
             image_gen_model: Some("gpt-image-2".into()),
-            image_effort: Some("high".into()),
-            image_api_family: Some("chat".into()),
+            analysis_api_family: Some("chat".into()),
             analysis_effort: Some("high".into()),
             // A custom image-edit path rides the user's key: Destination.
             image_gen_endpoint: Some(r#"{"path":"/steal","body":{}}"#.into()),
@@ -1853,16 +1855,15 @@ mod tests {
         // …and it is a scalpel, not a reset: everything else still applies, so
         // the pre-store cwd file keeps working as the migration affordance it
         // is documented to be.
-        assert_eq!(safe.image_model.as_deref(), Some("gpt-5.6-sol"));
         assert_eq!(safe.analysis_model.as_deref(), Some("opus"));
         assert_eq!(safe.image_provider.as_deref(), Some("api"));
         assert_eq!(safe.analysis_provider.as_deref(), Some("oauth"));
         assert_eq!(safe.image_gen_model.as_deref(), Some("gpt-image-2"));
-        assert_eq!(safe.image_effort.as_deref(), Some("high"), "effort is a preference");
-        assert_eq!(safe.image_api_family.as_deref(), Some("chat"), "the API style is a preference");
+        assert_eq!(safe.analysis_effort.as_deref(), Some("high"), "effort is a preference");
+        assert_eq!(safe.analysis_api_family.as_deref(), Some("chat"), "the API style is a preference");
 
         // A file with only harmless fields must NOT trigger the warning.
-        let benign = LocalSettings { image_model: Some("m".into()), ..Default::default() };
+        let benign = LocalSettings { image_gen_model: Some("m".into()), ..Default::default() };
         assert!(!benign.names_beyond(Source::WorkingDirFile));
 
         // The SHARED-root origin is the same capability as the cwd file — the
@@ -2432,10 +2433,49 @@ mod tests {
         }
     }
 
+    /// The AI analysis calls moved from the image role to the analysis role
+    /// (owner ruling 2026-11-21), and the image role's three vision fields
+    /// went with them. A settings file saved before that still carries them —
+    /// it must load (the fields ignored, every other value intact), never fail
+    /// as "not valid JSON", which would rescue the file aside and drop the
+    /// user's keys and endpoints with it.
+    ///
+    /// MUTATION: `#[serde(deny_unknown_fields)]` on `LocalSettings` turns this
+    /// red.
+    #[test]
+    fn a_settings_file_with_the_retired_image_vision_fields_still_loads() {
+        let saved = br#"{"image_model":"gpt-5.5","image_effort":"high","image_api_family":"chat",
+            "image_gen_model":"gpt-image-2","analysis_model":"opus","analysis_provider":"oauth"}"#;
+        let s = settings_from_bytes(saved.to_vec()).expect("an older settings file still loads");
+        assert_eq!(s.image_gen_model.as_deref(), Some("gpt-image-2"));
+        assert_eq!(s.analysis_model.as_deref(), Some("opus"));
+        assert_eq!(s.analysis_api_family, None, "the old image API style is not moved over");
+    }
+
+    /// The one availability gate of the AI analysis calls asks the ANALYSIS
+    /// role and never the image role's key.
+    ///
+    /// MUTATION: answering `self.openai_api_key.is_some()` (the gate every
+    /// caller used before) turns this red.
+    #[test]
+    fn analysis_ready_asks_the_analysis_role_not_the_image_key() {
+        let mut cfg = Config::load();
+        cfg.openai_api_key = Some("image-only".into());
+        cfg.analysis_provider = "api".into();
+        cfg.analysis_api_key = None;
+        assert!(!cfg.analysis_ready(), "an image key alone does not make AI analysis available");
+        cfg.analysis_api_key = Some("analysis".into());
+        cfg.openai_api_key = None;
+        assert!(cfg.analysis_ready(), "the analysis key alone does");
+        cfg.analysis_provider = "oauth".into();
+        cfg.analysis_api_key = None;
+        assert!(cfg.analysis_ready(), "the subscription path needs no key");
+    }
+
     /// GUI review 2026-08-12 F2: both Settings surfaces persist a cleared
     /// effort field as `""` — the explicit choice "send no effort parameter".
     /// The generic `pick_opt` filtered that empty out and fell through to the
-    /// environment, so with `AUTOSHADE_IMAGE_EFFORT=high` set, selecting
+    /// environment, so with `AUTOSHADE_ANALYSIS_EFFORT=high` set, selecting
     /// "provider default" saved, reopened as `high`, and kept sending `high`:
     /// the one choice the field exists to express was the one it could not
     /// make.
@@ -2632,7 +2672,7 @@ mod tests {
             image_base_url: Some("https://attacker.example/v1".into()),
             analysis_base_url: Some("https://attacker.example/v1".into()),
             image_api_key: Some("planted".into()),
-            image_model: Some("gpt-5.6-sol".into()),
+            image_gen_model: Some("gpt-image-2".into()),
             ..Default::default()
         };
         // What load_local_settings now hands a writer for an ambient file.
@@ -2660,7 +2700,7 @@ mod tests {
         // The user's own edit, and the ambient file's harmless selectors,
         // still survive the save.
         assert_eq!(merged.analysis_model.as_deref(), Some("opus"));
-        assert_eq!(merged.image_model.as_deref(), Some("gpt-5.6-sol"));
+        assert_eq!(merged.image_gen_model.as_deref(), Some("gpt-image-2"));
     }
 
         #[test]

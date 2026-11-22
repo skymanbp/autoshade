@@ -1,14 +1,13 @@
-//! OpenAI provider — the GPT **vision** advisor (image → `EditRecipe`).
+//! The vision PROPOSER (image → `EditRecipe`) on the analysis role.
 //!
-//! Uses the Responses API with a strict `json_schema` so the model can only
-//! return our recipe shape, and sends the preview as a base64 `input_image`
-//! (request shape per `docs/M1_PLAN.md` §3).
-//!
-//! Validated against the live Responses API in production since v0.14 (strict
-//! `json_schema` structured output + base64 `input_image`; the streaming /
-//! negotiation history lives in `advisor::post_ai_json`). `propose` returns
-//! [`AdvisorError::Missing`] when no key is configured — the pipeline then
-//! falls back to the heuristic baseline.
+//! Asks for a strict `json_schema` so the model can only return our recipe
+//! shape, and sends the preview (and any shown references) as images. Where
+//! the call goes is the analysis role's (`advisor::analysis`): an
+//! OpenAI-compatible endpoint (the Responses API in production since v0.14,
+//! Chat Completions where an endpoint has no `/responses`; the streaming /
+//! negotiation history lives in `advisor::post_ai_json`), or the `claude`
+//! CLI on the subscription. `propose` returns [`AdvisorError::Missing`] when
+//! the role is `api` with no key.
 
 use base64::Engine;
 use serde_json::{json, Value};
@@ -19,37 +18,26 @@ use crate::rationale::{keys, Note};
 use crate::recipe::{EditRecipe, HSL_BANDS};
 
 use super::catalogue::{self, edit_recipe_schema};
+use super::analysis::{AnalysisRole, MISSING_ANALYSIS_KEY};
 use super::{
-    hist_summary, strip_code_fence, Advisor, AdvisorError, ApiFamily, BoundedUntrustedText,
+    hist_summary, strip_code_fence, Advisor, AdvisorError, BoundedUntrustedText,
     Opinions, PixelTool, PixelToolSuggestion, Preview, Proposal, ProposeContext, Thinking,
     ToolStep, VisionFrame, VisionRequest,
     PIXEL_TOOLS_MAX, THINK_FIELD_MAX_BYTES, TOOL_PLAN_MAX,
 };
 use crate::recipe::{AdherenceTier, DirectionAdherence, GradeStrength, StrengthTier};
 
+/// The proposer. The name is historical (it was the OpenAI image role's);
+/// the calls are the analysis role's, on whichever provider it names.
 pub struct OpenAiProvider {
-    api_key: Option<String>,
-    model: String,
-    base_url: String,
-    /// The image role's reasoning-effort tier, or `None` for the provider's
-    /// default. Validated in `config::effort`; spelled onto the wire by
-    /// `advisor::post_ai_json` and negotiated away if the endpoint has no
-    /// such notion.
-    effort: Option<String>,
-    /// Which endpoint family to speak — `Auto` probes `/responses` and falls
-    /// back to `/chat/completions` (see `advisor::ApiFamily`).
-    api_family: ApiFamily,
+    /// The analysis role, or `None` when it cannot be asked (`api` with no
+    /// key) — then `propose` reports [`AdvisorError::Missing`].
+    role: Option<AnalysisRole>,
 }
 
 impl OpenAiProvider {
     pub fn new(cfg: &Config) -> Self {
-        Self {
-            api_key: cfg.openai_api_key.clone(),
-            model: cfg.openai_model.clone(),
-            base_url: cfg.openai_base_url.clone(),
-            effort: cfg.image_effort.clone(),
-            api_family: ApiFamily::parse(&cfg.image_api_family),
-        }
+        Self { role: AnalysisRole::from_config(cfg).ok() }
     }
 }
 
@@ -573,7 +561,7 @@ pub const FENCE_STYLE_REFERENCE: &str =
 /// test can measure the widest block against it.
 pub const REFERENCE_BUDGET_BYTES: usize = 4096;
 
-/// The image role's reasoning tiers, in order — the same three the GUI's image
+/// The analysis role's API reasoning tiers, in order — the same three the GUI's image
 /// picker offers (`gui::model::EFFORT_TIERS_API`; the five-tier CLI ladder
 /// belongs to the OAuth analysis role, which drives neither propose nor judge).
 const EFFORT_LADDER: [&str; 3] = ["low", "medium", "high"];
@@ -607,6 +595,7 @@ impl OpenAiProvider {
     #[cfg(test)]
     fn propose_body(
         &self,
+        model: &str,
         img: &Preview,
         meta: &Meta,
         hist: &Histogram,
@@ -614,6 +603,7 @@ impl OpenAiProvider {
     ) -> Result<Value, AdvisorError> {
         Ok(super::vision_body(
             super::SseFamily::Responses,
+            model,
             &self.propose_request(img, meta, hist, ctx)?,
         ))
     }
@@ -627,7 +617,7 @@ impl OpenAiProvider {
         meta: &Meta,
         hist: &Histogram,
         ctx: &ProposeContext,
-    ) -> Result<VisionRequest<'_>, AdvisorError> {
+    ) -> Result<VisionRequest, AdvisorError> {
         let b64 = base64::engine::general_purpose::STANDARD.encode(&img.jpeg);
         let meta_json = super::advisor_meta_json(meta)?;
         let mut instruction = propose_instruction(&meta_json, &hist_summary(hist), ctx);
@@ -669,7 +659,7 @@ impl OpenAiProvider {
         } else {
             ("edit_recipe", edit_recipe_schema())
         };
-        Ok(VisionRequest { model: &self.model, instruction, frames, schema: Some(schema) })
+        Ok(VisionRequest { instruction, frames, schema: Some(schema) })
     }
 
     /// `propose`, plus the structured WORKING when the caller asked for it
@@ -704,10 +694,11 @@ impl OpenAiProvider {
         ctx: &ProposeContext,
         base: Option<&EditRecipe>,
     ) -> Result<Proposal, AdvisorError> {
-        let key = self
-            .api_key
+        let role = self
+            .role
             .as_ref()
-            .ok_or_else(|| AdvisorError::Missing("OPENAI_API_KEY".into()))?;
+            .ok_or_else(|| AdvisorError::Missing(MISSING_ANALYSIS_KEY.into()))?;
+        let secrets = role.secrets();
         let req = self.propose_request(img, meta, hist, ctx)?;
 
         // Deep thinking raises the tier through the EXISTING knob (see
@@ -717,25 +708,22 @@ impl OpenAiProvider {
         // `caller_owns_reasoning`, which switches off both the liveness summary
         // stream and that negotiation.
         let effort = if ctx.think {
-            deepen_effort(self.effort.as_deref()).or_else(|| self.effort.clone())
+            deepen_effort(role.effort()).or_else(|| role.effort().map(str::to_string))
         } else {
-            self.effort.clone()
+            role.effort().map(str::to_string)
         };
         // A high-detail image + strict structured output is the slowest text
         // call in the app (the codex bridge adds its own hop). Streaming-first:
         // the budget bounds SILENCE, not healthy generation time — a real 360 s
         // OVERALL deadline killed a healthy reasoning-class propose (see
         // post_ai_json for the full rationale and the blocking fallback). The
-        // family — `/responses`, or `/chat/completions` where the endpoint
-        // has no such route — is `post_vision`'s to settle.
-        let recipe_json = super::post_vision(
-            &self.base_url,
-            key,
+        // provider — and on `api` the family, `/responses` or
+        // `/chat/completions` — is the analysis role's to settle.
+        let recipe_json = role.vision_at(
             &req,
             super::PROPOSE_TIMEOUT_SECS,
             effort.as_deref(),
-            self.api_family,
-            "could not locate structured output in OpenAI response (shape mismatch — see openai.rs)",
+            "could not locate structured output in the analysis model's response (shape mismatch — see openai.rs)",
         )?;
         // Parse to a Value FIRST so a miscounted HSL axis can be repaired
         // instead of throwing the whole paid call away (see
@@ -747,7 +735,7 @@ impl OpenAiProvider {
         // is the bonus, the recipe is the deliverable.
         let thinking = ctx
             .think
-            .then(|| take_thinking(&mut parsed, key))
+            .then(|| take_thinking(&mut parsed, &secrets))
             .flatten();
         // R23-1b: the nullable controls arrive as `["number","null"]` (the
         // B&W switch as `["boolean","null"]`), and null is an ANSWER ("no
@@ -796,7 +784,7 @@ impl OpenAiProvider {
         // converted: left at the legacy default, the next open of the saved
         // recipe would take a mask Temp the model asked for and weaken it.
         recipe.mask_wb_era = crate::recipe::MASK_WB_ERA;
-        super::project_remote_recipe_text(&mut recipe, &[key], base);
+        super::project_remote_recipe_text(&mut recipe, &secrets, base);
         // The provider's own disclosures, appended to the English rationale AND
         // carried as typed notes (A10): `push_note` does both, so the persisted
         // string is byte-identical to what it always was while the GUI gets a
@@ -810,7 +798,7 @@ impl OpenAiProvider {
             if unknown_keys.len() > 8 {
                 shown.push_str(&format!(" and {} more", unknown_keys.len() - 8));
             }
-            let shown = BoundedUntrustedText::new(&shown, 512, &[key]).into_string();
+            let shown = BoundedUntrustedText::new(&shown, 512, &secrets).into_string();
             crate::rationale::push_note(
                 &mut recipe.rationale,
                 &mut notes,
@@ -985,14 +973,14 @@ impl Advisor for OpenAiProvider {
 /// Every string is bounded and secret-projected HERE, at the trust boundary —
 /// these end up in a rationale that is itself capped, and the plan's `why`
 /// clauses are model prose arriving from a network.
-fn take_thinking(v: &mut Value, key: &str) -> Option<Thinking> {
+fn take_thinking(v: &mut Value, secrets: &[&str]) -> Option<Thinking> {
     let obj = v.as_object_mut()?;
     let recipe = obj.remove("recipe")?;
     let bounded = |val: Option<&Value>, max: usize| -> String {
         BoundedUntrustedText::new(
             val.and_then(Value::as_str).unwrap_or("").trim(),
             max,
-            &[key],
+            secrets,
         )
         .into_string()
     };
@@ -1079,17 +1067,14 @@ fn repair_hsl_axis_lengths(v: &mut Value) -> Vec<String> {
 /// half of the reverse-fit ("match") feature. The deterministic fit (fit.rs)
 /// recovers the numbers; this recovers the *transferable description*: a prompt
 /// the user can hand back to `reimagine` (or any image model) to restyle OTHER
-/// photos the same way. Plain-text output on the same Responses endpoint the
-/// proposer uses; needs the image-role API key.
+/// photos the same way. Plain-text output from the analysis role, as the
+/// proposer's is.
 pub fn describe_style(
     cfg: &Config,
     before_jpeg: &[u8],
     after_jpeg: &[u8],
 ) -> Result<String, AdvisorError> {
-    let key = cfg
-        .openai_api_key
-        .as_ref()
-        .ok_or_else(|| AdvisorError::Missing("OPENAI_API_KEY".into()))?;
+    let role = AnalysisRole::from_config(cfg)?;
     let enc = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
     let (b_before, b_after) = (enc(before_jpeg), enc(after_jpeg));
 
@@ -1102,7 +1087,6 @@ softness, mood). Describe the GRADE, not the scene: never name the subjects, loc
 so the same prompt can restyle ANY other photograph. Output ONLY the prompt text, no preamble.";
 
     let req = VisionRequest {
-        model: &cfg.openai_model,
         instruction: instruction.to_string(),
         frames: vec![
             VisionFrame { b64: b_before, detail: "low" },
@@ -1113,17 +1097,13 @@ so the same prompt can restyle ANY other photograph. Output ONLY the prompt text
 
     // Two low-detail images, short prose out — streaming-first like the
     // proposer; the budget bounds silence, not healthy generation time.
-    let text = super::post_vision(
-        &cfg.openai_base_url,
-        key,
+    let text = role.vision(
         &req,
         super::STYLE_TIMEOUT_SECS,
-        cfg.image_effort.as_deref(),
-        ApiFamily::parse(&cfg.image_api_family),
-        "could not locate output text in OpenAI response",
+        "could not locate output text in the analysis model's response",
     )?;
     Ok(
-        super::BoundedUntrustedText::new(text.trim(), 2048, &[key])
+        super::BoundedUntrustedText::new(text.trim(), 2048, &role.secrets())
             .into_string(),
     )
 }
@@ -1268,7 +1248,7 @@ mod tests {
             // means a paid network call.
             let whole = include_str!("openai.rs");
             let body = whole
-                .split("super::project_remote_recipe_text(&mut recipe, &[key], base);")
+                .split("super::project_remote_recipe_text(&mut recipe, &secrets, base);")
                 .nth(1)
                 .expect("the provider body moved")
                 .split("Ok(Proposal {")
@@ -1740,22 +1720,22 @@ mod tests {
         Config {
             // Fixture placeholder, not a credential — the stub only inspects
             // the request shape.
-            openai_api_key: Some("test-key".into()),
-            openai_model: "test-vision".into(),
-            openai_base_url: url.to_string(),
+            // The vision calls are the ANALYSIS role's: the stub is its
+            // endpoint, and the image role has no key and a dead base.
+            openai_api_key: None,
+            openai_base_url: "http://127.0.0.1:1".into(),
             openai_image_model: "test-image".into(),
             openai_image_quality: "auto".into(),
             openai_image_max_px: 4_000_000,
             image_provider: "api".into(),
-            image_effort: None,
-            image_api_family: "auto".into(),
             image_gen_endpoint: None,
-            analysis_provider: "oauth".into(),
-            analysis_model: "opus".into(),
+            analysis_provider: "api".into(),
+            analysis_model: "test-vision".into(),
             analysis_effort: None,
+            analysis_api_family: "auto".into(),
             claude_bin: "claude".into(),
-            analysis_api_key: None,
-            analysis_base_url: "http://127.0.0.1:1".into(),
+            analysis_api_key: Some("test-key".into()),
+            analysis_base_url: url.to_string(),
             python_bin: "python".into(),
             denoise_model: "scunet_color_real_psnr".into(),
             denoise_script: String::new(),
@@ -1897,7 +1877,7 @@ mod tests {
             (200, "application/json", chat_reply("```json\n{\"exposure_ev\":0.4}\n```")),
         ]);
         let mut cfg = cfg_for(&url);
-        cfg.image_api_family = "chat".into();
+        cfg.analysis_api_family = "chat".into();
         let p = OpenAiProvider::new(&cfg);
         // The fence is stripped as every structured parse does.
         p.propose(
@@ -2428,7 +2408,7 @@ mod tests {
         assert_eq!(thinking, None, "no envelope, no claim of one");
     }
 
-    /// The effort half of "deep thinking": ONE step up the image role's ladder,
+    /// The effort half of "deep thinking": ONE step up the analysis role's ladder,
     /// spelled by `post_ai_json` through the existing knob — never a hand-built
     /// `reasoning` object, which would set `caller_owns_reasoning` and switch
     /// off both the liveness summary stream and the tier negotiation.
@@ -2450,7 +2430,7 @@ mod tests {
             let (url, seen, handle) =
                 stub_endpoint(vec![(200, "application/json", reply.clone())]);
             let mut cfg = cfg_for(&url);
-            cfg.image_effort = tier.map(str::to_string);
+            cfg.analysis_effort = tier.map(str::to_string);
             let p = OpenAiProvider::new(&cfg);
             p.propose(
                 &Preview { jpeg: b"J".to_vec() },
@@ -2514,14 +2494,14 @@ mod tests {
     #[ignore = "live probe: needs AUTOSHADE_THINK_PROBE_KEY and spends one paid vision call"]
     fn think_envelope_field_order_probe() {
         let Some(key) = crate::config::live_env("AUTOSHADE_THINK_PROBE_KEY") else {
-            panic!("set AUTOSHADE_THINK_PROBE_KEY to the image-role API key");
+            panic!("set AUTOSHADE_THINK_PROBE_KEY to the analysis-role API key");
         };
         let mut cfg = cfg_for(
             &crate::config::live_env("AUTOSHADE_THINK_PROBE_BASE")
                 .unwrap_or_else(|| "https://api.openai.com/v1".to_string()),
         );
-        cfg.openai_api_key = Some(key.clone());
-        cfg.openai_model =
+        cfg.analysis_api_key = Some(key.clone());
+        cfg.analysis_model =
             crate::config::live_env("AUTOSHADE_THINK_PROBE_MODEL")
                 .unwrap_or_else(|| "gpt-5".to_string());
         let p = OpenAiProvider::new(&cfg);
@@ -2535,15 +2515,15 @@ mod tests {
         .expect("encode the probe frame");
         let ctx = ProposeContext { think: true, ..Default::default() };
         let body = p
-            .propose_body(&Preview { jpeg }, &meta_fixture(), &hist_fixture(), &ctx)
+            .propose_body(&cfg.analysis_model, &Preview { jpeg }, &meta_fixture(), &hist_fixture(), &ctx)
             .expect("the probe body builds");
         let value = super::super::post_ai_json(
-            &format!("{}/responses", cfg.openai_base_url.trim_end_matches('/')),
+            &format!("{}/responses", cfg.analysis_base_url.trim_end_matches('/')),
             &key,
             body,
             super::super::PROPOSE_TIMEOUT_SECS,
             super::super::SseFamily::Responses,
-            deepen_effort(cfg.image_effort.as_deref()).as_deref(),
+            deepen_effort(cfg.analysis_effort.as_deref()).as_deref(),
         )
         .expect("the probe call completes");
         let text = extract_output_text(&value).expect("the probe response carries output text");

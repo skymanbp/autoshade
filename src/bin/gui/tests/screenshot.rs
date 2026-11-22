@@ -307,11 +307,10 @@
         f.analysis_key_present = true;
         f.analysis_effort = "medium".into();
         f.image_provider_oauth = false;
-        f.image_model = "gpt-5.5".into();
         f.image_base_url = crate::model::OPENAI_DEFAULT_URL.into();
         f.image_gen_model = "gpt-image-1.5".into();
         f.image_key_present = true;
-        f.image_api_family = "auto".into();
+        f.analysis_api_family = "auto".into();
         f.image_gen_custom = true;
         f.image_gen_endpoint = autoshade::image_endpoint::EXAMPLE.into();
         app

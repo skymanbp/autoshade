@@ -1064,16 +1064,16 @@ pub(crate) const OPENAI_DEFAULT_URL: &str = "https://api.openai.com/v1";
 /// endpoint, their own key, and therefore their own catalogue.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ModelRole {
-    /// The vision proposer + generative edits (`image_base_url`).
+    /// Image generation and edits (`image_base_url`).
     Image,
-    /// The verifier, in `api` mode (`analysis_base_url`).
+    /// Every other AI call, in `api` mode (`analysis_base_url`).
     Analysis,
 }
 
 /// One endpoint's live pick-lists, as last fetched.
 #[derive(Default)]
 pub(crate) struct ModelCatalogue {
-    /// Text/vision chat ids — the proposer and the API verifier.
+    /// Text/vision chat ids — the analysis role's pick-list.
     pub(crate) chat: Vec<String>,
     /// Image-generation ids. Only the image role has a use for these; the
     /// analysis catalogue leaves it empty.
@@ -1141,7 +1141,8 @@ impl ModelCatalogue {
     }
 
     /// `Some(false)` when the listing said this id takes no image — the one
-    /// answer worth a warning beside the vision picker.
+    /// answer worth a warning beside the analysis model's picker (every
+    /// analysis call but the verifier sends pictures).
     pub(crate) fn vision_of(&self, id: &str) -> Option<bool> {
         self.vision.get(id.trim()).copied()
     }
@@ -1178,16 +1179,14 @@ pub(crate) struct SettingsForm {
     pub(crate) analysis_api_key: String,
     pub(crate) analysis_key_present: bool,
     pub(crate) analysis_effort: String,
-    pub(crate) image_model: String,
+    /// `auto` / `responses` / `chat` — the request shape of the analysis
+    /// role's API calls (`config::Config::analysis_api_family`); the picker
+    /// writes the spelling the settings file stores.
+    pub(crate) analysis_api_family: String,
     pub(crate) image_base_url: String,
     pub(crate) image_gen_model: String,
     pub(crate) image_api_key: String,
     pub(crate) image_key_present: bool,
-    pub(crate) image_effort: String,
-    /// `auto` / `responses` / `chat` — the request shape of the image role
-    /// (`config::Config::image_api_family`); the picker writes the spelling
-    /// the settings file stores.
-    pub(crate) image_api_family: String,
     /// Image-gen API: `false` = OpenAI's `/images/edits`, `true` = the
     /// template below (`config::Config::image_gen_endpoint`).
     pub(crate) image_gen_custom: bool,

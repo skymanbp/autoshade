@@ -48,7 +48,7 @@ pub(crate) enum NormalLine {
     Idle,
     Working,
     Done,
-    /// No image key: the built-in look stood in (`advisor::HeuristicProposer`).
+    /// No AI: the built-in look stood in (`advisor::HeuristicProposer`).
     BuiltIn,
     /// The look could not be made; the error's own text.
     Failed(String),
@@ -160,8 +160,8 @@ pub(crate) struct NormalState {
     /// first frame the switch is drawn (`None` = not read yet).
     pub(crate) denoise_ready: Option<bool>,
     pub(crate) quality: SaveQuality,
-    /// Is an image key set? Read on the first Normal frame and after a
-    /// Settings save; `None` = not read yet.
+    /// Can the analysis role be asked (`Config::analysis_ready`)? Read on the
+    /// first Normal frame and after a Settings save; `None` = not read yet.
     pub(crate) key_present: Option<bool>,
     /// 「Apply to every photo」 is between its paste and its render: the
     /// folder the jpgs go to, resolved before the paste.
@@ -755,7 +755,7 @@ impl AutoShadeApp {
     /// shared panels (L15-2 — these controls write the open photo's recipe).
     pub(crate) fn normal_panel(&mut self, ui: &mut egui::Ui) {
         if self.normal.key_present.is_none() {
-            self.normal.key_present = Some(autoshade::config::Config::load().openai_api_key.is_some());
+            self.normal.key_present = Some(autoshade::config::Config::load().analysis_ready());
         }
         let editable = !self.open_in_flight;
         ui.add_enabled_ui(editable, |ui| {

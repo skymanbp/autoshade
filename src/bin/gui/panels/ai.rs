@@ -380,18 +380,18 @@ impl AutoShadeApp {
                 ));
             });
             // How the AI answers (persisted). The statement ways need a RAW and
-            // the image-model key; elsewhere the controls answer runs and the
+            // the analysis model; elsewhere the controls answer runs and the
             // rationale says why.
             use autoshade::pipeline::AnalysisApproach;
             sub_caption(ui, tr(lang, "Analysis method"));
             steady_wrapped(ui, |ui| {
                 ui.radio_value(&mut self.analysis_approach, AnalysisApproach::Auto, tr(lang, "Auto")).on_hover_text(tr(
                     lang,
-                    "The AI proposes the slider values first. Only when the visual review scores that develop below 75 of 100 (its own 'clearly improvable' band) does it also state the look, reverse-fit it locally and look at both develops side by side, keeping the stated look only when it wins. COST: the same as Controls when the review scores 75 or more; otherwise two more image calls and one local reverse fit (minutes).",
+                    "The AI proposes the slider values first. Only when the visual review scores that develop below 75 of 100 (its own 'clearly improvable' band) does it also state the look, reverse-fit it locally and look at both develops side by side, keeping the stated look only when it wins. COST: the same as Controls when the review scores 75 or more; otherwise two more AI calls with images and one local reverse fit (minutes).",
                 ));
                 ui.radio_value(&mut self.analysis_approach, AnalysisApproach::Statement, tr(lang, "Stated look")).on_hover_text(tr(
                     lang,
-                    "The AI states how each area of the finished picture should look (brightness and colour, in numbers), and a local reverse fit finds the settings that produce it. Two image calls and one local reverse fit (minutes).",
+                    "The AI states how each area of the finished picture should look (brightness and colour, in numbers), and a local reverse fit finds the settings that produce it. Two AI calls with images and one local reverse fit (minutes).",
                 ));
                 ui.radio_value(&mut self.analysis_approach, AnalysisApproach::Controls, tr(lang, "Controls")).on_hover_text(tr(
                     lang,
@@ -439,16 +439,16 @@ impl AutoShadeApp {
             };
             if why(primary_row(ui, ready, tr(lang, "AI Analyze"))
                 .on_hover_text(tr(lang,
-                    "AI proposes a recipe from scratch (GPT proposal + validation + a visual \
+                    "AI proposes a recipe from scratch (AI proposal + validation + a visual \
                      review: the result is RENDERED and judged by the vision model, which may \
                      buy one guided revision), written into the sliders — undoable. Uses the \
                      reference library or the Direction above (the switch picks one); Strength \
-                     steers it. COST, worst case: 11 API \
+                     steers it. COST, worst case: 11 AI \
                      calls, 6 of them carrying images (9 high-detail frames). Ticking 「Deep \
                      thinking」 below OR pushing Strength above 70% raises that ceiling — \
                      either one alone does it; the Deep thinking tooltip has the numbers. \
                      These are the Controls figures: the 「Auto」 method adds two \
-                     image calls (4 high-detail frames) and one local reverse fit, only when \
+                     AI calls with images (4 high-detail frames) and one local reverse fit, only when \
                      the visual review scores the Controls develop below 75 of 100.",
                 )))
                 .clicked()
@@ -547,7 +547,7 @@ impl AutoShadeApp {
             // read off the Strength band directly above it.
             check(ui, &mut self.deep_think, tr(lang, "Deep thinking"))
                 .on_hover_text(tr(lang,
-                    "Make the AI show its work and let it iterate. The proposal must first name what it sees, decide EACH tool family (tone / white balance / presence / HSL / colour grading / curves / detail / framing / masks) with a reason, state the look it is going for, and end by critiquing its own answer — those three sentences land in the 「Deep thinking」 box under the rationale. It also asks the image model for one step more reasoning effort (only when a tier other than 「provider default」 is set in Settings), and lets the visual judge keep going until it scores well enough: 2 rounds at a balanced Strength, 3 above 70%. COST: a normal analyze is at worst 11 API calls (6 with images, 9 high-detail frames); with this box ticked OR Strength above 70% — either one alone is enough — it is at worst 17 calls (10 with images, 17 high-detail), plus roughly 10-20% more output tokens per proposal. Batch and the eval harness never do this.",
+                    "Make the AI show its work and let it iterate. The proposal must first name what it sees, decide EACH tool family (tone / white balance / presence / HSL / colour grading / curves / detail / framing / masks) with a reason, state the look it is going for, and end by critiquing its own answer — those three sentences land in the 「Deep thinking」 box under the rationale. It also asks the analysis model for one step more reasoning effort (only when a tier other than 「provider default」 is set in Settings), and lets the visual judge keep going until it scores well enough: 2 rounds at a balanced Strength, 3 above 70%. COST: a normal analyze is at worst 11 AI calls (6 with images, 9 high-detail frames); with this box ticked OR Strength above 70% — either one alone is enough — it is at worst 17 calls (10 with images, 17 high-detail), plus roughly 10-20% more output tokens per proposal. Batch and the eval harness never do this.",
                 ));
             });
     }
@@ -586,7 +586,7 @@ impl AutoShadeApp {
                          now and its current recipe, returns the complete recipe that replaces it \
                          (written into the sliders — undoable), uses every develop control, and selects \
                          parts by content — sky, subject, an object — through masks the local segmenter \
-                         cuts. Same chain and COST as AI Analyze (worst case 11 API calls; 17 with \
+                         cuts. Same chain and COST as AI Analyze (worst case 11 AI calls; 17 with \
                          「Deep thinking」 or Strength above 70%), plus seconds of local segmentation \
                          per mask it asks for. Enabled once the request box has text.",
                     ));

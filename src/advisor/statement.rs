@@ -15,7 +15,8 @@
 use serde_json::{Value, json};
 
 use super::look::{AreaLook, AreaName, AreaStatement};
-use super::{AdvisorError, ApiFamily, BoundedUntrustedText, VisionFrame, VisionRequest};
+use super::analysis::AnalysisRole;
+use super::{AdvisorError, BoundedUntrustedText, VisionFrame, VisionRequest};
 use crate::config::Config;
 use crate::recipe::{AdherenceTier, DirectionAdherence, GradeStrength, StrengthTier};
 
@@ -123,7 +124,7 @@ fn direction_line(direction: &str, adherence: DirectionAdherence) -> String {
 
 /// The instruction text and the frames of one statement request, in order:
 /// the neutral frame first, then each shown reference.
-pub(crate) fn statement_request<'a>(cfg: &'a Config, ask: &StatementAsk<'_>) -> VisionRequest<'a> {
+pub(crate) fn statement_request(ask: &StatementAsk<'_>) -> VisionRequest {
     let names: Vec<String> = ask.areas.iter().map(|(n, _)| format!("\"{}\"", n.as_str())).collect();
     let measured: Vec<String> = ask.areas.iter().map(|(n, a)| format!("- {}", area_line(*n, a, "the frame"))).collect();
     let mut text = String::from(
@@ -209,7 +210,7 @@ highlights stay below 98 unless they are light sources.",
         text.push_str(super::FENCE_STYLE_REFERENCE);
         text.push_str(&block.to_string());
     }
-    VisionRequest { model: &cfg.openai_model, instruction: text, frames, schema: Some(("look_statement", statement_schema(ask.areas))) }
+    VisionRequest { instruction: text, frames, schema: Some(("look_statement", statement_schema(ask.areas))) }
 }
 
 /// The statement's own phrase block: a neutral first line, then one line per
@@ -332,23 +333,19 @@ pub fn parse_statement(
     Ok(Statement { look, guides, areas: out })
 }
 
-/// ONE statement call on the image role: the request built by
-/// [`statement_request`], sent by `post_vision`, the reply validated by
-/// [`parse_statement`]. Needs the image-role key.
+/// ONE statement call on the analysis role: the request built by
+/// [`statement_request`], sent by `analysis::AnalysisRole`, the reply
+/// validated by [`parse_statement`].
 pub fn ask_statement(cfg: &Config, ask: &StatementAsk<'_>) -> Result<Statement, AdvisorError> {
-    let key = cfg.openai_api_key.as_ref().ok_or_else(|| AdvisorError::Missing("OPENAI_API_KEY".into()))?;
-    let req = statement_request(cfg, ask);
-    let text = super::post_vision(
-        &cfg.openai_base_url,
-        key,
+    let role = AnalysisRole::from_config(cfg)?;
+    let req = statement_request(ask);
+    let text = role.vision(
         &req,
         super::PROPOSE_TIMEOUT_SECS,
-        cfg.image_effort.as_deref(),
-        ApiFamily::parse(&cfg.image_api_family),
         "could not locate structured output in the look statement response",
     )?;
     let names: Vec<AreaName> = ask.areas.iter().map(|(n, _)| *n).collect();
-    parse_statement(&text, &names, ask.phrases.len(), &[key])
+    parse_statement(&text, &names, ask.phrases.len(), &role.secrets())
 }
 
 #[cfg(test)]

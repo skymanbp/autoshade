@@ -262,14 +262,14 @@
         let mut app = AutoShadeApp::default();
         let seen = tall_frame(&mut app, |a, ui| a.ai_panel(ui));
         assert!(
-            !seen.iter().any(|t| t.contains("paid API: up to two vision calls")),
+            !seen.iter().any(|t| t.contains("up to two AI calls")),
             "the default step names no cost, because it has none: {seen:?}"
         );
         app.fit_level = autoshade::fit::FitLevel::Reviewed;
         let seen = tall_frame(&mut app, |a, ui| a.ai_panel(ui));
         assert!(seen.iter().any(|t| t == "5 · Full + AI review"), "the step is named: {seen:?}");
         assert!(
-            seen.iter().any(|t| t.contains("paid API: up to two vision calls")),
+            seen.iter().any(|t| t.contains("up to two AI calls")),
             "the paid step says what it costs under the control: {seen:?}"
         );
     }

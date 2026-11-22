@@ -1475,9 +1475,9 @@ pub mod keys {
 
     // --- heuristic baseline (advisor/heuristic.rs) ----------------------
     pub const HEURISTIC_UNAVAILABLE: &str =
-        "AI vision was unavailable ({e}), so a simple automatic exposure fix was applied instead: mean luma {mean}/255, clipped black/white {clip_b}%/{clip_w}% → exposure {ev}EV, highlights {hl}, shadows {sh}. Check the Image model settings.";
+        "AI vision was unavailable ({e}), so a simple automatic exposure fix was applied instead: mean luma {mean}/255, clipped black/white {clip_b}%/{clip_w}% → exposure {ev}EV, highlights {hl}, shadows {sh}. Check the Analysis model settings.";
     pub const HEURISTIC_NO_KEY: &str =
-        "No AI vision (no image API key is set), so a simple automatic exposure fix was applied instead: mean luma {mean}/255, clipped black/white {clip_b}%/{clip_w}% → exposure {ev}EV, highlights {hl}, shadows {sh}. Set the Image model in Settings.";
+        "No AI vision (the analysis model is not set up), so a simple automatic exposure fix was applied instead: mean luma {mean}/255, clipped black/white {clip_b}%/{clip_w}% → exposure {ev}EV, highlights {hl}, shadows {sh}. Set up the Analysis model in Settings.";
 
     // --- heal / retouch (retouch.rs) ------------------------------------
     pub const HEAL_DETECT_FAILED: &str =

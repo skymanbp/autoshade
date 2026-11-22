@@ -855,14 +855,17 @@ fn plan_from_painted(
 
 // --- AI auto-detection (vision) --------------------------------------------
 
-/// Vision model auto-detects small removable defects (dust / blemishes / specks)
-/// and returns them as heal spots. Constrained by the prompt + JSON schema to
+/// The analysis model auto-detects small removable defects (dust / blemishes /
+/// specks) and returns them as heal spots. Constrained by the prompt + JSON schema to
 /// SMALL spot-removals against fairly uniform surroundings — never large-area or
 /// content-inventing edits, so the result stays "retouch, not generation".
 pub fn detect_spots(cfg: &Config, jpeg: &[u8]) -> Result<RetouchPlan> {
-    let key = cfg.openai_api_key.as_ref().ok_or_else(|| {
-        anyhow!("OPENAI_API_KEY not set — AI spot-detection needs the image (vision) API; paint a mask instead")
-    })?;
+    if !cfg.analysis_ready() {
+        anyhow::bail!(
+            "the analysis model is not set up (provider API with no analysis API key) — AI \
+             spot-detection needs it; set it in Settings, or paint a mask instead"
+        );
+    }
     let b64 = base64::engine::general_purpose::STANDARD.encode(jpeg);
     let instruction = "You are a photo RETOUCHER doing blemish / dust removal. Look at the image and \
 list SMALL defects that should be REMOVED by healing from surrounding pixels: sensor dust spots, \
@@ -873,12 +876,10 @@ inventing new content (no large areas, no removing big / foreground subjects, no
 only small spot fixes a retoucher could heal from neighbours. Return up to 30 spots; fewer is fine. \
 If the photo is clean, return an empty list.";
 
-    // The stored-response rule and the family (`/responses`, or
-    // `/chat/completions` where the endpoint has no such route) are
-    // `advisor::vision_body`'s and `post_vision`'s — the same request every
-    // vision call of the image role sends.
+    // The provider, the stored-response rule and (on `api`) the family are
+    // the analysis role's — the same request every vision call of that role
+    // sends.
     let req = crate::advisor::VisionRequest {
-        model: &cfg.openai_model,
         instruction: instruction.to_string(),
         frames: vec![crate::advisor::VisionFrame { b64, detail: "high" }],
         schema: Some(("retouch_plan", plan_schema())),
@@ -889,20 +890,18 @@ If the photo is clean, return an empty list.";
     // stalled endpoint parked the retouch worker forever, and `busy` gates
     // every GUI action. Streaming-first via the shared helper: the propose
     // budget bounds SILENCE, not healthy generation time, and
-    // AUTOSHADE_HTTP_TIMEOUT_SECS still overrides.
-    //
-    // This is the IMAGE role (a vision call on the image key and base URL), so
-    // it takes the image role's reasoning-effort tier — not the analysis one.
-    let text = crate::advisor::post_vision(
-        &cfg.openai_base_url,
-        key,
-        &req,
-        crate::advisor::PROPOSE_TIMEOUT_SECS,
-        cfg.image_effort.as_deref(),
-        crate::advisor::ApiFamily::parse(&cfg.image_api_family),
-        "no structured output in vision response (shape mismatch)",
-    )
-    .map_err(|e| anyhow!("vision API: {e}"))?;
+    // AUTOSHADE_HTTP_TIMEOUT_SECS still overrides. An analysis call like
+    // every AI call but image generation: the analysis role's provider,
+    // model and reasoning tier.
+    let text = crate::advisor::analysis::AnalysisRole::from_config(cfg)
+        .and_then(|role| {
+            role.vision(
+                &req,
+                crate::advisor::PROPOSE_TIMEOUT_SECS,
+                "no structured output in the analysis model's response (shape mismatch)",
+            )
+        })
+        .map_err(|e| anyhow!("analysis model: {e}"))?;
     let mut plan: RetouchPlan =
         serde_json::from_str(strip_fence(&text)).context("parse retouch plan JSON")?;
     // Defend the engine + keep it "retouch not generation": clamp to small spots.

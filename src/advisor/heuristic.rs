@@ -1,4 +1,4 @@
-//! Heuristic proposer — a no-AI baseline used when `OPENAI_API_KEY` is unset.
+//! Heuristic proposer — a no-AI baseline used when the analysis model cannot answer.
 //!
 //! It is NOT a placeholder stub: it derives a sane recipe from the histogram
 //! (exposure toward a midtone target, highlight/shadow recovery on clipping)

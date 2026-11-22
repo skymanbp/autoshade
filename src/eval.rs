@@ -568,7 +568,9 @@ struct PhotoStats {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct StateHeader {
     autoshade_version: String,
-    /// The vision proposer's model id (`Config::openai_model`).
+    /// The vision proposer's model id — the analysis role's since every AI
+    /// call but image generation moved there, so equal to `analysis_model`;
+    /// kept so a state file written before keeps its shape.
     proposer_model: String,
     /// The verifier's model id (`Config::analysis_model`).
     analysis_model: String,
@@ -963,7 +965,7 @@ pub fn run(
     };
     let header = StateHeader {
         autoshade_version: env!("CARGO_PKG_VERSION").to_string(),
-        proposer_model: cfg.openai_model.clone(),
+        proposer_model: cfg.analysis_model.clone(),
         analysis_model: cfg.analysis_model.clone(),
         limit,
         dir: dir.display().to_string(),

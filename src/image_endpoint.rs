@@ -2,7 +2,7 @@
 //! call is not OpenAI's `POST /images/edits` multipart form.
 //!
 //! Venice is the case that asked for it: its base URL serves the OpenAI-shaped
-//! `/responses` and `/chat/completions` the vision role uses, but answers
+//! `/responses` and `/chat/completions` the analysis role can use, but answers
 //! `/images/edits` with 404 — its edit call is `POST /image/multi-edit`, a JSON
 //! body carrying base64 images, answered with the raw image bytes. Rather than
 //! hard-code one provider, the user writes the call down once as a JSON

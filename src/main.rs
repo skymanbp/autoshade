@@ -476,20 +476,20 @@ enum Command {
         /// default is the historical two-region path; four is opt-in).
         #[arg(long, default_value_t = autoshade::fit_zoned::semantic::DEFAULT_SEMANTIC_REGIONS)]
         regions: usize,
-        /// Also extract a reusable style PROMPT from the pair via the vision
-        /// model (./out/<stem>.style.txt; needs OPENAI_API_KEY).
+        /// Also extract a reusable style PROMPT from the pair via the analysis
+        /// model (./out/<stem>.style.txt).
         #[arg(long)]
         style_prompt: bool,
         /// R20: after the fit, have the vision model SCORE how faithfully the
         /// fitted render matches the target look (0-100 + critique — LLM as a
-        /// judge). One paid vision call; needs OPENAI_API_KEY. Informational:
+        /// judge). One analysis-model call. Informational:
         /// a review failure never fails the fit.
         #[arg(long)]
         ai_judge: bool,
         /// R23-6: let that review ACT — one bounded guided retry, kept only if
         /// it re-scores at least as high (the reviewer picks WHICH of this
         /// app's moves to try, never the values). Implies --ai-judge; up to
-        /// two paid vision calls. Ordering is already correct here: the CLI
+        /// two analysis-model calls. Ordering is already correct here: the CLI
         /// has always evaluated before it writes.
         #[arg(long)]
         deep: bool,
@@ -507,8 +507,8 @@ enum Command {
         /// whole-frame fit at 0.65; 2 or standard = 0.65 with local areas
         /// (the app's default); 3 or strong = 0.85 with local areas; 4 or
         /// full = 1.0 with local areas and up to four semantic regions; 5 or
-        /// reviewed = full plus the paid AI review with one retry (up to two
-        /// vision calls; needs OPENAI_API_KEY).
+        /// reviewed = full plus the AI review with one retry (up to two
+        /// analysis-model calls).
         #[arg(long, value_name = "1-5|light|standard|strong|full|reviewed",
               conflicts_with_all = ["strength", "zoned", "regions", "ai_judge", "deep"])]
         level: Option<fit::FitLevel>,
@@ -1001,11 +1001,26 @@ fn xmp_import_note(raw: &Path, lr: &Path, text: &str) -> Option<String> {
 /// The non-output half of the pre-pay preflight (the L09#1 rule made whole
 /// — 16-lane scan, L10 family): a requirement the command is CERTAIN to hit
 /// is checked before the first paid call or heavyweight decode.
+///
+/// This one is IMAGE GENERATION's (reimagine, generative retouch); every
+/// other AI call is the analysis role's — [`require_analysis`].
 fn require_image_key(cfg: &Config, what: &str) -> Result<()> {
     if cfg.openai_api_key.is_none() {
         anyhow::bail!(
             "{what} needs the image API and no OPENAI_API_KEY (or stored image key) is \
              configured — checked before any decode or paid call"
+        );
+    }
+    Ok(())
+}
+
+/// [`require_image_key`] for the analysis role: the AI calls that are not
+/// image generation (heal's spot detection) need IT, never the image key.
+fn require_analysis(cfg: &Config, what: &str) -> Result<()> {
+    if !cfg.analysis_ready() {
+        anyhow::bail!(
+            "{what} needs the analysis model, and its provider is 'api' with no analysis API key \
+             (AUTOSHADE_ANALYSIS_API_KEY or Settings) — checked before any decode or paid call"
         );
     }
     Ok(())
@@ -2094,7 +2109,7 @@ fn match_cmd(
                 .context("encode style-prompt jpeg")?;
             Ok(buf)
         };
-        println!("extracting a reusable style prompt ({}) …", cfg.openai_model);
+        println!("extracting a reusable style prompt ({}) …", autoshade::advisor::analysis::describe(&cfg));
         let prompt = autoshade::advisor::describe_style(&cfg, &jpg(&src)?, &jpg(&tgt)?)?;
         render::stage_and_publish(&p_out, |staged| {
             std::fs::write(staged, &prompt)
@@ -2138,7 +2153,7 @@ fn heal_cmd(
         anyhow::bail!("--no-auto heals only a painted mask, and no --mask was given — nothing to do");
     }
     if !no_auto {
-        require_image_key(&cfg, "heal's AI auto-detect (use --no-auto with --mask to heal without it)")?;
+        require_analysis(&cfg, "heal's AI auto-detect (use --no-auto with --mask to heal without it)")?;
     }
     println!(
         "pixel retouch (heal) — {}{} ...",
@@ -2529,18 +2544,16 @@ mod tests {
     fn cfg_fixture() -> autoshade::config::Config {
         autoshade::config::Config {
             openai_api_key: None,
-            openai_model: "m".into(),
             openai_base_url: "http://127.0.0.1:1".into(),
             openai_image_model: "m".into(),
             openai_image_quality: "auto".into(),
             openai_image_max_px: 4_000_000,
             image_provider: "api".into(),
-            image_effort: None,
-            image_api_family: "auto".into(),
             image_gen_endpoint: None,
             analysis_provider: "oauth".into(),
             analysis_model: "opus".into(),
             analysis_effort: None,
+            analysis_api_family: "auto".into(),
             claude_bin: "claude".into(),
             analysis_api_key: None,
             analysis_base_url: "http://127.0.0.1:1".into(),
@@ -2575,6 +2588,17 @@ mod tests {
         let cfg = cfg_fixture();
         let e = require_image_key(&cfg, "reimagine").unwrap_err().to_string();
         assert!(e.contains("OPENAI_API_KEY"), "{e}");
+
+        // Heal's spot detection is an ANALYSIS call: an image key alone does
+        // not admit it, and the refusal names the analysis key.
+        // MUTATION: gate heal on `require_image_key` again — the image-only
+        // config below passes and this goes red.
+        let mut image_only = cfg_fixture();
+        image_only.openai_api_key = Some("image-only".into());
+        image_only.analysis_provider = "api".into();
+        let e = require_analysis(&image_only, "heal").unwrap_err().to_string();
+        assert!(e.contains("AUTOSHADE_ANALYSIS_API_KEY"), "{e}");
+        assert!(require_analysis(&cfg_fixture(), "heal").is_ok(), "the OAuth default needs no key");
     }
 
     /// L10-9 + L10-12: heal refuses a missing mask and a maskless --no-auto

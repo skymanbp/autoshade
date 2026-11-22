@@ -3798,7 +3798,7 @@ impl AutoShadeApp {
         self.status = if adjusting {
             tr(lang, "adjusting the selected variant with AI…").into()
         } else if self.analysis_approach == autoshade::pipeline::AnalysisApproach::Controls {
-            tr(lang, "analyzing with AI (GPT + Claude)…").into()
+            tr(lang, "analyzing with the analysis model…").into()
         } else if self.analysis_approach == autoshade::pipeline::AnalysisApproach::Statement {
             // The statement's reverse fit is local compute that can run for
             // many minutes; the busy line owns that wait up front.

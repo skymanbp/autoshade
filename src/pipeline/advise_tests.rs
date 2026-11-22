@@ -5,23 +5,24 @@ use super::*;
 use crate::advisor::tests::{join_stub, stub_endpoint};
 use serde_json::Value;
 
-/// A config whose image role AND analysis role both talk to `url`.
+/// A config whose ANALYSIS role talks to `url` — every AI call of an
+/// analysis (proposer, verifier, judge, statement) is that role's. The image
+/// role has no key and a dead base, so a call that strayed onto it fails
+/// instead of reaching the stub.
 pub(crate) fn stub_cfg(url: &str) -> crate::config::Config {
     crate::config::Config {
         // Fixture placeholders, not credentials — the stub only reads bodies.
-        openai_api_key: Some("test-key".into()),
-        openai_model: "test-vision".into(),
-        openai_base_url: url.to_string(),
+        openai_api_key: None,
+        openai_base_url: "http://127.0.0.1:1".into(),
         openai_image_model: "test-image".into(),
         openai_image_quality: "auto".into(),
         openai_image_max_px: 4_000_000,
         image_provider: "api".into(),
-        image_effort: None,
-        image_api_family: "auto".into(),
         image_gen_endpoint: None,
         analysis_provider: "api".into(),
-        analysis_model: "test-chat".into(),
+        analysis_model: "test-vision".into(),
         analysis_effort: None,
+        analysis_api_family: "auto".into(),
         claude_bin: "claude".into(),
         analysis_api_key: Some("test-key".into()),
         analysis_base_url: url.to_string(),

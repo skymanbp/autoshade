@@ -457,7 +457,7 @@ impl AutoShadeApp {
         if !f.analysis_models.is_empty() && !same_base(&f.analysis_base_url, &f.analysis_models.from_base) {
             f.analysis_models.clear();
         }
-        settings_card(ui, tr(lang, "Analysis model — used by AI Analyze, AI adjust and AI review"), |ui| {
+        settings_card(ui, tr(lang, "Analysis model — every AI call except image generation: AI Analyze, AI adjust, the AI review, spot detection"), |ui| {
             form_row(ui, tr(lang, "Provider"), |ui| {
                 let r1 = ui.radio_value(&mut f.analysis_provider_api, false, tr(lang, "OAuth (Claude CLI)"));
                 let r2 = ui.radio_value(&mut f.analysis_provider_api, true, tr(lang, "API (OpenAI-compatible)"));
@@ -522,6 +522,12 @@ impl AutoShadeApp {
                 };
                 let w = field_w(ui, 0.0);
                 ui.horizontal(|ui| model_picker(ui, "set_analysis_model", &mut f.analysis_model, &opts, lang, w));
+                // The one thing the listing can say that a wrong pick would
+                // otherwise only say at the first paid call: this role now
+                // sends pictures (the proposer, the review, spot detection).
+                if f.analysis_provider_api && f.analysis_models.vision_of(&f.analysis_model) == Some(false) {
+                    form_warn(ui, tr(lang, "⚠ takes no images, per /models"));
+                }
             });
             form_row(ui, tr(lang, "Reasoning effort"), |ui| {
                 // The CLI and the API endpoints accept different tier names —
@@ -541,8 +547,14 @@ impl AutoShadeApp {
                     tiers_note(ui, tiers.is_empty(), lang);
                 }
             });
+            if f.analysis_provider_api {
+                form_row(ui, tr(lang, "API style"), |ui| {
+                    let w = field_w(ui, 0.0);
+                    api_family_picker(ui, &mut f.analysis_api_family, lang, w);
+                });
+            }
         });
-        settings_card(ui, tr(lang, "Image model — looks at your photo, and generates or edits images"), |ui| {
+        settings_card(ui, tr(lang, "Image model — generates or edits images"), |ui| {
             form_row(ui, tr(lang, "Provider"), |ui| {
                 ui.radio_value(&mut f.image_provider_oauth, false, tr(lang, "API (OpenAI-compatible)"));
                 ui.radio_value(&mut f.image_provider_oauth, true, tr(lang, "Sign in with ChatGPT (via the local Codex bridge)"));
@@ -618,28 +630,6 @@ impl AutoShadeApp {
                         );
                     }
                 });
-            });
-            form_row(ui, tr(lang, "Vision model"), |ui| {
-                let opts = model_opts(&f.image_models.chat, &["gpt-5.5", "gpt-4o"], &f.image_model);
-                let w = field_w(ui, 0.0);
-                ui.horizontal(|ui| model_picker(ui, "set_vision_model", &mut f.image_model, &opts, lang, w));
-                // The one thing the listing can say that a wrong pick would
-                // otherwise only say at the first paid call.
-                if f.image_models.vision_of(&f.image_model) == Some(false) {
-                    form_warn(ui, tr(lang, "⚠ takes no images, per /models"));
-                }
-            });
-            form_row(ui, tr(lang, "Reasoning effort"), |ui| {
-                let tiers = f.image_models.tiers_for(&f.image_model, &EFFORT_TIERS_API);
-                let w = field_w(ui, 0.0);
-                ui.horizontal(|ui| effort_picker(ui, "set_image_effort", &mut f.image_effort, &tiers, lang, w));
-                if f.image_models.efforts.contains_key(f.image_model.trim()) {
-                    tiers_note(ui, tiers.is_empty(), lang);
-                }
-            });
-            form_row(ui, tr(lang, "API style"), |ui| {
-                let w = field_w(ui, 0.0);
-                api_family_picker(ui, &mut f.image_api_family, lang, w);
             });
             form_row(ui, tr(lang, "Image-gen model"), |ui| {
                 // OAuth (subscription) exposes gpt-image-2 first; API keys often

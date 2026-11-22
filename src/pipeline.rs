@@ -304,15 +304,17 @@ pub(crate) fn produce_recipe_judged(
     // (the prefix is the model's own prose). In-process only — the GUI
     // renders them localized; CLI/web/persistence keep the English string.
     //
-    // The verifier's key is a requirement this flow is CERTAIN to hit, and
-    // the old order discovered it only after the proposal had been billed —
-    // a missing analysis key threw the paid proposal away (L10-8). Checked
-    // before even the decode; the OAuth provider needs no key.
-    if cfg.analysis_is_api() && cfg.analysis_api_key.is_none() {
+    // The analysis role answers every AI step of this flow (the proposal,
+    // the verify, the judge), so its key is a requirement the flow is CERTAIN
+    // to hit — and the old order discovered the verifier's only after the
+    // proposal had been billed (L10-8). Checked before even the decode; the
+    // OAuth provider needs no key.
+    if !cfg.analysis_ready() {
         anyhow::bail!(
             "the analysis provider is 'api' but no analysis API key is configured — the \
-             verify step would fail AFTER the paid proposal; set the key in Settings (or \
-             AUTOSHADE_ANALYSIS_API_KEY), or switch the analysis provider to oauth"
+             proposal and the verify step need it, and the verify would fail AFTER the paid \
+             proposal; set the key in Settings (or AUTOSHADE_ANALYSIS_API_KEY), or switch \
+             the analysis provider to oauth"
         );
     }
     // This call's diagnostics channel, bound to the photograph it is about.
@@ -619,7 +621,8 @@ pub(crate) fn produce_recipe_judged(
         }
     };
 
-    // GPT vision when a key is set; on failure (quota/network) warn and fall back
+    // The analysis model's vision when the role can be asked; on failure
+    // (quota/network/a missing CLI) warn and fall back
     // to the heuristic so we still produce a recipe (disclosure, not masking).
     let openai = OpenAiProvider::new(cfg);
     // The per-call inputs every propose in this function shares (the revision
@@ -701,9 +704,9 @@ pub(crate) fn produce_recipe_judged(
     // must not re-impose the base's values over an opinion the surviving
     // recipe actually stated. Nothing stated = the historical behaviour.
     let mut opinions = Opinions::default();
-    let (mut recipe, can_revise) = if cfg.openai_api_key.is_some() {
+    let (mut recipe, can_revise) = if cfg.analysis_ready() {
         if verbose {
-            println!("proposer : OpenAI ({})", cfg.openai_model);
+            println!("proposer : {}", crate::advisor::analysis::describe(cfg));
         }
         match openai.propose_planned_with_base(&proposer_preview, meta, hist, &propose_ctx, base) {
             Ok(p) => {
@@ -735,7 +738,7 @@ pub(crate) fn produce_recipe_judged(
                 // rides the typed note channel below — which `batch` used to
                 // discard and now renders into the photo's block.
                 diag.warn(format!(
-                    "GPT proposer failed ({e})\n  → falling back to the heuristic baseline."
+                    "AI proposer failed ({e})\n  → falling back to the heuristic baseline."
                 ));
                 // Hand the REAL cause to the heuristic: this stderr line is
                 // invisible in the windowed GUI, so the recipe's rationale is
@@ -753,17 +756,18 @@ pub(crate) fn produce_recipe_judged(
         // cannot do that: it never receives `base` and builds a fresh recipe
         // from the histogram alone, so letting it answer a refine replaces
         // the user's work with a generic baseline AND saves it (the verifier
-        // accepts a plain baseline happily). The has-key path already refuses
-        // for the same reason; this branch is reachable with no key at all,
-        // and both UIs offer the Refine control without checking for one.
+        // accepts a plain baseline happily). The AI path already refuses for
+        // the same reason. (The readiness check at the top of this function
+        // makes this branch unreachable today; it stays the honest answer if
+        // that check ever moves.)
         if base.is_some() {
             anyhow::bail!(
-                "Refine needs the image model, and no OPENAI_API_KEY is set — \
+                "Refine needs the analysis model, and it is not set up — \
                  your current edit is unchanged"
             );
         }
         if verbose {
-            println!("proposer : heuristic baseline (set OPENAI_API_KEY to use GPT vision)");
+            println!("proposer : heuristic baseline (set up the analysis model to use AI vision)");
         }
         let heuristic = HeuristicProposer::default();
         let (r, note) = heuristic.propose_noted(hist, req.strength)?;
@@ -779,8 +783,7 @@ pub(crate) fn produce_recipe_judged(
         Box::new(ClaudeProvider::new(cfg))
     };
     if verbose {
-        let who = if cfg.analysis_is_api() { "OpenAI-API" } else { "Claude (OAuth)" };
-        println!("verifier : {who} ({})", cfg.analysis_model);
+        println!("verifier : {}", crate::advisor::analysis::describe(cfg));
     }
     // A verifier that cannot answer the FIRST round does not throw the paid
     // proposal away (it used to: `?` here failed the whole analysis). The
@@ -7415,7 +7418,7 @@ mod tests {
     fn every_worker_reachable_warning_flows_through_the_sink() {
         // (file, fragment, how many times it must be raised through the sink)
         const SITES: [(&str, &str, usize); 19] = [
-            ("src/pipeline.rs", "GPT proposer failed", 1),
+            ("src/pipeline.rs", "AI proposer failed", 1),
             ("src/pipeline.rs", "reference search unavailable", 1),
             // The run-scoped `Once` line — 5c had to leave this one
             // un-stamped and say so in a comment; `Subject::Run` states it.
@@ -9635,18 +9638,16 @@ mod tests {
     fn a_missing_analysis_key_refuses_before_the_paid_proposal() {
         let cfg = crate::config::Config {
             openai_api_key: Some("test-key".into()),
-            openai_model: "test-chat".into(),
             openai_base_url: "http://127.0.0.1:1".into(),
             openai_image_model: "test-image".into(),
             openai_image_quality: "auto".into(),
             openai_image_max_px: 4_000_000,
             image_provider: "api".into(),
-            image_effort: None,
-            image_api_family: "auto".into(),
             image_gen_endpoint: None,
             analysis_provider: "api".into(),
             analysis_model: "gpt-5.5".into(),
             analysis_effort: None,
+            analysis_api_family: "auto".into(),
             claude_bin: "claude".into(),
             analysis_api_key: None,
             analysis_base_url: "http://127.0.0.1:1".into(),

@@ -1211,8 +1211,8 @@ pub(crate) fn tiers_note(ui: &mut egui::Ui, none: bool, lang: Lang) {
     ui.label(egui::RichText::new(text).weak().small());
 }
 
-/// The image role's request-shape picker: `auto`, `responses` or `chat`
-/// (`config::Config::image_api_family`), each named by what it does.
+/// The analysis role's request-shape picker: `auto`, `responses` or `chat`
+/// (`config::Config::analysis_api_family`), each named by what it does.
 ///
 /// A dropdown and nothing else: the three values are the whole set the
 /// config accepts, so a free-text field could only ever hold a typo.
@@ -1230,7 +1230,7 @@ pub(crate) fn api_family_picker(ui: &mut egui::Ui, value: &mut String, lang: Lan
         .unwrap_or_else(|| tr(lang, CHOICES[0].1).to_owned());
     // `width`: the Settings window's one field width, which every dropdown
     // and field of a page shares so they end on one edge.
-    egui::ComboBox::from_id_salt("set_image_api_family")
+    egui::ComboBox::from_id_salt("set_analysis_api_family")
         .selected_text(sel)
         .width(width)
         .show_ui(ui, |ui| {
@@ -1241,7 +1241,7 @@ pub(crate) fn api_family_picker(ui: &mut egui::Ui, value: &mut String, lang: Lan
         .response
         .on_hover_text(tr(
             lang,
-            "Which request shape the image role sends. Auto tries the Responses API first and, when the endpoint answers 404 or 405 there, sends the same call as a Chat Completion and remembers that until the app closes. Choose Chat Completions for an endpoint that serves only /chat/completions (most OpenAI-compatible endpoints); Responses API pins the original shape.",
+            "Which request shape the analysis role's calls with pictures send. Auto tries the Responses API first and, when the endpoint answers 404 or 405 there, sends the same call as a Chat Completion and remembers that until the app closes. Choose Chat Completions for an endpoint that serves only /chat/completions (most OpenAI-compatible endpoints); Responses API pins the original shape.",
         ));
 }
 
