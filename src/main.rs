@@ -839,13 +839,13 @@ fn library_search_cmd(photo: &Path, style: f32) -> Result<()> {
     let verdict = |ok: bool| if ok { "pass" } else { "FAIL" };
     for c in candidates.iter().take(SEARCH_CANDIDATES_SHOWN) {
         let used = if hits.iter().any(|h| std::ptr::eq(h.entry, c.entry)) { "  <- reference" } else { "" };
+        let light_verdict = if c.light_waived() { "(same frame: light floor waived)" } else { verdict(c.light_passes()) };
         println!(
-            "  {} scene={:.3} {} light={:.3} {} ({}){used}",
+            "  {} scene={:.3} {} light={:.3} {light_verdict} ({}){used}",
             stem(Path::new(&c.entry.path)),
             c.scene,
             verdict(c.scene_passes()),
             c.light_overlap,
-            verdict(c.light_passes()),
             c.light.describe()
         );
     }

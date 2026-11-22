@@ -123,8 +123,8 @@ fn in_one_light_the_scene_ranks() {
 /// back), or rank by scene alone (the dusk photo, closest in scene, leads).
 #[test]
 fn a_reference_shares_the_scene_and_the_light_or_there_is_none() {
-    let near_dusk = toward(0, 2, 0.1); // cos 0.995, the closest scene
-    let late = toward(0, 3, 0.2); // cos 0.980, overlap 0.4 with daylight
+    let near_dusk = toward(0, 2, 0.25); // cos 0.969, the closest scene (not this frame)
+    let late = toward(0, 3, 0.3); // cos 0.955, overlap 0.4 with daylight
     let day = toward(0, 4, 0.5); // cos 0.878, the same light
     let far_day = toward(0, 5, 0.8); // cos 0.697, under the scene floor
     let lib = library(vec![
@@ -158,11 +158,37 @@ fn a_reference_shares_the_scene_and_the_light_or_there_is_none() {
     assert!(lib.search_by(&Query { image: &night_q, exclude: None }, 3, &measure).is_empty());
 }
 
+/// The photographer's own finish of THIS frame (scene ≥ the same-shot line)
+/// is a reference even when its grade moved it into another light, and it
+/// leads; a different frame in that light is still turned away. MUTATION:
+/// remove the same-frame exemption from `Candidate::passes` (the dusk-graded
+/// finish of a midday query is dropped), or from `Candidate::score` (it
+/// ranks last instead of first).
+#[test]
+fn the_photos_own_finish_waives_the_light_floor_and_nothing_else() {
+    let own = toward(0, 2, 0.1); // cos 0.995: a version of this frame
+    let other_dusk = toward(0, 3, 0.3); // cos 0.955: a different frame
+    let day = toward(0, 4, 0.5); // cos 0.878, the same light
+    let lib = library(vec![
+        entry("day.jpg", day, None),
+        entry("own_dusk_grade.jpg", own.clone(), None),
+        entry("other_dusk.jpg", other_dusk.clone(), None),
+    ]);
+    let measure = lights(vec![(own, DUSK), (other_dusk, DUSK)]);
+    let q = Query { image: &axis(0), exclude: None };
+    assert_eq!(names(&lib.search_by(&q, 3, &measure)), ["own_dusk_grade.jpg", "day.jpg"]);
+    let (_, all) = lib.candidates_by(&q, &measure);
+    let own = all.iter().find(|c| c.entry.path.ends_with("own_dusk_grade.jpg")).unwrap();
+    assert!(own.same_frame() && own.light_waived() && own.passes());
+    let other = all.iter().find(|c| c.entry.path.ends_with("other_dusk.jpg")).unwrap();
+    assert!(!other.same_frame() && !other.light_waived() && !other.passes());
+}
+
 /// Scene AND light rank together: the same scene in a better-shared light
 /// leads. MUTATION: sort candidates by `scene` (the half-shared light leads).
 #[test]
 fn the_rank_is_scene_times_light() {
-    let half = toward(0, 2, 0.1); // cos 0.995, overlap 0.6 with the query
+    let half = toward(0, 2, 0.25); // cos 0.969, overlap 0.6 with the query
     let full_v = || toward(0, 3, 0.3); // cos 0.955, overlap 1
     let lib = library(vec![entry("half.jpg", half.clone(), None), entry("full.jpg", full_v(), None)]);
     let q_light = light::Light([0.6, 0.4, 0.0, 0.0, 0.0]);

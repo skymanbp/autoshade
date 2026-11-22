@@ -78,9 +78,30 @@ impl Candidate<'_> {
         self.light_overlap >= LIGHT_FLOOR
     }
 
-    /// The ranking score: scene AND light, as their product.
+    /// A version of THIS frame (scene cosine with the query ≥ [`SAME_SHOT`]):
+    /// the photographer's own finish of the photo being developed.
+    pub fn same_frame(&self) -> bool {
+        self.scene >= SAME_SHOT
+    }
+
+    /// The light floor is waived for [`same_frame`](Self::same_frame): the
+    /// owner's own grade of this frame is the strongest taste evidence even
+    /// when it moved the frame into another light, and it leads when it is
+    /// the closest (owner's rulings 2026-10-14 and 2026-11-21). Nothing else
+    /// is waived.
+    pub fn light_waived(&self) -> bool {
+        self.same_frame() && !self.light_passes()
+    }
+
+    /// Both floors, with [`light_waived`](Self::light_waived) applied.
+    pub fn passes(&self) -> bool {
+        self.scene_passes() && (self.light_passes() || self.same_frame())
+    }
+
+    /// The ranking score: scene AND light, as their product — a same-frame
+    /// finish ranks by its scene alone, so it leads.
     pub fn score(&self) -> f64 {
-        self.scene * self.light_overlap
+        if self.same_frame() { self.scene } else { self.scene * self.light_overlap }
     }
 }
 
@@ -128,7 +149,8 @@ impl Library {
     /// next different photo takes the freed slot. The develop's own finished
     /// version is NOT dropped by this — it is compared with the other
     /// references, not with the query, so it leads when it is the closest
-    /// (user ruling 2026-10-14).
+    /// (user ruling 2026-10-14) — and the light floor is waived for it
+    /// ([`Candidate::light_waived`]), however its grade moved the light.
     pub fn search<'a>(&'a self, q: &Query<'_>, k: usize) -> Vec<Hit<'a>> {
         self.search_by(q, k, &Light::of)
     }
@@ -141,7 +163,7 @@ impl Library {
             if kept.len() == k {
                 break;
             }
-            if !(c.scene_passes() && c.light_passes()) {
+            if !c.passes() {
                 continue;
             }
             let another_version =

@@ -14,7 +14,9 @@
 //! this photo, and is its LIGHT ([`light`]: daylight, golden hour, dusk,
 //! night, overcast — read zero-shot off the same image vector). Only an
 //! entry that clears a floor on both is a reference, so a photo may get
-//! fewer than three, or none (owner's ruling 2026-11-21). The best few go to
+//! fewer than three, or none (owner's ruling 2026-11-21) — except that the
+//! photographer's own finish of this same frame is exempt from the light
+//! floor. The best few go to
 //! the advisor as images and as words. A
 //! develop is guided EITHER by the library OR by a typed direction, never
 //! both (user ruling 2026-10-14, [`crate::pipeline::Guide`]), so no typed

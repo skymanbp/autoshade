@@ -1262,7 +1262,9 @@ a library-guided develop of that photo would get, in the search's own numbers,
 and never calls a paid model. It shows the photo's light (daylight, golden
 hour, dusk, night, overcast), then the finished photos closest in scene with their
 scene and light scores and whether each clears its floor — a reference must
-clear both, so a photo may get fewer than three references, or none.
+clear both, so a photo may get fewer than three references, or none. Your own
+finished version of the same frame is the one exception to the light floor
+(shown as `same frame: light floor waived`).
 
 ### Where your `.xmp` sidecars are — `--xmp-dir`
 
@@ -1569,7 +1571,9 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   stays available). A reference must be close to this photo in scene AND in
   light — the same kind of daylight, golden hour, dusk, night or overcast sky;
   when no finished photo is, the develop goes without references and its
-  notes say so, rather than following a look made in other light.
+  notes say so, rather than following a look made in other light. Your own
+  finished version of the same frame always counts, whatever light you graded
+  it into.
   `autoshade library-search <photo>` shows which references a develop would
   get, and why, with no paid call. Strength independently controls the
   fit budget and confidence cap; Direction adherence chooses Hint, Direct, or
