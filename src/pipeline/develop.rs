@@ -93,27 +93,28 @@ pub fn lands_whatever_the_verdict(notes: &[Note]) -> bool {
     notes.iter().any(|n| n.key == keys::STATEMENT_LOOK)
 }
 
-/// The reference library's results for the statement path: the same search
-/// [`super::produce_recipe`] runs (this photo's image vector, the photo itself
-/// excluded, [`crate::library::REFERENCE_COUNT`] hits), or nothing when the
-/// library is not guiding, absent, unusable, or the embedding is off.
-fn with_references<R>(raw: &Path, cfg: &Config, req: &GradeRequest, f: impl FnOnce(&[crate::library::Hit<'_>]) -> R) -> R {
-    let lib = match (req.library_style() > 0.0 && req.embed.on()).then(crate::library::load) {
-        Some(crate::library::Loaded::Ready(lib)) => Some(lib),
-        _ => None,
-    };
-    let query = lib.as_ref().and_then(|_| {
-        let decoded = crate::decode::decode_any(raw).ok()?;
-        let opts = crate::embed::EmbedOpts::from_config(cfg);
-        crate::library::query_vector(&opts, &decoded.preview, &crate::store::store_root()).ok()
-    });
-    let hits = match (&lib, &query) {
-        (Some(lib), Some(q)) => {
-            lib.search(&crate::library::Query { image: q, exclude: Some(raw) }, crate::library::REFERENCE_COUNT)
-        }
-        _ => Vec::new(),
-    };
-    f(&hits)
+/// The reference library's results for the statement path — the search the
+/// controls chain runs, through the one [`super::references::LibrarySearch`]
+/// (this photo's image vector, the photo itself excluded) — and, when the
+/// library was asked to guide and no reference reached the model, the same
+/// disclosure the controls chain writes.
+fn with_references<R>(
+    raw: &Path,
+    cfg: &Config,
+    req: &GradeRequest,
+    sink: &dyn crate::diag::Sink,
+    f: impl FnOnce(&[crate::library::Hit<'_>], Option<Note>) -> R,
+) -> R {
+    let diag = crate::diag::Diag::about(sink, raw);
+    let search = super::references::LibrarySearch::open(
+        cfg,
+        req,
+        || Ok(std::borrow::Cow::Owned(crate::decode::decode_any(raw)?.preview)),
+        &diag,
+    );
+    let hits = search.hits(raw);
+    let gap = search.gap_note(req, !hits.is_empty(), &hits);
+    f(&hits, gap)
 }
 
 fn jpeg(img: &image::DynamicImage) -> Result<Vec<u8>> {
@@ -200,15 +201,17 @@ pub(crate) fn produce_develop_with(
             println!("statement: {s}");
         }
     };
-    // An adjust is guided by its request alone: the library is not searched.
-    let done = with_references(raw, cfg, &req, |hits| -> Result<_> {
-        let hits = if base.is_some() { &[][..] } else { hits };
+    let done = with_references(raw, cfg, &req, sink, |hits, gap| -> Result<_> {
         let style_look = crate::library::look_summary(hits);
         let session = StatementSession::prepare(raw, cfg, &req, direction, hits, base, tools, sink)?;
         say("the stated look, then its reverse fit");
         let first = session.round(None)?;
         let ctx = Checked { raw, cfg, req: &req, direction, style_look: style_look.as_deref(), base, tools, say: &say };
-        Ok(if judge { ctx.judged(&session, first) } else { unchecked(first) })
+        let (mut recipe, verdict, mut notes) = if judge { ctx.judged(&session, first) } else { unchecked(first) };
+        if let Some(note) = gap {
+            push(&mut recipe, &mut notes, note);
+        }
+        Ok((recipe, verdict, notes))
     });
     match done {
         Ok(done) => Ok(done),
@@ -336,13 +339,32 @@ impl Checked<'_> {
                 (recipe, verdict_of(&j2), notes)
             }
             Ok((out, j2)) => {
-                (self.say)(&format!(
-                    "the revision did not carry out the instruction better ({:.0} -> {:.0}); the first develop is kept",
-                    j1.carried_out, j2.carried_out
-                ));
+                // WHY it lost, as `bettered_by` decided: the technical gate
+                // (the revision failed it and the first did not) — its defect
+                // named — or a score that was not higher.
+                let failed_gate = j1.technical_ok && !j2.technical_ok;
+                let defect = j2.defects.clone().unwrap_or_else(|| "a technical defect the check did not name".into());
+                (self.say)(&if failed_gate {
+                    format!(
+                        "the revision carried the instruction to {:.0} (the first {:.0}) but failed the technical check ({defect}); the first develop is kept",
+                        j2.carried_out, j1.carried_out
+                    )
+                } else {
+                    format!(
+                        "the revision's instruction score was not higher ({:.0} -> {:.0}); the first develop is kept",
+                        j1.carried_out, j2.carried_out
+                    )
+                });
                 super::discard_rasters(&out.recipe, &held);
                 Self::note(&mut held, &mut held_notes, &j1);
-                push(&mut held, &mut held_notes, Note::new(keys::STATEMENT_REVISION_NOT_KEPT, scores(&j1, &j2)));
+                let note = if failed_gate {
+                    let mut args = scores(&j1, &j2);
+                    args.push(("defects", defect));
+                    Note::new(keys::STATEMENT_REVISION_DEFECT, args)
+                } else {
+                    Note::new(keys::STATEMENT_REVISION_NOT_KEPT, scores(&j1, &j2))
+                };
+                push(&mut held, &mut held_notes, note);
                 (held, verdict_of(&j1), held_notes)
             }
             Err(e) => {

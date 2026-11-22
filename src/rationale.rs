@@ -1436,11 +1436,17 @@ pub mod keys {
     pub const STATEMENT_REVISED: &str =
         " [The stated look was revised once with the check's hint: the revision carried out the \
          instruction better ({score1}/100 → {score2}/100) and was kept]";
-    /// The revision did not carry out the instruction better (a tie included):
-    /// the first develop was kept.
+    /// The revision's instruction score was not higher (a tie included): the
+    /// first develop was kept.
     pub const STATEMENT_REVISION_NOT_KEPT: &str =
-        " [The stated look was revised once with the check's hint, but the revision did not carry \
-         out the instruction better ({score1}/100 → {score2}/100) — the first develop was kept]";
+        " [The stated look was revised once with the check's hint, but the revision's instruction \
+         score was not higher ({score1}/100 → {score2}/100) — the first develop was kept]";
+    /// The revision failed the technical check the first develop passed: kept
+    /// the first, the revision's defect named.
+    pub const STATEMENT_REVISION_DEFECT: &str =
+        " [The stated look was revised once with the check's hint; the revision scored {score2}/100 \
+         on the instruction against {score1}/100 but failed the technical check ({defects}) — the \
+         first develop was kept]";
     /// The revision round failed (the statement, its fit or its check): the
     /// first develop was kept.
     pub const STATEMENT_REVISION_FAILED: &str =

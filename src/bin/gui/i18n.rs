@@ -2625,9 +2625,13 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     (" [The stated look was revised once with the check's hint: the revision carried out the \
       instruction better ({score1}/100 → {score2}/100) and was kept]",
         " [按检查的提示把描述的观感修订了一次：修订版更好地做到了要求（{score1}/100 → {score2}/100），已采用]"),
-    (" [The stated look was revised once with the check's hint, but the revision did not carry \
-      out the instruction better ({score1}/100 → {score2}/100) — the first develop was kept]",
-        " [按检查的提示把描述的观感修订了一次，但修订版没有更好地做到要求（{score1}/100 → {score2}/100）——保留第一版]"),
+    (" [The stated look was revised once with the check's hint, but the revision's instruction \
+      score was not higher ({score1}/100 → {score2}/100) — the first develop was kept]",
+        " [按检查的提示把描述的观感修订了一次，但修订版按要求的得分没有更高（{score1}/100 → {score2}/100）——保留第一版]"),
+    (" [The stated look was revised once with the check's hint; the revision scored {score2}/100 \
+      on the instruction against {score1}/100 but failed the technical check ({defects}) — the \
+      first develop was kept]",
+        " [按检查的提示把描述的观感修订了一次；修订版按要求得 {score2}/100（第一版 {score1}/100），但没有通过画质检查（{defects}）——保留第一版]"),
     (" [The revision of the stated look failed ({e}) — the first develop was kept]",
         " [描述的观感的修订失败（{e}）——保留第一版]"),
     (" [The stated look was not checked against the instruction — it is delivered as stated]",

@@ -66,6 +66,8 @@ fn tools(fits: &AtomicUsize) -> StatementTools<'_> {
 /// What one run asks.
 #[derive(Default)]
 struct Ask<'a> {
+    /// The library's Style, read only when no guidance is given.
+    style: f32,
     guidance: Option<&'a str>,
     base: Option<&'a EditRecipe>,
     pixels: Option<&'a std::path::Path>,
@@ -84,7 +86,7 @@ fn run(approach: AnalysisApproach, script: Vec<String>, ask: Ask<'_>) -> Ran {
     let (url, seen, handle) = stub_endpoint(script.into_iter().map(|b| (200, "application/json", b)).collect());
     let (dir, png) = fixture_png(&format!("e4-{}", approach.as_str()));
     let guide = if ask.guidance.is_some() { Guide::Direction } else { Guide::Library };
-    let req = GradeRequest { approach, guide, ..GradeRequest::default() };
+    let req = GradeRequest { approach, guide, style: ask.style, ..GradeRequest::default() };
     let fits = AtomicUsize::new(0);
     let t = tools(&fits);
     let (recipe, verdict, notes) = produce_develop_with(
@@ -349,4 +351,52 @@ fn the_approach_spellings_round_trip_and_the_default_is_controls() {
     }
     assert_eq!(GradeRequest::default().approach, AnalysisApproach::Controls);
     assert_eq!(STATEMENT_MAX_CALLS, 4, "the statement and its check, twice at most");
+}
+
+/// When the revision loses ONLY on the technical gate (a higher instruction
+/// score, a named defect), the kept develop's note says so and names the
+/// defect — not "did not carry out the instruction better" with 72 -> 84.
+///
+/// MUTATION: write `STATEMENT_REVISION_NOT_KEPT` whatever decided the
+/// choice — the defect note and its text go missing and this goes red.
+#[test]
+fn a_revision_lost_on_the_technical_gate_says_so_and_names_the_defect() {
+    let r = run(
+        AnalysisApproach::Statement,
+        vec![statement_reply(), checked("revise", 72, true, Some("go further")), statement_reply(), checked("revise", 84, false, None)],
+        Ask::default(),
+    );
+    assert_eq!(r.recipe.exposure_ev, 0.5, "the first develop is kept");
+    assert!(r.notes.iter().any(|n| n.key == keys::STATEMENT_REVISION_DEFECT), "{}", r.recipe.rationale);
+    assert!(!r.notes.iter().any(|n| n.key == keys::STATEMENT_REVISION_NOT_KEPT), "{}", r.recipe.rationale);
+    assert!(
+        r.recipe.rationale.contains("scored 84/100 on the instruction against 72/100 but failed the technical check (the highlights are clipped)"),
+        "{}",
+        r.recipe.rationale
+    );
+}
+
+/// The stated look discloses a library that guided the develop and gave it
+/// no reference exactly as the controls chain does — the same note from the
+/// one search (`references::LibrarySearch`) — and a direction-guided develop
+/// claims no missing reference.
+///
+/// MUTATION: drop the gap note from `with_references`'s caller (the statement
+/// going without references in silence) — the first assertion goes red.
+#[test]
+fn the_stated_look_discloses_a_missing_reference_as_the_controls_chain_does() {
+    let style_keys = |notes: &[Note]| -> Vec<&'static str> {
+        notes
+            .iter()
+            .map(|n| n.key)
+            .filter(|k| [keys::STYLE_UNAVAILABLE, keys::STYLE_NO_REFERENCE, keys::STYLE_NO_SHARED_LIGHT].contains(k))
+            .collect()
+    };
+    let checked_ok = || vec![statement_reply(), checked("accept", 90, true, None)];
+    let st = run(AnalysisApproach::Statement, checked_ok(), Ask { style: 0.5, ..Ask::default() });
+    let ct = run(AnalysisApproach::Controls, controls_script(), Ask { style: 0.5, ..Ask::default() });
+    assert_eq!(style_keys(&st.notes).len(), 1, "the statement says why it went without references: {}", st.recipe.rationale);
+    assert_eq!(style_keys(&st.notes), style_keys(&ct.notes), "with the controls chain's own note");
+    let dir = run(AnalysisApproach::Statement, checked_ok(), Ask { style: 0.5, guidance: Some("warmer"), ..Ask::default() });
+    assert!(style_keys(&dir.notes).is_empty(), "a direction-guided develop never searches: {}", dir.recipe.rationale);
 }

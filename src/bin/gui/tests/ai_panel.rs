@@ -344,7 +344,13 @@
         // A behavioural assertion is out of reach here (the develop path is a
         // paid network chain), so the invariant is that the old door is gone
         // and the new one is the only read.
-        let pipeline = include_str!("../../../pipeline.rs");
+        // The pipeline and the one reference search both analysis answers share.
+        let pipeline = [
+            include_str!("../../../pipeline.rs"),
+            include_str!("../../../pipeline/references.rs"),
+            include_str!("../../../pipeline/develop.rs"),
+        ]
+        .concat();
         assert!(
             !pipeline.contains("embedding_effective"),
             "the pipeline must not resolve the switch itself"
