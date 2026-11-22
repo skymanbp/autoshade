@@ -1,4 +1,7 @@
-//! Claude provider — the data-only acceptance verifier ("收货验证").
+//! Claude provider — the analysis role on the subscription (`oauth`): the
+//! data-only acceptance verifier ("收货验证") here, and every vision call of
+//! the role in `claude_vision.rs` (same child, same isolation, same run
+//! mechanics — images go in on stdin as stream-json).
 //!
 //! Shells out to the local `claude` CLI in print mode, reusing the user's
 //! Claude Code OAuth (no API key). Invocation and envelope shape were verified
@@ -78,6 +81,14 @@ impl ClaudeProvider {
     /// The same shape with an EXPLICIT effort, so the negotiation retry can
     /// rebuild the child without it.
     fn verify_command_with(&self, effort: Option<&str>) -> Command {
+        self.command_with(effort, &["--output-format", "json"])
+    }
+
+    /// The isolated child every analysis call of this provider runs: the
+    /// pinned isolation sequence, then `io` (the call's input/output format
+    /// flags — the verifier's `--output-format json`, a vision call's
+    /// stream-json pair and schema), then the effort tier last.
+    pub(super) fn command_with(&self, effort: Option<&str>, io: &[&str]) -> Command {
         let mut cmd = Command::new(&self.bin);
         cmd.args([
             "-p",
@@ -101,9 +112,8 @@ impl ClaudeProvider {
             "",
             "--model",
             &self.model,
-            "--output-format",
-            "json",
         ]);
+        cmd.args(io);
         // Opt-in only: with no tier configured the flag is absent and the
         // invocation is byte-identical to every prior release, so a CLI that
         // predates `--effort` is never handed one unless the user asked for a
@@ -173,19 +183,29 @@ impl Advisor for ClaudeProvider {
         intent: &super::GradeIntent,
     ) -> Result<Verdict, AdvisorError> {
         let prompt = build_verify_prompt(recipe, meta, hist, intent)?;
-        // No tier configured ⇒ nothing to negotiate, and no second copy of a
-        // ~100 KB prompt to hold.
-        let Some(effort) = self.effort.as_deref() else {
-            return self.run_verify(prompt, None);
+        self.negotiate_effort(self.effort.as_deref(), |e| self.run_verify(&prompt, e))
+    }
+}
+
+impl ClaudeProvider {
+    /// Run `attempt` at `effort`; when the CLI refuses `--effort` by name
+    /// (`cli_rejected_effort`), run it ONCE more without the tier. No tier
+    /// configured ⇒ one run, nothing to negotiate.
+    pub(super) fn negotiate_effort<T>(
+        &self,
+        effort: Option<&str>,
+        attempt: impl Fn(Option<&str>) -> Result<T, AdvisorError>,
+    ) -> Result<T, AdvisorError> {
+        let Some(effort) = effort else {
+            return attempt(None);
         };
-        let retry = prompt.clone();
-        match self.run_verify(prompt, Some(effort)) {
+        match attempt(Some(effort)) {
             Err(e) if cli_rejected_effort(&e) => {
                 eprintln!(
                     "  note: this `claude` build does not accept --effort — retrying without it \
                      (the CLI's own default applies)"
                 );
-                self.run_verify(retry, None)
+                attempt(None)
             }
             other => other,
         }
@@ -197,8 +217,8 @@ impl ClaudeProvider {
     /// unknown-flag negotiation above can repeat it — the retry re-spawns a
     /// child that never received the flag, rather than trying to edit an
     /// already-built `Command`.
-    fn run_verify(&self, prompt: String, effort: Option<&str>) -> Result<Verdict, AdvisorError> {
-        let mut cmd = self.verify_command_with(effort);
+    fn run_verify(&self, prompt: &str, effort: Option<&str>) -> Result<Verdict, AdvisorError> {
+        let cmd = self.verify_command_with(effort);
         // A hung `claude` child (network stall inside the CLI) used to block
         // the analysis worker FOREVER — `output()` has no deadline, while
         // every HTTP advisor path carries one. Spawn + poll with a hard
@@ -212,64 +232,7 @@ impl ClaudeProvider {
             // builders' zero filter.
             .filter(|s: &u64| *s > 0)
             .unwrap_or(300u64);
-        cmd.stdin(std::process::Stdio::piped());
-        cmd.stdout(std::process::Stdio::piped());
-        cmd.stderr(std::process::Stdio::piped());
-        // Tree-wide kill on timeout, like both python sidecars (L11#7b).
-        crate::arm_kill_group(&mut cmd);
-        let mut child = crate::spawn_child(&mut cmd)?;
-        let group = crate::assign_kill_group(&child);
-        // The prompt writer is a DEDICATED thread, not an inline write_all:
-        // the prompt routinely exceeds the ~64 KiB pipe buffer, so an inline
-        // write blocks until the child drains it while the child may already
-        // be blocked writing to a stdout nobody drains yet — a two-pipe
-        // deadlock. Dropping the handle closes stdin → the child sees EOF. A
-        // broken pipe (child exited early) is `let _ =` by design: the real
-        // diagnosis is the exit status plus the drained stderr. Joined AFTER
-        // bounded_child_output, never before — a child that ignores stdin
-        // must not park this caller past its own deadline.
-        let mut sink = child.stdin.take();
-        let payload = prompt.into_bytes();
-        let writer = std::thread::spawn(move || {
-            if let Some(mut s) = sink.take() {
-                let _ = std::io::Write::write_all(&mut s, &payload);
-            }
-        });
-        // The bounded drain + poll used to live here as a PRIVATE, weaker
-        // copy: an unbounded `read_to_end` Vec (the repo's last one), and an
-        // unconditional post-kill join whose "the pipes are closed" comment
-        // denoise.rs documents as false — a descendant holding the inherited
-        // pipe hung the analysis worker past its own deadline (L11#6). The
-        // shared primitive caps each stream at 1 MiB (16x above the 64 KiB
-        // verdict ceiling, so no legitimate run can regress), detaches a
-        // stuck drain after a bounded grace, and discloses truncation.
-        let outcome = crate::denoise::bounded_child_output(
-            child,
-            "claude verifier",
-            std::time::Duration::from_secs(budget),
-            "AUTOSHADE_HTTP_TIMEOUT_SECS",
-            group,
-        );
-        // Joined on BOTH paths (Codex L11-1: the `?` used to skip the join on
-        // the error path, leaking a parked thread per failed verification) —
-        // and BOUNDED, the join_bounded philosophy: after the kill the pipe is
-        // closed and write_all errors out, but an escaped descendant still
-        // holding the read end would park the writer forever, and joining it
-        // then hangs this worker past the deadline it just enforced.
-        let grace = std::time::Instant::now();
-        while !writer.is_finished()
-            && grace.elapsed() < std::time::Duration::from_secs(2)
-        {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        if writer.is_finished() {
-            let _ = writer.join();
-        } else {
-            eprintln!(
-                "⚠ a descendant still holds the claude verifier's stdin — abandoning the prompt writer"
-            );
-        }
-        let output = outcome.map_err(|e| AdvisorError::ClaudeError(e.to_string()))?;
+        let output = self.run_child(cmd, prompt.as_bytes().to_vec(), "claude verifier", budget)?;
 
         // The CLI envelope; we only need these fields (serde ignores the rest).
         #[derive(serde::Deserialize)]
@@ -290,17 +253,7 @@ impl ClaudeProvider {
                     super::BoundedUntrustedText::diagnostic(&env.result, &[]).into_string(),
                 ));
             }
-            let mut stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            if stderr.is_empty() {
-                let head: String =
-                    String::from_utf8_lossy(&output.stdout).chars().take(300).collect();
-                stderr = format!("(empty stderr) stdout: {head}");
-            }
-            return Err(AdvisorError::CliFailed {
-                bin: self.bin.clone(),
-                code: output.status.code(),
-                stderr: super::BoundedUntrustedText::diagnostic(&stderr, &[]).into_string(),
-            });
+            return Err(self.cli_failed(&output));
         }
         let env: Envelope =
             serde_json::from_slice(&output.stdout).map_err(|source| AdvisorError::BadEnvelope {
@@ -323,6 +276,89 @@ impl ClaudeProvider {
         // {...} object and keep the LAST one that parses as a Verdict (the
         // model's final answer, past any example/prose objects).
         parse_verdict(&env.result, &[])
+    }
+
+    /// A non-zero exit with no `is_error` envelope to read: the bounded
+    /// stderr, or the head of stdout when stderr is empty.
+    pub(super) fn cli_failed(&self, output: &std::process::Output) -> AdvisorError {
+        let mut stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if stderr.is_empty() {
+            let head: String = String::from_utf8_lossy(&output.stdout).chars().take(300).collect();
+            stderr = format!("(empty stderr) stdout: {head}");
+        }
+        AdvisorError::CliFailed {
+            bin: self.bin.clone(),
+            code: output.status.code(),
+            stderr: super::BoundedUntrustedText::diagnostic(&stderr, &[]).into_string(),
+        }
+    }
+
+    /// Spawn `cmd`, feed it `payload` on stdin, and collect its bounded output
+    /// under an overall deadline of `budget` seconds — the run mechanics every call
+    /// of this provider shares (the verifier's prompt, a vision call's
+    /// stream-json line).
+    pub(super) fn run_child(
+        &self,
+        mut cmd: Command,
+        payload: Vec<u8>,
+        who: &str,
+        budget: u64,
+    ) -> Result<std::process::Output, AdvisorError> {
+        cmd.stdin(std::process::Stdio::piped());
+        cmd.stdout(std::process::Stdio::piped());
+        cmd.stderr(std::process::Stdio::piped());
+        // Tree-wide kill on timeout, like both python sidecars (L11#7b).
+        crate::arm_kill_group(&mut cmd);
+        let mut child = crate::spawn_child(&mut cmd)?;
+        let group = crate::assign_kill_group(&child);
+        // The prompt writer is a DEDICATED thread, not an inline write_all:
+        // the prompt routinely exceeds the ~64 KiB pipe buffer, so an inline
+        // write blocks until the child drains it while the child may already
+        // be blocked writing to a stdout nobody drains yet — a two-pipe
+        // deadlock. Dropping the handle closes stdin → the child sees EOF. A
+        // broken pipe (child exited early) is `let _ =` by design: the real
+        // diagnosis is the exit status plus the drained stderr. Joined AFTER
+        // bounded_child_output, never before — a child that ignores stdin
+        // must not park this caller past its own deadline.
+        let mut sink = child.stdin.take();
+        let writer = std::thread::spawn(move || {
+            if let Some(mut s) = sink.take() {
+                let _ = std::io::Write::write_all(&mut s, &payload);
+            }
+        });
+        // The bounded drain + poll used to live here as a PRIVATE, weaker
+        // copy: an unbounded `read_to_end` Vec (the repo's last one), and an
+        // unconditional post-kill join whose "the pipes are closed" comment
+        // denoise.rs documents as false — a descendant holding the inherited
+        // pipe hung the analysis worker past its own deadline (L11#6). The
+        // shared primitive caps each stream at 1 MiB (16x above the 64 KiB
+        // verdict ceiling, so no legitimate run can regress), detaches a
+        // stuck drain after a bounded grace, and discloses truncation.
+        let outcome = crate::denoise::bounded_child_output(
+            child,
+            who,
+            std::time::Duration::from_secs(budget),
+            "AUTOSHADE_HTTP_TIMEOUT_SECS",
+            group,
+        );
+        // Joined on BOTH paths (Codex L11-1: the `?` used to skip the join on
+        // the error path, leaking a parked thread per failed verification) —
+        // and BOUNDED, the join_bounded philosophy: after the kill the pipe is
+        // closed and write_all errors out, but an escaped descendant still
+        // holding the read end would park the writer forever, and joining it
+        // then hangs this worker past the deadline it just enforced.
+        let grace = std::time::Instant::now();
+        while !writer.is_finished()
+            && grace.elapsed() < std::time::Duration::from_secs(2)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        if writer.is_finished() {
+            let _ = writer.join();
+        } else {
+            eprintln!("⚠ a descendant still holds the {who}'s stdin — abandoning the prompt writer");
+        }
+        outcome.map_err(|e| AdvisorError::ClaudeError(e.to_string()))
     }
 }
 
