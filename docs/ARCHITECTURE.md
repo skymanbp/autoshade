@@ -1853,15 +1853,23 @@ through `pipeline::edit::EditSession`:
    first as one segmenter prompt (the object's gesture dabs,
    `segment::gesture_prompt_points`): one point on a sign's letter selects
    the letter, points across the panel select the panel. Its cut keeps the
-   BODY under its first point (`keep_body`: everything thinner than `BODY_NECK` of the
+   BODY under its points (`keep_body`, one body per point kept together:
+   everything thinner than `BODY_NECK` of the
    cut's thickness at the point is eroded, the part still joined to the
    point grown back within the cut — the segmenter's object is a sign WITH
    its poles), and every new cut's hard edge is widened where the frame is
    featureless (`edit_feather::feather_smooth`: along the contour, in the
    seam guard's own tiles (`dose::Crossings`), where the frame's two rings a
    hundredth of the width apart differ by less than `dose::SEAM_SMOOTH`, the
-   alpha is replaced by its blur over `FEATHER_SHARE` (4 %) of the width;
-   carried to the raster's own size as a change only);
+   alpha is replaced by its blur over `FEATHER_SHARE` (4 %) of the width —
+   smoothness read at the dose's size, where the guard reads it — for new
+   cuts and for masks the reply changes alike, always from the cut as the
+   segmenter left it and written under a name of its own content; carried
+   to the raster's own size as a change only). The HAZE (`edit_haze::haze_of`: the edgeless air
+   of the sky's own colour joined to the sky's selection, which the
+   segmenter leaves out over a far horizon) is listed with its span, and a
+   mask may leave it out (`exclude: "haze"`, the sky and the haze together):
+   light meant for far land otherwise lands in the air behind it;
 6. `pipeline::dose::dose` renders, measures each GOAL (a base area: the
    references' target unless the model named a departure, else its stated
    look; a mask: its stated look over its coverage) and doses every edited
@@ -1874,9 +1882,13 @@ through `pipeline::edit::EditSession`:
    `MODEL_RIDGE` of its response's energy and moved at most `TRUST` (0.5)
    per round, a step that reads worse is halved, at most `DOSE_ROUNDS` (4)
    rounds — the dose finishes the reply's mix rather than replacing it. No
-   step carries a goal past `OVERSHOOT_MAX` (110 %) of its way, or further
-   past it than the reply already had it: a stated look is a mark, not a
-   direction. The
+   step carries a goal that stood within its mark past `OVERSHOOT_MAX` (110 %)
+   of its way: a stated look is a mark, not a direction (a goal the reply
+   itself carried past it is a miss the solve pulls back, not a guard — held,
+   it froze every knob that moved it a hair). An area whose weight the
+   reply's stated masks cover by `GOVERNED_SHARE` (half) or more is governed
+   by them (`dose::masks_govern`): its own goal leaves the dose, so a look
+   stated for the whole sky does not pull against the masks inside it. The
    DETAIL controls (clarity, texture, dehaze, sharpening, noise reduction)
    are never dosed: area tone numbers see their edge contrast only as a side
    effect, and dosing them by those numbers left clouds rimmed. So
@@ -1900,7 +1912,8 @@ through `pipeline::edit::EditSession`:
    `PROTECT_PROGRESS` (5 %) of its way to them — past its mark a goal stands
    as the mark less the overshoot (`dose::standing`), so pulling an overshot
    look back is a gain. A tool adds where the reply's own controls fell
-   short: a number those controls moved by `OWN_MIN` (0.5) or more one way
+   short: a number the goal's own group of controls (the stage against the
+   same with that group at its start) moved by `OWN_MIN` (0.5) or more one way
    that the goal asks the other way is left out of the tool's solve (the
    stated look and the controls disagree, and the tools follow the
    controls), and a tone tool (`TONE_TOOLS`: exposure, contrast) answers
