@@ -1429,10 +1429,14 @@ pub mod keys {
     pub const EDIT_MASKS_UNCUT: &str = " [A mask the AI edit added has no pixels yet ({e}) — it changes nothing until it is cut]";
     /// An area where the model departed from the references' target, with its reason.
     pub const EDIT_DEPARTURE: &str = " [The AI edit departs from the references' {area}: {why}]";
-    /// The factor each group of edits was scaled by after measuring, and the renders it took.
+    /// The factor each edited control was scaled by after measuring, and the renders it took.
     pub const EDIT_DOSE: &str = " [Dose after measuring the result ({n} local renders): {doses}]";
     /// How far each area and mask moved toward its target or its stated look.
     pub const EDIT_READING: &str = " [How far the result moved: {reading}]";
+    /// The engine's own tools, brought where the AI's controls fell short.
+    pub const EDIT_TOOLS: &str = " [Where the AI's controls fell short the engine added: {tools}]";
+    /// What the dose could not reach.
+    pub const EDIT_SHORT: &str = " [Still short after the dose: {short}]";
     /// The instruction judge's word on the develop: the score (lowered only for a technical defect) and its critique.
     pub const EDIT_JUDGE: &str = " [Instruction check of the AI edit: {score}/100 — {critique}]";
     /// The judge's separate technical gate failed: the defect it named.

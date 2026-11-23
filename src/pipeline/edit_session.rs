@@ -119,6 +119,12 @@ impl<'a> EditSession<'a> {
         })
     }
 
+    /// The start's areas as measured (the probe prints them).
+    #[cfg(test)]
+    pub(crate) fn measured_looks(&self) -> Vec<(AreaName, crate::advisor::look::AreaLook)> {
+        self.measured.looks.clone()
+    }
+
     /// The recipe the edits start from (IMAGE 1 of every check).
     pub fn start(&self) -> &EditRecipe {
         &self.start
@@ -161,34 +167,95 @@ impl<'a> EditSession<'a> {
     }
 
     /// ONE round: ask for the edits (with the revision's material when
-    /// given), lay them on the start, cut new selections, dose them.
+    /// given), lay them on the start, cut new selections, dose them — the
+    /// reply's own knobs first; then, for each goal they leave short
+    /// ([`dose::SHORT_BELOW`]), the engine's tools: inside a mask the reply
+    /// added, or in a mask of the engine's own for a base area (its sky, its
+    /// ground, its subject) the global knobs cannot move apart.
     pub fn round(&self, revision: Option<EditRevision<'_>>) -> Result<EditOutcome> {
         let references = super::reference_lines(&self.references);
         let shown = super::shown_references(&self.references);
         let reply = edits::ask_edits(self.cfg, &self.ask(&references, &shown, revision)).context("the control edits call")?;
+        self.lay(reply)
+    }
+
+    /// A reply laid on the start and dosed (the second half of a round).
+    pub(crate) fn lay(&self, reply: edits::EditReply) -> Result<EditOutcome> {
         let mut notes = self.notes.clone();
         let mut applied = edit_apply::apply(&self.start, &reply)?;
         let uncut = applied.resolve_masks(|r| (self.tools.masks)(self.raw, r))?;
-        let n = applied.groups.len();
-        let edited = applied.dosed(&vec![1.0; n])?;
+        let edited = applied.dosed(&applied.initial())?;
         let small = &self.small;
         let render = |r: &EditRecipe| -> Result<image::DynamicImage> { Ok(crate::render::develop_preview(small, &super::without_framing(r))) };
         let global = applied.groups.iter().position(|g| g.kind == GroupKind::Global).unwrap_or(usize::MAX);
         let mut goals = super::area_goals(&self.measured, &self.targets, &reply, global);
-        let (mask_goals, coverage) = super::mask_goals(&applied, &edited, small, &self.measured.lab, &reply);
+        let (mask_goals, mut coverage) = super::mask_goals(&applied, &edited, small, &self.measured.lab, &reply);
         goals.extend(mask_goals);
         let pixels = self.measured.lab.len();
-        let group_weights: Vec<Vec<f32>> = (0..n)
-            .map(|g| coverage.iter().find(|(k, _)| *k == g).map_or_else(|| vec![1.0; pixels], |(_, c)| c.clone()))
+        let weights_of = |applied: &edit_apply::Applied, coverage: &[(usize, Vec<f32>)]| -> Vec<Vec<f32>> {
+            (0..applied.groups.len())
+                .map(|g| coverage.iter().find(|(k, _)| *k == g).map_or_else(|| vec![1.0; pixels], |(_, c)| c.clone()))
+                .collect()
+        };
+        let reading_of = |readings: &[dose::Reading]| readings.iter().map(dose::Reading::line).collect::<Vec<_>>().join("; ");
+        let mut stages: Vec<(&'static str, String)> = Vec::new();
+        if !goals.is_empty() {
+            let lab = crate::advisor::look::lab_of_image(&render(&edited)?.to_rgb8());
+            let now: Vec<_> = goals.iter().map(|g| crate::advisor::look::measure(&lab, &g.weight)).collect();
+            stages.push(("as answered", reading_of(&dose::readings_of(&goals, &now))));
+        }
+        // The reply's masks confined by a range, with their selections as
+        // answered: the spill guard holds a dose that would let a range take
+        // in more of the picture.
+        let ranged: Vec<(usize, Vec<f32>)> = coverage
+            .iter()
+            .filter(|(g, _)| applied.groups[*g].mask_index().and_then(|i| edited.masks.get(i)).is_some_and(|m| m.range.is_some()))
+            .cloned()
             .collect();
-        let mut dosed = dose::dose(&applied, &goals, &self.measured.lab, &group_weights, &render)?;
+        let weights = weights_of(&applied, &coverage);
+        let select = |g: usize, r: &EditRecipe| selection(&applied, small, g, r);
+        let guards = dose::Guards { weights: &weights, ranged: &ranged, select: &select };
+        let mut dosed = dose::dose(&applied, &goals, &self.measured.lab, &guards, &render, dose::Stage::own(&applied))?;
+        let own = dosed.readings.clone();
+        stages.push(("its own controls dosed", reading_of(&own)));
+        let mut uncut2 = None;
+        let knobs_before = applied.knobs().to_vec();
+        if self.bring_tools(&mut applied, &goals, &dosed) {
+            uncut2 = applied.resolve_masks(|r| (self.tools.masks)(self.raw, r))?;
+            let from = applied.carry(&knobs_before, &dosed.factors);
+            let now = applied.dosed(&from)?;
+            for (g, group) in applied.groups.iter().enumerate() {
+                if group.engine
+                    && let Some(i) = group.mask_index()
+                    && let Some(m) = applied.edited_mask(i)
+                {
+                    coverage.push((g, super::coverage_of(&m, i, small, &now)));
+                }
+            }
+            let stage = dose::Stage {
+                free: applied.knobs().iter().map(|k| k.tool).collect(),
+                from,
+                // The engine's masks are allowed what any region is beyond
+                // the reply's own clipping.
+                allowance: Some((0..applied.groups.len()).map(|g| dosed.allowance.get(g).copied().unwrap_or(dose::CLIP_GROWTH_MAX)).collect()),
+            };
+            let (renders, held) = (dosed.renders, applied.carry_held(&knobs_before, &dosed.held));
+            let weights = weights_of(&applied, &coverage);
+            let select = |g: usize, r: &EditRecipe| selection(&applied, small, g, r);
+            let guards = dose::Guards { weights: &weights, ranged: &ranged, select: &select };
+            dosed = dose::dose(&applied, &goals, &self.measured.lab, &guards, &render, stage)?;
+            dosed.renders += renders;
+            dosed.held.splice(0..0, held);
+            stages.push(("with the engine's tools", reading_of(&dosed.readings)));
+        }
         dose::hold_haloes(&applied, &goals, &mut dosed, &coverage, (small.width() as usize, small.height() as usize), &render)?;
+        stages.push(("after the guards", reading_of(&dosed.readings)));
         let labels: Vec<String> = applied.groups.iter().map(|g| g.label()).collect();
         let round = self.rounds.get() + 1;
         self.rounds.set(round);
         if let Some(dir) = &self.tools.dump {
             let result = render(&dosed.recipe)?;
-            if let Err(e) = super::dump(&dir.join(format!("round-{round}")), &self.frame, [self.sky.as_ref(), self.subject.as_ref()], &result, &reply, &dosed, &labels) {
+            if let Err(e) = super::dump(&dir.join(format!("round-{round}")), &self.frame, [self.sky.as_ref(), self.subject.as_ref()], &result, &reply, &dosed, &labels, &stages) {
                 crate::diag::Diag::about(crate::diag::stderr(), self.raw).warn(format!("the AI edit dump could not be written ({e:#})"));
             }
         }
@@ -203,34 +270,139 @@ impl<'a> EditSession<'a> {
         if !dropped.is_empty() {
             notes.push(Note::new(keys::EDIT_DROPPED, vec![("edits", dropped.join("; "))]));
         }
-        if let Some(w) = uncut {
+        if let Some(w) = uncut.or(uncut2) {
             notes.push(Note::new(keys::EDIT_MASKS_UNCUT, vec![("e", w)]));
         }
         for d in &reply.departures {
             notes.push(Note::new(keys::EDIT_DEPARTURE, vec![("area", d.area.clone()), ("why", d.why.clone())]));
         }
-        if n > 0 {
-            let doses: Vec<String> = applied
-                .groups
-                .iter()
-                .enumerate()
-                .map(|(g, group)| {
-                    let held = dosed.held.iter().find(|(h, _)| *h == g).map(|(_, why)| format!(", held by {why}")).unwrap_or_default();
-                    let ungoaled = if goals.iter().any(|x| x.group == g) { "" } else { ", no look stated to measure" };
-                    format!("{} x{:.2}{held}{ungoaled}", group.label(), dosed.factors[g])
-                })
-                .collect();
-            notes.push(Note::new(keys::EDIT_DOSE, vec![("doses", doses.join("; ")), ("n", dosed.renders.to_string())]));
+        if !applied.knobs().is_empty() {
+            notes.push(Note::new(keys::EDIT_DOSE, vec![("doses", dose_line(&applied, &dosed, &goals)), ("n", dosed.renders.to_string())]));
         }
-        let reading = dosed.readings.iter().map(dose::Reading::line).collect::<Vec<_>>().join("; ");
+        let tools = applied.describe_tools(&recipe);
+        if !tools.is_empty() {
+            notes.push(Note::new(keys::EDIT_TOOLS, vec![("tools", tools)]));
+        }
+        let reading = reading_of(&dosed.readings);
         if !reading.is_empty() {
             notes.push(Note::new(keys::EDIT_READING, vec![("reading", reading.clone())]));
+        }
+        let short = shortfall(&applied, &dosed, &own);
+        if !short.is_empty() {
+            notes.push(Note::new(keys::EDIT_SHORT, vec![("short", short.clone())]));
         }
         let mut all = Vec::new();
         for note in notes {
             push(&mut recipe, &mut all, note);
         }
         let applied_text = applied.describe(&recipe);
-        Ok(EditOutcome { recipe, look: reply.look, reading, applied: applied_text, notes: all })
+        Ok(EditOutcome { recipe, look: reply.look, reading, short, applied: applied_text, stages, notes: all })
     }
+
+    /// Bring the engine's tools for the goals the reply's own knobs left
+    /// short: into a mask the reply added (its goal), or into a mask of the
+    /// engine's own for a base area — the sky (or the ground, the sky
+    /// inverted) when a sky was cut, the subject (or the background) when
+    /// one was. The Color swatch tool's hue points at the colour the region
+    /// still lacks. Whether any tool was brought.
+    fn bring_tools(&self, applied: &mut edit_apply::Applied, goals: &[dose::Goal], dosed: &dose::Dosed) -> bool {
+        let before = applied.knobs().len();
+        for (goal, reading) in goals.iter().zip(&dosed.readings) {
+            if reading.progress >= dose::SHORT_BELOW {
+                continue;
+            }
+            let lacks = lacking_hue(goal, &dosed.recipe, &self.small);
+            if goal.group != usize::MAX && applied.groups.get(goal.group).is_some_and(|g| g.takes_tools()) {
+                applied.add_tools(goal.group, lacks);
+                continue;
+            }
+            let area = match goal.label.as_str() {
+                "sky" if self.sky.is_some() => ("sky", false),
+                "ground" if self.sky.is_some() => ("sky", true),
+                "subject" if self.subject.is_some() => ("subject", false),
+                "background" if self.subject.is_some() => ("subject", true),
+                _ => continue,
+            };
+            let name = format!("AI dose: {}", goal.label);
+            if applied.groups.iter().any(|g| g.kind == GroupKind::Mask(name.clone())) {
+                continue;
+            }
+            if let Err(why) = applied.add_engine_mask(&name, area.0, area.1, lacks) {
+                crate::diag::Diag::about(crate::diag::stderr(), self.raw).warn(format!("the engine's mask for the {} was not made ({why})", goal.label));
+            }
+        }
+        applied.knobs().len() > before
+    }
+}
+
+/// Group `g`'s mask's selection under recipe `r`, as the render applies it.
+fn selection(applied: &edit_apply::Applied, plate: &crate::render::Plate, g: usize, r: &EditRecipe) -> Vec<f32> {
+    match applied.groups[g].mask_index().and_then(|i| r.masks.get(i).map(|m| (i, m))) {
+        Some((i, m)) => super::coverage_of(m, i, plate, r),
+        None => Vec::new(),
+    }
+}
+
+/// The hue the Color swatch should push a region toward: the direction of
+/// the (a*, b*) it still lacks, its mean over the three bands, as the
+/// swatch's wheel reads it (`render::tint_from_push`). `None` when it lacks
+/// no colour worth a tint (under 2 in a*b*).
+fn lacking_hue(goal: &dose::Goal, recipe: &EditRecipe, plate: &crate::render::Plate) -> Option<f32> {
+    let lab = crate::advisor::look::lab_of_image(&crate::render::develop_preview(plate, &super::without_framing(recipe)).to_rgb8());
+    let now = crate::advisor::look::measure(&lab, &goal.weight);
+    let da = (0..3).map(|k| goal.goal.ab[k][0] - now.ab[k][0]).sum::<f32>() / 3.0;
+    let db = (0..3).map(|k| goal.goal.ab[k][1] - now.ab[k][1]).sum::<f32>() / 3.0;
+    // CIELAB's (a*, b*) and Oklab's (a, b) point the same hues to within the
+    // swatch's own fitted wheel; the scale is Oklab's (about 1/300).
+    (da.hypot(db) >= 2.0).then(|| crate::render::tint_from_push([da / 300.0, db / 300.0]).0)
+}
+
+/// The dose of each group, one clause each: the reply's knobs by their
+/// factors, a group without a goal said so, a guard that held it named.
+fn dose_line(applied: &edit_apply::Applied, dosed: &dose::Dosed, goals: &[dose::Goal]) -> String {
+    applied
+        .groups
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| !group.engine)
+        .map(|(g, group)| {
+            let knobs: Vec<String> = applied
+                .knobs()
+                .iter()
+                .zip(&dosed.factors)
+                .enumerate()
+                .filter(|(_, (k, _))| k.group == g && !k.tool)
+                .map(|(n, (k, f))| {
+                    let held = dosed.held.iter().find(|(h, _)| *h == n).map(|(_, why)| format!(" (held by {why})")).unwrap_or_default();
+                    format!("{} x{f:.2}{held}", k.key)
+                })
+                .collect();
+            let ungoaled = if goals.iter().any(|x| x.group == g) { "" } else { ", no look stated to measure" };
+            format!("{}: {}{ungoaled}", group.label(), knobs.join(", "))
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// What the dose could not reach, for the photographer and for the revision:
+/// each goal still short of [`dose::SHORT_BELOW`] with what it lacks, how
+/// far the reply's own knobs had taken it, and the knobs at their end.
+fn shortfall(applied: &edit_apply::Applied, dosed: &dose::Dosed, own: &[dose::Reading]) -> String {
+    let mut parts: Vec<String> = dosed
+        .readings
+        .iter()
+        .zip(own)
+        .filter_map(|(r, o)| {
+            let lacks = r.short.as_ref()?;
+            Some(format!("{} still needs {lacks} ({:.0}% of the way; the AI's own controls, dosed, reached {:.0}%)", r.label, r.progress * 100.0, o.progress * 100.0))
+        })
+        .collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+    let ends: Vec<String> = applied.at_their_end(&dosed.factors).into_iter().map(|k| applied.knob_label(k)).collect();
+    if !ends.is_empty() {
+        parts.push(format!("at the end of their range: {}", ends.join(", ")));
+    }
+    parts.join("; ")
 }

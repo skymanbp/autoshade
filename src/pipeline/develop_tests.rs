@@ -68,10 +68,14 @@ pub(crate) fn tools(cuts: &std::path::Path) -> EditTools<'_> {
         }),
         masks: Box::new(move |_, recipe| {
             for (k, m) in recipe.masks.iter_mut().enumerate() {
-                if let MaskGeometry::AiMask { ref_x, ref_y, raster, .. } = &mut m.mask {
+                if let MaskGeometry::AiMask { subtype, ref_x, ref_y, raster, .. } = &mut m.mask {
                     let (cx, cy) = ((*ref_x * 96.0) as i32, (*ref_y * 64.0) as i32);
+                    // A sky is the frame's top half (the fake segmenter's
+                    // sky); anything else a box around its point.
+                    let sky = *subtype == 2;
                     let img = image::GrayImage::from_fn(96, 64, |x, y| {
-                        image::Luma([if (x as i32 - cx).abs() < 10 && (y as i32 - cy).abs() < 8 { 255 } else { 0 }])
+                        let inside = if sky { y < 32 } else { (x as i32 - cx).abs() < 10 && (y as i32 - cy).abs() < 8 };
+                        image::Luma([if inside { 255 } else { 0 }])
                     });
                     let p = cuts.join(format!("cut-{k}-{}.png", std::process::id()));
                     img.save(&p).ok()?;
@@ -195,7 +199,7 @@ fn an_under_done_edit_is_dosed_toward_its_stated_look() {
     let r = run(vec![reply, checked("accept", 90, true, None)], Ask { guidance: Some("brighten the ground"), ..Ask::default() });
     assert!(r.recipe.exposure_ev > 0.25, "raised from 0.15: {}", r.recipe.exposure_ev);
     let dose = r.notes.iter().find(|n| n.key == keys::EDIT_DOSE).expect("the dose is reported");
-    assert!(dose.args.iter().any(|(_, v)| v.contains("the global controls x")), "{:?}", dose.args);
+    assert!(dose.args.iter().any(|(_, v)| v.contains("the global controls: exposure_ev x")), "{:?}", dose.args);
     assert!(r.recipe.rationale.contains("ground:") && r.recipe.rationale.contains("of the way to its stated look"), "{}", r.recipe.rationale);
     let check = text_of(&r.bodies[1]);
     assert!(check.contains("MEASURED - the engine's reading") && check.contains("ground:"), "the judge reads the same reading: {check}");
@@ -265,7 +269,7 @@ fn a_place_bound_clause_becomes_a_mask() {
     let sign = r.recipe.masks.iter().find(|m| m.name == "the sign").expect("the sign is a mask");
     assert!(matches!(&sign.mask, MaskGeometry::AiMask { raster: Some(_), subtype: 0, .. }), "cut as an object: {:?}", sign.mask);
     assert!(sign.saturation > 0.0 && sign.temperature > 0.0);
-    assert!(r.recipe.rationale.contains("mask \"the sign\" x"), "the mask's dose is reported: {}", r.recipe.rationale);
+    assert!(r.recipe.rationale.contains("mask \"the sign\": saturation x"), "the mask's dose is reported: {}", r.recipe.rationale);
 }
 
 /// An under-done first develop buys ONE revision: the same call again with
@@ -376,3 +380,6 @@ fn the_ai_edit_discloses_a_missing_reference_as_the_controls_chain_does() {
 
 #[path = "develop_reference_tests.rs"]
 mod references;
+
+#[path = "develop_tools_tests.rs"]
+mod engine_tools;

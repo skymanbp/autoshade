@@ -12,8 +12,9 @@
 //! the strength as TARGETS; it answers control edits and the look each area
 //! or mask it touched should have ([`crate::advisor::edits`]). The engine
 //! lays the edits on the start ([`super::edit_apply`]), cuts any new AI
-//! selection locally, then DOSES each group of edits until the measured
-//! result reaches the stated look ([`super::dose`]). The instruction check
+//! selection locally, then DOSES each edited control until the measured
+//! result reaches the stated look ([`super::dose`]) — bringing the engine's
+//! own tools where the reply's controls fall short. The instruction check
 //! and the one revision round are `super::develop`'s.
 //!
 //! Everything that touches the outside — the source develop, the segmenter,
@@ -277,8 +278,14 @@ pub struct EditOutcome {
     /// How far the result moved toward each goal, one line (the judge and
     /// the revision read it).
     pub reading: String,
+    /// What the dose could not reach, one line (empty when every goal came
+    /// within [`dose::SHORT_BELOW`]): the revision is asked for it.
+    pub short: String,
     /// The edits as applied, compact (the revision reads it).
     pub applied: String,
+    /// The reading at each stage of the dose: the edits as answered, the
+    /// reply's own controls dosed, the engine's tools, after the guards.
+    pub stages: Vec<(&'static str, String)>,
     /// The typed notes rendering the rationale's deterministic suffix.
     pub notes: Vec<Note>,
 }
@@ -290,8 +297,10 @@ pub use session::EditSession;
 /// The diagnostic dump (`AUTOSHADE_EDIT_DUMP`): what one paid round produced,
 /// in its own folder (`round-1`, `round-2`): the start render that was
 /// measured, its sky and subject masks, the dosed result at the dose's size,
-/// and the parsed reply with the dose (factors, readings). No file name, no
+/// and the parsed reply with the dose (factors, readings, the reading at each
+/// stage). No file name, no
 /// key, no request text.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn dump(
     dir: &Path,
     frame: &image::DynamicImage,
@@ -300,6 +309,7 @@ pub(crate) fn dump(
     reply: &EditReply,
     dosed: &dose::Dosed,
     labels: &[String],
+    stages: &[(&'static str, String)],
 ) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     frame.to_rgb8().save(dir.join("edit-start.png"))?;
@@ -327,8 +337,9 @@ pub(crate) fn dump(
             "groups": labels,
             "factors": dosed.factors,
             "renders": dosed.renders,
-            "held": dosed.held.iter().map(|(g, why)| serde_json::json!({"group": g, "why": why})).collect::<Vec<_>>(),
+            "held": dosed.held.iter().map(|(k, why)| serde_json::json!({"knob": k, "why": why})).collect::<Vec<_>>(),
             "readings": dosed.readings.iter().map(|r| r.line()).collect::<Vec<_>>(),
+            "stages": stages.iter().map(|(s, r)| serde_json::json!({"stage": s, "reading": r})).collect::<Vec<_>>(),
         }
     });
     std::fs::write(dir.join("edit-reply.json"), serde_json::to_string_pretty(&json)?)?;
@@ -371,7 +382,7 @@ pub(crate) fn area_goals(
 /// AS IT STANDS WHEN THE MASK RUNS — the globals and the masks before it
 /// applied — since a range reads the developed pixels, not the source's (a
 /// darkening global edit lets a luminance range take in more of the frame).
-fn coverage_of(m: &crate::recipe::LocalAdjustment, index: usize, plate: &image::DynamicImage, recipe: &EditRecipe) -> Vec<f32> {
+pub(crate) fn coverage_of(m: &crate::recipe::LocalAdjustment, index: usize, plate: &image::DynamicImage, recipe: &EditRecipe) -> Vec<f32> {
     let unranged = crate::recipe::LocalAdjustment { range: None, ..m.clone() };
     let mut cov: Vec<f32> =
         crate::render::preview_mask_coverage(&unranged, plate, recipe).pixels().map(|p| f32::from(p.0[0]) / 255.0).collect();

@@ -77,7 +77,7 @@ fn the_edits_change_only_what_they_name_at_every_dose() {
     assert_eq!(applied.groups.len(), 3, "the globals, the changed mask, the added mask");
     let before = serde_json::to_value(&base).unwrap();
     for f in [[1.0, 1.0, 1.0], [0.5, 2.0, 0.25], [2.5, 0.25, 1.0]] {
-        let r = applied.dosed(&f).unwrap();
+        let r = applied.dosed(&applied.per_group(&f)).unwrap();
         let now = serde_json::to_value(&r).unwrap();
         for (k, v) in before.as_object().unwrap() {
             if !["contrast", "exposure_ev", "color_grade", "masks"].contains(&k.as_str()) {
@@ -92,7 +92,7 @@ fn the_edits_change_only_what_they_name_at_every_dose() {
         assert_eq!(sign_now, sign_before, "the sign's other settings are untouched");
         assert_eq!(r.masks.len(), 3);
     }
-    let half = applied.dosed(&[0.5, 2.0, 0.25]).unwrap();
+    let half = applied.dosed(&applied.per_group(&[0.5, 2.0, 0.25])).unwrap();
     assert!((half.exposure_ev - 0.35).abs() < 1e-5, "0.2 + 0.5 x (0.5 - 0.2): {}", half.exposure_ev);
     assert!((half.contrast - 12.5).abs() < 1e-4, "{}", half.contrast);
     assert_eq!(half.color_grade.shadow_hue, 220.0, "a wheel's hue is a position, never dosed");
@@ -113,7 +113,7 @@ fn a_removed_mask_is_removed_and_the_others_keep_their_groups() {
     let mut r = reply();
     r.masks[0] = MaskEdit { op: MaskOp::Remove, name: "sign".into(), mask: None, range: None, inverted: None, set: vec![], curve: None };
     let applied = edit_apply::apply(&base, &r).unwrap();
-    let out = applied.dosed(&vec![2.0; applied.groups.len()]).unwrap();
+    let out = applied.dosed(&applied.per_group(&vec![2.0; applied.groups.len()])).unwrap();
     assert_eq!(out.masks.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), vec!["Sky", "dark sky"]);
     assert!((out.masks[1].exposure_ev + 1.0).abs() < 1e-5, "the added mask's own dose: {}", out.masks[1].exposure_ev);
 }
@@ -189,16 +189,62 @@ fn the_dose_raises_an_under_done_edit_and_never_moves_an_untouched_control() {
     let r = EditReply { look: "x".into(), global: vec![set("exposure_ev", 0.2)], ..Default::default() };
     let applied = edit_apply::apply(&start, &r).unwrap();
     let goal = |g: AreaStatement| vec![dose::Goal { label: "frame".into(), source: dose::Source::Stated, group: 0, weight: weight.clone(), start: now, goal: g }];
-    let first = look::measure(&look::lab_of_image(&render(&applied.dosed(&[1.0]).unwrap()).unwrap().to_rgb8()), &weight);
+    let first = look::measure(&look::lab_of_image(&render(&applied.dosed(&applied.initial()).unwrap()).unwrap().to_rgb8()), &weight);
     let at_one = dose::progress(&now, &first, &brighter);
-    let d = dose::dose(&applied, &goal(brighter), &start_lab, std::slice::from_ref(&weight), &render).unwrap();
+    let d = dose::dose(&applied, &goal(brighter), &start_lab, &dose::Guards::plain(std::slice::from_ref(&weight)), &render, dose::Stage::own(&applied)).unwrap();
     assert!(d.factors[0] > 1.5, "an under-done edit is raised: {:?} (progress at 1: {at_one:.2})", d.factors);
     assert!((d.readings[0].progress - 1.0).abs() < (at_one - 1.0).abs(), "{:?} vs {at_one}", d.readings);
     assert!(applied.touches_only_its_groups(&d.recipe));
     assert_eq!(d.recipe.contrast, 7.0);
     let darker = AreaStatement { l: now.l.map(|v| (v - 15.0).max(0.0)), ab: now.ab };
-    let d = dose::dose(&applied, &goal(darker), &start_lab, std::slice::from_ref(&weight), &render).unwrap();
-    assert_eq!(d.factors, vec![dose::DOSE_MIN], "an edit the wrong way is cut to the least of itself");
+    let d = dose::dose(&applied, &goal(darker), &start_lab, &dose::Guards::plain(std::slice::from_ref(&weight)), &render, dose::Stage::own(&applied)).unwrap();
+    assert_eq!(d.factors, vec![edit_apply::KNOB_MIN], "an edit the wrong way is cut to the least of itself");
+}
+
+/// A reply mask confined by a luminance RANGE reads the developed pixels:
+/// dosing the global exposure down would let it take in pixels it did not
+/// select as answered. The spill guard refuses that step and holds the
+/// exposure, so the mask's selection stays what the reply chose.
+///
+/// MUTATION: drop the spill check from the line search — the exposure is
+/// dosed down, the selection spreads past `SPILL_MAX` and this goes red.
+#[test]
+fn a_dose_never_lets_a_masks_range_take_in_more_of_the_picture() {
+    let plate = crate::render::Plate::baked(image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(96, 64, |x, _| {
+        let v = (40 + x * 2) as u8;
+        image::Rgb([v, v, v])
+    })));
+    let start = EditRecipe::default();
+    let render = |r: &EditRecipe| -> Result<image::DynamicImage> { Ok(crate::render::develop_preview(&plate, r)) };
+    let start_lab = look::lab_of_image(&render(&start).unwrap().to_rgb8());
+    let mut r = EditReply { look: "x".into(), global: vec![set("exposure_ev", -0.1)], ..Default::default() };
+    r.masks.push(MaskEdit {
+        op: MaskOp::Add,
+        name: "darks".into(),
+        mask: Some(serde_json::json!({"kind": "linear", "zero_x": 0.5, "zero_y": 1.5, "full_x": 0.5, "full_y": 1.0})),
+        range: Some(serde_json::json!({"kind": "luminance", "lo_outer": 0.0, "lo": 0.0, "hi": 0.3, "hi_outer": 0.35})),
+        inverted: None,
+        set: vec![set("saturation", 10.0)],
+        curve: None,
+    });
+    let applied = edit_apply::apply(&start, &r).unwrap();
+    let edited = applied.dosed(&applied.initial()).unwrap();
+    let select = |g: usize, rec: &EditRecipe| coverage_of(&rec.masks[applied.groups[g].mask_index().unwrap()], 0, &plate, rec);
+    let answered = select(1, &edited);
+    assert!(answered.iter().sum::<f32>() > 1.0, "the range selects the dark end");
+    let weight = vec![1.0f32; start_lab.len()];
+    let now = look::measure(&start_lab, &weight);
+    let darker = AreaStatement { l: now.l.map(|v| (v - 25.0).max(0.0)), ab: now.ab };
+    let goals = vec![dose::Goal { label: "frame".into(), source: dose::Source::Stated, group: 0, weight: weight.clone(), start: now, goal: darker }];
+    let weights = vec![weight.clone(), weight];
+    let ranged = vec![(1usize, answered.clone())];
+    let guards = dose::Guards { weights: &weights, ranged: &ranged, select: &select };
+    let d = dose::dose(&applied, &goals, &start_lab, &guards, &render, dose::Stage::own(&applied)).unwrap();
+    let grown: f32 = answered.iter().zip(&select(1, &d.recipe)).map(|(a, n)| (n - a).max(0.0)).sum();
+    assert!(grown <= dose::SPILL_MAX * answered.iter().sum::<f32>(), "spread by {grown}; exposure {}", d.recipe.exposure_ev);
+    assert!(d.held.iter().any(|(k, why)| applied.knobs()[*k].key == "exposure_ev" && why.contains("range")), "the exposure is held: {:?}", d.held);
+    let free = dose::dose(&applied, &goals, &start_lab, &dose::Guards::plain(&weights), &render, dose::Stage::own(&applied)).unwrap();
+    assert!(free.recipe.exposure_ev < d.recipe.exposure_ev - 0.1, "unguarded, the exposure would go further: {} vs {}", free.recipe.exposure_ev, d.recipe.exposure_ev);
 }
 
 /// An expected look for a mask is read over the mask's own coverage, and its
@@ -216,20 +262,22 @@ fn a_masks_goal_is_read_over_its_coverage() {
     r.masks.remove(0);
     r.expect = vec![Expect { area: "dark sky".into(), look: AreaStatement { l: [5.0, 10.0, 15.0, 20.0, 30.0], ab: [[0.0, -20.0]; 3] } }];
     let applied = edit_apply::apply(&start, &r).unwrap();
-    let edited = applied.dosed(&[1.0]).unwrap();
+    let edited = applied.dosed(&applied.initial()).unwrap();
     let (goals, coverage) = mask_goals(&applied, &edited, &plate, &lab, &r);
     assert_eq!((goals.len(), coverage.len()), (1, 1));
     assert!(goals[0].start.share > 0.2 && goals[0].start.share < 0.8, "{}", goals[0].start.share);
 }
 
 /// THE EDIT PROBE (a measurement, not a gate) over a stated-look dump and a
-/// canned reply: `AUTOSHADE_EDIT_PROBE_DIR` = a dump folder holding
-/// `statement-frame.png`, `statement-sky.png` (and `statement-subject.png`,
-/// `statement-place-1.png` when present); `AUTOSHADE_EDIT_PROBE_REPLY` = a
-/// file with the reply's JSON; optional `AUTOSHADE_EDIT_PROBE_OUT` for the
-/// start and the result. An `ai` object selection is cut from the dump's
-/// first place mask (no segmenter runs). Prints the groups, the factors, the
-/// readings and each mask's ring change.
+/// canned reply, through the session's own path (`EditSession::lay`: the
+/// reply's controls dosed, then the engine's tools, then the guards):
+/// `AUTOSHADE_EDIT_PROBE_DIR` = a dump folder holding `statement-frame.png`,
+/// `statement-sky.png` (and `statement-subject.png`, `statement-place-1.png`
+/// when present); `AUTOSHADE_EDIT_PROBE_REPLY` = a file with the reply's
+/// JSON; optional `AUTOSHADE_EDIT_PROBE_OUT` for the start and the result.
+/// The fakes cut an `ai` sky from the dump's sky, a subject from its
+/// subject, an object from its first place mask (no segmenter runs). Prints
+/// the reading at each stage, the notes and the edits as applied.
 #[test]
 #[ignore = "a measurement over a stated-look dump"]
 fn edit_probe_on_a_dump() {
@@ -242,70 +290,62 @@ fn edit_probe_on_a_dump() {
     let frame = load("statement-frame.png").expect("the frame").thumbnail(dose::DOSE_EDGE, dose::DOSE_EDGE);
     let (w, h) = (frame.width(), frame.height());
     let gray = |n: &str| load(n).map(|i| mask_at(&i.to_luma8(), w, h));
+    let (sky, subject, place) = (gray("statement-sky.png"), gray("statement-subject.png"), gray("statement-place-1.png"));
     let text = std::fs::read_to_string(reply).unwrap();
-    let measured = measure_areas(&frame, gray("statement-sky.png").as_ref(), gray("statement-subject.png").as_ref());
-    let names: Vec<AreaName> = measured.looks.iter().map(|(n, _)| *n).collect();
-    for (n, a) in &measured.looks {
-        println!("edit probe start {}: L {:?} ab {:?}", n.as_str(), a.l, a.ab);
-    }
-    let r = crate::advisor::edits::parse_edits(&text, &names, &[], 0, &[]).expect("the canned reply parses");
-    println!("edit probe dropped: {:?}", r.dropped);
-    let plate = crate::render::Plate::baked(frame.clone());
-    let start = EditRecipe::default();
-    let mut applied = edit_apply::apply(&start, &r).unwrap();
     let scratch = std::env::temp_dir().join(format!("autoshade-edit-probe-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
-    let place = gray("statement-place-1.png");
-    applied
-        .resolve_masks(|rec| {
+    let plate_frame = frame.clone();
+    let tools = EditTools {
+        source: Box::new(move |_, _| Ok((crate::render::Plate::baked(plate_frame.clone()), EditRecipe::default()))),
+        sky: Box::new(|_| sky.clone().ok_or_else(|| anyhow::anyhow!("no sky in the dump"))),
+        subject: Box::new(|_| subject.clone().ok_or_else(|| anyhow::anyhow!("no subject in the dump"))),
+        reference: Box::new(|_| anyhow::bail!("no references in the probe")),
+        masks: Box::new(|_, rec| {
+            let n = rec.masks.len();
             for (k, m) in rec.masks.iter_mut().enumerate() {
-                if let MaskGeometry::AiMask { raster, .. } = &mut m.mask {
-                    let p = scratch.join(format!("object-{k}.png"));
-                    place.as_ref().expect("the dump's place mask").save(&p).unwrap();
+                if let MaskGeometry::AiMask { subtype, raster, .. } = &mut m.mask {
+                    let cut = match subtype {
+                        2 => sky.as_ref(),
+                        1 => subject.as_ref(),
+                        _ => place.as_ref(),
+                    };
+                    let p = scratch.join(format!("cut-{k}-{subtype}-{n}.png"));
+                    cut.expect("the dump holds this selection").save(&p).unwrap();
                     *raster = Some(p.display().to_string());
                 }
             }
             None
-        })
-        .unwrap();
-    let render = |rec: &EditRecipe| -> Result<image::DynamicImage> { Ok(crate::render::develop_preview(&plate, rec)) };
-    let n = applied.groups.len();
-    let edited = applied.dosed(&vec![1.0; n]).unwrap();
-    let global = applied.groups.iter().position(|g| g.kind == GroupKind::Global).unwrap_or(usize::MAX);
-    let mut goals = area_goals(&measured, &[], &r, global);
-    let (mg, coverage) = mask_goals(&applied, &edited, &plate, &measured.lab, &r);
-    goals.extend(mg);
-    let weights: Vec<Vec<f32>> = (0..n).map(|g| coverage.iter().find(|(k, _)| *k == g).map_or_else(|| vec![1.0; measured.lab.len()], |(_, c)| c.clone())).collect();
+        }),
+        render: Box::new(|_, r| Ok(crate::render::develop_preview(&frame, r))),
+        dump: None,
+    };
+    let cfg = crate::pipeline::advise::tests::stub_cfg("http://127.0.0.1:9");
+    let req = crate::pipeline::GradeRequest::default();
+    let raw = std::path::Path::new("probe.png");
     let started = std::time::Instant::now();
-    let first: Vec<String> = goals
-        .iter()
-        .map(|g| {
-            let lab = look::lab_of_image(&render(&edited).unwrap().to_rgb8());
-            format!("{} {:.0}%", g.label, 100.0 * dose::progress(&g.start, &look::measure(&lab, &g.weight), &g.goal))
-        })
-        .collect();
-    println!("edit probe at factor 1: {}", first.join("; "));
-    let mut d = dose::dose(&applied, &goals, &measured.lab, &weights, &render).unwrap();
-    dose::hold_haloes(&applied, &goals, &mut d, &coverage, (w as usize, h as usize), &render).unwrap();
-    let labels: Vec<String> = applied.groups.iter().map(|g| g.label()).collect();
-    println!("edit probe groups {labels:?} factors {:?} held {:?} renders {}", d.factors, d.held, d.renders);
-    println!("edit probe dosed: {}", d.readings.iter().map(dose::Reading::line).collect::<Vec<_>>().join("; "));
-    let result = render(&d.recipe).unwrap();
-    let rl = look::lab_of_image(&result.to_rgb8());
-    for (g, cov) in &coverage {
-        let mut without = d.factors.clone();
-        without[*g] = 0.0;
-        let bl = look::lab_of_image(&render(&applied.dosed(&without).unwrap()).unwrap().to_rgb8());
-        let clipped = rl.iter().zip(cov).filter(|(p, c)| **c > 0.5 && (p[0] >= 99.0 || p[0] <= 1.0)).count();
-        println!("edit probe {}: ring change {:.2}, clipped inside {clipped}", labels[*g], dose::ring_change(&rl, &bl, cov, w as usize, h as usize));
+    let session = EditSession::prepare(raw, &cfg, &req, None, &[], None, &tools).expect("the start");
+    for (n, a) in &session.measured_looks() {
+        println!("edit probe start {}: L {:?} ab {:?}", n.as_str(), a.l, a.ab);
     }
-    println!("edit probe applied: {}", applied.describe(&d.recipe));
+    let names: Vec<AreaName> = session.measured_looks().iter().map(|(n, _)| *n).collect();
+    let r = crate::advisor::edits::parse_edits(&text, &names, &[], 0, &[]).expect("the canned reply parses");
+    println!("edit probe dropped: {:?}", r.dropped);
+    let out = session.lay(r).expect("the reply is laid and dosed");
+    for (stage, reading) in &out.stages {
+        println!("edit probe {stage}: {reading}");
+    }
+    for n in &out.notes {
+        println!("edit probe note {}: {:?}", n.key.trim(), n.args);
+    }
+    println!("edit probe applied: {}", out.applied);
     println!("edit probe: {w}x{h}, {:.1} s", started.elapsed().as_secs_f32());
-    if let Some(out) = std::env::var_os("AUTOSHADE_EDIT_PROBE_OUT").map(std::path::PathBuf::from) {
-        std::fs::create_dir_all(&out).unwrap();
-        frame.to_rgb8().save(out.join("probe-start.png")).unwrap();
-        result.to_rgb8().save(out.join("probe-result.png")).unwrap();
-        render(&edited).unwrap().to_rgb8().save(out.join("probe-factor-1.png")).unwrap();
+    if let Some(dir) = std::env::var_os("AUTOSHADE_EDIT_PROBE_OUT").map(std::path::PathBuf::from) {
+        std::fs::create_dir_all(&dir).unwrap();
+        frame.to_rgb8().save(dir.join("probe-start.png")).unwrap();
+        let small = crate::render::Plate::baked(frame.clone());
+        crate::render::develop_preview(&small, &without_framing(&out.recipe)).to_rgb8().save(dir.join("probe-result.png")).unwrap();
     }
+    drop(session);
+    drop(tools);
     let _ = std::fs::remove_dir_all(scratch);
 }

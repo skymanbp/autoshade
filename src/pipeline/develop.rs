@@ -235,7 +235,7 @@ impl Checked<'_> {
     /// fails: a check or a revision that cannot be made leaves the develop it
     /// has, and a note says so.
     fn judged(&self, session: &EditSession<'_>, first: EditOutcome) -> (EditRecipe, Verdict, Vec<Note>) {
-        let EditOutcome { recipe: mut held, notes: mut held_notes, reading, applied, .. } = first;
+        let EditOutcome { recipe: mut held, notes: mut held_notes, reading, short, applied, .. } = first;
         // IMAGE 1 of every check: the start — the photograph's initial
         // develop, or the edit as it was before the request.
         let checked = (|| -> Result<(Vec<u8>, Vec<u8>, InstructionJudgement)> {
@@ -258,20 +258,29 @@ impl Checked<'_> {
             }
         };
         (self.say)(&format!("instruction check {:.0}/100 — {}", j1.score, j1.critique));
-        if j1.decision == Decision::Accept {
+        // An accepted develop the dose left SHORT of a goal (a region its
+        // measured numbers say did not get there, the engine's tools
+        // included) is revised all the same: the revision is told what each
+        // region still lacks and which controls are at their end, so it can
+        // bring a control that moves it. Keep-better still decides.
+        if j1.decision == Decision::Accept && short.is_empty() {
             Self::note(&mut held, &mut held_notes, &j1);
             return (held, verdict_of(&j1), held_notes);
         }
-        // The ONE revision round: the hint, the result and the dosed edits go
-        // back to the same call, which answers the edits again.
-        (self.say)("one revision round: the control edits again with the check's hint");
+        // The ONE revision round: the hint, the measured shortfall, the
+        // result and the dosed edits go back to the same call, which answers
+        // the edits again.
+        (self.say)("one revision round: the control edits again with the check's hint and the measured shortfall");
+        let from_check = (j1.decision != Decision::Accept).then(|| j1.hint.clone().or_else(|| j1.defects.clone())).flatten();
+        let measured = (!short.is_empty()).then(|| format!("Measured after the dose: {short}."));
+        let hint = [from_check, measured].into_iter().flatten().collect::<Vec<_>>().join(" ");
         let second = (|| -> Result<(EditOutcome, InstructionJudgement)> {
             let rev = crate::advisor::edits::EditRevision {
                 previous: &applied,
                 progress: &reading,
                 result_jpeg: &after,
                 critique: &j1.critique,
-                hint: j1.hint.as_deref().or(j1.defects.as_deref()),
+                hint: Some(hint.as_str()).filter(|h| !h.is_empty()),
             };
             let out = session.round(Some(rev))?;
             let after2 = self.render(&out.recipe)?;

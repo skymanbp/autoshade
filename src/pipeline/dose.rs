@@ -1,5 +1,5 @@
 //! The DOSE loop: the edits rendered, each touched area and mask measured,
-//! and each group of edits scaled until the result reaches the look stated
+//! and each edited control scaled until the result reaches the look stated
 //! for it — locally, without another model call.
 //!
 //! A GOAL is a region (a base area, or a mask's coverage), what it measured
@@ -7,12 +7,22 @@
 //! look the model stated. A goal's PROGRESS is how far along the straight line
 //! from its start to its goal the result went, in the eleven numbers an area
 //! is measured in (L* at five anchors, (a*, b*) in three tonal bands): 100 %
-//! is on target, 40 % under-done, 160 % overshot. A group's factor is then
-//! moved to the least-squares point of its goals along the change it makes
-//! (the response of a render to a slider is close to linear over one dose
-//! step), bounded, for at most [`DOSE_ROUNDS`] renders; the render nearest
-//! its goals is kept. A group with no goal keeps factor 1.
-//! Untouched controls never move: only the groups' own deltas scale
+//! is on target, 40 % under-done, 160 % overshot.
+//!
+//! Every KNOB — each control an edit changed, each tool the engine brought
+//! (`edit_apply::MASK_TOOLS`) — has its own factor, and the factors are solved
+//! together (bounded, damped Gauss-Newton): the response of every goal's
+//! eleven numbers to each knob is measured by rendering that knob a step
+//! further, the least-squares step toward all the goals is taken within each
+//! knob's bounds, and a step that reads worse is halved. So one global edit
+//! that darkens the sky and the ground alike is set where the two goals'
+//! misses balance, and a second knob that moves them differently (the
+//! highlights against the shadows, a warm temperature against a cool grade)
+//! carries the rest — one factor for a whole group could only scale the
+//! model's mix, never change it. A knob the response says moves its goals the
+//! wrong way falls to its lower bound; one held by its control's range (a
+//! saturation slider at 100) stops responding and the others take over.
+//! Untouched controls never move: only the knobs' own deltas scale
 //! (`edit_apply::Applied::dosed`).
 
 use anyhow::Result;
@@ -24,30 +34,36 @@ use crate::recipe::EditRecipe;
 
 /// The long edge the dose loop renders and measures at. The probes of the
 /// stated-look rounds measured places and rings at 640 px (2026-11-22) and
-/// read the same numbers as at 1024 to a tenth of a ΔE; every dose round is
-/// one render, so the smaller frame keeps a loop of several rounds to
+/// read the same numbers as at 1024 to a tenth of a ΔE; every knob's response
+/// is one render, so the smaller frame keeps a solve of a dozen knobs to
 /// seconds.
 pub const DOSE_EDGE: u32 = 640;
 
-/// The most renders the loop makes after the first.
-pub const DOSE_ROUNDS: usize = 6;
+/// The most Gauss-Newton rounds per solve (each: one render per free knob
+/// for the response, up to three for the step).
+pub const DOSE_ROUNDS: usize = 4;
 
-/// The bounds on a group's factor: a model's edit is never cut below a
-/// quarter of itself nor pushed past two and a half times. Measured on the
-/// cafe dump (2026-11-22): a sign edit the model under-dosed to 18 % of its
-/// stated look reached its saturation slider's end (45 -> 100) at 2.5, so
-/// past that a group only pushes its other sliders off their ranges — the
-/// edit itself is then wrong, which is the judge's to say, not the dose's.
-pub const DOSE_MIN: f32 = 0.25;
-pub const DOSE_MAX: f32 = 2.5;
-
-/// A least-squares factor within this of the current one is on target: the
-/// loop stops.
-pub const DOSE_TOLERANCE: f32 = 0.1;
+/// A round that lowers the mean miss by less than this share of it ends the
+/// solve.
+pub const DOSE_TOLERANCE: f32 = 0.01;
 
 /// A goal nearer its start than this (Euclidean, over the eleven numbers) asks
 /// for no change worth dosing: a judge cannot see it.
 pub const GOAL_MIN_DISTANCE: f32 = 2.0;
+
+/// A goal the reply's own knobs leave under this share of its way is SHORT:
+/// the engine brings its tools for it (`edit_session`). Four fifths: the
+/// cafe dump's sign stopped at 49 % with its saturation at 100, the canyon's
+/// sky at 41 % with only global knobs to move it — both plainly short of
+/// what the model said it wanted; a goal at 80 % reads as carried out.
+pub const SHORT_BELOW: f32 = 0.8;
+
+/// The cost of an engine tool's distance from 0, per unit squared, against
+/// the squared misses (ΔE²) of the goals' numbers: the engine adds the least
+/// change that gets a region there and leaves a tool that buys little at 0.
+/// A tool five units out (50 on a slider) costs what a 10-ΔE miss in one of
+/// a goal's eleven numbers does.
+pub const TOOL_RIDGE: f64 = 4.0;
 
 /// The clipping guard: a dose may not leave more than this share of a
 /// region's pixels newly clipped (L* ≥ 99 or ≤ 1) beyond what the model's own
@@ -61,6 +77,42 @@ pub const CLIP_GROWTH_MAX: f32 = 0.01;
 /// 2026-11-22: the reverse fit's colour field left a visible magenta halo of
 /// 1.95 in that ring around the sign, and a mask-confined edit read 0.02.
 pub const HALO_RING_DE_MAX: f32 = 1.0;
+
+/// The spill guard: a reply's mask whose selection is confined by a RANGE
+/// (luminance or colour) reads the developed pixels, so a dose of the global
+/// controls changes WHICH pixels it selects — the canyon dump of 2026-11-22:
+/// the global exposure dosed from -0.6 to -1.2 EV let the far mesas' range
+/// (luminance under 0.55) take in the pale haze above them, and the mesas'
+/// warm tint painted it as an orange slab. A step may not grow such a mask's
+/// selection by more than this share of what it selected as answered.
+pub const SPILL_MAX: f32 = 0.1;
+
+/// What the guards read besides the goals.
+pub struct Guards<'a> {
+    /// The pixels each group acts on (the whole frame for the globals, a
+    /// mask's coverage), for the clipping guard.
+    pub weights: &'a [Vec<f32>],
+    /// Each reply mask confined by a range: its group and its selection as
+    /// answered.
+    pub ranged: &'a [(usize, Vec<f32>)],
+    /// A ranged group's selection under a recipe.
+    pub select: &'a dyn Fn(usize, &EditRecipe) -> Vec<f32>,
+}
+
+impl<'a> Guards<'a> {
+    /// No ranged masks: the clipping guard alone.
+    #[cfg(test)]
+    pub fn plain(weights: &'a [Vec<f32>]) -> Self {
+        Guards { weights, ranged: &[], select: &|_, _| Vec::new() }
+    }
+}
+
+/// How much `now` selects beyond `answered`, as a share of `answered`.
+fn spill(answered: &[f32], now: &[f32]) -> f32 {
+    let base: f32 = answered.iter().sum();
+    let grown: f32 = answered.iter().zip(now).map(|(a, n)| (n - a).max(0.0)).sum();
+    if base > 0.0 { grown / base } else if grown > 0.0 { f32::INFINITY } else { 0.0 }
+}
 
 /// Where a goal comes from — named in the reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +129,8 @@ pub struct Goal {
     /// "sky", or a mask's name.
     pub label: String,
     pub source: Source,
-    /// The group of edits responsible for it.
+    /// The group of edits responsible for it (`usize::MAX`: none — the
+    /// globals were not edited).
     pub group: usize,
     pub weight: Vec<f32>,
     pub start: AreaLook,
@@ -91,6 +144,9 @@ pub struct Reading {
     pub source: Source,
     /// 1.0 = on target.
     pub progress: f32,
+    /// What it still lacks, in words ("12 L* darker, 6 b* toward blue"),
+    /// when it is short.
+    pub short: Option<String>,
 }
 
 impl Reading {
@@ -104,16 +160,37 @@ impl Reading {
     }
 }
 
+/// Which knobs one solve may move, from where.
+pub struct Stage {
+    /// Per knob: may this solve move it?
+    pub free: Vec<bool>,
+    /// The factors it starts from.
+    pub from: Vec<f32>,
+    /// Per group: the clipped share allowed (a later stage keeps the first's
+    /// allowance, so stages cannot compound it). `None`: read at `from`.
+    pub allowance: Option<Vec<f32>>,
+}
+
+impl Stage {
+    /// The reply's own knobs, from the edits as given.
+    pub fn own(applied: &Applied) -> Self {
+        Stage { free: applied.knobs().iter().map(|k| !k.tool).collect(), from: applied.initial(), allowance: None }
+    }
+}
+
 /// What the loop settled on.
 #[derive(Debug, Clone)]
 pub struct Dosed {
     pub recipe: EditRecipe,
+    /// One factor per knob (`Applied::knobs`).
     pub factors: Vec<f32>,
     pub readings: Vec<Reading>,
     /// Renders made (the first included).
     pub renders: usize,
-    /// Groups whose dose a guard held, and which guard.
+    /// KNOBS a guard held where they were, and which guard.
     pub held: Vec<(usize, &'static str)>,
+    /// Per group: the clipped share allowed.
+    pub allowance: Vec<f32>,
 }
 
 fn vector(a: &AreaLook) -> [f32; 11] {
@@ -142,8 +219,24 @@ pub fn distance(start: &AreaLook, goal: &AreaStatement) -> f32 {
     s.iter().zip(&g).map(|(a, b)| (a - b) * (a - b)).sum::<f32>().sqrt()
 }
 
-fn miss(now: &AreaLook, goal: &AreaStatement) -> f32 {
-    distance(now, goal)
+/// What a region still lacks of its goal, in words: the mean L* over the
+/// anchors and the mean a* and b* over the bands, each named when it is 2 or
+/// more.
+pub fn lacking(now: &AreaLook, goal: &AreaStatement) -> Option<String> {
+    let dl = (0..5).map(|k| goal.l[k] - now.l[k]).sum::<f32>() / 5.0;
+    let da = (0..3).map(|k| goal.ab[k][0] - now.ab[k][0]).sum::<f32>() / 3.0;
+    let db = (0..3).map(|k| goal.ab[k][1] - now.ab[k][1]).sum::<f32>() / 3.0;
+    let mut parts = Vec::new();
+    if dl.abs() >= 2.0 {
+        parts.push(format!("{:.0} L* {}", dl.abs(), if dl < 0.0 { "darker" } else { "brighter" }));
+    }
+    if da.abs() >= 2.0 {
+        parts.push(format!("{:.0} a* {}", da.abs(), if da > 0.0 { "toward magenta-red" } else { "toward green" }));
+    }
+    if db.abs() >= 2.0 {
+        parts.push(format!("{:.0} b* {}", db.abs(), if db > 0.0 { "toward yellow" } else { "toward blue" }));
+    }
+    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
 fn clipped_share(lab: &[[f32; 3]], weight: &[f32]) -> f32 {
@@ -163,20 +256,109 @@ struct Eval {
     lab: Vec<[f32; 3]>,
     /// Each goal's region as the render measures.
     now: Vec<AreaLook>,
-    progress: Vec<f32>,
     err: f32,
+}
+
+impl Eval {
+    /// The goals' numbers, concatenated.
+    fn numbers(&self) -> Vec<f32> {
+        self.now.iter().flat_map(vector).collect()
+    }
+}
+
+/// Solve `a x = b` (small, symmetric positive definite after damping) by
+/// Gaussian elimination with partial pivoting.
+fn solve_linear(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
+    let n = b.len();
+    for c in 0..n {
+        let p = (c..n).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))?;
+        if a[p][c].abs() < 1e-12 {
+            return None;
+        }
+        a.swap(c, p);
+        b.swap(c, p);
+        let pivot = a[c].clone();
+        for r in c + 1..n {
+            let m = a[r][c] / pivot[c];
+            for (v, u) in a[r].iter_mut().zip(&pivot).skip(c) {
+                *v -= m * u;
+            }
+            b[r] -= m * b[c];
+        }
+    }
+    let mut x = vec![0.0; n];
+    for r in (0..n).rev() {
+        let s: f64 = (r + 1..n).map(|k| a[r][k] * x[k]).sum();
+        x[r] = (b[r] - s) / a[r][r];
+    }
+    Some(x)
+}
+
+/// The damped least-squares step over the knobs `cols` (their measured
+/// responses `jac`, per unit of factor) toward the residual `r`, within the
+/// bounds: a knob whose step would cross its bound is held there and the
+/// others re-solved without it.
+fn bounded_step(jac: &[Vec<f64>], r: &[f64], x: &[f32], cols: &[usize], bounds: &dyn Fn(usize) -> (f32, f32), ridge: &dyn Fn(usize) -> f64) -> Vec<f32> {
+    let mut step = vec![0.0f32; x.len()];
+    let mut active: Vec<usize> = (0..cols.len()).collect();
+    let mut rest = r.to_vec();
+    for _ in 0..=cols.len() {
+        if active.is_empty() {
+            break;
+        }
+        let p = active.len();
+        let mut a = vec![vec![0.0f64; p]; p];
+        let mut b = vec![0.0f64; p];
+        for (i, &ci) in active.iter().enumerate() {
+            for (j, &cj) in active.iter().enumerate() {
+                a[i][j] = jac[ci].iter().zip(&jac[cj]).map(|(u, v)| u * v).sum();
+            }
+            // A tool's ridge pulls it toward 0: the gradient of
+            // `ridge * x^2` at the step's end, linearised.
+            b[i] = jac[ci].iter().zip(&rest).map(|(u, v)| u * v).sum::<f64>() - ridge(cols[ci]) * f64::from(x[cols[ci]]);
+            a[i][i] += ridge(cols[ci]);
+        }
+        // Levenberg's damping: a knob with a weak response is not sent to
+        // the far end of its range on the strength of a linear guess.
+        for (i, row) in a.iter_mut().enumerate() {
+            row[i] = row[i] * 1.1 + 1e-6;
+        }
+        let Some(d) = solve_linear(a, b) else { break };
+        let mut crossed = None;
+        for (i, &ci) in active.iter().enumerate() {
+            let k = cols[ci];
+            let (lo, hi) = bounds(k);
+            let want = x[k] + d[i] as f32;
+            if want < lo - 1e-6 || want > hi + 1e-6 {
+                crossed = Some((i, want.clamp(lo, hi) - x[k]));
+                break;
+            }
+            step[k] = d[i] as f32;
+        }
+        let Some((i, held)) = crossed else { break };
+        let ci = active.remove(i);
+        step[cols[ci]] = held;
+        for (v, u) in rest.iter_mut().zip(&jac[ci]) {
+            *v -= u * f64::from(held);
+        }
+        for &cj in &active {
+            step[cols[cj]] = 0.0;
+        }
+    }
+    step
 }
 
 /// The dose loop. `render` develops a recipe at [`DOSE_EDGE`] (the plate the
 /// goals' weights were read on); `start_lab` is the start render's Lab;
-/// `group_weights[g]` the pixels group `g` acts on (the whole frame for the
-/// globals, a mask's coverage) for the clipping guard.
+/// `guards` what the clipping and the spill guards read; `stage` which knobs
+/// move, from where.
 pub fn dose(
     applied: &Applied,
     goals: &[Goal],
     start_lab: &[[f32; 3]],
-    group_weights: &[Vec<f32>],
+    guards: &Guards<'_>,
     render: &dyn Fn(&EditRecipe) -> Result<DynamicImage>,
+    stage: Stage,
 ) -> Result<Dosed> {
     let n = applied.groups.len();
     // A diagnostic switch: each dose tried, its miss and its progress.
@@ -184,116 +366,110 @@ pub fn dose(
     let eval = |f: &[f32]| -> Result<Eval> {
         let recipe = applied.dosed(f)?;
         let lab = look::lab_of_image(&render(&recipe)?.to_rgb8());
-        let mut progress = Vec::with_capacity(goals.len());
-        let mut now = Vec::with_capacity(goals.len());
-        let mut err = 0.0f32;
-        for g in goals {
-            let m = look::measure(&lab, &g.weight);
-            progress.push(self::progress(&g.start, &m, &g.goal));
-            err += miss(&m, &g.goal);
-            now.push(m);
-        }
-        let err = err / goals.len().max(1) as f32;
+        let now: Vec<AreaLook> = goals.iter().map(|g| look::measure(&lab, &g.weight)).collect();
+        let err = now.iter().zip(goals).map(|(m, g)| distance(m, &g.goal)).sum::<f32>() / goals.len().max(1) as f32;
         if trace {
-            eprintln!("dose {f:?}: mean miss {err:.2}, progress {progress:?}");
+            let p: Vec<String> = goals.iter().zip(&now).map(|(g, m)| format!("{} {:.0}%", g.label, 100.0 * progress(&g.start, m, &g.goal))).collect();
+            eprintln!("dose {f:?}: mean miss {err:.2}, {}", p.join(", "));
         }
-        Ok(Eval { recipe, lab, now, progress, err })
+        Ok(Eval { recipe, lab, now, err })
     };
     let clip_growth = |lab: &[[f32; 3]], g: usize| {
-        let w = &group_weights[g];
+        let w = &guards.weights[g];
         clipped_share(lab, w) - clipped_share(start_lab, w)
     };
-    let mut f = vec![1.0f32; n];
-    let first = eval(&f)?;
-    let allowance: Vec<f32> = (0..n).map(|g| clip_growth(&first.lab, g).max(0.0) + CLIP_GROWTH_MAX).collect();
-    let mut cap = vec![DOSE_MAX; n];
+    let mut x = stage.from.clone();
+    let mut cur = eval(&x)?;
+    let allowance = stage.allowance.unwrap_or_else(|| (0..n).map(|g| clip_growth(&cur.lab, g).max(0.0) + CLIP_GROWTH_MAX).collect());
     let mut held: Vec<(usize, &'static str)> = Vec::new();
     let mut renders = 1usize;
-    let mut best = (first.err, f.clone(), first);
-    let mut last = best.2.now.clone();
-    // A dose that read worse than the best so far is not followed: the next
-    // try is halfway back toward the best (a line search), since one factor
-    // per group cannot follow a response that bends.
-    let mut halfway: Option<Vec<f32>> = None;
-    for _ in 0..DOSE_ROUNDS {
-        let next = match halfway.take() {
-            Some(t) => t,
-            None => match least_squares(goals, &last, &f, &cap) {
-                Some(next) => next,
-                None => break,
-            },
-        };
-        if next.iter().zip(&f).all(|(a, b)| (a - b).abs() <= 1e-3) {
-            break;
-        }
-        let e = eval(&next)?;
-        renders += 1;
-        let mut ok = true;
-        for g in 0..n {
-            if next[g] > f[g] && clip_growth(&e.lab, g) > allowance[g] {
-                cap[g] = f[g].max(1.0).min(cap[g]);
-                if !held.iter().any(|(h, _)| *h == g) {
-                    held.push((g, "clipping"));
+    let free: Vec<usize> = (0..x.len()).filter(|&k| stage.free.get(k).copied().unwrap_or(false)).collect();
+    let bounds = |k: usize| applied.bounds(k);
+    if !goals.is_empty() && !free.is_empty() {
+        // A knob whose step a guard refuses at every length is held where
+        // it is and the rest solved again without it: the global exposure
+        // that would let a mask's range spread is held, the colour knobs
+        // beside it still move.
+        let mut free = free;
+        let mut rounds = 0;
+        while rounds < DOSE_ROUNDS && !free.is_empty() {
+            let base = cur.numbers();
+            let target: Vec<f32> = goals.iter().flat_map(|g| stated(&g.goal)).collect();
+            let r: Vec<f64> = target.iter().zip(&base).map(|(t, b)| f64::from(t - b)).collect();
+            // Each free knob's response, a step further (back, at its end).
+            let (mut jac, mut cols) = (Vec::new(), Vec::new());
+            for &k in &free {
+                let (lo, hi) = bounds(k);
+                let unit = if applied.knobs()[k].tool { 1.0 } else { 0.5 };
+                let h = if x[k] + unit <= hi { unit } else if x[k] - unit >= lo { -unit } else { continue };
+                let mut probe = x.clone();
+                probe[k] += h;
+                let e = eval(&probe)?;
+                renders += 1;
+                let col: Vec<f64> = e.numbers().iter().zip(&base).map(|(a, b)| f64::from(a - b) / f64::from(h)).collect();
+                if col.iter().any(|v| v.abs() > 1e-4) {
+                    jac.push(col);
+                    cols.push(k);
                 }
-                ok = false;
+            }
+            if cols.is_empty() {
+                break;
+            }
+            let ridge = |k: usize| if applied.knobs()[k].tool { TOOL_RIDGE } else { 0.0 };
+            let step = bounded_step(&jac, &r, &x, &cols, &bounds, &ridge);
+            let (mut accepted, mut enough, mut guarded) = (false, false, None::<&'static str>);
+            for t in [1.0f32, 0.5, 0.25] {
+                let next: Vec<f32> = x.iter().zip(&step).enumerate().map(|(k, (a, s))| (a + t * s).clamp(bounds(k).0.min(*a), bounds(k).1.max(*a))).collect();
+                if next.iter().zip(&x).all(|(a, b)| (a - b).abs() <= 1e-4) {
+                    break;
+                }
+                let e = eval(&next)?;
+                renders += 1;
+                let clips = (0..n).any(|g| clip_growth(&e.lab, g) > allowance[g]);
+                let spills = guards.ranged.iter().any(|(g, answered)| spill(answered, &(guards.select)(*g, &e.recipe)) > SPILL_MAX);
+                if clips || spills {
+                    guarded = Some(if clips { "clipping" } else { "a mask's range taking in more of the picture" });
+                    continue;
+                }
+                if e.err < cur.err {
+                    enough = cur.err - e.err >= DOSE_TOLERANCE * cur.err;
+                    accepted = true;
+                    x = next;
+                    cur = e;
+                    break;
+                }
+            }
+            if accepted {
+                rounds += 1;
+                if !enough {
+                    break;
+                }
+            } else if let Some(why) = guarded {
+                // The knob that moves the picture most in the refused step.
+                let size = |i: usize| f64::from(step[cols[i]].abs()) * jac[i].iter().map(|v| v * v).sum::<f64>().sqrt();
+                let Some(worst) = (0..cols.len()).max_by(|&a, &b| size(a).total_cmp(&size(b))) else { break };
+                let k = cols[worst];
+                free.retain(|&f| f != k);
+                held.push((k, why));
+            } else {
+                break;
             }
         }
-        if !ok {
-            continue;
-        }
-        if e.err < best.0 {
-            f = next;
-            last = e.now.clone();
-            best = (e.err, f.clone(), e);
-        } else {
-            halfway = Some(f.iter().zip(&next).map(|(a, b)| 0.5 * (a + b)).collect());
-        }
     }
-    let (_, factors, chosen) = best;
-    let readings = goals
-        .iter()
-        .zip(&chosen.progress)
-        .map(|(g, &p)| Reading { label: g.label.clone(), source: g.source, progress: p })
-        .collect();
-    Ok(Dosed { recipe: chosen.recipe, factors, readings, renders, held })
+    let readings = readings_of(goals, &cur.now);
+    Ok(Dosed { recipe: cur.recipe, factors: x, readings, renders, held, allowance })
 }
 
-/// Each group's next factor: the least-squares point of its goals along
-/// the change it made at factor `f` (taken as linear in the factor), so a
-/// goal the edits cannot reach in some of its numbers (a hue a pure exposure
-/// edit cannot give) does not push the numbers they can reach past their
-/// mark. A group that moves its goals the WRONG way is cut to the least of
-/// itself (scaling cannot turn a direction; the judge names it); one that
-/// moves them a little the right way — a token edit that under-uses its
-/// target — is raised as far as the bounds allow. `None` when no group has
-/// anywhere to go.
-fn least_squares(goals: &[Goal], now: &[AreaLook], f: &[f32], cap: &[f32]) -> Option<Vec<f32>> {
-    let mut next = f.to_vec();
-    let mut moved = false;
-    for (g, factor) in next.iter_mut().enumerate() {
-        let (mut num, mut den) = (0.0f64, 0.0f64);
-        for (goal, m) in goals.iter().zip(now).filter(|(goal, _)| goal.group == g) {
-            let (s, n, t) = (vector(&goal.start), vector(m), stated(&goal.goal));
-            for k in 0..11 {
-                let d = f64::from(n[k] - s[k]);
-                num += f64::from(t[k] - s[k]) * d;
-                den += d * d;
-            }
-        }
-        if den < 1e-6 {
-            continue;
-        }
-        let q = (num / den) as f32;
-        if !q.is_finite() || (q - 1.0).abs() <= DOSE_TOLERANCE {
-            continue;
-        }
-        let want = if q <= 0.0 { DOSE_MIN } else { (*factor * q).clamp(DOSE_MIN, cap[g]) };
-        if (want - *factor).abs() > 1e-3 {
-            *factor = want;
-            moved = true;
-        }
-    }
-    moved.then_some(next)
+/// Each goal's reading over its region as measured now.
+pub fn readings_of(goals: &[Goal], now: &[AreaLook]) -> Vec<Reading> {
+    goals
+        .iter()
+        .zip(now)
+        .map(|(g, m)| {
+            let p = progress(&g.start, m, &g.goal);
+            Reading { label: g.label.clone(), source: g.source, progress: p, short: (p < SHORT_BELOW).then(|| lacking(m, &g.goal)).flatten() }
+        })
+        .collect()
 }
 
 /// `core` (true where a mask covers at least half) dilated by `r` pixels,
@@ -359,8 +535,8 @@ pub fn ring_change(a: &[[f32; 3]], b: &[[f32; 3]], coverage: &[f32], w: usize, h
 
 /// The halo guard over a settled dose: each mask group whose ring change
 /// (its edits against the same recipe without them) passes
-/// [`HALO_RING_DE_MAX`] is halved, at most three times; the readings are
-/// then taken again on the recipe that stands.
+/// [`HALO_RING_DE_MAX`] has its knobs halved, at most three times; the
+/// readings are then taken again on the recipe that stands.
 pub fn hold_haloes(
     applied: &Applied,
     goals: &[Goal],
@@ -374,19 +550,26 @@ pub fn hold_haloes(
         if !matches!(applied.groups[*g].kind, GroupKind::Mask(_)) {
             continue;
         }
+        let mine: Vec<usize> = (0..dosed.factors.len()).filter(|&k| applied.knobs()[k].group == *g).collect();
         for _ in 0..3 {
             let mut without = dosed.factors.clone();
-            without[*g] = 0.0;
+            for &k in &mine {
+                without[k] = 0.0;
+            }
             let a = look::lab_of_image(&render(&applied.dosed(&dosed.factors)?)?.to_rgb8());
             let b = look::lab_of_image(&render(&applied.dosed(&without)?)?.to_rgb8());
             dosed.renders += 2;
             if ring_change(&a, &b, cov, size.0, size.1) <= HALO_RING_DE_MAX {
                 break;
             }
-            dosed.factors[*g] *= 0.5;
+            for &k in &mine {
+                dosed.factors[k] *= 0.5;
+            }
             changed = true;
-            if !dosed.held.iter().any(|(h, _)| h == g) {
-                dosed.held.push((*g, "a halo at its edge"));
+            for &k in &mine {
+                if !dosed.held.iter().any(|(h, _)| *h == k) {
+                    dosed.held.push((k, "a halo at its edge"));
+                }
             }
         }
     }
@@ -394,10 +577,8 @@ pub fn hold_haloes(
         dosed.recipe = applied.dosed(&dosed.factors)?;
         let lab = look::lab_of_image(&render(&dosed.recipe)?.to_rgb8());
         dosed.renders += 1;
-        dosed.readings = goals
-            .iter()
-            .map(|g| Reading { label: g.label.clone(), source: g.source, progress: progress(&g.start, &look::measure(&lab, &g.weight), &g.goal) })
-            .collect();
+        let now: Vec<AreaLook> = goals.iter().map(|g| look::measure(&lab, &g.weight)).collect();
+        dosed.readings = readings_of(goals, &now);
     }
     Ok(())
 }

@@ -475,8 +475,12 @@ result. The edits as applied: {}. How far it moved: {}. A reviewer compared it w
             BoundedUntrustedText::new(rev.critique, DIRECTION_MAX_BYTES * 2, &[])
         ));
         if let Some(h) = rev.hint.map(str::trim).filter(|h| !h.is_empty()) {
-            text.push_str(&format!(" What is missing: \"{}\"", BoundedUntrustedText::new(h, DIRECTION_MAX_BYTES * 2, &[])));
+            text.push_str(&format!(" What is missing: \"{}\"", BoundedUntrustedText::new(h, DIRECTION_MAX_BYTES * 4, &[])));
         }
+        text.push_str(
+            "
+Where a region is still short and the controls that carried it are at the end of their range, or cannot move what it lacks, bring a DIFFERENT control that can: a mask for one region the global controls move together with another (the sky darker than the ground), the mask's Color swatch (toning_hue and toning_amount) for a colour a near-neutral surface lacks, which saturation and hue cannot give it, a curve or the highlights and shadows for one band of tones.",
+        );
         text.push_str(
             "\nAnswer the edits again, RELATIVE TO THE CONTROLS NOW listed above (not to the first result), so the \
 finished picture carries out the brief FULLY: go further wherever it is under-done; pull back only where the \

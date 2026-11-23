@@ -2,12 +2,21 @@
 //!
 //! An edit names only what it changes; everything else is the start's,
 //! byte for byte. The edits fall into GROUPS — the global controls as one
-//! group, each mask the reply adds or changes as one — and a group's dose is
-//! ONE factor on its deltas relative to the start: 1 is the edits as the
-//! model gave them, 0.5 half of each change, 2 twice it. A removed mask is
-//! removed whatever the dose. Only the numbers a group changed are dosed —
-//! slider values, HSL cells, colour-grade fields, curve points — never a
-//! selection, a name, a switch or anything the edits did not mention.
+//! group, each mask the reply adds or changes as one — and each control a
+//! group changed is one KNOB, dosed by its own factor on its delta relative
+//! to the start: 1 is the edit as the model gave it, 0.5 half of the change,
+//! 2 twice it. A removed mask is removed whatever the dose. Only the numbers
+//! a group changed are dosed — slider values, HSL cells, colour-grade
+//! fields, curve points — never a selection, a name, a switch or anything
+//! the edits did not mention.
+//!
+//! The engine may bring TOOLS where the model's own knobs cannot reach the
+//! look stated for a region ([`MASK_TOOLS`]): adjustments inside a mask that
+//! is NEW — one the reply added, or one the engine adds itself for an area
+//! (its sky, its ground) the global knobs cannot separate. A tool knob moves
+//! its adjustment from the default by whole units, either way, and a mask
+//! the engine added whose tools all stay at 0 is not written. Nothing the
+//! start had, and no mask the reply only changed, ever gains a tool.
 
 use anyhow::{Context, Result};
 use serde_json::{Map, Value, json};
@@ -38,14 +47,26 @@ pub struct Group {
     /// Its selection is new (added, or changed by the reply): the mask cutter
     /// gives it pixels before any render.
     new_selection: bool,
+    /// Its new selection has been cut.
+    resolved: bool,
+    /// The engine's tools in this mask (keys of [`MASK_TOOLS`]).
+    tools: Vec<String>,
+    /// A mask the ENGINE added for an area, not the reply.
+    pub engine: bool,
 }
 
 impl Group {
     pub fn label(&self) -> String {
         match &self.kind {
             GroupKind::Global => "the global controls".into(),
+            GroupKind::Mask(n) if self.engine => format!("the engine's mask \"{n}\""),
             GroupKind::Mask(n) => format!("mask \"{n}\""),
         }
+    }
+
+    /// May the engine bring tools into it (a mask that is new)?
+    pub fn takes_tools(&self) -> bool {
+        self.added && matches!(self.kind, GroupKind::Mask(_))
     }
 
     /// Its index among the edited recipe's masks (a mask group).
@@ -54,12 +75,47 @@ impl Group {
     }
 }
 
+/// One dosable number: a control a group changed, or an engine tool.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Knob {
+    pub group: usize,
+    pub key: String,
+    pub tool: bool,
+}
+
+/// The engine's tools inside a new mask: the adjustment, the unit a tool
+/// knob moves it by, and the bounds of that knob in units. Exposure, contrast
+/// and saturation move a region's tones and colourfulness; Temp and Tint
+/// shift its colour along the two white-balance axes; the Color swatch
+/// (`toning_amount`, its hue set toward the colour the region still lacks)
+/// shifts every pixel's chroma the same way — the one tool that turns a
+/// near-neutral surface (a faded sign) toward a colour, which a saturation
+/// or a hue slider cannot, since both only scale or turn the colour a pixel
+/// already has. The bounds reach each slider's legal range (`EditRecipe::
+/// clamp` holds the value there).
+pub const MASK_TOOLS: [(&str, f64, f32, f32); 6] = [
+    ("exposure_ev", 0.25, -8.0, 8.0),
+    ("contrast", 10.0, -6.0, 6.0),
+    ("saturation", 10.0, -10.0, 10.0),
+    ("temperature", 10.0, -10.0, 10.0),
+    ("tint", 10.0, -10.0, 10.0),
+    ("toning_amount", 10.0, 0.0, 10.0),
+];
+
+/// The bounds on a reply's own knob: never cut below a quarter of itself
+/// (the model asked for it; a knob that moves its regions the wrong way is
+/// the judge's to name) nor pushed past four times.
+pub const KNOB_MIN: f32 = 0.25;
+pub const KNOB_MAX: f32 = 4.0;
+
 /// The edits laid on a start: both recipes as JSON, and the groups.
 #[derive(Debug, Clone)]
 pub struct Applied {
     start: Value,
     edited: Value,
     pub groups: Vec<Group>,
+    /// Every dosable number, group by group.
+    knobs: Vec<Knob>,
     /// Edits that could not be laid on, and why.
     pub dropped: Vec<(String, String)>,
 }
@@ -194,7 +250,7 @@ pub fn apply(start: &EditRecipe, reply: &EditReply) -> Result<Applied> {
                 }
                 pending.push((
                     i,
-                    Group { kind: GroupKind::Mask(e.name.clone()), keys, mask_index: None, mask_start: Some(before), added: false, new_selection: e.mask.is_some() },
+                    Group { kind: GroupKind::Mask(e.name.clone()), keys, mask_index: None, mask_start: Some(before), added: false, new_selection: e.mask.is_some(), resolved: false, tools: Vec::new(), engine: false },
                 ));
             }
             MaskOp::Add => {
@@ -219,7 +275,7 @@ pub fn apply(start: &EditRecipe, reply: &EditReply) -> Result<Applied> {
                 masks.push(m);
                 pending.push((
                     masks.len() - 1,
-                    Group { kind: GroupKind::Mask(e.name.clone()), keys, mask_index: None, mask_start: Some(base), added: true, new_selection: true },
+                    Group { kind: GroupKind::Mask(e.name.clone()), keys, mask_index: None, mask_start: Some(base), added: true, new_selection: true, resolved: false, tools: Vec::new(), engine: false },
                 ));
             }
         }
@@ -240,11 +296,13 @@ pub fn apply(start: &EditRecipe, reply: &EditReply) -> Result<Applied> {
     }
     obj(&mut edited).insert("masks".into(), Value::Array(masks));
     if !global_keys.is_empty() {
-        groups.insert(0, Group { kind: GroupKind::Global, keys: global_keys, mask_index: None, mask_start: None, added: false, new_selection: false });
+        groups.insert(0, Group { kind: GroupKind::Global, keys: global_keys, mask_index: None, mask_start: None, added: false, new_selection: false, resolved: false, tools: Vec::new(), engine: false });
     }
     // The whole edit must parse as a recipe before any dose is tried.
     serde_json::from_value::<EditRecipe>(edited.clone()).context("the edited recipe does not parse")?;
-    Ok(Applied { start: start_json, edited, groups, dropped })
+    let mut applied = Applied { start: start_json, edited, groups, knobs: Vec::new(), dropped };
+    applied.index_knobs();
+    Ok(applied)
 }
 
 /// `a + f (b - a)` over two JSON values of one shape: numbers interpolated
@@ -291,13 +349,110 @@ fn lerp_temperature(start: &Value, edited: &Value, f: f64) -> Value {
 }
 
 impl Applied {
+    /// Index every dosable number: each group's changed controls (not the
+    /// positions [`NOT_DOSED`] names), then its tools.
+    fn index_knobs(&mut self) {
+        self.knobs = self
+            .groups
+            .iter()
+            .enumerate()
+            .flat_map(|(g, group)| {
+                let own = group
+                    .keys
+                    .iter()
+                    .filter(|k| !NOT_DOSED.contains(&k.as_str()))
+                    .map(move |k| Knob { group: g, key: k.clone(), tool: false });
+                let tools = group.tools.iter().map(move |k| Knob { group: g, key: k.clone(), tool: true });
+                own.chain(tools).collect::<Vec<_>>()
+            })
+            .collect();
+    }
+
+    /// Every dosable number, in the order [`Self::dosed`] reads its factors.
+    pub fn knobs(&self) -> &[Knob] {
+        &self.knobs
+    }
+
+    /// The factors of the edits as the reply gave them: 1 for each of its
+    /// knobs, 0 for each tool.
+    pub fn initial(&self) -> Vec<f32> {
+        self.knobs.iter().map(|k| if k.tool { 0.0 } else { 1.0 }).collect()
+    }
+
+    /// A knob's bounds, in its factor.
+    pub fn bounds(&self, knob: usize) -> (f32, f32) {
+        let k = &self.knobs[knob];
+        if !k.tool {
+            return (KNOB_MIN, KNOB_MAX);
+        }
+        MASK_TOOLS.iter().find(|t| t.0 == k.key).map_or((0.0, 0.0), |t| (t.2, t.3))
+    }
+
+    /// One factor per GROUP spread over its knobs (its tools at 0).
+    #[cfg(test)]
+    pub fn per_group(&self, factors: &[f32]) -> Vec<f32> {
+        self.knobs.iter().map(|k| if k.tool { 0.0 } else { factors.get(k.group).copied().unwrap_or(1.0) }).collect()
+    }
+
+    /// Give the engine's tools to the new mask of group `g`: each of
+    /// [`MASK_TOOLS`] the reply did not set itself, at 0. `toning_hue` is the
+    /// hue the Color swatch tool pushes toward (no swatch tool without one,
+    /// nor when the reply set the swatch). A group that is not a new mask
+    /// takes none.
+    pub fn add_tools(&mut self, g: usize, toning_hue: Option<f32>) {
+        let Some(group) = self.groups.get(g) else { return };
+        let (true, Some(i)) = (group.takes_tools(), group.mask_index) else { return };
+        let mut tools: Vec<String> = Vec::new();
+        for (key, unit, _, _) in MASK_TOOLS {
+            if group.keys.iter().any(|k| k == key) || group.tools.iter().any(|k| k == key) {
+                continue;
+            }
+            if key == "toning_amount" {
+                let Some(hue) = toning_hue.filter(|_| !group.keys.iter().any(|k| k == "toning_hue")) else { continue };
+                obj(&mut self.edited["masks"][i]).insert("toning_hue".into(), json!(hue));
+            }
+            let from = default_local(key).as_f64().unwrap_or(0.0);
+            obj(&mut self.edited["masks"][i]).insert(key.to_string(), json!(from + unit));
+            tools.push(key.to_string());
+        }
+        self.groups[g].tools.extend(tools);
+        self.index_knobs();
+    }
+
+    /// The engine's own mask for an area: an `ai` selection (`what` = sky or
+    /// subject, `inverted` for the ground or the background), appended after
+    /// every other mask, with its tools at 0. Its group, or why not.
+    pub fn add_engine_mask(&mut self, name: &str, what: &str, inverted: bool, toning_hue: Option<f32>) -> Result<usize, String> {
+        let m = new_mask(name, &json!({"kind": "ai", "what": what}), None, Some(inverted))?;
+        let base = m.clone();
+        let masks = obj(&mut self.edited).entry("masks").or_insert_with(|| json!([]));
+        let list = masks.as_array_mut().ok_or("the masks are not a list")?;
+        list.push(m);
+        let index = list.len() - 1;
+        self.groups.push(Group {
+            kind: GroupKind::Mask(name.to_string()),
+            keys: Vec::new(),
+            mask_index: Some(index),
+            mask_start: Some(base),
+            added: true,
+            new_selection: true,
+            resolved: false,
+            tools: Vec::new(),
+            engine: true,
+        });
+        let g = self.groups.len() - 1;
+        self.add_tools(g, toning_hue);
+        Ok(g)
+    }
+
     /// Give the masks with a NEW selection their pixels: `cut` runs on a
-    /// recipe holding only those masks (the start's own masks are not its
-    /// business), and what it wrote — a raster path, a face outline — goes
-    /// back into the edited recipe. Its warning, for a selection left
+    /// recipe holding only those not cut yet (the start's own masks are not
+    /// its business), and what it wrote — a raster path, a face outline —
+    /// goes back into the edited recipe. Its warning, for a selection left
     /// without pixels.
     pub fn resolve_masks(&mut self, cut: impl FnOnce(&mut EditRecipe) -> Option<String>) -> Result<Option<String>> {
-        let idx: Vec<usize> = self.groups.iter().filter(|g| g.new_selection).filter_map(|g| g.mask_index).collect();
+        let todo: Vec<usize> = (0..self.groups.len()).filter(|&g| self.groups[g].new_selection && !self.groups[g].resolved).collect();
+        let idx: Vec<usize> = todo.iter().filter_map(|&g| self.groups[g].mask_index).collect();
         if idx.is_empty() {
             return Ok(None);
         }
@@ -309,55 +464,63 @@ impl Applied {
                 self.edited["masks"][i] = serde_json::to_value(m)?;
             }
         }
+        for g in todo {
+            self.groups[g].resolved = true;
+        }
         Ok(warning)
     }
 
-    /// The edited recipe with group `k`'s deltas scaled by `factors[k]`, the
-    /// changed values held to their legal ranges (`EditRecipe::clamp`, read
-    /// back only where the edits changed something, so an untouched value of
-    /// the start is never rewritten).
-    pub fn dosed(&self, factors: &[f32]) -> Result<EditRecipe> {
-        let mut out = self.edited.clone();
-        for (g, &f) in self.groups.iter().zip(factors) {
-            let f = f64::from(f);
-            match g.kind {
-                GroupKind::Global => {
-                    for k in &g.keys {
-                        let v = if k == "temperature_k" {
-                            lerp_temperature(&self.start, &self.edited, f)
-                        } else if NOT_DOSED.contains(&k.as_str()) {
-                            self.edited[k.as_str()].clone()
-                        } else {
-                            let from = self.start.get(k).cloned().unwrap_or_else(|| default_global(k));
-                            let mut v = lerp(&from, &self.edited[k.as_str()], f);
-                            // A colour-grading wheel's hue is a POSITION and
-                            // its balance and blending shape the wheels:
-                            // only how much colour goes on is dosed.
-                            if k == "color_grade" {
-                                for field in NOT_DOSED_GRADE {
-                                    if let Some(e) = self.edited[k.as_str()].get(field) {
-                                        obj(&mut v).insert(field.to_string(), e.clone());
-                                    }
-                                }
+    /// One knob laid on `out` at factor `f`.
+    fn dose_knob(&self, out: &mut Value, knob: &Knob, f: f64) {
+        let g = &self.groups[knob.group];
+        let k = knob.key.as_str();
+        match g.kind {
+            GroupKind::Global => {
+                let v = if k == "temperature_k" {
+                    lerp_temperature(&self.start, &self.edited, f)
+                } else {
+                    let from = self.start.get(k).cloned().unwrap_or_else(|| default_global(k));
+                    let mut v = lerp(&from, &self.edited[k], f);
+                    // A colour-grading wheel's hue is a POSITION and its
+                    // balance and blending shape the wheels: only how much
+                    // colour goes on is dosed.
+                    if k == "color_grade" {
+                        for field in NOT_DOSED_GRADE {
+                            if let Some(e) = self.edited[k].get(field) {
+                                obj(&mut v).insert(field.to_string(), e.clone());
                             }
-                            v
-                        };
-                        obj(&mut out).insert(k.clone(), v);
+                        }
                     }
-                }
-                GroupKind::Mask(_) => {
-                    let (Some(i), Some(base)) = (g.mask_index, &g.mask_start) else { continue };
-                    let edited_mask = self.edited["masks"][i].clone();
-                    let target = &mut out["masks"][i];
-                    for k in g.keys.iter().filter(|k| !NOT_DOSED.contains(&k.as_str())) {
-                        let from = base.get(k).cloned().unwrap_or_else(|| default_local(k));
-                        let v = lerp(&from, &edited_mask[k.as_str()], f);
-                        obj(target).insert(k.clone(), v);
-                    }
-                }
+                    v
+                };
+                obj(out).insert(k.to_string(), v);
+            }
+            GroupKind::Mask(_) => {
+                let (Some(i), Some(base)) = (g.mask_index, &g.mask_start) else { return };
+                let from = base.get(k).cloned().unwrap_or_else(|| default_local(k));
+                let v = lerp(&from, &self.edited["masks"][i][k], f);
+                obj(&mut out["masks"][i]).insert(k.to_string(), v);
             }
         }
-        let mut recipe: EditRecipe = serde_json::from_value(out).context("the dosed recipe does not parse")?;
+    }
+
+    /// The edited recipe with knob `k`'s delta scaled by `factors[k]`, the
+    /// changed values held to their legal ranges (`EditRecipe::clamp`, read
+    /// back only where the edits changed something, so an untouched value of
+    /// the start is never rewritten). A mask the engine added whose tools
+    /// all sit at 0 changes nothing and is left out.
+    pub fn dosed(&self, factors: &[f32]) -> Result<EditRecipe> {
+        Ok(self.dosed_both(factors)?.1)
+    }
+
+    /// The dosed JSON before the ranges hold it, and the recipe after.
+    fn dosed_both(&self, factors: &[f32]) -> Result<(Value, EditRecipe)> {
+        let mut out = self.edited.clone();
+        for (knob, &f) in self.knobs.iter().zip(factors) {
+            self.dose_knob(&mut out, knob, f64::from(f));
+        }
+        let raw = out.clone();
+        let recipe: EditRecipe = serde_json::from_value(out).context("the dosed recipe does not parse")?;
         let mut held = recipe.clone();
         held.clamp();
         let held_json = serde_json::to_value(&held)?;
@@ -381,13 +544,102 @@ impl Applied {
                 }
             }
         }
-        recipe = serde_json::from_value(back).context("the held recipe does not parse")?;
-        Ok(recipe)
+        // The engine's masks come last, so leaving one out shifts no other.
+        let mut idle: Vec<usize> = (0..self.groups.len())
+            .filter(|&g| self.groups[g].engine)
+            .filter(|&g| self.knobs.iter().zip(factors).filter(|(k, _)| k.group == g).all(|(_, f)| f.abs() < 1e-6))
+            .filter_map(|g| self.groups[g].mask_index)
+            .collect();
+        idle.sort_unstable();
+        if let Some(list) = back.get_mut("masks").and_then(Value::as_array_mut) {
+            for &i in idle.iter().rev() {
+                if i < list.len() {
+                    list.remove(i);
+                }
+            }
+        }
+        Ok((raw, serde_json::from_value(back).context("the held recipe does not parse")?))
+    }
+
+    /// The knobs that cannot go further at `factors`: at their factor's end,
+    /// or held by their control's legal range (the saturation slider at 100).
+    pub fn at_their_end(&self, factors: &[f32]) -> Vec<usize> {
+        let Ok((raw, held)) = self.dosed_both(factors) else { return Vec::new() };
+        let Ok(held) = serde_json::to_value(&held) else { return Vec::new() };
+        let mut out = Vec::new();
+        for (n, (k, &f)) in self.knobs.iter().zip(factors).enumerate() {
+            let (lo, hi) = self.bounds(n);
+            let pinned = f >= hi - 1e-3 || (k.tool && lo < 0.0 && f <= lo + 1e-3);
+            let g = &self.groups[k.group];
+            let clamped = match g.kind {
+                GroupKind::Global => differs(&raw[k.key.as_str()], &held[k.key.as_str()]),
+                GroupKind::Mask(_) => g.mask_index.is_some_and(|i| {
+                    let b = &held["masks"][i][k.key.as_str()];
+                    !b.is_null() && differs(&raw["masks"][i][k.key.as_str()], b)
+                }),
+            };
+            if pinned || clamped {
+                out.push(n);
+            }
+        }
+        out
+    }
+
+    /// Mask `i` of the edited recipe, its tools at one unit (what the
+    /// cutter gave it, for reading its coverage).
+    pub fn edited_mask(&self, i: usize) -> Option<LocalAdjustment> {
+        serde_json::from_value(self.edited["masks"].get(i)?.clone()).ok()
+    }
+
+    /// Factors read for `old` knobs carried onto the knobs now (after tools
+    /// were brought): the same knob keeps its factor, a new one starts at 0.
+    pub fn carry(&self, old: &[Knob], factors: &[f32]) -> Vec<f32> {
+        self.knobs.iter().map(|k| old.iter().position(|o| o == k).and_then(|i| factors.get(i).copied()).unwrap_or(0.0)).collect()
+    }
+
+    /// Held knobs read for `old` knobs, re-indexed onto the knobs now.
+    pub fn carry_held(&self, old: &[Knob], held: &[(usize, &'static str)]) -> Vec<(usize, &'static str)> {
+        held.iter().filter_map(|&(k, why)| old.get(k).and_then(|o| self.knobs.iter().position(|n| n == o)).map(|n| (n, why))).collect()
+    }
+
+    /// The engine's tools as `recipe` carries them, one clause per mask that
+    /// has any away from 0: `mask "sign": toning_amount 40 at hue 12`.
+    pub fn describe_tools(&self, recipe: &EditRecipe) -> String {
+        let Ok(now) = serde_json::to_value(recipe) else { return String::new() };
+        let mut parts = Vec::new();
+        for g in &self.groups {
+            let GroupKind::Mask(n) = &g.kind else { continue };
+            let Some(m) = g.mask_index.and_then(|i| now["masks"].get(i)).filter(|m| m["name"] == json!(n)) else { continue };
+            let sets: Vec<String> = g
+                .tools
+                .iter()
+                .filter(|k| m[k.as_str()] != default_local(k))
+                .map(|k| {
+                    let hue = if k == "toning_amount" { format!(" at hue {}", compact(&m["toning_hue"])) } else { String::new() };
+                    format!("{k} {}{hue}", compact(&m[k.as_str()]))
+                })
+                .collect();
+            if !sets.is_empty() {
+                let whose = if g.engine { "a mask of its own" } else { "mask" };
+                parts.push(format!("{whose} \"{n}\": {}", sets.join(", ")));
+            }
+        }
+        parts.join("; ")
+    }
+
+    /// A knob as the notes name it: `saturation in mask "sign"`.
+    pub fn knob_label(&self, knob: usize) -> String {
+        let k = &self.knobs[knob];
+        match &self.groups[k.group].kind {
+            GroupKind::Global => k.key.clone(),
+            GroupKind::Mask(n) => format!("{} in mask \"{n}\"", k.key),
+        }
     }
 
     /// The edits a recipe carries relative to the start, compact (the
     /// revision round's "edits as applied"): each changed global and each
-    /// added or changed mask's changed adjustments.
+    /// added or changed mask's changed adjustments, the engine's tools and
+    /// masks among them.
     pub fn describe(&self, recipe: &EditRecipe) -> String {
         let Ok(now) = serde_json::to_value(recipe) else { return String::new() };
         let mut parts: Vec<String> = Vec::new();
@@ -399,9 +651,18 @@ impl Applied {
                     }
                 }
                 GroupKind::Mask(n) => {
-                    let Some(i) = g.mask_index else { continue };
-                    let sets: Vec<String> = g.keys.iter().map(|k| format!("{k} {}", compact(&now["masks"][i][k.as_str()]))).collect();
-                    parts.push(format!("mask \"{n}\" ({}): {}", if g.added { "added" } else { "changed" }, sets.join(", ")));
+                    let Some(m) = g.mask_index.and_then(|i| now["masks"].get(i)).filter(|m| m["name"] == json!(n)) else { continue };
+                    let base = g.mask_start.as_ref();
+                    let mut sets: Vec<String> = g.keys.iter().map(|k| format!("{k} {}", compact(&m[k.as_str()]))).collect();
+                    for k in &g.tools {
+                        let from = base.and_then(|b| b.get(k)).cloned().unwrap_or_else(|| default_local(k));
+                        if m[k.as_str()] != from {
+                            let hue = if k == "toning_amount" { format!(" at hue {}", compact(&m["toning_hue"])) } else { String::new() };
+                            sets.push(format!("{k} {}{hue} (the engine's)", compact(&m[k.as_str()])));
+                        }
+                    }
+                    let how = if g.engine { "added by the engine" } else if g.added { "added" } else { "changed" };
+                    parts.push(format!("mask \"{n}\" ({how}): {}", sets.join(", ")));
                 }
             }
         }
@@ -415,6 +676,17 @@ impl Applied {
         let now = serde_json::to_value(recipe).unwrap();
         let keys: Vec<&String> = self.groups.iter().filter(|g| g.kind == GroupKind::Global).flat_map(|g| &g.keys).collect();
         self.start.as_object().unwrap().iter().filter(|(k, _)| k.as_str() != "masks" && !keys.contains(k)).all(|(k, v)| now[k.as_str()] == *v)
+    }
+}
+
+/// Do two values differ by more than the f32 round trip of a dose (numbers
+/// by 1e-3, curves and objects leaf by leaf)?
+fn differs(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => (x.as_f64().unwrap_or(0.0) - y.as_f64().unwrap_or(0.0)).abs() > 1e-3,
+        (Value::Object(x), Value::Object(y)) => x.iter().any(|(k, v)| y.get(k).is_some_and(|w| differs(v, w))),
+        (Value::Array(x), Value::Array(y)) if x.len() == y.len() => x.iter().zip(y).any(|(v, w)| differs(v, w)),
+        _ => a != b,
     }
 }
 
