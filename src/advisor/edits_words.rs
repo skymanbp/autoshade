@@ -6,10 +6,12 @@ use crate::recipe::{GradeStrength, StrengthTier};
 
 /// The vocabulary paragraph: what each part of the answer may name.
 ///
-/// Three lessons of the live runs of 2026-11-22 are written into it: an
+/// Lessons of the live runs of 2026-11-22/23 are written into it: an
 /// `ai subject` is whatever the segmenter calls the main subject (a sign
 /// WITH its poles, the road of a landscape) — the AREAS list gives its span;
-/// an `ai object` point on one letter of a sign selects that letter; and a
+/// an `ai object` is the whole thing the segmenter sees under the point,
+/// poles included, and the engine keeps the body (`keep_body` in the edit
+/// session); the swatch paints a flat patch when used heavily; and a
 /// luminance range reads the picture as the other edits leave it, so a land
 /// mask that leans on one to stay off the sky takes the sky in once the sky
 /// is darkened — `exclude` leaves the sky out by the sky's own selection.
@@ -39,9 +41,9 @@ color_grade.<{}> (hues 0..360, the rest -100..100).\n\
 - \"masks\": local adjustments. op \"add\" makes a new one: \"name\" (short, unique), \"mask\" its selection - \
 kind \"ai\" with what = sky (the area \"sky\" above), subject (EXACTLY the area \"subject\" above, where one is \
 listed - mind its span: it may hold more than the thing you mean, a sign together with its poles), object (the \
-object under the point ref_x, ref_y; frame coordinates 0..1, origin top-left - the point selects the SMALLEST \
-thing under it, so put it on the body of what you mean, not on a detail: a point on one letter of a sign \
-selects that letter), face, eyes or background (everything but the person); kind \"linear\" a gradient from \
+object under the point ref_x, ref_y; frame coordinates 0..1, origin top-left - the segmenter takes the WHOLE \
+thing it sees under the point, with what it stands on (a sign with its poles); the engine keeps the body under the \
+point and drops parts joined to it by a narrow neck, so put the point on the body of what you mean), face, eyes or background (everything but the person); kind \"linear\" a gradient from \
 zero_x, zero_y (no effect) to full_x, full_y (full effect, and everything beyond it to the frame's edge); kind \
 \"radial\" an ellipse inside top/left/bottom/right with feather 0..1 (flipped = the outside) - then \"range\" \
 null or a luminance/colour range that confines it, \"inverted\", \"exclude\" null or an area the selection \
@@ -56,7 +58,9 @@ clause of the brief is bound to a PLACE or an OBJECT - \"only the far mesas\", \
 foreground\" - that change goes on a MASK selecting exactly that, never on the globals; a mood that belongs to \
 the whole picture goes on the globals. A colour a surface does not have (a red on a faded grey-brown sign) \
 comes from the mask's Color swatch, toning_hue with toning_amount; saturation and hue only scale or turn the \
-colour it already has.\n\
+colour it already has. The swatch adds the SAME colour to every pixel it covers, shadows and highlights alike: a \
+little of it tints, a lot of it paints a flat patch with a cut-out edge. Light that falls on a surface (a last \
+glow, a dusk) is temperature, exposure and the highlights, which keep the surface's own shading.\n\
 - \"expect\": for each area above that your edits change, and each mask you add or change (by its name), how \
 it should LOOK afterwards in the same numbers (L* at the five anchors; (a*, b*) of its shadows, midtones and \
 highlights). The engine renders your edits, MEASURES each area and mask, and doses each edited control up or \
@@ -88,6 +92,9 @@ pub(super) fn scale(strength: GradeStrength) -> String {
 morning, a warm afternoon), 20-35 as a named colour (a deep dusk blue, golden light, a red sign), 40 and more as \
 paint or neon. b* -20 is a clear blue, b* +30 a clear gold; a* +30 a clear red. A colour the brief names must \
 reach that colour's chroma in the area or mask it names - at this strength {named} - and a DEEP colour is darker \
-AND more chromatic, never greyer: lowering an area's chroma is the opposite of deepening its colour."
+AND more chromatic, never greyer: lowering an area's chroma is the opposite of deepening its colour. A MASK's look \
+stays within what light could do to that surface beside what surrounds it: a local change far beyond its \
+neighbourhood's reads as a cut-out, and the engine holds a mask whose edit leaves a step where the picture has \
+no edge."
     )
 }

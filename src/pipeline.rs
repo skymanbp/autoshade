@@ -27,6 +27,7 @@ pub use fit_run::{FitRun, ZonedRun, run_fit};
 // AI Analyze and AI adjust: control edits, laid on the start, dosed.
 pub mod edit;
 mod edit_apply;
+mod edit_feather;
 mod dose;
 mod statement_cache;
 mod references;

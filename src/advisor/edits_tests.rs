@@ -206,8 +206,9 @@ fn the_request_tells_the_scale_the_spans_and_how_selections_behave() {
     a.spans = &spans;
     let t = edit_request(&a).instruction;
     assert!(t.contains("it spans x 0.52-0.83, y 0.05-1.00 of the frame"), "{t}");
-    assert!(t.contains("selects the SMALLEST") && t.contains("EXACTLY the area \"subject\""), "{t}");
+    assert!(t.contains("keeps the body under the point") && t.contains("EXACTLY the area \"subject\""), "{t}");
     assert!(t.contains("exclude the sky") && t.contains("AS YOUR OTHER EDITS LEAVE IT"), "{t}");
+    assert!(t.contains("paints a flat patch") && t.contains("reads as a cut-out"), "{t}");
     assert!(t.contains("THE SCALE OF THE NUMBERS") && t.contains("a strong colour (chroma 28 or more)"), "strength 0.8 is committed: {t}");
     assert!(t.contains("there are no references' targets to depart from"), "{t}");
     let schema = edit_schema().to_string();

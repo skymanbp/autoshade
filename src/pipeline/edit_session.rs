@@ -189,7 +189,7 @@ impl<'a> EditSession<'a> {
         let mut notes = self.notes.clone();
         let mut applied = edit_apply::apply(&self.start, &reply)?;
         let uncut = applied.resolve_masks(|r| (self.tools.masks)(self.raw, r))?;
-        applied.soften(&|path| self.soften(path));
+        applied.soften(&|path, geometry| self.refine_cut(path, geometry));
         let edited = applied.dosed(&applied.initial())?;
         let small = &self.small;
         let render = |r: &EditRecipe| -> Result<image::DynamicImage> { Ok(crate::render::develop_preview(small, &super::without_framing(r))) };
@@ -228,7 +228,7 @@ impl<'a> EditSession<'a> {
         let knobs_before = applied.knobs().to_vec();
         if self.bring_tools(&mut applied, &goals, &dosed) {
             uncut2 = applied.resolve_masks(|r| (self.tools.masks)(self.raw, r))?;
-            applied.soften(&|path| self.soften(path));
+            applied.soften(&|path, geometry| self.refine_cut(path, geometry));
             let from = applied.carry(&knobs_before, &dosed.factors);
             let now = applied.dosed(&from)?;
             for (g, group) in applied.groups.iter().enumerate() {
@@ -309,8 +309,23 @@ impl<'a> EditSession<'a> {
         Ok(EditOutcome { recipe, look: reply.look, reading, short, applied: applied_text, stages, notes: all })
     }
 
+    /// A cut selection made what the reply means: an `ai object` keeps the
+    /// body under its point ([`keep_body`]), then every cut's hard edge is
+    /// softened where the frame is featureless ([`Self::soften`]).
+    fn refine_cut(&self, path: &str, geometry: &serde_json::Value) -> Option<String> {
+        let point = (geometry.get("kind").and_then(serde_json::Value::as_str) == Some("ai_mask")
+            && geometry.get("subtype").and_then(serde_json::Value::as_u64) == Some(0))
+        .then(|| Some((geometry.get("ref_x")?.as_f64()? as f32, geometry.get("ref_y")?.as_f64()? as f32)))
+        .flatten();
+        let body = point.and_then(|p| keep_body(path, p));
+        let path_now = body.as_deref().unwrap_or(path);
+        self.soften(path_now).or(body)
+    }
+
     /// A cut selection's hard edge softened where the frame is featureless
-    /// (`mask_refine::widen_smooth_feather`, the zones' own step): a sky
+    /// (`edit_feather::feather_smooth`, read with the seam guard's own
+    /// smoothness test; the zones' `widen_smooth_feather` abstained on the
+    /// canyon's haze, whose brightness drifts toward the horizon): a sky
     /// segmenter draws its line across a hazy horizon in about 0.5 % of the
     /// width, and a darkened sky then ends in a visible seam (the canyon of
     /// 2026-11-22: a hard line between the navy sky and the haze above the
@@ -330,9 +345,7 @@ impl<'a> EditSession<'a> {
             return None;
         }
         let small = super::mask_at(&raster, fw, fh);
-        let crate::mask_refine::WidenOutcome::Widened { mask: wide, .. } = crate::mask_refine::widen_smooth_feather(&self.frame, &small) else {
-            return None;
-        };
+        let wide = super::super::edit_feather::feather_smooth(&self.frame, &small)?;
         // The change in -255..255, carried as 0..1 (the image crate's float
         // range, which its resize clamps to).
         let change = image::ImageBuffer::<image::Luma<f32>, Vec<f32>>::from_fn(fw, fh, |x, y| {
@@ -391,6 +404,100 @@ impl<'a> EditSession<'a> {
         }
         applied.knobs().len() > before
     }
+}
+
+/// How thin, against the body at the point, a part of an object cut must be
+/// to count as another thing attached to it: a part narrower than this share
+/// of the body's own thickness at the point is cut away. The cafe of
+/// 2026-11-22: the segmenter's object under a point on the sign took the sign
+/// WITH both poles (11.1 % of the frame, the poles 1.9 % of it); the poles
+/// are about a tenth of the board's thickness, so at a half the board, its
+/// letters and its frame stay whole and the poles go.
+pub const BODY_NECK: f32 = 0.5;
+
+/// The least share of an object cut [`keep_body`] must remove to rewrite it:
+/// a sliver of a few pixels is the cut's own ragged edge, not a second thing.
+pub const BODY_MIN_DROP: f32 = 0.05;
+
+/// The BODY of an `ai object` cut under its point `(x, y)` (0..1): the
+/// segmenter's object is the whole connected thing it sees, a sign with the
+/// poles it stands on, while the reply's point names the board. The body is
+/// the part of the cut that stays connected to the point once everything
+/// thinner than [`BODY_NECK`] of the cut's thickness at the point is eroded
+/// away, grown back by the same radius within the cut (an opening by
+/// reconstruction, so the body keeps its own outline). Written beside the
+/// raster (`-body.png`); `None` when the point is outside the cut or the
+/// body is the whole cut (less than [`BODY_MIN_DROP`] removed).
+pub(crate) fn keep_body(path: &str, (x, y): (f32, f32)) -> Option<String> {
+    if path.ends_with("-body.png") || path.ends_with("-soft.png") {
+        return None;
+    }
+    let raster = image::open(path).ok()?.to_luma8();
+    let (w, h) = (raster.width() as usize, raster.height() as usize);
+    let inside: Vec<bool> = raster.pixels().map(|p| p.0[0] >= 128).collect();
+    let (px, py) = (((x * w as f32) as usize).min(w - 1), ((y * h as f32) as usize).min(h - 1));
+    if !inside[py * w + px] {
+        return None;
+    }
+    // The cut's thickness at the point: the Chebyshev distance to its edge.
+    let mut depth = 0usize;
+    'grow: for r in 1..w.max(h) {
+        for (dx, dy) in (0..=2 * r).flat_map(|k| [(k, 0), (k, 2 * r), (0, k), (2 * r, k)]) {
+            let (sx, sy) = ((px + dx).checked_sub(r), (py + dy).checked_sub(r));
+            let outside = match (sx, sy) {
+                (Some(sx), Some(sy)) if sx < w && sy < h => !inside[sy * w + sx],
+                _ => true,
+            };
+            if outside {
+                break 'grow;
+            }
+        }
+        depth = r;
+    }
+    let radius = ((depth as f32 * BODY_NECK) as usize).max(1);
+    let outside: Vec<bool> = inside.iter().map(|v| !v).collect();
+    let core: Vec<bool> = super::super::dose::dilate(&outside, w, h, radius).into_iter().map(|v| !v).collect();
+    if !core[py * w + px] {
+        return None;
+    }
+    // The eroded part connected to the point (4-connected flood fill).
+    let mut reached = vec![false; w * h];
+    let mut stack = vec![py * w + px];
+    reached[py * w + px] = true;
+    while let Some(i) = stack.pop() {
+        let (cx, cy) = (i % w, i / w);
+        let mut visit = |j: usize| {
+            if core[j] && !reached[j] {
+                reached[j] = true;
+                stack.push(j);
+            }
+        };
+        if cx > 0 {
+            visit(i - 1);
+        }
+        if cx + 1 < w {
+            visit(i + 1);
+        }
+        if cy > 0 {
+            visit(i - w);
+        }
+        if cy + 1 < h {
+            visit(i + w);
+        }
+    }
+    let body = super::super::dose::dilate(&reached, w, h, radius + 2);
+    let total = inside.iter().filter(|v| **v).count().max(1);
+    let kept = inside.iter().zip(&body).filter(|(a, b)| **a && **b).count();
+    if (total - kept) as f32 / (total as f32) < BODY_MIN_DROP {
+        return None;
+    }
+    let out = image::GrayImage::from_fn(w as u32, h as u32, |x, y| {
+        let i = y as usize * w + x as usize;
+        image::Luma([if body[i] { raster.get_pixel(x, y).0[0] } else { 0 }])
+    });
+    let to = format!("{}-body.png", path.strip_suffix(".png").unwrap_or(path));
+    out.save(&to).ok()?;
+    Some(to)
 }
 
 /// Where a weight is at least a half, as `[left, top, right, bottom]` in

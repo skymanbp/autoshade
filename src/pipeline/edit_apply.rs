@@ -479,17 +479,17 @@ impl Applied {
         Ok(warning)
     }
 
-    /// Soften the cut selections of the masks resolved since the last call:
+    /// Refine the cut selections of the masks resolved since the last call:
     /// every raster path in their geometry and components goes through
-    /// `soft` (`None` keeps it). The mask's start is updated alike, so the
+    /// `soft` with its geometry (`None` keeps it). The mask's start is updated alike, so the
     /// selection is not a delta the dose scales.
-    pub fn soften(&mut self, soft: &dyn Fn(&str) -> Option<String>) {
+    pub fn soften(&mut self, soft: &dyn Fn(&str, &Value) -> Option<String>) {
         for g in 0..self.groups.len() {
             let group = &self.groups[g];
             let (true, false, Some(i)) = (group.resolved, group.softened, group.mask_index) else { continue };
             let swap = |geom: &mut Value| {
                 if let Some(path) = geom.get("raster").and_then(Value::as_str)
-                    && let Some(new) = soft(path)
+                    && let Some(new) = soft(path, geom)
                 {
                     geom["raster"] = json!(new);
                 }

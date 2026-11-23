@@ -144,6 +144,30 @@ fn spill(answered: &[f32], now: &[f32]) -> f32 {
 /// by more than 1 ΔE while costing it under 2 % of its way.
 pub const PROTECT_PROGRESS: f32 = 0.05;
 
+/// The overshoot guard: a step may not carry a goal past this share of its
+/// way, nor further past it than it already was when the solve started. A
+/// stated look is where the reply wanted a region, not a direction to keep
+/// going in: the road of 2026-11-23 dosed its roadside verge to 117 % of its
+/// stated green (chroma 12 -> 47, neon) because pushing the shared global
+/// colour controls helped other regions more than the overshoot cost.
+pub const OVERSHOOT_MAX: f32 = 1.1;
+
+/// The seam guard: where the picture itself has no edge across a mask's
+/// boundary (the two sides differ by less than [`SEAM_SMOOTH`] there), the
+/// mask's own edit may not differ between the two sides — a hundredth of the
+/// frame's width apart — by more than this (CIE76). A segmenter's sky cut
+/// runs through featureless haze; the canyon of 2026-11-23 darkened the sky
+/// inside it by about 30 L* more than the haze below, and a hard navy line
+/// stood above the horizon where the photograph has none. A real edge hides a
+/// step (a red sign against the sky), so only the smooth crossings count; a
+/// cut feathered across them (`edit_feather`) passes, and only a mask whose
+/// edit still steps there is held.
+pub const SEAM_MAX: f32 = 6.0;
+
+/// The step (CIE76, between the mean of the two sides of a crossing, in the
+/// picture without the mask's edit) under which a crossing has no edge.
+pub const SEAM_SMOOTH: f32 = 4.0;
+
 /// Where a goal comes from — named in the reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -476,8 +500,35 @@ pub fn dose(
             if cols.is_empty() {
                 break;
             }
+            // A tool moves only to the side where it helps its own goal on
+            // its own (its response along the miss), and never across 0: the
+            // engine brings a tool to push a region toward its look, not to
+            // cancel another tool's side effect. The canyon replay of
+            // 2026-11-23 had the far-mesa glow's tools answer a warm goal with
+            // Tint -72 (green) beside Contrast +43 — numbers met, colours
+            // nobody asked for.
+            let helps: Vec<(usize, bool)> = cols
+                .iter()
+                .zip(&jac)
+                .map(|(&k, col)| (k, col.iter().zip(&r).map(|(u, v)| u * v).sum::<f64>() >= 0.0))
+                .collect();
+            let at = x.clone();
+            let round_bounds = |k: usize| -> (f32, f32) {
+                let (lo, hi) = bounds(k);
+                if !applied.knobs()[k].tool {
+                    return (lo, hi);
+                }
+                let up = if at[k] > 1e-6 {
+                    true
+                } else if at[k] < -1e-6 {
+                    false
+                } else {
+                    helps.iter().find(|(c, _)| *c == k).is_none_or(|(_, u)| *u)
+                };
+                if up { (lo.max(0.0), hi) } else { (lo, hi.min(0.0)) }
+            };
             let prior = |k: usize, energy: f64| if applied.knobs()[k].tool { (TOOL_RIDGE, 0.0) } else { (MODEL_RIDGE * energy, 1.0) };
-            let mut step = bounded_step(&jac, &r, &x, &cols, &bounds, &prior);
+            let mut step = bounded_step(&jac, &r, &x, &cols, &round_bounds, &prior);
             // The trust region: no knob moves further in one round than
             // [`TRUST`] (the whole step is shortened, keeping its direction).
             let reach = (0..step.len()).map(|k| f64::from(step[k].abs()) / if applied.knobs()[k].tool { TRUST_TOOL } else { TRUST }).fold(0.0f64, f64::max);
@@ -487,13 +538,21 @@ pub fn dose(
             }
             let (mut accepted, mut enough, mut guarded) = (false, false, None::<&'static str>);
             for t in [1.0f32, 0.5, 0.25] {
-                let next: Vec<f32> = x.iter().zip(&step).enumerate().map(|(k, (a, s))| (a + t * s).clamp(bounds(k).0.min(*a), bounds(k).1.max(*a))).collect();
+                let next: Vec<f32> = x.iter().zip(&step).enumerate().map(|(k, (a, s))| (a + t * s).clamp(round_bounds(k).0.min(*a), round_bounds(k).1.max(*a))).collect();
                 if next.iter().zip(&x).all(|(a, b)| (a - b).abs() <= 1e-4) {
                     break;
                 }
                 let e = eval(&next)?;
                 renders += 1;
                 let clips = (0..n).any(|g| clip_growth(&e.lab, g) > allowance[g]);
+                let overshoots = goals.iter().zip(e.now.iter().zip(&before)).any(|(g, (a, &b))| {
+                    let p = progress(&g.start, a, &g.goal);
+                    p > OVERSHOOT_MAX.max(b) + 1e-3
+                });
+                if overshoots {
+                    guarded = guarded.or(Some("overshooting a stated look"));
+                    continue;
+                }
                 let spills = guards.ranged.iter().any(|(g, answered)| spill(answered, &(guards.select)(*g, &e.recipe)) > SPILL_MAX);
                 if clips || spills {
                     guarded = Some(if clips { "clipping" } else { "a mask's range taking in more of the picture" });
@@ -548,7 +607,7 @@ pub fn readings_of(goals: &[Goal], now: &[AreaLook]) -> Vec<Reading> {
 
 /// `core` (true where a mask covers at least half) dilated by `r` pixels,
 /// as a square window (separable maxima).
-fn dilate(core: &[bool], w: usize, h: usize, r: usize) -> Vec<bool> {
+pub(crate) fn dilate(core: &[bool], w: usize, h: usize, r: usize) -> Vec<bool> {
     // One line at a time: a pixel is within `r` of a set pixel of its line
     // when the nearest one before or after it is.
     let pass = |get: &dyn Fn(usize) -> bool, len: usize| -> Vec<bool> {
@@ -607,10 +666,62 @@ pub fn ring_change(a: &[[f32; 3]], b: &[[f32; 3]], coverage: &[f32], w: usize, h
     if n == 0 { 0.0 } else { (s / n as f64) as f32 }
 }
 
-/// The halo guard over a settled dose: each mask group whose ring change
-/// (its edits against the same recipe without them) passes
-/// [`HALO_RING_DE_MAX`] has its knobs halved, at most three times; the
-/// readings are then taken again on the recipe that stands.
+/// How much a mask's edit (`with` against `without` it) differs between the
+/// two sides of its boundary where `without` has no edge there: a ring half a
+/// hundredth of the frame's width each side of its half-coverage contour, in
+/// tiles of 4 % of the width, each tile's two sides read as one crossing; the
+/// mean over the smooth crossings, weighted by their pixels. A STEP: an edit
+/// feathered over the width (`edit_feather`) changes little between two
+/// rings this close.
+pub fn seam_step(with: &[[f32; 3]], without: &[[f32; 3]], coverage: &[f32], w: usize, h: usize) -> f32 {
+    let inside: Vec<bool> = coverage.iter().map(|&c| c >= 0.5).collect();
+    if !inside.iter().any(|&c| c) || inside.iter().all(|&c| c) {
+        return 0.0;
+    }
+    // Rings a hair wide each side of the contour: a step is a change over a
+    // short distance; a feathered edit falls over many of them and passes.
+    let r = ((0.005 * w as f32).ceil() as usize).max(2);
+    let outside: Vec<bool> = inside.iter().map(|v| !v).collect();
+    let (near_out, near_in) = (dilate(&outside, w, h, r), dilate(&inside, w, h, r));
+    let tile = ((0.04 * w as f32).ceil() as usize).max(2 * r);
+    let (tw, th) = (w.div_ceil(tile), h.div_ceil(tile));
+    // Per tile and side: the summed picture, the summed edit, the count.
+    let mut acc = vec![[[0.0f64; 7]; 2]; tw * th];
+    for i in 0..coverage.len() {
+        let side = if inside[i] && near_out[i] {
+            0
+        } else if !inside[i] && near_in[i] {
+            1
+        } else {
+            continue;
+        };
+        let a = &mut acc[(i / w / tile) * tw + (i % w) / tile][side];
+        for c in 0..3 {
+            a[c] += f64::from(without[i][c]);
+            a[3 + c] += f64::from(with[i][c] - without[i][c]);
+        }
+        a[6] += 1.0;
+    }
+    let (mut sum, mut weight) = (0.0f64, 0.0f64);
+    for [a, b] in &acc {
+        if a[6] < 4.0 || b[6] < 4.0 {
+            continue;
+        }
+        let gap = |o: usize| (0..3).map(|c| (a[o + c] / a[6] - b[o + c] / b[6]).powi(2)).sum::<f64>().sqrt();
+        if gap(0) < f64::from(SEAM_SMOOTH) {
+            let n = a[6].min(b[6]);
+            sum += gap(3) * n;
+            weight += n;
+        }
+    }
+    if weight > 0.0 { (sum / weight) as f32 } else { 0.0 }
+}
+
+/// The halo and seam guards over a settled dose: each mask group whose ring
+/// change (its edits against the same recipe without them) passes
+/// [`HALO_RING_DE_MAX`], or whose seam ([`seam_step`]) passes [`SEAM_MAX`],
+/// has its knobs halved, at most three times; the readings are then taken
+/// again on the recipe that stands.
 pub fn hold_haloes(
     applied: &Applied,
     goals: &[Goal],
@@ -633,16 +744,24 @@ pub fn hold_haloes(
             let a = look::lab_of_image(&render(&applied.dosed(&dosed.factors)?)?.to_rgb8());
             let b = look::lab_of_image(&render(&applied.dosed(&without)?)?.to_rgb8());
             dosed.renders += 2;
-            if ring_change(&a, &b, cov, size.0, size.1) <= HALO_RING_DE_MAX {
-                break;
+            let seam = seam_step(&a, &b, cov, size.0, size.1);
+            if crate::config::live_env_os("AUTOSHADE_DOSE_TRACE").is_some() {
+                eprintln!("guards of {}: ring {:.2}, seam {seam:.2}", applied.groups[*g].label(), ring_change(&a, &b, cov, size.0, size.1));
             }
+            let why = if ring_change(&a, &b, cov, size.0, size.1) > HALO_RING_DE_MAX {
+                "a halo at its edge"
+            } else if seam > SEAM_MAX {
+                "a seam where the picture has no edge"
+            } else {
+                break;
+            };
             for &k in &mine {
                 dosed.factors[k] *= 0.5;
             }
             changed = true;
             for &k in &mine {
                 if !dosed.held.iter().any(|(h, _)| *h == k) {
-                    dosed.held.push((k, "a halo at its edge"));
+                    dosed.held.push((k, why));
                 }
             }
         }

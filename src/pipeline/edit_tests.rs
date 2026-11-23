@@ -301,6 +301,28 @@ fn edit_probe_on_a_dump() {
     let (w, h) = (frame.width(), frame.height());
     let gray = |n: &str| load(n).map(|i| mask_at(&i.to_luma8(), w, h));
     let (sky, subject, place) = (gray("sky"), gray("subject"), gray("place-1"));
+    // `AUTOSHADE_EDIT_PROBE_CUTS`: a folder of the live run's cut rasters; an
+    // object at a point takes the smallest of them that holds the point.
+    let cuts: Vec<image::GrayImage> = std::env::var_os("AUTOSHADE_EDIT_PROBE_CUTS")
+        .and_then(|d| std::fs::read_dir(d).ok())
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "png") && !p.to_string_lossy().ends_with("-soft.png") && !p.to_string_lossy().ends_with("-body.png"))
+        .filter_map(|p| image::open(p).ok().map(|i| i.to_luma8()))
+        .collect();
+    let object_cut = |x: f32, y: f32| -> Option<image::GrayImage> {
+        cuts.iter()
+            .filter(|c| c.get_pixel(((x * c.width() as f32) as u32).min(c.width() - 1), ((y * c.height() as f32) as u32).min(c.height() - 1)).0[0] >= 128)
+            .min_by_key(|c| c.pixels().filter(|p| p.0[0] >= 128).count())
+            .cloned()
+    };
+    let largest_cut = |x: f32, y: f32| -> Option<image::GrayImage> {
+        cuts.iter()
+            .filter(|c| c.get_pixel(((x * c.width() as f32) as u32).min(c.width() - 1), ((y * c.height() as f32) as u32).min(c.height() - 1)).0[0] >= 128)
+            .max_by_key(|c| c.pixels().filter(|p| p.0[0] >= 128).count())
+            .cloned()
+    };
     let text = std::fs::read_to_string(reply).unwrap();
     let scratch = std::env::temp_dir().join(format!("autoshade-edit-probe-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
@@ -314,11 +336,15 @@ fn edit_probe_on_a_dump() {
             let n = rec.masks.len();
             let geometries = rec.masks.iter_mut().flat_map(|m| std::iter::once(&mut m.mask).chain(m.components.iter_mut().map(|c| &mut c.geometry)));
             for (k, g) in geometries.enumerate() {
-                if let MaskGeometry::AiMask { subtype, raster, .. } = g {
+                if let MaskGeometry::AiMask { subtype, ref_x, ref_y, raster, .. } = g {
+                    let object = (*subtype == 0).then(|| object_cut(*ref_x, *ref_y)).flatten();
+                    // The live run's own sky cut when there is one: the
+                    // dump's sky is the measurement's refined area mask.
+                    let sky_cut = (*subtype == 2).then(|| largest_cut(0.5, 0.02)).flatten();
                     let cut = match subtype {
-                        2 => sky.as_ref(),
+                        2 => sky_cut.as_ref().or(sky.as_ref()),
                         1 => subject.as_ref(),
-                        _ => place.as_ref(),
+                        _ => object.as_ref().or(place.as_ref()),
                     };
                     let p = scratch.join(format!("cut-{k}-{subtype}-{n}.png"));
                     cut.expect("the dump holds this selection").save(&p).unwrap();

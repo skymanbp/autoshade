@@ -441,3 +441,7 @@ pub(crate) fn shown_references(refs: &[PreparedReference]) -> Vec<ShownReference
 #[cfg(test)]
 #[path = "edit_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "edit_guard_tests.rs"]
+mod guard_tests;
