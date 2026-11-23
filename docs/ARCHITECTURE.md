@@ -1857,7 +1857,12 @@ through `pipeline::edit::EditSession`:
    everything thinner than `BODY_NECK` of the
    cut's thickness at the point is eroded, the part still joined to the
    point grown back within the cut — the segmenter's object is a sign WITH
-   its poles), and every new cut's hard edge is widened where the frame is
+   its poles) and is CLEAR OF THE SKY seen through it
+   (`edit_haze::clear_of_sky`: a pixel the cut holds only in part, within
+   `SKY_MATCH` (10, CIE76) of a pixel the sky's cut holds for sure within
+   `SKY_REACH` (1 %) of the width, falls with that distance — the gaps of a
+   sign's railing; `-clear-` rasters, carried to the raster's size as a
+   lowering only), and every new cut's hard edge is widened where the frame is
    featureless (`edit_feather::feather_smooth`: along the contour, in the
    seam guard's own tiles (`dose::Crossings`), where the frame's two rings a
    hundredth of the width apart differ by less than `dose::SEAM_SMOOTH`, the
@@ -1865,7 +1870,15 @@ through `pipeline::edit::EditSession`:
    smoothness read at the dose's size, where the guard reads it — for new
    cuts and for masks the reply changes alike, always from the cut as the
    segmenter left it and written under a name of its own content; carried
-   to the raster's own size as a change only). The HAZE (`edit_haze::haze_of`,
+   to the raster's own size as a change only; an EXCLUSION's raster only
+   grows — the widened edge falls on the side the mask keeps, never back
+   into the sky it leaves out). A reply SHAPE (gradient, ellipse) that
+   changes colour is kept off each object or subject the reply cut and
+   colours itself (`Applied::keep_shapes_off_cuts`: a Subtract of that cut;
+   a sky cut is left alone). A colour range's reference written in 0..255
+   is read on the recipe's 0..1 scale (`parse_edits`); clamped, it read
+   white. The HAZE (`edit_haze::haze_of`, read on the photograph as it came
+   — an adjust's base had moved the colours it is read by —
    read per column from the sky cut's bottom down: through photograph with
    no line in it, of the sky's own hue and colourfulness (`HAZE_COLOUR` in
    a* b*) and no more than `HAZE_DARKER` (6 L*) darker than the sky's bottom

@@ -259,7 +259,7 @@ fn a_hard_cut_over_a_featureless_frame_is_softened() {
     let cfg = stub_cfg("http://127.0.0.1:9");
     let req = GradeRequest::default();
     let session = EditSession::prepare(&png, &cfg, &req, Some("x"), &[], None, &t).expect("the start");
-    let soft = session.soften_for_tests(raster.to_str().unwrap()).expect("a featureless frame widens the cut");
+    let soft = session.soften_for_tests(raster.to_str().unwrap(), false).expect("a featureless frame widens the cut");
     let partial = |p: &std::path::Path| image::open(p).unwrap().to_luma8().pixels().filter(|v| v.0[0] > 5 && v.0[0] < 250).count();
     assert!(partial(std::path::Path::new(&soft)) > partial(&raster) + 96, "{} vs {}", partial(std::path::Path::new(&soft)), partial(&raster));
     drop(session);
@@ -396,9 +396,83 @@ fn the_haze_is_never_feathered() {
     let cfg = stub_cfg("http://127.0.0.1:9");
     let req = GradeRequest::default();
     let session = EditSession::prepare(&png, &cfg, &req, Some("x"), &[], None, &t).expect("the start");
-    assert_eq!(session.soften_for_tests(haze.to_str().unwrap()), None);
-    assert_eq!(session.soften_for_tests(legacy.to_str().unwrap()).as_deref(), Some(haze.to_str().unwrap()));
+    assert_eq!(session.soften_for_tests(haze.to_str().unwrap(), false), None);
+    assert_eq!(session.soften_for_tests(legacy.to_str().unwrap(), false).as_deref(), Some(haze.to_str().unwrap()));
     drop(session);
     drop(t);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// An exclusion's feather only grows it: no pixel it left out is given back
+/// (the sky left out of the canyon's warm gradient took the warmth along its
+/// bottom edge when feathered both ways), and its edge still widens.
+///
+/// MUTATION: drop the `max` with the cut for a subtracted raster in
+/// `soften` — the cut's full pixels by the edge fall below 255 and the
+/// first assertion goes red.
+#[test]
+fn an_exclusions_feather_only_grows_it() {
+    let (dir, png) = fixture_png("edit-soften-exclusion");
+    let flat = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(96, 64, image::Rgb([150, 150, 160])));
+    let raster = dir.join("sky-cut.png");
+    let cut = image::GrayImage::from_fn(192, 128, |_, y| image::Luma([if y < 64 { 255 } else { 0 }]));
+    cut.save(&raster).unwrap();
+    let mut t = tools(&dir);
+    t.source = Box::new(move |_, _| Ok((crate::render::Plate::baked(flat.clone()), EditRecipe::default())));
+    let cfg = stub_cfg("http://127.0.0.1:9");
+    let req = GradeRequest::default();
+    let session = EditSession::prepare(&png, &cfg, &req, Some("x"), &[], None, &t).expect("the start");
+    let soft = session.soften_for_tests(raster.to_str().unwrap(), true).expect("a featureless frame widens the cut");
+    let soft = image::open(&soft).unwrap().to_luma8();
+    assert!(soft.pixels().zip(cut.pixels()).all(|(s, c)| s.0[0] >= c.0[0]), "an exclusion gave back a pixel it left out");
+    let grown = soft.pixels().zip(cut.pixels()).filter(|(s, c)| u16::from(s.0[0]) > u16::from(c.0[0]) + 5).count();
+    assert!(grown > 192, "the edge widens on the kept side: {grown}");
+    drop(session);
+    drop(t);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The haze is read on the photograph as it came, not on an adjust's base:
+/// a base that warms the band of air under the sky (the canyon's glow) or
+/// blues the land to the sky's colour (the road's range) would move what is
+/// air. The same photograph and sky give the same haze with such a base.
+///
+/// MUTATION: read the haze on `frame` in `EditSession::prepare` — the base's
+/// warm band is no longer the sky's colour, no haze is found, and the second
+/// assertion goes red.
+#[test]
+fn the_haze_is_read_on_the_photograph_as_it_came() {
+    let (dir, png) = fixture_png("edit-haze-as-it-came");
+    let develop = crate::store::develop_dir(&png);
+    std::fs::create_dir_all(&develop).unwrap();
+    let hazes = |d: &std::path::Path| std::fs::read_dir(d).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().starts_with("ai-haze-")).count();
+    let air = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(96, 64, |x, y| match y {
+        0..32 => image::Rgb([150, 170, 200]),
+        32..37 => image::Rgb([160, 176, 200]),
+        _ => if (x / 2) % 2 == 0 { image::Rgb([60, 50, 40]) } else { image::Rgb([170, 176, 196]) },
+    }));
+    image::GrayImage::from_fn(96, 64, |_, y| image::Luma([if (32..37).contains(&y) { 255 } else { 0 }])).save(develop.join("ai-mask-band-test.png")).unwrap();
+    let base: EditRecipe = serde_json::from_value(serde_json::json!({"masks": [{
+        "name": "warm band", "mask": {"kind": "bitmap", "path": "ai-mask-band-test.png"}, "temperature": 100.0, "tint": 60.0
+    }]}))
+    .expect("a base warming the band");
+    let mut t = tools(&dir);
+    let plate = air.clone();
+    t.source = Box::new(move |_, _| Ok((crate::render::Plate::baked(plate.clone()), EditRecipe::default())));
+    let cfg = stub_cfg("http://127.0.0.1:9");
+    let req = GradeRequest::default();
+    let plain = EditSession::prepare(&png, &cfg, &req, Some("x"), &[], None, &t).expect("the start");
+    assert_eq!(hazes(&develop), 1, "the photograph has a band of air under its sky");
+    drop(plain);
+    for e in std::fs::read_dir(&develop).unwrap().filter_map(|e| e.ok()) {
+        if e.file_name().to_string_lossy().starts_with("ai-haze-") {
+            std::fs::remove_file(e.path()).unwrap();
+        }
+    }
+    let adjust = EditSession::prepare(&png, &cfg, &req, Some("x"), &[], Some(&base), &t).expect("the adjust's start");
+    assert_eq!(hazes(&develop), 1, "the adjust reads the same air");
+    drop(adjust);
+    drop(t);
+    let _ = std::fs::remove_dir_all(&develop);
     let _ = std::fs::remove_dir_all(dir);
 }

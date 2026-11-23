@@ -116,6 +116,11 @@ pub const MASK_TOOLS: [(&str, f64, f32, f32); 6] = [
 /// (the model asked for it; a knob that moves its regions the wrong way is
 /// the judge's to name) nor pushed past four times.
 pub const KNOB_MIN: f32 = 0.25;
+
+/// The controls that change a surface's COLOUR (not its tones): a shape that
+/// sets one is kept off the surfaces the reply cut and colours itself
+/// ([`Applied::keep_shapes_off_cuts`]).
+pub const SURFACE_COLOUR: [&str; 6] = ["temperature", "tint", "saturation", "hue", "toning_hue", "toning_amount"];
 pub const KNOB_MAX: f32 = 4.0;
 
 /// The edits laid on a start: both recipes as JSON, and the groups.
@@ -488,20 +493,61 @@ impl Applied {
     /// Add a Subtract component of the bitmap `path` to group `g`'s mask
     /// (its edited JSON and its start alike), once.
     pub fn subtract_bitmap(&mut self, g: usize, path: &str) {
+        self.subtract_geometry(g, &json!({"kind": "bitmap", "path": path}));
+    }
+
+    /// Add a Subtract component of `geometry` to group `g`'s mask (its
+    /// edited JSON and its start alike), once.
+    fn subtract_geometry(&mut self, g: usize, geometry: &Value) {
         let Some(i) = self.groups.get(g).and_then(|x| x.mask_index) else { return };
         let add = |m: &mut Value| {
             let o = obj(m);
             let list = o.entry("components").or_insert_with(|| json!([]));
             if let Some(list) = list.as_array_mut()
-                && !list.iter().any(|c| c["geometry"]["path"] == path)
+                && !list.iter().any(|c| c["geometry"] == *geometry)
             {
-                list.push(json!({"geometry": {"kind": "bitmap", "path": path}, "mode": "subtract"}));
+                list.push(json!({"geometry": geometry, "mode": "subtract"}));
             }
         };
         add(&mut self.edited["masks"][i]);
         if let Some(s) = self.groups[g].mask_start.as_mut() {
             add(s);
         }
+    }
+
+    /// Keep each SHAPE of the reply (a gradient, an ellipse) that changes
+    /// colour off the surfaces the reply CUT and colours itself (an object
+    /// or subject selection): the cut says where that surface is, and the
+    /// shape's colour meant for its neighbour is not painted over it. The
+    /// road's "green verge" ellipse took in the right lane the reply had cut
+    /// as "warm road", and painted it green (2026-11-23). A sky cut is left
+    /// alone: a shape may colour the sky on purpose (the haze and the land
+    /// masks have their own rule, `EditSession::keep_land_out_of_haze`).
+    /// The groups kept off, as (shape, cut).
+    pub fn keep_shapes_off_cuts(&mut self) -> Vec<(usize, usize)> {
+        let colours = |g: &Group| g.keys.iter().any(|k| SURFACE_COLOUR.contains(&k.as_str()));
+        let mask_of = |g: &Group| g.mask_index.map(|i| self.edited["masks"][i]["mask"].clone());
+        let mut pairs = Vec::new();
+        for (s, shape) in self.groups.iter().enumerate() {
+            let Some(geometry) = mask_of(shape) else { continue };
+            if shape.engine || !colours(shape) || !matches!(geometry["kind"].as_str(), Some("linear" | "radial" | "shaped")) {
+                continue;
+            }
+            for (c, cut) in self.groups.iter().enumerate() {
+                let Some(surface) = mask_of(cut) else { continue };
+                let surface_cut = surface["kind"] == "ai_mask" && matches!(surface["subtype"].as_u64(), Some(0 | 1));
+                if c != s && !cut.engine && colours(cut) && surface_cut {
+                    pairs.push((s, c, surface));
+                }
+            }
+        }
+        pairs
+            .into_iter()
+            .map(|(s, c, surface)| {
+                self.subtract_geometry(s, &surface);
+                (s, c)
+            })
+            .collect()
     }
 
     /// Point every component that carries the raster `placeholder` at
@@ -534,9 +580,10 @@ impl Applied {
 
     /// Refine the cut selections of the masks resolved since the last call:
     /// every raster path in their geometry and components goes through
-    /// `soft` with its geometry (`None` keeps it). The mask's start is updated alike, so the
+    /// `soft` with its geometry and whether it is SUBTRACTED (an exclusion)
+    /// (`None` keeps it). The mask's start is updated alike, so the
     /// selection is not a delta the dose scales.
-    pub fn soften(&mut self, soft: &dyn Fn(&str, &Value) -> Option<String>) {
+    pub fn soften(&mut self, soft: &dyn Fn(&str, &Value, bool) -> Option<String>) {
         for g in 0..self.groups.len() {
             let group = &self.groups[g];
             // A new selection once cut, and a mask the reply changes: the
@@ -546,7 +593,7 @@ impl Applied {
             // A segmenter's cut (`raster`) and the haze (a `bitmap` the
             // session made, `edit_haze`); no other bitmap is the engine's to
             // reshape.
-            let swap = |geom: &mut Value| {
+            let swap = |geom: &mut Value, subtracted: bool| {
                 let key = if geom.get("raster").is_some() {
                     "raster"
                 } else if geom.get("path").and_then(Value::as_str).is_some_and(|p| p.contains("ai-haze-")) {
@@ -555,15 +602,16 @@ impl Applied {
                     return;
                 };
                 if let Some(path) = geom.get(key).and_then(Value::as_str)
-                    && let Some(new) = soft(path, geom)
+                    && let Some(new) = soft(path, geom, subtracted)
                 {
                     geom[key] = json!(new);
                 }
             };
-            swap(&mut self.edited["masks"][i]["mask"]);
+            swap(&mut self.edited["masks"][i]["mask"], false);
             if let Some(list) = self.edited["masks"][i].get_mut("components").and_then(Value::as_array_mut) {
                 for c in list {
-                    swap(&mut c["geometry"]);
+                    let subtracted = c["mode"] == "subtract";
+                    swap(&mut c["geometry"], subtracted);
                 }
             }
             if let Some(start) = self.groups[g].mask_start.as_mut() {

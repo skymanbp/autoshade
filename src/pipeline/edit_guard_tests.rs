@@ -402,3 +402,75 @@ fn a_mask_kept_out_of_a_haze_before_is_land() {
     applied.subtract_bitmap(g, "ai-haze-0123456789abcdef.png");
     assert_eq!(super::super::edit_haze::land_groups(&applied, &plate, 0.3).unwrap(), vec![g]);
 }
+
+/// A shape of the reply that changes colour is kept off a surface the reply
+/// cut and colours itself; a shape that changes only tones, and a sky cut,
+/// are left as they are.
+///
+/// MUTATION: return no pairs from `keep_shapes_off_cuts` — the verge keeps
+/// the road and the first assertion goes red.
+#[test]
+fn a_colouring_shape_is_kept_off_the_surfaces_the_reply_cut() {
+    let start = EditRecipe::default();
+    let edit = |name: &str, mask: serde_json::Value, set: Vec<SetValue>| crate::advisor::edits::MaskEdit {
+        op: crate::advisor::edits::MaskOp::Add,
+        name: name.into(),
+        mask: Some(mask),
+        range: None,
+        inverted: None,
+        set,
+        curve: None,
+        exclude: None,
+    };
+    let ellipse = serde_json::json!({"kind": "radial", "top": 0.6, "left": 0.8, "bottom": 1.0, "right": 1.0, "feather": 0.6, "flipped": false, "angle": 0, "roundness": 0});
+    let r = EditReply {
+        look: "x".into(),
+        masks: vec![
+            edit("green verge", ellipse.clone(), vec![set("tint", -18.0)]),
+            edit("darker corner", ellipse, vec![set("exposure_ev", -0.3)]),
+            edit("warm road", serde_json::json!({"kind": "ai", "what": "object", "ref_x": 0.45, "ref_y": 0.85, "also": []}), vec![set("temperature", 14.0)]),
+            edit("deep sky", serde_json::json!({"kind": "ai", "what": "sky", "ref_x": 0.5, "ref_y": 0.1, "also": []}), vec![set("temperature", -10.0)]),
+        ],
+        ..Default::default()
+    };
+    let mut applied = edit_apply::apply(&start, &r).unwrap();
+    let pairs = applied.keep_shapes_off_cuts();
+    let name = |g: usize| match &applied.groups[g].kind {
+        edit_apply::GroupKind::Mask(n) => n.clone(),
+        _ => String::new(),
+    };
+    let named: Vec<(String, String)> = pairs.iter().map(|&(s, c)| (name(s), name(c))).collect();
+    assert_eq!(named, vec![("green verge".to_string(), "warm road".to_string())]);
+    let recipe = applied.dosed(&applied.initial()).unwrap();
+    let verge = recipe.masks.iter().find(|m| m.name == "green verge").unwrap();
+    assert_eq!(verge.components.len(), 1, "one subtraction, the road's cut");
+    assert_eq!(verge.components[0].mode, crate::recipe::MaskCombine::Subtract);
+}
+
+/// The sky seen through an object's soft edge is taken out of its cut: the
+/// gaps of a railing over the sky, held in part by the cut and not at all by
+/// the sky's own cut, go; the railing's bars, and the panel the cut holds
+/// for sure, stay.
+///
+/// MUTATION: keep every soft pixel in `clear_of_sky` (skip the match) — it
+/// returns `None` and the `expect` goes red.
+#[test]
+fn the_sky_seen_through_an_objects_soft_edge_is_not_the_object() {
+    let (w, h) = (1000u32, 200u32);
+    let blue = image::Rgb([90, 120, 190]);
+    let frame = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| match y {
+        0..40 => blue,
+        40..48 => if x % 6 == 0 { image::Rgb([60, 40, 35]) } else { blue },
+        _ => image::Rgb([150, 60, 55]),
+    }));
+    let sky = image::GrayImage::from_fn(w, h, |_, y| image::Luma([if y < 40 { 255 } else { 0 }]));
+    let cut = image::GrayImage::from_fn(w, h, |_, y| image::Luma([match y {
+        0..40 => 0,
+        40..48 => 100,
+        _ => 255,
+    }]));
+    let clear = super::super::edit_haze::clear_of_sky(&frame, &sky, &cut).expect("the gaps are the sky's");
+    assert!(clear.get_pixel(3, 44).0[0] < 10, "a gap: {}", clear.get_pixel(3, 44).0[0]);
+    assert_eq!(clear.get_pixel(6, 44).0[0], 100, "a bar stays");
+    assert_eq!(clear.get_pixel(100, 80).0[0], 255, "the panel stays");
+}

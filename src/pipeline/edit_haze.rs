@@ -132,6 +132,58 @@ pub(crate) fn haze_of(frame: &DynamicImage, sky: &GrayImage) -> Option<(GrayImag
     Some((image::imageops::resize(&mask_small, fw, fh, image::imageops::FilterType::Triangle), span))
 }
 
+/// How near (CIE76, L* a* b*) to the sky's own colour close by a pixel at
+/// the soft edge of an object's cut must be to be the sky's.
+pub const SKY_MATCH: f32 = 10.0;
+
+/// How far (a share of the width) the sky a soft pixel is matched against
+/// may lie from it.
+pub const SKY_REACH: f32 = 0.01;
+
+/// `cut` (an object's soft cut at `frame`'s size) with the SKY taken out of
+/// its soft pixels: a pixel the cut holds only in part, whose colour is
+/// within [`SKY_MATCH`] of a pixel `sky` (its soft mask, same size) holds
+/// for sure within [`SKY_REACH`], is the sky seen through the object — the
+/// gaps of the sign's railing, cut with the panel and left out of the sky's
+/// own cut, took the panel's red into the blue and the clouds behind them
+/// (2026-11-23). Its share in the cut falls with that distance, to nothing
+/// at a match. `None` when no pixel changes.
+pub(crate) fn clear_of_sky(frame: &DynamicImage, sky: &GrayImage, cut: &GrayImage) -> Option<GrayImage> {
+    let (w, h) = (frame.width() as usize, frame.height() as usize);
+    if sky.dimensions() != (w as u32, h as u32) || cut.dimensions() != (w as u32, h as u32) {
+        return None;
+    }
+    let lab = crate::advisor::look::lab_of_image(&frame.to_rgb8());
+    let sure: Vec<bool> = sky.pixels().map(|p| p.0[0] >= 230).collect();
+    let reach = ((SKY_REACH * w as f32).ceil() as usize).max(1);
+    let mut out = cut.clone();
+    let mut changed = false;
+    for y in 0..h {
+        for x in 0..w {
+            let c = cut.get_pixel(x as u32, y as u32).0[0];
+            if !(13..242).contains(&c) {
+                continue;
+            }
+            let p = lab[y * w + x];
+            let mut best = f32::INFINITY;
+            for yy in y.saturating_sub(reach)..=(y + reach).min(h - 1) {
+                for xx in x.saturating_sub(reach)..=(x + reach).min(w - 1) {
+                    if sure[yy * w + xx] {
+                        let q = lab[yy * w + xx];
+                        best = best.min((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2));
+                    }
+                }
+            }
+            let d = best.sqrt();
+            if d < SKY_MATCH {
+                out.put_pixel(x as u32, y as u32, image::Luma([(f32::from(c) * d / SKY_MATCH).round() as u8]));
+                changed = true;
+            }
+        }
+    }
+    changed.then_some(out)
+}
+
 /// `cut` (a sky cut's raster) joined by the air raster `air` (the sky and
 /// its haze, at the frame's size): written beside the cut under a name of
 /// its content (`-air-<hash>.png`), or the cut itself when already joined.

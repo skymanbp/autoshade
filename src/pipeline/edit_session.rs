@@ -78,6 +78,12 @@ impl<'a> EditSession<'a> {
         let base = anchored.as_ref();
         let (plate, initial) = (tools.source)(raw, base).context("develop the photograph for the AI edit")?;
         let plate = super::super::plate_in_rendered_frame(plate, &initial);
+        // The haze is the photograph's air, read where the photograph is as
+        // it came: an adjust's base had darkened and blued the sky over a
+        // blue-hazed range, the range read as the sky's own colour and a
+        // third of its columns went to the "haze" (the road's adjust of
+        // 2026-11-23). Its sky cut is the frame's; the two share a geometry.
+        let as_it_came = base.is_some().then(|| crate::render::develop_preview(&plate, &super::without_framing(&initial)));
         let start = base.cloned().unwrap_or(initial);
         let frame = crate::render::develop_preview(&plate, &super::without_framing(&start));
         let small = crate::render::Plate::thumbnail_of(&plate, dose::DOSE_EDGE);
@@ -96,7 +102,7 @@ impl<'a> EditSession<'a> {
         // the photo's develop dir (named by its content).
         // The raster holds the sky's selection AND the haze: one exclusion
         // leaves out all the air above the land.
-        let haze = sky.as_ref().and_then(|s| super::super::edit_haze::haze_of(&frame, s).map(|h| (h, s))).and_then(|((band, span), s)| {
+        let haze = sky.as_ref().and_then(|s| super::super::edit_haze::haze_of(as_it_came.as_ref().unwrap_or(&frame), s).map(|h| (h, s))).and_then(|((band, span), s)| {
             let m = image::GrayImage::from_fn(band.width(), band.height(), |x, y| image::Luma([band.get_pixel(x, y).0[0].max(s.get_pixel(x, y).0[0])]));
             let dir = crate::store::develop_dir(raw);
             std::fs::create_dir_all(&dir).ok()?;
@@ -231,8 +237,9 @@ impl<'a> EditSession<'a> {
         let mut applied = edit_apply::apply(&self.start, &reply)?;
         applied.bind_bitmap(super::super::edit_haze::HAZE_PLACEHOLDER, self.haze.as_ref().map(|(p, _)| p.as_str()));
         let uncut = applied.resolve_masks(|r| (self.tools.masks)(self.raw, r))?;
-        applied.soften(&|path, geometry| self.refine_cut(path, geometry));
+        applied.soften(&|path, geometry, subtracted| self.refine_cut(path, geometry, subtracted));
         self.keep_land_out_of_haze(&mut applied)?;
+        applied.keep_shapes_off_cuts();
         let edited = applied.dosed(&applied.initial())?;
         let small = &self.small;
         let render = |r: &EditRecipe| -> Result<image::DynamicImage> { Ok(crate::render::develop_preview(small, &super::without_framing(r))) };
@@ -271,7 +278,7 @@ impl<'a> EditSession<'a> {
         let knobs_before = applied.knobs().to_vec();
         if self.bring_tools(&mut applied, &goals, &dosed) {
             uncut2 = applied.resolve_masks(|r| (self.tools.masks)(self.raw, r))?;
-            applied.soften(&|path, geometry| self.refine_cut(path, geometry));
+            applied.soften(&|path, geometry, subtracted| self.refine_cut(path, geometry, subtracted));
             let from = applied.carry(&knobs_before, &dosed.factors);
             let now = applied.dosed(&from)?;
             for (g, group) in applied.groups.iter().enumerate() {
@@ -385,8 +392,9 @@ impl<'a> EditSession<'a> {
 
     /// A cut selection made what the reply means: an `ai object` keeps the
     /// body under its point ([`keep_body`]), then every cut's hard edge is
-    /// softened where the frame is featureless ([`Self::soften`]).
-    fn refine_cut(&self, path: &str, geometry: &serde_json::Value) -> Option<String> {
+    /// softened where the frame is featureless ([`Self::soften`]; an
+    /// exclusion only ever grows).
+    fn refine_cut(&self, path: &str, geometry: &serde_json::Value, subtracted: bool) -> Option<String> {
         let object = geometry.get("kind").and_then(serde_json::Value::as_str) == Some("ai_mask")
             && geometry.get("subtype").and_then(serde_json::Value::as_u64) == Some(0);
         let body = object.then(|| prompt_points(geometry)).filter(|p| !p.is_empty()).and_then(|p| keep_body(path, &p));
@@ -398,7 +406,48 @@ impl<'a> EditSession<'a> {
             return Some(air);
         }
         let path_now = body.as_deref().unwrap_or(path);
-        self.soften(path_now).or(body)
+        let clear = if object && !subtracted { self.clear_of_sky(path_now) } else { None };
+        let path_now = clear.as_deref().unwrap_or(path_now);
+        self.soften(path_now, subtracted).or(clear).or(body)
+    }
+
+    /// An object's cut with the sky seen through it taken out of its soft
+    /// pixels (`edit_haze::clear_of_sky`, read at the frame's size, carried
+    /// to the raster's own size as a change only, which only lowers it).
+    /// Written beside the cut (`-clear-<hash>.png`); `None` without a sky,
+    /// when nothing changes, or for a cut cleared before.
+    fn clear_of_sky(&self, path: &str) -> Option<String> {
+        if path.contains("-clear-") {
+            return None;
+        }
+        let sky = self.sky.as_ref()?;
+        let source = path.split_once("-soft").map(|(head, _)| format!("{head}.png")).filter(|o| std::path::Path::new(o).exists());
+        let source = source.as_deref().unwrap_or(path);
+        let raster = image::open(source).ok()?.to_luma8();
+        let (fw, fh) = (self.frame.width(), self.frame.height());
+        let (rw, rh) = raster.dimensions();
+        if !self.start.quarter_turns.is_multiple_of(4) || ((rw as f32 / rh as f32) - (fw as f32 / fh as f32)).abs() > 0.01 {
+            return None;
+        }
+        let small = super::mask_at(&raster, fw, fh);
+        let clear = super::super::edit_haze::clear_of_sky(&self.frame, sky, &small)?;
+        let change = image::ImageBuffer::<image::Luma<f32>, Vec<f32>>::from_fn(fw, fh, |x, y| {
+            image::Luma([(f32::from(small.get_pixel(x, y).0[0]) - f32::from(clear.get_pixel(x, y).0[0])) / 255.0])
+        });
+        let change = image::imageops::resize(&change, rw, rh, image::imageops::FilterType::Triangle);
+        let out = image::GrayImage::from_fn(rw, rh, |x, y| {
+            let was = f32::from(raster.get_pixel(x, y).0[0]);
+            image::Luma([(was - change.get_pixel(x, y).0[0] * 255.0).round().clamp(0.0, was) as u8])
+        });
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in out.as_raw() {
+            hash = (hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+        }
+        let clear = format!("{}-clear-{:08x}.png", source.strip_suffix(".png").unwrap_or(source), hash as u32);
+        if !std::path::Path::new(&clear).exists() {
+            out.save(&clear).ok()?;
+        }
+        Some(clear)
     }
 
     /// A sky cut joined by the haze under it (`edit_haze`): a darkened sky
@@ -436,7 +485,13 @@ impl<'a> EditSession<'a> {
     /// exactly as cut. A copy is written beside the raster (`-soft-<hash>.png`);
     /// `None` when nothing is widened or the raster is not in the frame's
     /// shape.
-    fn soften(&self, path: &str) -> Option<String> {
+    ///
+    /// A `subtracted` raster (an exclusion: the sky a land mask leaves out)
+    /// only GROWS: the widened edge falls on the side the mask keeps, never
+    /// back into what it leaves out — feathered both ways, a sky left out of
+    /// the canyon's warm gradient took its warmth along its bottom edge, an
+    /// orange fringe above the haze (2026-11-23).
+    fn soften(&self, path: &str, subtracted: bool) -> Option<String> {
         // Always from the cut as the segmenter (or the body) left it: a
         // raster softened by an earlier round or build is softened again
         // from its original, under the feather that stands now (the road's
@@ -469,7 +524,9 @@ impl<'a> EditSession<'a> {
         let change = image::imageops::resize(&change, rw, rh, image::imageops::FilterType::Triangle);
         let out = image::GrayImage::from_fn(rw, rh, |x, y| {
             let d = change.get_pixel(x, y).0[0] * 510.0 - 255.0;
-            image::Luma([(f32::from(raster.get_pixel(x, y).0[0]) + d).round().clamp(0.0, 255.0) as u8])
+            let was = f32::from(raster.get_pixel(x, y).0[0]);
+            let now = (was + d).round().clamp(0.0, 255.0);
+            image::Luma([if subtracted { now.max(was) } else { now } as u8])
         });
         // Named by its content: a raster an older version names is never
         // overwritten with a different feather.
@@ -489,8 +546,8 @@ impl<'a> EditSession<'a> {
 
     /// [`Self::soften`], for the tests.
     #[cfg(test)]
-    pub(crate) fn soften_for_tests(&self, path: &str) -> Option<String> {
-        self.soften(path)
+    pub(crate) fn soften_for_tests(&self, path: &str, subtracted: bool) -> Option<String> {
+        self.soften(path, subtracted)
     }
 
     /// Bring the engine's tools for the goals the reply's own knobs left
