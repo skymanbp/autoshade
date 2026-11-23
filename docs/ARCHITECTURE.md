@@ -1865,12 +1865,19 @@ through `pipeline::edit::EditSession`:
    smoothness read at the dose's size, where the guard reads it — for new
    cuts and for masks the reply changes alike, always from the cut as the
    segmenter left it and written under a name of its own content; carried
-   to the raster's own size as a change only). The HAZE (`edit_haze::haze_of`: the edgeless air
-   of the sky's own colour joined to the sky's selection, which the
-   segmenter leaves out over a far horizon, a band of at most
-   `HAZE_MAX_SHARE` (5 %) of the frame) is listed with its span, and a
-   mask may leave it out (`exclude: "haze"`, the sky and the haze together):
-   light meant for far land otherwise lands in the air behind it;
+   to the raster's own size as a change only). The HAZE (`edit_haze::haze_of`,
+   read per column from the sky cut's bottom down: through photograph with
+   no line in it, of the sky's own hue and colourfulness (`HAZE_COLOUR` in
+   a* b*) and no more than `HAZE_DARKER` (6 L*) darker than the sky's bottom
+   — air brightens toward the horizon, distant land is darker — ending hard
+   on a line and fading over `HAZE_RAMP` where it ends on colour, smoothed
+   sideways; at most `HAZE_MAX_SHARE` (5 %) of the frame) belongs to the
+   sky: every AI sky cut is joined by it (`-air-` rasters, not feathered),
+   so a darkened sky runs on to the land's edge, and every reply mask whose
+   coverage lies below it (`edit_haze::land_groups`) has the air subtracted,
+   so light meant for far land does not land in the air behind it, whether
+   or not the model names it (`exclude: "haze"` stays for the model to say
+   so itself);
 6. `pipeline::dose::dose` renders, measures each GOAL (a base area: the
    references' target unless the model named a departure, else its stated
    look; a mask: its stated look over its coverage) and doses every edited
