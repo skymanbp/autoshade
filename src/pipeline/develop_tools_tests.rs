@@ -70,6 +70,7 @@ fn a_colour_the_replys_controls_cannot_give_is_brought_by_the_engines_tint() {
             inverted: None,
             set: vec![set("saturation", 30.0)],
             curve: None,
+            exclude: None,
         }],
         expect: vec![Expect { area: "patch".into(), look: red }],
         ..EditReply::default()
@@ -86,12 +87,15 @@ fn a_colour_the_replys_controls_cannot_give_is_brought_by_the_engines_tint() {
 
 /// The reply moves the whole frame with one global control while the goals
 /// want the sky DARKER and the ground BRIGHTER: no global factor can do both,
-/// so the engine adds a mask of its own for an area and carries the rest
-/// there. Every control of the base the reply did not name is untouched; an
-/// engine mask that does nothing is never written.
+/// so the engine adds a mask of its own for the sky and carries the rest
+/// there, without moving the ground further from its own look. Every
+/// control of the base the reply did not name is untouched; an engine mask
+/// that does nothing is never written.
 ///
-/// MUTATION: offer the engine's area masks no tools (or never add them) —
-/// the "AI dose:" mask is missing and the progress assertions go red.
+/// MUTATION: offer the engine's sky mask no tools (or never add it) — the
+/// "AI dose: sky" mask is missing and the progress assertion goes red; add
+/// one for the ground too — the mask list assertion goes red; drop the
+/// protection of the other goals — the ground assertion may go red.
 #[test]
 fn areas_the_global_controls_move_together_get_a_mask_of_the_engines_own() {
     let (sky, ground) = (area(AreaName::Sky), area(AreaName::Ground));
@@ -107,10 +111,11 @@ fn areas_the_global_controls_move_together_get_a_mask_of_the_engines_own() {
     let out = laid(reply, Some(&base));
     let engine: Vec<&str> = out.recipe.masks.iter().map(|m| m.name.as_str()).filter(|n| n.starts_with("AI dose: ")).collect();
     assert!(!engine.is_empty(), "an area mask of the engine's own: {:?}", out.recipe.masks.iter().map(|m| &m.name).collect::<Vec<_>>());
-    for label in ["sky", "ground"] {
-        let (own, tools) = (pct(&out, "its own controls dosed", label), pct(&out, "with the engine's tools", label));
-        assert!(tools >= 70.0 && tools > own + 15.0, "{label}: {own}% -> {tools}%");
-    }
+    assert_eq!(engine, vec!["AI dose: sky"], "the sky alone gets an engine mask: a ground is many surfaces");
+    let (own, tools) = (pct(&out, "its own controls dosed", "sky"), pct(&out, "with the engine's tools", "sky"));
+    assert!(tools >= 70.0 && tools > own + 15.0, "sky: {own}% -> {tools}%");
+    let (own, tools) = (pct(&out, "its own controls dosed", "ground"), pct(&out, "with the engine's tools", "ground"));
+    assert!(tools >= own - 5.0, "the sky's tools do not buy the sky at the ground's expense: {own}% -> {tools}%");
     assert_eq!((out.recipe.contrast, out.recipe.vibrance), (7.0, 5.0), "the base's other controls");
     let quiet = laid(EditReply { look: "x".into(), global: vec![set("exposure_ev", 0.1)], ..EditReply::default() }, Some(&base));
     assert!(quiet.recipe.masks.is_empty(), "no goal short, no engine mask: {:?}", quiet.recipe.masks);
@@ -137,4 +142,127 @@ fn an_accepted_develop_left_short_is_revised_once_with_the_measured_shortfall() 
     let revision = text_of(&r.bodies[2]);
     assert!(revision.contains("REVISION.") && revision.contains("Measured after the dose: sky still needs"), "{revision}");
     assert!(r.notes.iter().any(|n| n.key == keys::EDIT_REVISED), "the better-scored revision is kept: {}", r.recipe.rationale);
+}
+
+/// The detail controls (clarity, texture, dehaze ...) are never dosed: the
+/// reply's own value stands at every factor, while a tone control beside it
+/// scales.
+///
+/// MUTATION: take `clarity` off `NOT_DOSED` — it is scaled with the rest and
+/// the first assertion goes red.
+#[test]
+fn a_detail_control_keeps_the_replys_value_at_every_dose() {
+    let reply = EditReply { look: "x".into(), global: vec![set("clarity", 15.0), set("dehaze", 10.0), set("contrast", 10.0)], ..EditReply::default() };
+    let applied = super::super::super::edit_apply::apply(&EditRecipe::default(), &reply).unwrap();
+    for f in [0.25, 1.0, 4.0] {
+        let r = applied.dosed(&vec![f; applied.knobs().len()]).unwrap();
+        assert_eq!((r.clarity, r.dehaze), (15.0, 10.0), "at {f}");
+        assert!((r.contrast - 10.0 * f).abs() < 1e-3, "contrast is dosed: {}", r.contrast);
+    }
+}
+
+/// A mask may leave an area OUT by that area's own selection: the reply's
+/// `exclude: "sky"` becomes a Subtract component cut by the sky segmenter,
+/// so a land mask stays off the sky however dark the sky is made.
+///
+/// MUTATION: ignore `exclude` — the mask has no component and this goes red.
+#[test]
+fn a_mask_that_excludes_the_sky_carries_a_subtract_component_of_the_sky() {
+    let reply = EditReply {
+        look: "x".into(),
+        masks: vec![MaskEdit {
+            op: MaskOp::Add,
+            name: "far mesas".into(),
+            mask: Some(json!({"kind": "linear", "zero_x": 0.5, "zero_y": 0.3, "full_x": 0.5, "full_y": 0.2})),
+            range: None,
+            inverted: None,
+            set: vec![set("temperature", 30.0)],
+            curve: None,
+            exclude: Some("sky".into()),
+        }],
+        ..EditReply::default()
+    };
+    let out = laid(reply, None);
+    let m = out.recipe.masks.iter().find(|m| m.name == "far mesas").expect("the mask");
+    assert_eq!(m.components.len(), 1, "{:?}", m.components);
+    assert_eq!(m.components[0].mode, crate::recipe::MaskCombine::Subtract);
+    assert!(matches!(&m.components[0].geometry, MaskGeometry::AiMask { subtype: 2, .. }), "the sky's own selection: {:?}", m.components[0].geometry);
+}
+
+/// A reply that set a mask's Color swatch HUE but no amount left the swatch
+/// inert; the engine brings the amount as a tool at the reply's own hue.
+///
+/// MUTATION: skip the swatch tool when the reply set the hue — no amount
+/// knob, and this goes red.
+#[test]
+fn a_swatch_hue_without_an_amount_gets_the_amount_as_a_tool_at_that_hue() {
+    let reply = EditReply {
+        look: "x".into(),
+        masks: vec![MaskEdit {
+            op: MaskOp::Add,
+            name: "glow".into(),
+            mask: Some(json!({"kind": "linear", "zero_x": 0.5, "zero_y": 0.9, "full_x": 0.5, "full_y": 0.6})),
+            range: None,
+            inverted: None,
+            set: vec![set("toning_hue", 48.0), set("temperature", 20.0)],
+            curve: None,
+            exclude: None,
+        }],
+        ..EditReply::default()
+    };
+    let mut applied = super::super::super::edit_apply::apply(&EditRecipe::default(), &reply).unwrap();
+    let g = applied.groups.iter().position(|g| g.kind == super::super::super::edit_apply::GroupKind::Mask("glow".into())).unwrap();
+    applied.add_tools(g, Some(200.0), "glow");
+    let k = applied.knobs().iter().position(|k| k.tool && k.key == "toning_amount").expect("the amount is a tool");
+    let mut f = applied.initial();
+    f[k] = 3.0;
+    let r = applied.dosed(&f).unwrap();
+    let m = r.masks.iter().find(|m| m.name == "glow").unwrap();
+    assert_eq!(m.toning_hue, 48.0, "the reply's hue stands");
+    assert!((m.toning_amount - 30.0).abs() < 1e-3, "{}", m.toning_amount);
+}
+
+/// A departure is from the references' target: without references the
+/// rationale never says the edit "departs from the references'".
+///
+/// MUTATION: write every departure the reply gives — the note appears and
+/// this goes red.
+#[test]
+fn without_references_no_departure_is_written() {
+    let ground = area(AreaName::Ground);
+    let reply = EditReply {
+        look: "x".into(),
+        global: vec![set("exposure_ev", 0.2)],
+        expect: vec![Expect { area: "ground".into(), look: AreaStatement { l: ground.l.map(|v| (v + 8.0).min(100.0)), ab: ground.ab } }],
+        departures: vec![crate::advisor::edits::Departure { area: "ground".into(), why: "the brief leaves it".into() }],
+        ..EditReply::default()
+    };
+    let out = laid(reply, None);
+    assert!(!out.notes.iter().any(|n| n.key == keys::EDIT_DEPARTURE), "{}", out.recipe.rationale);
+}
+
+/// A segmenter's hard line across a featureless stretch of the frame is
+/// widened (the seam a darkened sky leaves over a hazy horizon), and only
+/// there: the softened copy has more partial pixels than the cut, and the
+/// cut itself is not touched.
+///
+/// MUTATION: return the raster unchanged from `soften` — the partial-pixel
+/// count does not grow and this goes red.
+#[test]
+fn a_hard_cut_over_a_featureless_frame_is_softened() {
+    let (dir, png) = fixture_png("edit-soften");
+    let flat = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(96, 64, image::Rgb([150, 150, 160])));
+    let raster = dir.join("sky-cut.png");
+    image::GrayImage::from_fn(192, 128, |_, y| image::Luma([if y < 64 { 255 } else { 0 }])).save(&raster).unwrap();
+    let mut t = tools(&dir);
+    t.source = Box::new(move |_, _| Ok((crate::render::Plate::baked(flat.clone()), EditRecipe::default())));
+    let cfg = stub_cfg("http://127.0.0.1:9");
+    let req = GradeRequest::default();
+    let session = EditSession::prepare(&png, &cfg, &req, Some("x"), &[], None, &t).expect("the start");
+    let soft = session.soften_for_tests(raster.to_str().unwrap()).expect("a featureless frame widens the cut");
+    let partial = |p: &std::path::Path| image::open(p).unwrap().to_luma8().pixels().filter(|v| v.0[0] > 5 && v.0[0] < 250).count();
+    assert!(partial(std::path::Path::new(&soft)) > partial(&raster) + 96, "{} vs {}", partial(std::path::Path::new(&soft)), partial(&raster));
+    drop(session);
+    drop(t);
+    let _ = std::fs::remove_dir_all(dir);
 }

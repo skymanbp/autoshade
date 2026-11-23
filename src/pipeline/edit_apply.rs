@@ -12,8 +12,8 @@
 //!
 //! The engine may bring TOOLS where the model's own knobs cannot reach the
 //! look stated for a region ([`MASK_TOOLS`]): adjustments inside a mask that
-//! is NEW — one the reply added, or one the engine adds itself for an area
-//! (its sky, its ground) the global knobs cannot separate. A tool knob moves
+//! is NEW — one the reply added, or one the engine adds itself for the sky
+//! when the global knobs cannot move it apart from the land. A tool knob moves
 //! its adjustment from the default by whole units, either way, and a mask
 //! the engine added whose tools all stay at 0 is not written. Nothing the
 //! start had, and no mask the reply only changed, ever gains a tool.
@@ -23,6 +23,10 @@ use serde_json::{Map, Value, json};
 
 use crate::advisor::edits::{EditReply, MaskOp};
 use crate::recipe::{EditRecipe, LocalAdjustment};
+
+#[path = "edit_apply_values.rs"]
+mod values;
+use values::{NOT_DOSED, NOT_DOSED_GRADE, changed_leaves, compact, default_global, default_local, differs, lerp, lerp_temperature};
 
 /// What one group of edits is: the globals, or one mask by its name.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,6 +57,12 @@ pub struct Group {
     tools: Vec<String>,
     /// A mask the ENGINE added for an area, not the reply.
     pub engine: bool,
+    /// The goal (an area's or the mask's own label) its tools were brought
+    /// for: they are solved against that goal alone.
+    pub serves: Option<String>,
+    /// Its cut selection's hard edges were softened where the frame is
+    /// featureless (`Applied::soften`).
+    softened: bool,
 }
 
 impl Group {
@@ -184,6 +194,28 @@ fn new_mask(name: &str, geometry: &Value, range: Option<&Value>, inverted: Optio
     Ok(m)
 }
 
+/// The geometry of an `ai` selection of `what`, as the controls proposer
+/// expands it (`advisor::openai::expand_ai_mask_intents`).
+fn ai_geometry(what: &str) -> Result<Value, String> {
+    let mut wrapper = json!({ "masks": [{ "mask": { "kind": "ai", "what": what } }] });
+    let dropped = crate::advisor::expand_ai_selection(&mut wrapper);
+    if let Some(what) = dropped.first() {
+        return Err(format!("no selection named {what:?}"));
+    }
+    wrapper["masks"][0].get("mask").cloned().ok_or_else(|| "its selection was refused".to_string())
+}
+
+/// Leave `what` (an `ai` area: the sky, the subject) out of mask `m`: a
+/// Subtract component cut by the same segmenter, after its other ones.
+fn exclude(m: &mut Value, what: &str) -> Result<(), String> {
+    let geometry = ai_geometry(what)?;
+    let o = obj(m);
+    let list = o.entry("components").or_insert_with(|| json!([]));
+    list.as_array_mut().ok_or("its components are not a list")?.push(json!({ "geometry": geometry, "mode": "subtract" }));
+    serde_json::from_value::<LocalAdjustment>(Value::Object(o.clone())).map_err(|e| format!("the exclusion does not parse ({e})"))?;
+    Ok(())
+}
+
 /// Lay a reply's edits on `start`.
 pub fn apply(start: &EditRecipe, reply: &EditReply) -> Result<Applied> {
     let start_json = serde_json::to_value(start).context("the start recipe as JSON")?;
@@ -248,9 +280,13 @@ pub fn apply(start: &EditRecipe, reply: &EditReply) -> Result<Applied> {
                     m.insert("main_curve".into(), curve_json(c));
                     keys.push("main_curve".into());
                 }
+                let excluded = e.exclude.as_deref().map(|what| exclude(&mut masks[i], what));
+                if let Some(Err(why)) = excluded {
+                    dropped.push((format!("{what}'s exclusion"), why));
+                }
                 pending.push((
                     i,
-                    Group { kind: GroupKind::Mask(e.name.clone()), keys, mask_index: None, mask_start: Some(before), added: false, new_selection: e.mask.is_some(), resolved: false, tools: Vec::new(), engine: false },
+                    Group { kind: GroupKind::Mask(e.name.clone()), keys, mask_index: None, mask_start: Some(before), added: false, new_selection: e.mask.is_some() || e.exclude.is_some(), resolved: false, tools: Vec::new(), engine: false, serves: None, softened: false },
                 ));
             }
             MaskOp::Add => {
@@ -262,6 +298,9 @@ pub fn apply(start: &EditRecipe, reply: &EditReply) -> Result<Applied> {
                         continue;
                     }
                 };
+                if let Some(Err(why)) = e.exclude.as_deref().map(|x| exclude(&mut m, x)) {
+                    dropped.push((format!("{what}'s exclusion"), why));
+                }
                 let base = m.clone();
                 let mut keys: Vec<String> = Vec::new();
                 for s in &e.set {
@@ -275,7 +314,7 @@ pub fn apply(start: &EditRecipe, reply: &EditReply) -> Result<Applied> {
                 masks.push(m);
                 pending.push((
                     masks.len() - 1,
-                    Group { kind: GroupKind::Mask(e.name.clone()), keys, mask_index: None, mask_start: Some(base), added: true, new_selection: true, resolved: false, tools: Vec::new(), engine: false },
+                    Group { kind: GroupKind::Mask(e.name.clone()), keys, mask_index: None, mask_start: Some(base), added: true, new_selection: true, resolved: false, tools: Vec::new(), engine: false, serves: None, softened: false },
                 ));
             }
         }
@@ -296,56 +335,13 @@ pub fn apply(start: &EditRecipe, reply: &EditReply) -> Result<Applied> {
     }
     obj(&mut edited).insert("masks".into(), Value::Array(masks));
     if !global_keys.is_empty() {
-        groups.insert(0, Group { kind: GroupKind::Global, keys: global_keys, mask_index: None, mask_start: None, added: false, new_selection: false, resolved: false, tools: Vec::new(), engine: false });
+        groups.insert(0, Group { kind: GroupKind::Global, keys: global_keys, mask_index: None, mask_start: None, added: false, new_selection: false, resolved: false, tools: Vec::new(), engine: false, serves: None, softened: false });
     }
     // The whole edit must parse as a recipe before any dose is tried.
     serde_json::from_value::<EditRecipe>(edited.clone()).context("the edited recipe does not parse")?;
     let mut applied = Applied { start: start_json, edited, groups, knobs: Vec::new(), dropped };
     applied.index_knobs();
     Ok(applied)
-}
-
-/// `a + f (b - a)` over two JSON values of one shape: numbers interpolated
-/// (integers rounded and kept integers), objects key by key, arrays element
-/// by element when they have one length. A curve that was the identity (an
-/// empty list) is dosed toward it: each point's output from its input. Any
-/// other shape takes `b` as it is.
-fn lerp(a: &Value, b: &Value, f: f64) -> Value {
-    match (a, b) {
-        (Value::Number(x), Value::Number(y)) => {
-            let (x, y) = (x.as_f64().unwrap_or(0.0), y.as_f64().unwrap_or(0.0));
-            let v = x + f * (y - x);
-            if b.is_u64() || b.is_i64() { json!(v.round().clamp(0.0, 255.0) as u64) } else { json!(v) }
-        }
-        (Value::Object(x), Value::Object(y)) => {
-            Value::Object(y.iter().map(|(k, yv)| (k.clone(), x.get(k).map_or_else(|| yv.clone(), |xv| lerp(xv, yv, f)))).collect())
-        }
-        (Value::Array(x), Value::Array(y)) if x.len() == y.len() => Value::Array(x.iter().zip(y).map(|(p, q)| lerp(p, q, f)).collect()),
-        (Value::Array(x), Value::Array(y)) if x.is_empty() => Value::Array(
-            y.iter()
-                .map(|p| {
-                    let input = p["input"].as_f64().unwrap_or(0.0);
-                    let output = p["output"].as_f64().unwrap_or(input);
-                    json!({"input": input as u64, "output": (input + f * (output - input)).round().clamp(0.0, 255.0) as u64})
-                })
-                .collect(),
-        ),
-        _ => b.clone(),
-    }
-}
-
-/// The white balance is dosed in mireds, where equal steps look equal; a
-/// start with no temperature of its own starts from the as-shot anchor, and
-/// one with no anchor either is not dosed.
-fn lerp_temperature(start: &Value, edited: &Value, f: f64) -> Value {
-    let from = start.get("temperature_k").and_then(Value::as_f64).or_else(|| start.get("as_shot_k").and_then(Value::as_f64));
-    match (from, edited.get("temperature_k").and_then(Value::as_f64)) {
-        (Some(a), Some(b)) if a > 0.0 && b > 0.0 => {
-            let (ma, mb) = (1e6 / a, 1e6 / b);
-            json!(1e6 / (ma + f * (mb - ma)).max(1.0))
-        }
-        _ => edited.get("temperature_k").cloned().unwrap_or(Value::Null),
-    }
 }
 
 impl Applied {
@@ -399,7 +395,7 @@ impl Applied {
     /// hue the Color swatch tool pushes toward (no swatch tool without one,
     /// nor when the reply set the swatch). A group that is not a new mask
     /// takes none.
-    pub fn add_tools(&mut self, g: usize, toning_hue: Option<f32>) {
+    pub fn add_tools(&mut self, g: usize, toning_hue: Option<f32>, serves: &str) {
         let Some(group) = self.groups.get(g) else { return };
         let (true, Some(i)) = (group.takes_tools(), group.mask_index) else { return };
         let mut tools: Vec<String> = Vec::new();
@@ -408,21 +404,32 @@ impl Applied {
                 continue;
             }
             if key == "toning_amount" {
-                let Some(hue) = toning_hue.filter(|_| !group.keys.iter().any(|k| k == "toning_hue")) else { continue };
-                obj(&mut self.edited["masks"][i]).insert("toning_hue".into(), json!(hue));
+                // The reply's own swatch hue stands when it set one (with no
+                // amount it is inert — the canyon of 2026-11-22 set the
+                // mesas' hue and no amount, and its glow stopped at half);
+                // an engine mask of a whole area takes no swatch, which
+                // would pull every part of the area to one hue.
+                let own = group.keys.iter().any(|k| k == "toning_hue");
+                if group.engine || (!own && toning_hue.is_none()) {
+                    continue;
+                }
+                if !own && let Some(hue) = toning_hue {
+                    obj(&mut self.edited["masks"][i]).insert("toning_hue".into(), json!(hue));
+                }
             }
             let from = default_local(key).as_f64().unwrap_or(0.0);
             obj(&mut self.edited["masks"][i]).insert(key.to_string(), json!(from + unit));
             tools.push(key.to_string());
         }
         self.groups[g].tools.extend(tools);
+        self.groups[g].serves = Some(serves.to_string());
         self.index_knobs();
     }
 
     /// The engine's own mask for an area: an `ai` selection (`what` = sky or
     /// subject, `inverted` for the ground or the background), appended after
     /// every other mask, with its tools at 0. Its group, or why not.
-    pub fn add_engine_mask(&mut self, name: &str, what: &str, inverted: bool, toning_hue: Option<f32>) -> Result<usize, String> {
+    pub fn add_engine_mask(&mut self, name: &str, what: &str, inverted: bool, serves: &str) -> Result<usize, String> {
         let m = new_mask(name, &json!({"kind": "ai", "what": what}), None, Some(inverted))?;
         let base = m.clone();
         let masks = obj(&mut self.edited).entry("masks").or_insert_with(|| json!([]));
@@ -439,9 +446,11 @@ impl Applied {
             resolved: false,
             tools: Vec::new(),
             engine: true,
+            serves: None,
+            softened: false,
         });
         let g = self.groups.len() - 1;
-        self.add_tools(g, toning_hue);
+        self.add_tools(g, None, serves);
         Ok(g)
     }
 
@@ -468,6 +477,40 @@ impl Applied {
             self.groups[g].resolved = true;
         }
         Ok(warning)
+    }
+
+    /// Soften the cut selections of the masks resolved since the last call:
+    /// every raster path in their geometry and components goes through
+    /// `soft` (`None` keeps it). The mask's start is updated alike, so the
+    /// selection is not a delta the dose scales.
+    pub fn soften(&mut self, soft: &dyn Fn(&str) -> Option<String>) {
+        for g in 0..self.groups.len() {
+            let group = &self.groups[g];
+            let (true, false, Some(i)) = (group.resolved, group.softened, group.mask_index) else { continue };
+            let swap = |geom: &mut Value| {
+                if let Some(path) = geom.get("raster").and_then(Value::as_str)
+                    && let Some(new) = soft(path)
+                {
+                    geom["raster"] = json!(new);
+                }
+            };
+            swap(&mut self.edited["masks"][i]["mask"]);
+            if let Some(list) = self.edited["masks"][i].get_mut("components").and_then(Value::as_array_mut) {
+                for c in list {
+                    swap(&mut c["geometry"]);
+                }
+            }
+            if let Some(start) = self.groups[g].mask_start.as_mut() {
+                let (a, b) = (start.get("mask").cloned(), self.edited["masks"][i].get("mask").cloned());
+                if let (Some(_), Some(b)) = (a, b) {
+                    start["mask"] = b;
+                }
+                if let Some(c) = self.edited["masks"][i].get("components").cloned() {
+                    start["components"] = c;
+                }
+            }
+            self.groups[g].softened = true;
+        }
     }
 
     /// One knob laid on `out` at factor `f`.
@@ -676,81 +719,5 @@ impl Applied {
         let now = serde_json::to_value(recipe).unwrap();
         let keys: Vec<&String> = self.groups.iter().filter(|g| g.kind == GroupKind::Global).flat_map(|g| &g.keys).collect();
         self.start.as_object().unwrap().iter().filter(|(k, _)| k.as_str() != "masks" && !keys.contains(k)).all(|(k, v)| now[k.as_str()] == *v)
-    }
-}
-
-/// Do two values differ by more than the f32 round trip of a dose (numbers
-/// by 1e-3, curves and objects leaf by leaf)?
-fn differs(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(x), Value::Number(y)) => (x.as_f64().unwrap_or(0.0) - y.as_f64().unwrap_or(0.0)).abs() > 1e-3,
-        (Value::Object(x), Value::Object(y)) => x.iter().any(|(k, v)| y.get(k).is_some_and(|w| differs(v, w))),
-        (Value::Array(x), Value::Array(y)) if x.len() == y.len() => x.iter().zip(y).any(|(v, w)| differs(v, w)),
-        _ => a != b,
-    }
-}
-
-/// The leaves of `now` that differ from `start`, as `path value`: a whole
-/// slider or curve, or the HSL cells (`hsl.saturation.blue`) and colour-grade
-/// fields (`color_grade.shadow_hue`) that changed.
-fn changed_leaves(path: &str, start: &Value, now: &Value, out: &mut Vec<String>) {
-    match (start, now) {
-        (Value::Object(a), Value::Object(b)) => {
-            for (k, v) in b {
-                changed_leaves(&format!("{path}.{k}"), a.get(k).unwrap_or(&Value::Null), v, out);
-            }
-        }
-        (Value::Array(a), Value::Array(b)) if path.starts_with("hsl.") && a.len() == b.len() => {
-            for (i, (x, y)) in a.iter().zip(b).enumerate() {
-                if x != y {
-                    let band = crate::recipe::HSL_BANDS.get(i).map_or_else(|| i.to_string(), |n| n.to_lowercase());
-                    out.push(format!("{path}.{band} {}", compact(y)));
-                }
-            }
-        }
-        _ if start != now => out.push(format!("{path} {}", compact(now))),
-        _ => {}
-    }
-}
-
-fn compact(v: &Value) -> String {
-    match v {
-        Value::Number(n) => {
-            let f = n.as_f64().unwrap_or(0.0);
-            if (f - f.round()).abs() < 1e-4 { format!("{f:.0}") } else { format!("{f:.2}") }
-        }
-        Value::Array(a) if a.iter().all(|p| p.get("input").is_some()) => {
-            a.iter().map(|p| format!("({},{})", p["input"], p["output"])).collect::<Vec<_>>().join(" ")
-        }
-        other => other.to_string(),
-    }
-}
-
-/// Controls an edit sets but the dose never scales: positions and shapes,
-/// not amounts — how much of a mask applies, the hue its toning sits at, the
-/// vignette's midpoint and feather.
-const NOT_DOSED: [&str; 4] = ["amount", "toning_hue", "post_crop_vignette_mid", "post_crop_vignette_feather"];
-
-/// The colour-grading fields the dose never scales (see [`NOT_DOSED`]).
-const NOT_DOSED_GRADE: [&str; 6] = ["shadow_hue", "midtone_hue", "highlight_hue", "global_hue", "blending", "balance"];
-
-/// A global control's default value as JSON — the start's value when its
-/// recipe JSON leaves the control out (a default value is not written).
-fn default_global(k: &str) -> Value {
-    let neutral = EditRecipe::default();
-    match crate::advisor::catalogue::global_value(&neutral, k) {
-        Some(crate::advisor::catalogue::GlobalValue::Curve(_)) => json!([]),
-        Some(v) => v.scalar().map_or(Value::Null, |v| json!(v)),
-        None => Value::Null,
-    }
-}
-
-/// A mask adjustment's default value as JSON (see [`default_global`]).
-fn default_local(k: &str) -> Value {
-    let neutral = LocalAdjustment::default();
-    match crate::advisor::catalogue::local_value(&neutral, k) {
-        Some(crate::advisor::catalogue::LocalValue::Curve(_)) => json!([]),
-        Some(v) => v.scalar().map_or(Value::Null, |v| json!(v)),
-        None => Value::Null,
     }
 }

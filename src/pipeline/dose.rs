@@ -58,6 +58,26 @@ pub const GOAL_MIN_DISTANCE: f32 = 2.0;
 /// what the model said it wanted; a goal at 80 % reads as carried out.
 pub const SHORT_BELOW: f32 = 0.8;
 
+/// The Levenberg damping on each knob's own response: a knob that barely
+/// moves the goals is not sent far on the strength of a linear guess. The
+/// road replay of 2026-11-22 had a first step, at 0.1, send fifteen of twenty
+/// knobs to an end of their range at once (highlights, shadows and blacks to
+/// x4, the reply's grade, curve and saturation to x0.25).
+pub const DAMPING: f64 = 0.5;
+
+/// How far one round may move a reply's knob (in its factor) and a tool (in
+/// units): four rounds reach x3 at most, so the dose finishes the reply's
+/// mix rather than replacing it in one leap.
+pub const TRUST: f64 = 0.5;
+pub const TRUST_TOOL: f64 = 3.0;
+
+/// A reply's knob is pulled toward the reply's own value (factor 1) at this
+/// share of its own response's energy: it moves away only as far as that
+/// pays for itself in the goals — the dose keeps the model's mix and scales
+/// it, and a knob goes to an end of its range only when the goals need it
+/// there.
+pub const MODEL_RIDGE: f64 = 0.25;
+
 /// The cost of an engine tool's distance from 0, per unit squared, against
 /// the squared misses (ΔE²) of the goals' numbers: the engine adds the least
 /// change that gets a region there and leaves a tool that buys little at 0.
@@ -114,6 +134,16 @@ fn spill(answered: &[f32], now: &[f32]) -> f32 {
     if base > 0.0 { grown / base } else if grown > 0.0 { f32::INFINITY } else { 0.0 }
 }
 
+/// How much of its way a goal the engine's tools were NOT brought for may
+/// lose to a step of them: the road of 2026-11-22 had its subject area
+/// pushed from 26 % back to 11 % of its way so that the ground and the grass
+/// could move further — tools are brought for a goal, not traded between
+/// goals. Measured on progress, not on distance, so a mask inside a larger
+/// area (the far mesas inside the ground) may move that area's mean by its
+/// own small share: the canyon replay's glow changed the ground's distance
+/// by more than 1 ΔE while costing it under 2 % of its way.
+pub const PROTECT_PROGRESS: f32 = 0.05;
+
 /// Where a goal comes from — named in the reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -166,6 +196,10 @@ pub struct Stage {
     pub free: Vec<bool>,
     /// The factors it starts from.
     pub from: Vec<f32>,
+    /// No goal the free tools were not brought for may lose more than
+    /// [`PROTECT_PROGRESS`] of its way (the engine's tools: each is brought
+    /// for one goal and may not buy it at another's expense).
+    pub protect: bool,
     /// Per group: the clipped share allowed (a later stage keeps the first's
     /// allowance, so stages cannot compound it). `None`: read at `from`.
     pub allowance: Option<Vec<f32>>,
@@ -174,7 +208,7 @@ pub struct Stage {
 impl Stage {
     /// The reply's own knobs, from the edits as given.
     pub fn own(applied: &Applied) -> Self {
-        Stage { free: applied.knobs().iter().map(|k| !k.tool).collect(), from: applied.initial(), allowance: None }
+        Stage { free: applied.knobs().iter().map(|k| !k.tool).collect(), from: applied.initial(), protect: false, allowance: None }
     }
 }
 
@@ -298,7 +332,14 @@ fn solve_linear(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
 /// responses `jac`, per unit of factor) toward the residual `r`, within the
 /// bounds: a knob whose step would cross its bound is held there and the
 /// others re-solved without it.
-fn bounded_step(jac: &[Vec<f64>], r: &[f64], x: &[f32], cols: &[usize], bounds: &dyn Fn(usize) -> (f32, f32), ridge: &dyn Fn(usize) -> f64) -> Vec<f32> {
+fn bounded_step(
+    jac: &[Vec<f64>],
+    r: &[f64],
+    x: &[f32],
+    cols: &[usize],
+    bounds: &dyn Fn(usize) -> (f32, f32),
+    prior: &dyn Fn(usize, f64) -> (f64, f32),
+) -> Vec<f32> {
     let mut step = vec![0.0f32; x.len()];
     let mut active: Vec<usize> = (0..cols.len()).collect();
     let mut rest = r.to_vec();
@@ -313,15 +354,17 @@ fn bounded_step(jac: &[Vec<f64>], r: &[f64], x: &[f32], cols: &[usize], bounds: 
             for (j, &cj) in active.iter().enumerate() {
                 a[i][j] = jac[ci].iter().zip(&jac[cj]).map(|(u, v)| u * v).sum();
             }
-            // A tool's ridge pulls it toward 0: the gradient of
-            // `ridge * x^2` at the step's end, linearised.
-            b[i] = jac[ci].iter().zip(&rest).map(|(u, v)| u * v).sum::<f64>() - ridge(cols[ci]) * f64::from(x[cols[ci]]);
-            a[i][i] += ridge(cols[ci]);
+            // The prior pulls a knob toward its anchor (a tool toward 0, a
+            // reply's knob toward the reply's own value): the gradient of
+            // `mu * (x - anchor)^2` at the step's end, linearised.
+            let (mu, anchor) = prior(cols[ci], a[i][i]);
+            b[i] = jac[ci].iter().zip(&rest).map(|(u, v)| u * v).sum::<f64>() - mu * f64::from(x[cols[ci]] - anchor);
+            a[i][i] += mu;
         }
         // Levenberg's damping: a knob with a weak response is not sent to
         // the far end of its range on the strength of a linear guess.
         for (i, row) in a.iter_mut().enumerate() {
-            row[i] = row[i] * 1.1 + 1e-6;
+            row[i] = row[i] * (1.0 + DAMPING) + 1e-6;
         }
         let Some(d) = solve_linear(a, b) else { break };
         let mut crossed = None;
@@ -380,11 +423,19 @@ pub fn dose(
     };
     let mut x = stage.from.clone();
     let mut cur = eval(&x)?;
+    // Each goal's progress where the stage starts: what the protection keeps.
+    let before: Vec<f32> = goals.iter().zip(&cur.now).map(|(g, m)| progress(&g.start, m, &g.goal)).collect();
     let allowance = stage.allowance.unwrap_or_else(|| (0..n).map(|g| clip_growth(&cur.lab, g).max(0.0) + CLIP_GROWTH_MAX).collect());
     let mut held: Vec<(usize, &'static str)> = Vec::new();
     let mut renders = 1usize;
     let free: Vec<usize> = (0..x.len()).filter(|&k| stage.free.get(k).copied().unwrap_or(false)).collect();
     let bounds = |k: usize| applied.bounds(k);
+    // The goals the free tools were brought for.
+    let served: Vec<&str> = free
+        .iter()
+        .filter(|&&k| applied.knobs()[k].tool)
+        .filter_map(|&k| applied.groups[applied.knobs()[k].group].serves.as_deref())
+        .collect();
     if !goals.is_empty() && !free.is_empty() {
         // A knob whose step a guard refuses at every length is held where
         // it is and the rest solved again without it: the global exposure
@@ -406,7 +457,17 @@ pub fn dose(
                 probe[k] += h;
                 let e = eval(&probe)?;
                 renders += 1;
-                let col: Vec<f64> = e.numbers().iter().zip(&base).map(|(a, b)| f64::from(a - b) / f64::from(h)).collect();
+                let mut col: Vec<f64> = e.numbers().iter().zip(&base).map(|(a, b)| f64::from(a - b) / f64::from(h)).collect();
+                // A tool is solved against the goal it was brought for: its
+                // response in the other goals' numbers is not a reason to
+                // move it (the protection below keeps them from paying).
+                if let Some(serves) = applied.knobs()[k].tool.then(|| applied.groups[applied.knobs()[k].group].serves.as_deref()).flatten() {
+                    for (g, rows) in goals.iter().zip(col.chunks_mut(11)) {
+                        if g.label != serves {
+                            rows.iter_mut().for_each(|v| *v = 0.0);
+                        }
+                    }
+                }
                 if col.iter().any(|v| v.abs() > 1e-4) {
                     jac.push(col);
                     cols.push(k);
@@ -415,8 +476,15 @@ pub fn dose(
             if cols.is_empty() {
                 break;
             }
-            let ridge = |k: usize| if applied.knobs()[k].tool { TOOL_RIDGE } else { 0.0 };
-            let step = bounded_step(&jac, &r, &x, &cols, &bounds, &ridge);
+            let prior = |k: usize, energy: f64| if applied.knobs()[k].tool { (TOOL_RIDGE, 0.0) } else { (MODEL_RIDGE * energy, 1.0) };
+            let mut step = bounded_step(&jac, &r, &x, &cols, &bounds, &prior);
+            // The trust region: no knob moves further in one round than
+            // [`TRUST`] (the whole step is shortened, keeping its direction).
+            let reach = (0..step.len()).map(|k| f64::from(step[k].abs()) / if applied.knobs()[k].tool { TRUST_TOOL } else { TRUST }).fold(0.0f64, f64::max);
+            let trusted = reach > 1.0;
+            if trusted {
+                step.iter_mut().for_each(|s| *s = (f64::from(*s) / reach) as f32);
+            }
             let (mut accepted, mut enough, mut guarded) = (false, false, None::<&'static str>);
             for t in [1.0f32, 0.5, 0.25] {
                 let next: Vec<f32> = x.iter().zip(&step).enumerate().map(|(k, (a, s))| (a + t * s).clamp(bounds(k).0.min(*a), bounds(k).1.max(*a))).collect();
@@ -431,8 +499,14 @@ pub fn dose(
                     guarded = Some(if clips { "clipping" } else { "a mask's range taking in more of the picture" });
                     continue;
                 }
-                if e.err < cur.err {
-                    enough = cur.err - e.err >= DOSE_TOLERANCE * cur.err;
+                let robbed = stage.protect
+                    && goals.iter().zip(e.now.iter().zip(&before)).any(|(g, (a, &b))| {
+                        !served.contains(&g.label.as_str()) && progress(&g.start, a, &g.goal) < b - PROTECT_PROGRESS
+                    });
+                if e.err < cur.err && !robbed {
+                    // A step the trust region shortened goes on whatever it
+                    // gained: the solve is not done, it was only held back.
+                    enough = trusted || cur.err - e.err >= DOSE_TOLERANCE * cur.err;
                     accepted = true;
                     x = next;
                     cur = e;

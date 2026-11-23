@@ -297,9 +297,10 @@ pub use session::EditSession;
 /// The diagnostic dump (`AUTOSHADE_EDIT_DUMP`): what one paid round produced,
 /// in its own folder (`round-1`, `round-2`): the start render that was
 /// measured, its sky and subject masks, the dosed result at the dose's size,
-/// and the parsed reply with the dose (factors, readings, the reading at each
-/// stage). No file name, no
-/// key, no request text.
+/// and the parsed reply — in the answer's own shape, so the edit probe
+/// replays it (`AUTOSHADE_EDIT_PROBE_REPLY`) — with the dose (factors,
+/// readings, the reading at each stage). No file name, no key, no request
+/// text.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn dump(
     dir: &Path,
@@ -328,9 +329,11 @@ pub(crate) fn dump(
         "curves": reply.curves.iter().map(|c| serde_json::json!({"curve": c.curve, "points": c.points})).collect::<Vec<_>>(),
         "masks": reply.masks.iter().map(|m| serde_json::json!({
             "op": format!("{:?}", m.op).to_lowercase(), "name": m.name, "mask": m.mask, "range": m.range,
-            "inverted": m.inverted, "set": set(&m.set), "curve": m.curve
+            "inverted": m.inverted, "exclude": m.exclude, "set": set(&m.set), "curve": m.curve
         })).collect::<Vec<_>>(),
-        "expect": reply.expect.iter().map(|e| serde_json::json!({"area": e.area, "look": e.look})).collect::<Vec<_>>(),
+        "expect": reply.expect.iter().map(|e| serde_json::json!({
+            "area": e.area, "L": e.look.l, "ab_shadows": e.look.ab[0], "ab_mids": e.look.ab[1], "ab_highlights": e.look.ab[2]
+        })).collect::<Vec<_>>(),
         "departures": reply.departures.iter().map(|d| serde_json::json!({"area": d.area, "why": d.why})).collect::<Vec<_>>(),
         "dropped": reply.dropped,
         "dose": {

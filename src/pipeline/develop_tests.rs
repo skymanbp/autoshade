@@ -67,8 +67,9 @@ pub(crate) fn tools(cuts: &std::path::Path) -> EditTools<'_> {
             Ok(j)
         }),
         masks: Box::new(move |_, recipe| {
-            for (k, m) in recipe.masks.iter_mut().enumerate() {
-                if let MaskGeometry::AiMask { subtype, ref_x, ref_y, raster, .. } = &mut m.mask {
+            let geometries = recipe.masks.iter_mut().flat_map(|m| std::iter::once(&mut m.mask).chain(m.components.iter_mut().map(|c| &mut c.geometry)));
+            for (k, g) in geometries.enumerate() {
+                if let MaskGeometry::AiMask { subtype, ref_x, ref_y, raster, .. } = g {
                     let (cx, cy) = ((*ref_x * 96.0) as i32, (*ref_y * 64.0) as i32);
                     // A sky is the frame's top half (the fake segmenter's
                     // sky); anything else a box around its point.

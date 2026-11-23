@@ -26,6 +26,7 @@ fn ask<'a>(controls: &'a str, masks: &'a [String], areas: &'a [(AreaName, AreaLo
         frame_jpeg: b"jpeg",
         adjusting: true,
         areas,
+        spans: &[],
         controls,
         masks,
         direction: Some("darken the sky, make the sign stand out"),
@@ -186,4 +187,29 @@ fn the_revision_carries_the_applied_edits_the_reading_and_the_hint() {
     assert!(t.contains("REVISION.") && t.contains("exposure_ev -0.40") && t.contains("45% of the way"), "{t}");
     assert!(t.contains("much deeper blue in the sky") && t.contains("darken the sky, make the sign stand out"), "{t}");
     assert_eq!(req.frames.len(), 2);
+}
+
+/// The live runs' lessons ride the request: each area's span (so the model
+/// sees that a "subject" reaches the ground), what an `ai object` point
+/// selects, that a range reads the edited picture and `exclude` keeps a mask
+/// off the sky, the scale of the numbers with the chroma a named colour
+/// needs at this strength, and — without references — an empty departures
+/// list.
+///
+/// MUTATION: drop the scale paragraph (or the spans) — this goes red.
+#[test]
+fn the_request_tells_the_scale_the_spans_and_how_selections_behave() {
+    let (controls, masks) = crate::advisor::controls_text::describe(&EditRecipe::default());
+    let areas = [(AreaName::Sky, look(70.0)), (AreaName::Subject, look(40.0))];
+    let spans = [Some([0.0, 0.0, 1.0, 0.4]), Some([0.52, 0.05, 0.83, 1.0])];
+    let mut a = ask(&controls, &masks, &areas);
+    a.spans = &spans;
+    let t = edit_request(&a).instruction;
+    assert!(t.contains("it spans x 0.52-0.83, y 0.05-1.00 of the frame"), "{t}");
+    assert!(t.contains("selects the SMALLEST") && t.contains("EXACTLY the area \"subject\""), "{t}");
+    assert!(t.contains("exclude the sky") && t.contains("AS YOUR OTHER EDITS LEAVE IT"), "{t}");
+    assert!(t.contains("THE SCALE OF THE NUMBERS") && t.contains("a strong colour (chroma 28 or more)"), "strength 0.8 is committed: {t}");
+    assert!(t.contains("there are no references' targets to depart from"), "{t}");
+    let schema = edit_schema().to_string();
+    assert!(schema.contains("\"exclude\""), "{schema}");
 }

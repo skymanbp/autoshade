@@ -38,6 +38,8 @@ pub struct EditSession<'a> {
     /// The reference files' stems, in the library's order.
     files: Vec<String>,
     targets: Vec<(AreaName, AreaStatement)>,
+    /// Each area's extent in the frame, for the request.
+    spans: Vec<Option<[f32; 4]>>,
     controls: String,
     masks: Vec<String>,
     frame_jpeg: Vec<u8>,
@@ -92,6 +94,7 @@ impl<'a> EditSession<'a> {
             references.iter().filter_map(|r| r.areas.as_deref().map(|a| (r.weight, a))).collect();
         let targets = super::reference_targets(&measured.looks, &weighed, req.strength.get());
         let (controls, masks) = crate::advisor::controls_text::describe(&start);
+        let spans = measured.areas.iter().map(|a| span_of(&a.weight, start_small.width() as usize)).collect();
         let edge = super::super::ADVISOR_PREVIEW_EDGE;
         let frame_jpeg = super::jpeg_of(&crate::render::thumbnail(&frame, edge, edge))?;
         let files = hits.iter().map(|h| super::super::stem(Path::new(&h.entry.path)).to_string()).collect();
@@ -113,6 +116,7 @@ impl<'a> EditSession<'a> {
             targets,
             controls,
             masks,
+            spans,
             frame_jpeg,
             notes,
             rounds: Cell::new(0),
@@ -154,6 +158,7 @@ impl<'a> EditSession<'a> {
             frame_jpeg: &self.frame_jpeg,
             adjusting: self.adjusting,
             areas: &self.measured.looks,
+            spans: &self.spans,
             controls: &self.controls,
             masks: &self.masks,
             direction: self.direction,
@@ -171,7 +176,7 @@ impl<'a> EditSession<'a> {
     /// reply's own knobs first; then, for each goal they leave short
     /// ([`dose::SHORT_BELOW`]), the engine's tools: inside a mask the reply
     /// added, or in a mask of the engine's own for a base area (its sky, its
-    /// ground, its subject) the global knobs cannot move apart.
+    /// the global knobs cannot move apart from the land).
     pub fn round(&self, revision: Option<EditRevision<'_>>) -> Result<EditOutcome> {
         let references = super::reference_lines(&self.references);
         let shown = super::shown_references(&self.references);
@@ -184,6 +189,7 @@ impl<'a> EditSession<'a> {
         let mut notes = self.notes.clone();
         let mut applied = edit_apply::apply(&self.start, &reply)?;
         let uncut = applied.resolve_masks(|r| (self.tools.masks)(self.raw, r))?;
+        applied.soften(&|path| self.soften(path));
         let edited = applied.dosed(&applied.initial())?;
         let small = &self.small;
         let render = |r: &EditRecipe| -> Result<image::DynamicImage> { Ok(crate::render::develop_preview(small, &super::without_framing(r))) };
@@ -222,6 +228,7 @@ impl<'a> EditSession<'a> {
         let knobs_before = applied.knobs().to_vec();
         if self.bring_tools(&mut applied, &goals, &dosed) {
             uncut2 = applied.resolve_masks(|r| (self.tools.masks)(self.raw, r))?;
+            applied.soften(&|path| self.soften(path));
             let from = applied.carry(&knobs_before, &dosed.factors);
             let now = applied.dosed(&from)?;
             for (g, group) in applied.groups.iter().enumerate() {
@@ -235,6 +242,7 @@ impl<'a> EditSession<'a> {
             let stage = dose::Stage {
                 free: applied.knobs().iter().map(|k| k.tool).collect(),
                 from,
+                protect: true,
                 // The engine's masks are allowed what any region is beyond
                 // the reply's own clipping.
                 allowance: Some((0..applied.groups.len()).map(|g| dosed.allowance.get(g).copied().unwrap_or(dose::CLIP_GROWTH_MAX)).collect()),
@@ -273,7 +281,9 @@ impl<'a> EditSession<'a> {
         if let Some(w) = uncut.or(uncut2) {
             notes.push(Note::new(keys::EDIT_MASKS_UNCUT, vec![("e", w)]));
         }
-        for d in &reply.departures {
+        // A departure is from the references' target: without one for that
+        // area there is nothing it departs from, whatever the reply says.
+        for d in reply.departures.iter().filter(|d| self.targets.iter().any(|(n, _)| n.as_str() == d.area)) {
             notes.push(Note::new(keys::EDIT_DEPARTURE, vec![("area", d.area.clone()), ("why", d.why.clone())]));
         }
         if !applied.knobs().is_empty() {
@@ -299,6 +309,51 @@ impl<'a> EditSession<'a> {
         Ok(EditOutcome { recipe, look: reply.look, reading, short, applied: applied_text, stages, notes: all })
     }
 
+    /// A cut selection's hard edge softened where the frame is featureless
+    /// (`mask_refine::widen_smooth_feather`, the zones' own step): a sky
+    /// segmenter draws its line across a hazy horizon in about 0.5 % of the
+    /// width, and a darkened sky then ends in a visible seam (the canyon of
+    /// 2026-11-22: a hard line between the navy sky and the haze above the
+    /// mesas). The widening is read at the frame's size and only its CHANGE
+    /// is carried to the raster's own size, so an edge the frame draws stays
+    /// exactly as cut. A copy is written beside the raster (`-soft.png`);
+    /// `None` when nothing is widened or the raster is not in the frame's
+    /// shape.
+    fn soften(&self, path: &str) -> Option<String> {
+        if path.ends_with("-soft.png") {
+            return None;
+        }
+        let raster = image::open(path).ok()?.to_luma8();
+        let (fw, fh) = (self.frame.width(), self.frame.height());
+        let (rw, rh) = raster.dimensions();
+        if !self.start.quarter_turns.is_multiple_of(4) || ((rw as f32 / rh as f32) - (fw as f32 / fh as f32)).abs() > 0.01 {
+            return None;
+        }
+        let small = super::mask_at(&raster, fw, fh);
+        let crate::mask_refine::WidenOutcome::Widened { mask: wide, .. } = crate::mask_refine::widen_smooth_feather(&self.frame, &small) else {
+            return None;
+        };
+        // The change in -255..255, carried as 0..1 (the image crate's float
+        // range, which its resize clamps to).
+        let change = image::ImageBuffer::<image::Luma<f32>, Vec<f32>>::from_fn(fw, fh, |x, y| {
+            image::Luma([(f32::from(wide.get_pixel(x, y).0[0]) - f32::from(small.get_pixel(x, y).0[0]) + 255.0) / 510.0])
+        });
+        let change = image::imageops::resize(&change, rw, rh, image::imageops::FilterType::Triangle);
+        let out = image::GrayImage::from_fn(rw, rh, |x, y| {
+            let d = change.get_pixel(x, y).0[0] * 510.0 - 255.0;
+            image::Luma([(f32::from(raster.get_pixel(x, y).0[0]) + d).round().clamp(0.0, 255.0) as u8])
+        });
+        let soft = format!("{}-soft.png", path.strip_suffix(".png").unwrap_or(path));
+        out.save(&soft).ok()?;
+        Some(soft)
+    }
+
+    /// [`Self::soften`], for the tests.
+    #[cfg(test)]
+    pub(crate) fn soften_for_tests(&self, path: &str) -> Option<String> {
+        self.soften(path)
+    }
+
     /// Bring the engine's tools for the goals the reply's own knobs left
     /// short: into a mask the reply added (its goal), or into a mask of the
     /// engine's own for a base area — the sky (or the ground, the sky
@@ -313,26 +368,43 @@ impl<'a> EditSession<'a> {
             }
             let lacks = lacking_hue(goal, &dosed.recipe, &self.small);
             if goal.group != usize::MAX && applied.groups.get(goal.group).is_some_and(|g| g.takes_tools()) {
-                applied.add_tools(goal.group, lacks);
+                applied.add_tools(goal.group, lacks, &goal.label);
                 continue;
             }
-            let area = match goal.label.as_str() {
-                "sky" if self.sky.is_some() => ("sky", false),
-                "ground" if self.sky.is_some() => ("sky", true),
-                "subject" if self.subject.is_some() => ("subject", false),
-                "background" if self.subject.is_some() => ("subject", true),
-                _ => continue,
-            };
+            // The engine makes a mask of its own for the SKY alone: the one
+            // area a picture's global controls cannot move apart from the
+            // land and that is one surface. A ground, a subject or a
+            // background is many surfaces (the road of 2026-11-22: blue
+            // mountains, golden grass and grey asphalt as one "ground"), and
+            // one mask pushing all of it toward the area's mean washed the
+            // mountains pale; the revision is told what such an area lacks.
+            if goal.label != "sky" || self.sky.is_none() {
+                continue;
+            }
             let name = format!("AI dose: {}", goal.label);
             if applied.groups.iter().any(|g| g.kind == GroupKind::Mask(name.clone())) {
                 continue;
             }
-            if let Err(why) = applied.add_engine_mask(&name, area.0, area.1, lacks) {
+            if let Err(why) = applied.add_engine_mask(&name, "sky", false, &goal.label) {
                 crate::diag::Diag::about(crate::diag::stderr(), self.raw).warn(format!("the engine's mask for the {} was not made ({why})", goal.label));
             }
         }
         applied.knobs().len() > before
     }
+}
+
+/// Where a weight is at least a half, as `[left, top, right, bottom]` in
+/// 0..1 of the frame (`None` when nowhere).
+fn span_of(weight: &[f32], width: usize) -> Option<[f32; 4]> {
+    let height = weight.len() / width.max(1);
+    let (mut l, mut t, mut r, mut b) = (usize::MAX, usize::MAX, 0usize, 0usize);
+    for (i, &w) in weight.iter().enumerate() {
+        if w >= 0.5 {
+            let (x, y) = (i % width, i / width);
+            (l, t, r, b) = (l.min(x), t.min(y), r.max(x), b.max(y));
+        }
+    }
+    (l != usize::MAX).then(|| [l as f32 / width as f32, t as f32 / height as f32, (r + 1) as f32 / width as f32, (b + 1) as f32 / height as f32])
 }
 
 /// Group `g`'s mask's selection under recipe `r`, as the render applies it.

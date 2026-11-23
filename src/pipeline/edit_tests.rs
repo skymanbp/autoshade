@@ -46,7 +46,7 @@ fn reply() -> EditReply {
         look: "x".into(),
         global: vec![set("contrast", 25.0), set("exposure_ev", 0.5), set("color_grade.shadow_hue", 220.0), set("color_grade.shadow_sat", 30.0)],
         masks: vec![
-            MaskEdit { op: MaskOp::Change, name: "sign".into(), mask: None, range: None, inverted: None, set: vec![set("saturation", 60.0)], curve: None },
+            MaskEdit { op: MaskOp::Change, name: "sign".into(), mask: None, range: None, inverted: None, set: vec![set("saturation", 60.0)], curve: None, exclude: None },
             MaskEdit {
                 op: MaskOp::Add,
                 name: "dark sky".into(),
@@ -55,6 +55,7 @@ fn reply() -> EditReply {
                 inverted: None,
                 set: vec![set("exposure_ev", -0.5)],
                 curve: None,
+                exclude: None,
             },
         ],
         ..Default::default()
@@ -111,7 +112,7 @@ fn the_edits_change_only_what_they_name_at_every_dose() {
 fn a_removed_mask_is_removed_and_the_others_keep_their_groups() {
     let base = reverse_fitted_base();
     let mut r = reply();
-    r.masks[0] = MaskEdit { op: MaskOp::Remove, name: "sign".into(), mask: None, range: None, inverted: None, set: vec![], curve: None };
+    r.masks[0] = MaskEdit { op: MaskOp::Remove, name: "sign".into(), mask: None, range: None, inverted: None, set: vec![], curve: None, exclude: None };
     let applied = edit_apply::apply(&base, &r).unwrap();
     let out = applied.dosed(&applied.per_group(&vec![2.0; applied.groups.len()])).unwrap();
     assert_eq!(out.masks.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), vec!["Sky", "dark sky"]);
@@ -176,7 +177,9 @@ fn frame() -> image::DynamicImage {
 /// moves a control the edits did not name.
 ///
 /// MUTATION: skip the loop (keep factor 1) — the factor assertion goes red;
-/// scale every control by the factor — `touches_only_its_groups` goes red.
+/// drop the trust region — the edit can be sent past what four rounds of
+/// [`dose::TRUST`] reach, and the reach assertion goes red; scale every
+/// control by the factor — `touches_only_its_groups` goes red.
 #[test]
 fn the_dose_raises_an_under_done_edit_and_never_moves_an_untouched_control() {
     let plate = crate::render::Plate::baked(frame());
@@ -193,6 +196,8 @@ fn the_dose_raises_an_under_done_edit_and_never_moves_an_untouched_control() {
     let at_one = dose::progress(&now, &first, &brighter);
     let d = dose::dose(&applied, &goal(brighter), &start_lab, &dose::Guards::plain(std::slice::from_ref(&weight)), &render, dose::Stage::own(&applied)).unwrap();
     assert!(d.factors[0] > 1.5, "an under-done edit is raised: {:?} (progress at 1: {at_one:.2})", d.factors);
+    let reach = 1.0 + dose::DOSE_ROUNDS as f32 * dose::TRUST as f32;
+    assert!(d.factors[0] <= reach + 1e-3, "no further than the trust region lets it in {} rounds: {:?}", dose::DOSE_ROUNDS, d.factors);
     assert!((d.readings[0].progress - 1.0).abs() < (at_one - 1.0).abs(), "{:?} vs {at_one}", d.readings);
     assert!(applied.touches_only_its_groups(&d.recipe));
     assert_eq!(d.recipe.contrast, 7.0);
@@ -217,7 +222,7 @@ fn a_dose_never_lets_a_masks_range_take_in_more_of_the_picture() {
     let start = EditRecipe::default();
     let render = |r: &EditRecipe| -> Result<image::DynamicImage> { Ok(crate::render::develop_preview(&plate, r)) };
     let start_lab = look::lab_of_image(&render(&start).unwrap().to_rgb8());
-    let mut r = EditReply { look: "x".into(), global: vec![set("exposure_ev", -0.1)], ..Default::default() };
+    let mut r = EditReply { look: "x".into(), global: vec![set("exposure_ev", -0.5)], ..Default::default() };
     r.masks.push(MaskEdit {
         op: MaskOp::Add,
         name: "darks".into(),
@@ -226,6 +231,7 @@ fn a_dose_never_lets_a_masks_range_take_in_more_of_the_picture() {
         inverted: None,
         set: vec![set("saturation", 10.0)],
         curve: None,
+        exclude: None,
     });
     let applied = edit_apply::apply(&start, &r).unwrap();
     let edited = applied.dosed(&applied.initial()).unwrap();
@@ -287,10 +293,14 @@ fn edit_probe_on_a_dump() {
     };
     let dir = std::path::PathBuf::from(dir);
     let load = |n: &str| image::open(dir.join(n)).ok();
-    let frame = load("statement-frame.png").expect("the frame").thumbnail(dose::DOSE_EDGE, dose::DOSE_EDGE);
+    let load = &load;
+    // A round folder of the edit dump (`edit-*.png`) or an older stated-look
+    // dump (`statement-*.png`).
+    let load = |n: &str| load(&format!("edit-{n}.png")).or_else(|| load(&format!("statement-{n}.png")));
+    let frame = load("frame").or_else(|| load("start")).expect("the frame").thumbnail(dose::DOSE_EDGE, dose::DOSE_EDGE);
     let (w, h) = (frame.width(), frame.height());
     let gray = |n: &str| load(n).map(|i| mask_at(&i.to_luma8(), w, h));
-    let (sky, subject, place) = (gray("statement-sky.png"), gray("statement-subject.png"), gray("statement-place-1.png"));
+    let (sky, subject, place) = (gray("sky"), gray("subject"), gray("place-1"));
     let text = std::fs::read_to_string(reply).unwrap();
     let scratch = std::env::temp_dir().join(format!("autoshade-edit-probe-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
@@ -302,8 +312,9 @@ fn edit_probe_on_a_dump() {
         reference: Box::new(|_| anyhow::bail!("no references in the probe")),
         masks: Box::new(|_, rec| {
             let n = rec.masks.len();
-            for (k, m) in rec.masks.iter_mut().enumerate() {
-                if let MaskGeometry::AiMask { subtype, raster, .. } = &mut m.mask {
+            let geometries = rec.masks.iter_mut().flat_map(|m| std::iter::once(&mut m.mask).chain(m.components.iter_mut().map(|c| &mut c.geometry)));
+            for (k, g) in geometries.enumerate() {
+                if let MaskGeometry::AiMask { subtype, raster, .. } = g {
                     let cut = match subtype {
                         2 => sky.as_ref(),
                         1 => subject.as_ref(),

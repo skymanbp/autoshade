@@ -140,6 +140,9 @@ pub struct EditAsk<'a> {
     pub adjusting: bool,
     /// The start's areas and what each measures, in order.
     pub areas: &'a [(AreaName, AreaLook)],
+    /// Each area's extent in the frame, `[left, top, right, bottom]` in 0..1
+    /// (where its weight is at least a half), in the areas' order.
+    pub spans: &'a [Option<[f32; 4]>],
     /// The start's controls, compact (`controls_text::describe`).
     pub controls: &'a str,
     /// The start's masks an edit may change or remove, by name.
@@ -206,7 +209,13 @@ pub struct MaskEdit {
     pub inverted: Option<bool>,
     pub set: Vec<SetValue>,
     pub curve: Option<Vec<[u8; 2]>>,
+    /// An area the selection leaves out (`sky` or `subject`): a Subtract
+    /// component cut by the same segmenter.
+    pub exclude: Option<String>,
 }
+
+/// The areas a mask may leave out.
+pub const EXCLUDABLE: [&str; 2] = ["sky", "subject"];
 
 /// The look an area or a mask should have after the edits.
 #[derive(Debug, Clone, PartialEq)]
@@ -361,52 +370,6 @@ fn b64(bytes: &[u8]) -> String {
     base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
 }
 
-/// The vocabulary paragraph: what each part of the answer may name.
-fn vocabulary() -> String {
-    let sliders: Vec<String> = GLOBAL_SLIDERS
-        .iter()
-        .map(|n| match super::catalogue::global_control(n) {
-            Some(c) => format!("{n} ({})", c.spec()),
-            None => n.to_string(),
-        })
-        .collect();
-    let mask_sliders: Vec<String> = MASK_SLIDERS
-        .iter()
-        .map(|n| match super::catalogue::LOCAL_CONTROLS.iter().find(|c| c.name == *n) {
-            Some(c) => format!("{n} ({})", c.spec()),
-            None => n.to_string(),
-        })
-        .collect();
-    format!(
-        "WHAT YOU ANSWER - EDITS to the controls listed above, relative to them. Every control you do not \
-mention stays exactly as it is.\n\
-- \"global\": the global controls you set, each {{\"control\", \"value\"}} with the NEW value (not a change): \
-{}; hsl.<hue|saturation|luminance>.<red|orange|yellow|green|aqua|blue|purple|magenta> (-100..100); \
-color_grade.<{}> (hues 0..360, the rest -100..100).\n\
-- \"curves\": a point curve you replace whole, {{\"curve\": one of {}, \"points\": [{{\"input\", \"output\"}}, ...] \
-0..255}}.\n\
-- \"masks\": local adjustments. op \"add\" makes a new one: \"name\" (short, unique), \"mask\" its selection - \
-kind \"ai\" with what = sky, subject (the main subject), object (the object under the point ref_x, ref_y; \
-frame coordinates 0..1, origin top-left - put the point squarely on it), face, eyes or background (everything \
-but the person); kind \"linear\" a gradient from zero_x, zero_y (no effect) to full_x, full_y (full effect); \
-kind \"radial\" an ellipse inside top/left/bottom/right with feather 0..1 (flipped = the outside) - then \
-\"range\" null or a luminance/colour range that confines it, \"inverted\", and \"set\" its adjustments \
-[{{\"control\", \"value\"}}] from: {}; \"curve\" null or its point curve. op \"change\" alters a mask listed \
-above by its exact name: \"mask\" null keeps its selection, \"set\" only the adjustments that change. \
-op \"remove\" deletes one. When a clause of the brief is bound to a PLACE or an OBJECT - \"only the far \
-mesas\", \"the sign\", \"the left foreground\" - that change goes on a MASK selecting exactly that, never \
-on the globals; a mood that belongs to the whole picture goes on the globals.\n\
-- \"expect\": for each area above that your edits change, and each mask you add or change (by its name), how \
-it should LOOK afterwards in the same numbers (L* at the five anchors; (a*, b*) of its shadows, midtones and \
-highlights). The engine renders your edits, MEASURES each area and mask, and scales each group of edits up \
-or down until the result reaches these numbers - so state the look you really want, plainly.",
-        sliders.join(", "),
-        COLOR_GRADE_FIELDS.join("|"),
-        GLOBAL_CURVES.join(", "),
-        mask_sliders.join(", "),
-    )
-}
-
 /// The instruction text and the frames of one edit request, in order:
 /// IMAGE 1 (the start), each shown reference, then — on a revision — the
 /// first result.
@@ -433,7 +396,17 @@ so the finished picture carries out the brief below - complete, and true to the 
         "\n\nTHE AREAS, and what each measures NOW in IMAGE 1, in CIELAB (L* 0 = black, 100 = white; a* negative \
 = green, positive = magenta-red; b* negative = blue, positive = yellow):\n",
     );
-    let measured: Vec<String> = ask.areas.iter().map(|(n, a)| format!("- {}", area_line(n.as_str(), a, "the frame"))).collect();
+    let measured: Vec<String> = ask
+        .areas
+        .iter()
+        .enumerate()
+        .map(|(i, (n, a))| {
+            let span = ask.spans.get(i).copied().flatten().map_or_else(String::new, |s| {
+                format!("; it spans x {:.2}-{:.2}, y {:.2}-{:.2} of the frame", s[0], s[2], s[1], s[3])
+            });
+            format!("- {}{span}", area_line(n.as_str(), a, "the frame"))
+        })
+        .collect();
     text.push_str(&measured.join("\n"));
     let mut frames = vec![VisionFrame { b64: b64(ask.frame_jpeg), detail: "high" }];
     if !ask.shown.is_empty() {
@@ -464,7 +437,9 @@ colour, how much contrast - not to hue or brightness.",
         text.push_str(&t);
     }
     text.push_str("\n\n");
-    text.push_str(&vocabulary());
+    text.push_str(&words::vocabulary());
+    text.push_str("\n\n");
+    text.push_str(&words::scale(ask.strength));
     if let Some(rev) = &ask.revision {
         let image = frames.len() + 1;
         text.push_str(&format!(
@@ -488,6 +463,11 @@ reviewer named a technical defect (clipping, halos, banding, broken colour).",
         );
         frames.push(VisionFrame { b64: b64(rev.result_jpeg), detail: "high" });
     }
+    let departures = if ask.targets.is_empty() {
+        "an empty list: there are no references' targets to depart from"
+    } else {
+        "{\"area\", \"why\"} for each area whose references' target you do not follow"
+    };
     let guides = if ask.references.is_empty() {
         "an empty list"
     } else {
@@ -496,7 +476,7 @@ reviewer named a technical defect (clipping, halos, banding, broken colour).",
     text.push_str(&format!(
         "\n\nAnswer ONLY one JSON object, no prose around it: {{\"look\": \"<one sentence naming the finished look>\", \
 \"guides\": [{guides}], \"global\": [...], \"curves\": [...], \"masks\": [...], \"expect\": [{{\"area\", \"L\": [five], \
-\"ab_shadows\": [a, b], \"ab_mids\": [a, b], \"ab_highlights\": [a, b]}}], \"departures\": [{{\"area\", \"why\"}}]}}. \
+\"ab_shadows\": [a, b], \"ab_mids\": [a, b], \"ab_highlights\": [a, b]}}], \"departures\": [{departures}]}}. \
 Rules: each L list is non-decreasing; keep a believable tonal range; highlights stay below 98 unless they are \
 light sources."
     ));
@@ -535,13 +515,14 @@ pub(crate) fn edit_schema() -> Value {
                 "required": ["curve", "points"],
                 "properties": {"curve": {"type": "string", "enum": GLOBAL_CURVES}, "points": curve.clone()}}},
             "masks": {"type": "array", "items": {"type": "object", "additionalProperties": false,
-                "required": ["op", "name", "mask", "range", "inverted", "set", "curve"],
+                "required": ["op", "name", "mask", "range", "inverted", "exclude", "set", "curve"],
                 "properties": {
                     "op": {"type": "string", "enum": ["add", "change", "remove"]},
                     "name": {"type": "string"},
                     "mask": geometry,
                     "range": super::catalogue::range_schema(),
                     "inverted": {"type": ["boolean", "null"]},
+                    "exclude": {"anyOf": [{"type": "string", "enum": EXCLUDABLE}, {"type": "null"}]},
                     "set": set(local),
                     "curve": {"anyOf": [curve, {"type": "null"}]}
                 }}},
@@ -703,6 +684,7 @@ pub fn parse_edits(
             inverted: m.get("inverted").and_then(Value::as_bool),
             set,
             curve: m.get("curve").and_then(curve_points),
+            exclude: m.get("exclude").and_then(Value::as_str).filter(|x| EXCLUDABLE.contains(x)).map(str::to_string),
         });
     }
     let touched: Vec<String> = out.masks.iter().filter(|m| m.op != MaskOp::Remove).map(|m| m.name.clone()).collect();
@@ -739,6 +721,9 @@ pub fn ask_edits(cfg: &Config, ask: &EditAsk<'_>) -> Result<EditReply, AdvisorEr
     let names: Vec<AreaName> = ask.areas.iter().map(|(n, _)| *n).collect();
     parse_edits(&text, &names, ask.masks, ask.references.len(), &role.secrets())
 }
+
+#[path = "edits_words.rs"]
+mod words;
 
 #[cfg(test)]
 #[path = "edits_tests.rs"]
