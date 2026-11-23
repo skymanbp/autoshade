@@ -341,3 +341,32 @@ fn one_featureless_tile_of_a_long_edge_is_not_a_seam() {
     let seam = dose::seam_step(&darker, &photo, &photo, &cov, w, h);
     assert!(seam < dose::SEAM_MAX, "{seam}");
 }
+
+/// A mask whose coverage lies below the haze selects land and is kept out of
+/// it; a mask on the sky's side is not.
+///
+/// MUTATION: return every mask group from `land_groups` — the sky-side
+/// gradient is kept out of the haze too and the last assertion goes red.
+#[test]
+fn land_masks_are_the_ones_below_the_haze() {
+    let start = EditRecipe::default();
+    let band = |name: &str, zero: f32, full: f32| crate::advisor::edits::MaskEdit {
+        op: crate::advisor::edits::MaskOp::Add,
+        name: name.into(),
+        mask: Some(serde_json::json!({"kind": "linear", "zero_x": 0.5, "zero_y": zero, "full_x": 0.5, "full_y": full})),
+        range: None,
+        inverted: None,
+        set: vec![set("exposure_ev", 0.3)],
+        curve: None,
+        exclude: None,
+    };
+    let r = EditReply { look: "x".into(), masks: vec![band("land", 0.3, 0.5), band("sky side", 0.25, 0.0)], ..Default::default() };
+    let applied = edit_apply::apply(&start, &r).unwrap();
+    let plate = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 48, image::Rgb([120, 120, 120])));
+    let land = super::super::edit_haze::land_groups(&applied, &plate, 0.3).unwrap();
+    let name = |g: usize| match &applied.groups[g].kind {
+        edit_apply::GroupKind::Mask(n) => n.clone(),
+        _ => String::new(),
+    };
+    assert_eq!(land.iter().map(|&g| name(g)).collect::<Vec<_>>(), vec!["land".to_string()]);
+}
