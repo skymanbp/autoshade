@@ -292,13 +292,27 @@ pub const GOVERNED_SHARE: f32 = 0.5;
 /// of 2026-11-23: the subject's look held the red panel at 49 %; the adjust
 /// of the sky took the clouds' mask from 109 % back to 64 %). The most
 /// specific look governs a region.
-pub fn masks_govern(areas: Vec<Goal>, masks: &[Goal]) -> Vec<Goal> {
+///
+/// An area the masks cover less than that is read over the REST of it — its
+/// weight without the masks' coverage, its start measured again there — so
+/// a mask's own change is not counted to the area it sits in (the road's
+/// adjust of 2026-11-23 read the ground at 208 % of a look stated as "left
+/// as it is": the darkened mountains inside it were the whole of the move).
+pub fn masks_govern(areas: Vec<Goal>, masks: &[Goal], start_lab: &[[f32; 3]]) -> Vec<Goal> {
     areas
         .into_iter()
-        .filter(|a| {
+        .filter_map(|mut a| {
+            let free: Vec<f32> = a.weight.iter().enumerate().map(|(i, w)| w * (1.0 - masks.iter().map(|m| m.weight[i]).fold(0.0f32, f32::max))).collect();
             let total: f32 = a.weight.iter().sum();
-            let covered: f32 = a.weight.iter().enumerate().map(|(i, w)| w * masks.iter().map(|m| m.weight[i]).fold(0.0f32, f32::max)).sum();
-            total <= 0.0 || covered / total < GOVERNED_SHARE
+            let rest: f32 = free.iter().sum();
+            if total <= 0.0 || rest / total <= 1.0 - GOVERNED_SHARE {
+                return None;
+            }
+            if !masks.is_empty() {
+                a.start = look::measure(start_lab, &free);
+                a.weight = free;
+            }
+            (distance(&a.start, &a.goal) >= GOAL_MIN_DISTANCE).then_some(a)
         })
         .collect()
 }
@@ -896,8 +910,8 @@ fn gap(a: &[f64; 4], b: &[f64; 4]) -> f64 {
 
 /// How much a mask's edit (`with` against `without` it) differs between the
 /// two sides of its boundary where the PHOTOGRAPH (`photo`, the start) has no
-/// edge there: the mean over the smooth crossings ([`Crossings`]), weighted
-/// by their pixels. A STEP: an edit feathered over the width
+/// edge there: the mean over the whole contour's crossings ([`Crossings`]),
+/// weighted by their pixels, a crossing the photograph hides counting 0. A STEP: an edit feathered over the width
 /// (`edit_feather`) changes little between two rings this close. Read on the
 /// photo, not on `without`: there another mask's edit draws its own step on
 /// the same line (the canyon of 2026-11-23: the dark sky's step hid the warm
@@ -907,11 +921,18 @@ pub fn seam_step(with: &[[f32; 3]], without: &[[f32; 3]], photo: &[[f32; 3]], co
     let Some(cross) = Crossings::of(&inside, w, h) else { return 0.0 };
     let smooth = cross.smooth(photo, w, h);
     let edit: Vec<[f32; 3]> = with.iter().zip(without).map(|(a, b)| [a[0] - b[0], a[1] - b[1], a[2] - b[2]]).collect();
+    // Over the WHOLE contour: a smooth crossing counts its step, a crossing
+    // the photograph hides counts none. A seam is as visible as it is long;
+    // averaged over the smooth tiles alone, one tile of a canyon's sky (of
+    // twenty-five) held the whole darkened sky (2026-11-23), as one tile of a
+    // sign's rim held the sign before.
     let (mut sum, mut weight) = (0.0f64, 0.0f64);
     for (t, [a, b]) in cross.means(&edit, w, h).iter().enumerate() {
-        if smooth[t] {
+        if a[3] >= 4.0 && b[3] >= 4.0 {
             let n = a[3].min(b[3]);
-            sum += gap(a, b) * n;
+            if smooth[t] {
+                sum += gap(a, b) * n;
+            }
             weight += n;
         }
     }

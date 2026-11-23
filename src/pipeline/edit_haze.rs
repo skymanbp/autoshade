@@ -23,6 +23,11 @@ pub const HAZE_PLACEHOLDER: &str = "<haze>";
 /// The least share of the frame a haze must hold to be offered.
 pub const HAZE_MIN_SHARE: f32 = 0.002;
 
+/// The most of the frame a haze may hold: a band of air under the sky, not
+/// the land. A frame with no edges below its sky is not hazy, it is
+/// featureless, and reads as none (the canyon's haze holds 1.1 %).
+pub const HAZE_MAX_SHARE: f32 = 0.05;
+
 /// How far (CIE76) from the sky's own colour at its lower edge the air may
 /// be and still be haze.
 pub const HAZE_COLOUR: f32 = 10.0;
@@ -32,7 +37,8 @@ pub const HAZE_COLOUR: f32 = 10.0;
 /// (`dose::Crossings`' own line test, [`dose::SEAM_EDGE`]) and within
 /// [`HAZE_COLOUR`] of the sky's colour along its lower edge, read at the
 /// dose's size; the mask at `frame`'s size and its span `[left, top, right,
-/// bottom]`, or `None` when it holds less than [`HAZE_MIN_SHARE`].
+/// bottom]`, or `None` when it holds less than [`HAZE_MIN_SHARE`] or more
+/// than [`HAZE_MAX_SHARE`].
 pub(crate) fn haze_of(frame: &DynamicImage, sky: &GrayImage) -> Option<(GrayImage, [f32; 4])> {
     let (fw, fh) = (frame.width(), frame.height());
     if sky.dimensions() != (fw, fh) || fw < 8 || fh < 8 {
@@ -94,7 +100,7 @@ pub(crate) fn haze_of(frame: &DynamicImage, sky: &GrayImage) -> Option<(GrayImag
         }
     }
     let count = reached.iter().filter(|&&v| v).count();
-    if (count as f32) < HAZE_MIN_SHARE * (w * h) as f32 {
+    if (count as f32) < HAZE_MIN_SHARE * (w * h) as f32 || (count as f32) > HAZE_MAX_SHARE * (w * h) as f32 {
         return None;
     }
     let (mut l0, mut t0, mut r0, mut b0) = (usize::MAX, usize::MAX, 0usize, 0usize);
