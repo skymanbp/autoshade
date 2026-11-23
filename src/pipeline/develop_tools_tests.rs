@@ -375,3 +375,30 @@ fn a_revision_may_change_a_mask_the_first_round_added() {
     drop(t);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The haze is never feathered: a feather of the frame's width washes out a
+/// band about 1 % tall, and the warmth a land mask keeps out of it comes
+/// back (the canyon of 2026-11-23). A haze feathered by an older build goes
+/// back to its original.
+///
+/// MUTATION: drop the `ai-haze-` return from `soften` — the haze over the
+/// featureless frame is widened like a cut and the first assertion goes red.
+#[test]
+fn the_haze_is_never_feathered() {
+    let (dir, png) = fixture_png("edit-haze-hard");
+    let flat = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(96, 64, image::Rgb([150, 150, 160])));
+    let haze = dir.join("ai-haze-0123456789abcdef.png");
+    image::GrayImage::from_fn(192, 128, |_, y| image::Luma([if y < 64 { 255 } else { 0 }])).save(&haze).unwrap();
+    let legacy = dir.join("ai-haze-0123456789abcdef-soft-00c0ffee.png");
+    image::GrayImage::from_pixel(192, 128, image::Luma([128])).save(&legacy).unwrap();
+    let mut t = tools(&dir);
+    t.source = Box::new(move |_, _| Ok((crate::render::Plate::baked(flat.clone()), EditRecipe::default())));
+    let cfg = stub_cfg("http://127.0.0.1:9");
+    let req = GradeRequest::default();
+    let session = EditSession::prepare(&png, &cfg, &req, Some("x"), &[], None, &t).expect("the start");
+    assert_eq!(session.soften_for_tests(haze.to_str().unwrap()), None);
+    assert_eq!(session.soften_for_tests(legacy.to_str().unwrap()).as_deref(), Some(haze.to_str().unwrap()));
+    drop(session);
+    drop(t);
+    let _ = std::fs::remove_dir_all(dir);
+}

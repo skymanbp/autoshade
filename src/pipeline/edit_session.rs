@@ -443,6 +443,15 @@ impl<'a> EditSession<'a> {
         // mountains carried a round-9 `-soft` and were never feathered where
         // the guard reads, 2026-11-23).
         let original = path.split_once("-soft").map(|(head, _)| format!("{head}.png")).filter(|o| std::path::Path::new(o).exists());
+        // The haze is never feathered: it ends on the land's own edge or
+        // fades by itself, and a feather of 4 % of the width over a band 1 %
+        // tall washed its subtraction out — the canyon's adjust of
+        // 2026-11-23 put its warmth back into the haze through a glow mask
+        // whose haze had been feathered. One feathered before goes back to
+        // its original.
+        if path.contains("ai-haze-") {
+            return original;
+        }
         let source = original.as_deref().unwrap_or(path);
         let raster = image::open(source).ok()?.to_luma8();
         let (fw, fh) = (self.frame.width(), self.frame.height());
