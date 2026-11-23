@@ -404,11 +404,13 @@ fn a_mask_kept_out_of_a_haze_before_is_land() {
 }
 
 /// A shape of the reply that changes colour is kept off a surface the reply
-/// cut and colours itself; a shape that changes only tones, and a sky cut,
-/// are left as they are.
+/// cut and colours another way itself; a shape that colours it the same way
+/// (warm light on a warm road), a shape that changes only tones, and a sky
+/// cut, are left as they are.
 ///
 /// MUTATION: return no pairs from `keep_shapes_off_cuts` — the verge keeps
-/// the road and the first assertion goes red.
+/// the road and the first assertion goes red; drop `colours_disagree` from
+/// it — the warm light is kept off the road too and it goes red alike.
 #[test]
 fn a_colouring_shape_is_kept_off_the_surfaces_the_reply_cut() {
     let start = EditRecipe::default();
@@ -427,7 +429,8 @@ fn a_colouring_shape_is_kept_off_the_surfaces_the_reply_cut() {
         look: "x".into(),
         masks: vec![
             edit("green verge", ellipse.clone(), vec![set("tint", -18.0)]),
-            edit("darker corner", ellipse, vec![set("exposure_ev", -0.3)]),
+            edit("darker corner", ellipse.clone(), vec![set("exposure_ev", -0.3)]),
+            edit("warm light", ellipse, vec![set("temperature", 20.0)]),
             edit("warm road", serde_json::json!({"kind": "ai", "what": "object", "ref_x": 0.45, "ref_y": 0.85, "also": []}), vec![set("temperature", 14.0)]),
             edit("deep sky", serde_json::json!({"kind": "ai", "what": "sky", "ref_x": 0.5, "ref_y": 0.1, "also": []}), vec![set("temperature", -10.0)]),
         ],
@@ -473,4 +476,71 @@ fn the_sky_seen_through_an_objects_soft_edge_is_not_the_object() {
     assert!(clear.get_pixel(3, 44).0[0] < 10, "a gap: {}", clear.get_pixel(3, 44).0[0]);
     assert_eq!(clear.get_pixel(6, 44).0[0], 100, "a bar stays");
     assert_eq!(clear.get_pixel(100, 80).0[0], 255, "the panel stays");
+}
+
+/// A mask the reply CHANGES takes the engine's tools too, each starting
+/// from the mask's own value: one unit of the Temp tool on a glow at 90
+/// reads 100, and the glow's own swatch hue stands.
+///
+/// MUTATION: start a tool from the slider's default in `add_tools` — one
+/// unit of Temp reads 10 (a glow pulled cold) and this goes red; keep
+/// `takes_tools` to added masks — no tool is added and it goes red alike.
+#[test]
+fn a_changed_mask_takes_the_tools_from_its_own_values() {
+    let start: EditRecipe = serde_json::from_value(serde_json::json!({"masks": [{
+        "name": "glow", "mask": {"kind": "linear", "zero_x": 0.5, "zero_y": 0.3, "full_x": 0.5, "full_y": 0.1},
+        "temperature": 90.0, "toning_hue": 35.0, "toning_amount": 50.0
+    }]}))
+    .unwrap();
+    let r = EditReply {
+        look: "x".into(),
+        masks: vec![crate::advisor::edits::MaskEdit {
+            op: crate::advisor::edits::MaskOp::Change,
+            name: "glow".into(),
+            mask: None,
+            range: None,
+            inverted: None,
+            set: vec![set("exposure_ev", 0.2)],
+            curve: None,
+            exclude: None,
+        }],
+        ..Default::default()
+    };
+    let mut applied = edit_apply::apply(&start, &r).unwrap();
+    let g = applied.groups.iter().position(|x| matches!(&x.kind, edit_apply::GroupKind::Mask(n) if n == "glow")).unwrap();
+    applied.add_tools(g, Some(200.0), "glow");
+    let k = applied.knobs().iter().position(|k| k.tool && k.key == "temperature").expect("the Temp tool");
+    let mut f = applied.initial();
+    assert!((applied.dosed(&f).unwrap().masks[0].temperature - 90.0).abs() < 1e-3, "at 0 the tool leaves the glow as it was");
+    f[k] = 1.0;
+    let m = applied.dosed(&f).unwrap().masks[0].clone();
+    assert!((m.temperature - 100.0).abs() < 1e-3, "{}", m.temperature);
+    assert_eq!(m.toning_hue, 35.0, "the glow's own swatch hue stands");
+}
+
+/// A mask wider than an area with its own stated look does not govern it:
+/// the area keeps its goal on its whole weight, and the mask's goal is read
+/// without the area's pixels (a grass gradient over a road the reply stated
+/// as grey).
+///
+/// MUTATION: return the mask goals unchanged from `areas_govern` — the grass
+/// is still read on the road and the second assertion goes red; let every
+/// mask govern in `masks_govern` — the road's goal leaves and the first
+/// goes red.
+#[test]
+fn an_area_inside_a_wider_mask_keeps_its_own_look() {
+    let n = 100;
+    let lab: Vec<[f32; 3]> = (0..n).map(|i| if i < 30 { [50.0, 0.0, 2.0] } else { [50.0, 2.0, 12.0] }).collect();
+    let goal = |label: &str, weight: Vec<f32>, b: f32| {
+        let start = look::measure(&lab, &weight);
+        dose::Goal { label: label.into(), source: dose::Source::Stated, group: 0, weight, start, goal: AreaStatement { l: start.l.map(|v| v + 5.0), ab: [[2.0, b]; 3] } }
+    };
+    let road = goal("subject", (0..n).map(|i| if i < 30 { 1.0 } else { 0.0 }).collect(), 4.0);
+    let grass = goal("golden grass", vec![1.0; n], 34.0);
+    let masks = dose::areas_govern(vec![grass], std::slice::from_ref(&road), &lab);
+    let kept = dose::masks_govern(vec![road], &masks, &lab);
+    let road = kept.iter().find(|g| g.label == "subject").expect("the road keeps its own goal");
+    assert_eq!(road.weight[10], 1.0, "on its whole weight");
+    assert_eq!(masks[0].weight[10], 0.0, "the grass is read without the road");
+    assert_eq!(masks[0].weight[60], 1.0);
 }

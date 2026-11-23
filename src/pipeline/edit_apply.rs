@@ -74,9 +74,12 @@ impl Group {
         }
     }
 
-    /// May the engine bring tools into it (a mask that is new)?
+    /// May the engine bring tools into it: a mask the reply added, or one it
+    /// changed — an adjust's "a little stronger" on the canyon's glow set
+    /// values a few points past the base's, already at the ends of their
+    /// ranges, and the glow moved 2 % of the way (2026-11-23).
     pub fn takes_tools(&self) -> bool {
-        self.added && matches!(self.kind, GroupKind::Mask(_))
+        matches!(self.kind, GroupKind::Mask(_))
     }
 
     /// Its index among the edited recipe's masks (a mask group).
@@ -116,6 +119,41 @@ pub const MASK_TOOLS: [(&str, f64, f32, f32); 6] = [
 /// (the model asked for it; a knob that moves its regions the wrong way is
 /// the judge's to name) nor pushed past four times.
 pub const KNOB_MIN: f32 = 0.25;
+
+/// The way a mask pushes colour, in a* b* (unit-free): its Temp toward +b*,
+/// its Tint toward +a*, and its Color swatch toward its hue, each at its
+/// share of full scale.
+fn colour_push(m: &Value) -> [f64; 2] {
+    let v = |k: &str| m.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+    let swatch = v("toning_amount") / 100.0;
+    let [sa, sb] = if swatch.abs() > 0.0 {
+        let hue = v("toning_hue").rem_euclid(360.0) as f32;
+        // The hue at full saturation and value (sRGB, 0..1).
+        let ch = |n: f32| {
+            let k = (n + hue / 60.0) % 6.0;
+            1.0 - k.min(4.0 - k).clamp(0.0, 1.0)
+        };
+        let lab = crate::fit::cie_lab(&[ch(5.0), ch(3.0), ch(1.0)]);
+        let n = f64::from(lab[1].hypot(lab[2])).max(1e-6);
+        [f64::from(lab[1]) / n * swatch, f64::from(lab[2]) / n * swatch]
+    } else {
+        [0.0, 0.0]
+    };
+    [v("tint") / 100.0 + sa, v("temperature") / 100.0 + sb]
+}
+
+/// Do two masks colour their surfaces different ways: saturation of
+/// opposite signs, or pushes ([`colour_push`]) both present and more than
+/// 60° apart. A mask with no push agrees with any.
+pub(crate) fn colours_disagree(a: &Value, b: &Value) -> bool {
+    let sat = |m: &Value| m.get("saturation").and_then(Value::as_f64).unwrap_or(0.0);
+    if sat(a) * sat(b) < 0.0 {
+        return true;
+    }
+    let (p, q) = (colour_push(a), colour_push(b));
+    let (np, nq) = (p[0].hypot(p[1]), q[0].hypot(q[1]));
+    np > 1e-6 && nq > 1e-6 && (p[0] * q[0] + p[1] * q[1]) / (np * nq) <= 0.5
+}
 
 /// The controls that change a surface's COLOUR (not its tones): a shape that
 /// sets one is kept off the surfaces the reply cut and colours itself
@@ -401,11 +439,11 @@ impl Applied {
         self.knobs.iter().map(|k| if k.tool { 0.0 } else { factors.get(k.group).copied().unwrap_or(1.0) }).collect()
     }
 
-    /// Give the engine's tools to the new mask of group `g`: each of
-    /// [`MASK_TOOLS`] the reply did not set itself, at 0. `toning_hue` is the
-    /// hue the Color swatch tool pushes toward (no swatch tool without one,
-    /// nor when the reply set the swatch). A group that is not a new mask
-    /// takes none.
+    /// Give the engine's tools to the mask of group `g`: each of
+    /// [`MASK_TOOLS`] the reply did not set itself, at 0 (on a changed mask,
+    /// at the mask's own value). `toning_hue` is the hue the Color swatch
+    /// tool pushes toward (no swatch tool without one, nor when the reply or
+    /// the mask set the swatch). A group that is not a mask takes none.
     pub fn add_tools(&mut self, g: usize, toning_hue: Option<f32>, serves: &str) {
         let Some(group) = self.groups.get(g) else { return };
         let (true, Some(i)) = (group.takes_tools(), group.mask_index) else { return };
@@ -420,7 +458,8 @@ impl Applied {
                 // mesas' hue and no amount, and its glow stopped at half);
                 // an engine mask of a whole area takes no swatch, which
                 // would pull every part of the area to one hue.
-                let own = group.keys.iter().any(|k| k == "toning_hue");
+                let own = group.keys.iter().any(|k| k == "toning_hue")
+                    || (!group.added && self.edited["masks"][i]["toning_amount"].as_f64().is_some_and(|a| a > 0.0));
                 if group.engine || (!own && toning_hue.is_none()) {
                     continue;
                 }
@@ -428,7 +467,7 @@ impl Applied {
                     obj(&mut self.edited["masks"][i]).insert("toning_hue".into(), json!(hue));
                 }
             }
-            let from = default_local(key).as_f64().unwrap_or(0.0);
+            let from = self.edited["masks"][i].get(key).and_then(Value::as_f64).unwrap_or_else(|| default_local(key).as_f64().unwrap_or(0.0));
             obj(&mut self.edited["masks"][i]).insert(key.to_string(), json!(from + unit));
             tools.push(key.to_string());
         }
@@ -516,14 +555,18 @@ impl Applied {
     }
 
     /// Keep each SHAPE of the reply (a gradient, an ellipse) that changes
-    /// colour off the surfaces the reply CUT and colours itself (an object
-    /// or subject selection): the cut says where that surface is, and the
-    /// shape's colour meant for its neighbour is not painted over it. The
-    /// road's "green verge" ellipse took in the right lane the reply had cut
-    /// as "warm road", and painted it green (2026-11-23). A sky cut is left
-    /// alone: a shape may colour the sky on purpose (the haze and the land
-    /// masks have their own rule, `EditSession::keep_land_out_of_haze`).
-    /// The groups kept off, as (shape, cut).
+    /// colour off the surfaces the reply CUT and colours ANOTHER way itself
+    /// (an object or subject selection; [`colours_disagree`]): the cut says
+    /// where that surface is, and the shape's colour meant for its
+    /// neighbour is not painted over it. The road's "green verge" ellipse
+    /// took in the right lane the reply had cut as "warm road", and painted
+    /// it green (2026-11-23). A shape that colours the cut's surface the
+    /// same way is meant for it — the canyon's adjust added a warm band "lit
+    /// mesa faces" over its warm mesas' cut, and kept off them it lit only
+    /// the gaps between (2026-11-23). A sky cut is left alone: a shape may
+    /// colour the sky on purpose (the haze and the land masks have their own
+    /// rule, `EditSession::keep_land_out_of_haze`). The groups kept off, as
+    /// (shape, cut).
     pub fn keep_shapes_off_cuts(&mut self) -> Vec<(usize, usize)> {
         let colours = |g: &Group| g.keys.iter().any(|k| SURFACE_COLOUR.contains(&k.as_str()));
         let mask_of = |g: &Group| g.mask_index.map(|i| self.edited["masks"][i]["mask"].clone());
@@ -536,7 +579,8 @@ impl Applied {
             for (c, cut) in self.groups.iter().enumerate() {
                 let Some(surface) = mask_of(cut) else { continue };
                 let surface_cut = surface["kind"] == "ai_mask" && matches!(surface["subtype"].as_u64(), Some(0 | 1));
-                if c != s && !cut.engine && colours(cut) && surface_cut {
+                let (Some(si), Some(ci)) = (shape.mask_index, cut.mask_index) else { continue };
+                if c != s && !cut.engine && colours(cut) && surface_cut && colours_disagree(&self.edited["masks"][si], &self.edited["masks"][ci]) {
                     pairs.push((s, c, surface));
                 }
             }
@@ -694,7 +738,7 @@ impl Applied {
                     if g.added {
                         back["masks"][i] = held_json["masks"][i].clone();
                     } else {
-                        for k in &g.keys {
+                        for k in g.keys.iter().chain(&g.tools) {
                             obj(&mut back["masks"][i]).insert(k.clone(), held_json["masks"][i][k.as_str()].clone());
                         }
                     }
@@ -770,7 +814,7 @@ impl Applied {
             let sets: Vec<String> = g
                 .tools
                 .iter()
-                .filter(|k| m[k.as_str()] != default_local(k))
+                .filter(|k| m[k.as_str()] != g.mask_start.as_ref().and_then(|b| b.get(k.as_str())).cloned().unwrap_or_else(|| default_local(k)))
                 .map(|k| {
                     let hue = if k == "toning_amount" { format!(" at hue {}", compact(&m["toning_hue"])) } else { String::new() };
                     format!("{k} {}{hue}", compact(&m[k.as_str()]))
