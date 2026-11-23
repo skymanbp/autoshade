@@ -1842,18 +1842,26 @@ through `pipeline::edit::EditSession`:
    and paint read at, and the chroma a named colour needs at the strength). A clause bound to a place or an object
    is a mask, never a global move. A single unusable edit is dropped with its
    reason (`EDIT_DROPPED`), the rest stands;
-5. `pipeline::edit_apply::apply` lays the edits on the start's JSON —
+5. `pipeline::edit_apply::apply` lays the edits on the start's JSON (an
+   adjust's base with its rasters anchored to the photo's develop dir first,
+   `edit::anchored_base`: a base as the store and `/api/recipe` serve it names
+   them by bare file name) —
    every control the edits do not mention is the start's byte for byte, at
    every dose — and new selections are cut locally
-   (`pipeline::resolve_develop_masks`). An `ai object` cut keeps the BODY
-   under its point (`keep_body`: everything thinner than `BODY_NECK` of the
+   (`pipeline::resolve_develop_masks`). An `ai object` takes up to
+   `AI_OBJECT_ALSO_MAX` (4) more points across it (`also`), sent with the
+   first as one segmenter prompt (the object's gesture dabs,
+   `segment::gesture_prompt_points`): one point on a sign's letter selects
+   the letter, points across the panel select the panel. Its cut keeps the
+   BODY under its first point (`keep_body`: everything thinner than `BODY_NECK` of the
    cut's thickness at the point is eroded, the part still joined to the
    point grown back within the cut — the segmenter's object is a sign WITH
    its poles), and every new cut's hard edge is widened where the frame is
-   featureless (`edit_feather::feather_smooth`: within `FEATHER_SHARE` (4 %)
-   of the width of the contour, where the frame's two sides differ by less
-   than `dose::SEAM_SMOOTH`, the alpha is replaced by its own blur; carried
-   to the raster's own size as a change only);
+   featureless (`edit_feather::feather_smooth`: along the contour, in the
+   seam guard's own tiles (`dose::Crossings`), where the frame's two rings a
+   hundredth of the width apart differ by less than `dose::SEAM_SMOOTH`, the
+   alpha is replaced by its blur over `FEATHER_SHARE` (4 %) of the width;
+   carried to the raster's own size as a change only);
 6. `pipeline::dose::dose` renders, measures each GOAL (a base area: the
    references' target unless the model named a departure, else its stated
    look; a mask: its stated look over its coverage) and doses every edited
@@ -1889,7 +1897,15 @@ through `pipeline::edit::EditSession`:
    the reply's knobs held, each against the goal it was brought for alone,
    each costing `TOOL_RIDGE` per unit squared so the engine adds the least
    change that gets a region there, and no other goal may lose more than
-   `PROTECT_PROGRESS` (5 %) of its way to them; an engine mask
+   `PROTECT_PROGRESS` (5 %) of its way to them — past its mark a goal stands
+   as the mark less the overshoot (`dose::standing`), so pulling an overshot
+   look back is a gain. A tool adds where the reply's own controls fell
+   short: a number those controls moved by `OWN_MIN` (0.5) or more one way
+   that the goal asks the other way is left out of the tool's solve (the
+   stated look and the controls disagree, and the tools follow the
+   controls), and a tone tool (`TONE_TOOLS`: exposure, contrast) answers
+   only the goal's L* anchors, a colour tool only its a* b*
+   (`dose::tool_answers`); an engine mask
    whose tools all stay at 0 is not written, and no control the start had or
    a mask the reply only changed ever gains a tool. A step that clips more
    than `CLIP_GROWTH_MAX` of a region beyond the model's own edit is
@@ -1899,8 +1915,13 @@ through `pipeline::edit::EditSession`:
    it), and `dose::hold_haloes` halves a mask's knobs while its edits
    change the ring just outside it by more than `HALO_RING_DE_MAX` (1.0 ΔE)
    or leave a SEAM (`dose::seam_step`: its edit differing by more than
-   `SEAM_MAX` (6 ΔE) between the two sides of its boundary where the picture
-   without it has no edge there — a sky cut through featureless haze). A
+   `SEAM_MAX` (6 ΔE) between the two sides of its boundary where the
+   PHOTOGRAPH has no edge there — a sky cut through featureless haze; read on
+   the start, not on the picture without the mask, where another mask's step
+   on the same line would hide it; a crossing whose sides agree but with a
+   line between them, the 95th percentile of the L* range over a ring-wide
+   window at `SEAM_EDGE` (17) or more, is an edge: a sign's rim against a
+   cloud of its own brightness). A
    tool moves only to the side where it helps its own goal by itself, never
    across 0, so tools do not cancel each other's side effects with colours
    nobody asked for.

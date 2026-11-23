@@ -1549,6 +1549,8 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   mask, leaves a seam where the photo itself has no edge, or carries an area
   past the look the model stated for it. An AI selection of an object keeps
   the body under the model's point: a sign without the poles it stands on.
+  The model may give more points across the object, so a point that lands on
+  one letter of a sign still selects the whole panel.
   When the reference library guides, its photos' own measured areas, mixed
   with the start by the Strength, are the numbers each area should reach: the
   model may depart from them only with a reason the rationale shows, and the
