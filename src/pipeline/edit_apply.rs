@@ -155,6 +155,9 @@ pub(crate) fn colours_disagree(a: &Value, b: &Value) -> bool {
     np > 1e-6 && nq > 1e-6 && (p[0] * q[0] + p[1] * q[1]) / (np * nq) <= 0.5
 }
 
+/// The tone controls other than exposure ([`Applied::moves_other_tones`]).
+const OTHER_TONES: [&str; 5] = ["contrast", "highlights", "shadows", "whites", "blacks"];
+
 /// The controls that change a surface's COLOUR (not its tones): a shape that
 /// sets one is kept off the surfaces the reply cut and colours itself
 /// ([`Applied::keep_shapes_off_cuts`]).
@@ -551,6 +554,53 @@ impl Applied {
         add(&mut self.edited["masks"][i]);
         if let Some(s) = self.groups[g].mask_start.as_mut() {
             add(s);
+        }
+    }
+
+    /// Does group `g` move a tone control other than exposure (contrast, the
+    /// highlights to the blacks, a curve)?
+    pub fn moves_other_tones(&self, g: usize) -> bool {
+        self.groups.get(g).is_some_and(|group| group.keys.iter().any(|k| OTHER_TONES.contains(&k.as_str()) || k.contains("curve")))
+    }
+
+    /// The way group `g`'s own controls push its region, per axis (L*, a*,
+    /// b*): +1, -1 or 0. Exposure moves L* — read only when the group moves
+    /// no other tone, which may carry its region the other way; a mask's
+    /// Tint, Temp and swatch ([`colour_push`], against the mask's start) move
+    /// a* and b*; the globals' white balance moves b* (temperature_k against
+    /// the start's, or its as-shot: higher is warmer) and their tint a*. A
+    /// group that moves b* is not read on a*: a white balance moves both,
+    /// and a tint beside it may only balance it (the canyon's 4200 K with
+    /// Tint +6, its areas stated greener).
+    pub fn push(&self, g: usize) -> [f32; 3] {
+        let raw = self.raw_push(g);
+        let l = if self.moves_other_tones(g) { 0.0 } else { raw[0] };
+        let balance = self.groups.get(g).is_some_and(|group| group.keys.iter().any(|k| k == "temperature_k" || k == "temperature"));
+        [l, if raw[2] != 0.0 || balance { 0.0 } else { raw[1] }, raw[2]]
+    }
+
+    fn raw_push(&self, g: usize) -> [f32; 3] {
+        let sign = |v: f64, dead: f64| if v > dead { 1.0 } else if v < -dead { -1.0 } else { 0.0 };
+        let Some(group) = self.groups.get(g) else { return [0.0; 3] };
+        match group.kind {
+            GroupKind::Global => {
+                let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64);
+                let set = |k: &str| group.keys.iter().any(|x| x == k);
+                let delta = |k: &str| if set(k) { num(&self.edited, k).unwrap_or(0.0) - num(&self.start, k).unwrap_or(0.0) } else { 0.0 };
+                let kelvin = |v: &Value| num(v, "temperature_k").or_else(|| num(v, "as_shot_k"));
+                let dk = match (set("temperature_k"), kelvin(&self.edited), kelvin(&self.start)) {
+                    (true, Some(a), Some(b)) => a - b,
+                    _ => 0.0,
+                };
+                [sign(delta("exposure_ev"), 0.05), sign(delta("tint"), 2.0), sign(dk, 100.0)]
+            }
+            GroupKind::Mask(_) => {
+                let (Some(i), Some(base)) = (group.mask_index, &group.mask_start) else { return [0.0; 3] };
+                let m = &self.edited["masks"][i];
+                let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+                let (p, q) = (colour_push(m), colour_push(base));
+                [sign(num(m, "exposure_ev") - num(base, "exposure_ev"), 0.05), sign(p[0] - q[0], 0.02), sign(p[1] - q[1], 0.02)]
+            }
         }
     }
 

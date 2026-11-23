@@ -72,7 +72,7 @@ fn a_colour_the_replys_controls_cannot_give_is_brought_by_the_engines_tint() {
             curve: None,
             exclude: None,
         }],
-        expect: vec![Expect { area: "patch".into(), look: red }],
+        expect: vec![Expect { area: "patch".into(), look: red, change: false }],
         ..EditReply::default()
     };
     let out = laid(reply, None);
@@ -95,7 +95,10 @@ fn a_colour_the_replys_controls_cannot_give_is_brought_by_the_engines_tint() {
 /// MUTATION: offer the engine's sky mask no tools (or never add it) — the
 /// "AI dose: sky" mask is missing and the progress assertion goes red; add
 /// one for the ground too — the mask list assertion goes red; drop the
-/// protection of the other goals — the ground assertion may go red.
+/// protection of the other goals — the ground assertion may go red; drop
+/// `carried` from the session's against-check — the ground, stated brighter
+/// under a darkening global its sky moves with, leaves the dose and the
+/// ground's reading is missing.
 #[test]
 fn areas_the_global_controls_move_together_get_a_mask_of_the_engines_own() {
     let (sky, ground) = (area(AreaName::Sky), area(AreaName::Ground));
@@ -105,7 +108,7 @@ fn areas_the_global_controls_move_together_get_a_mask_of_the_engines_own() {
     let reply = EditReply {
         look: "dark sky, open ground".into(),
         global: vec![set("exposure_ev", -0.3)],
-        expect: vec![Expect { area: "sky".into(), look: darker }, Expect { area: "ground".into(), look: brighter }],
+        expect: vec![Expect { area: "sky".into(), look: darker, change: false }, Expect { area: "ground".into(), look: brighter, change: false }],
         ..EditReply::default()
     };
     let out = laid(reply, Some(&base));
@@ -233,7 +236,7 @@ fn without_references_no_departure_is_written() {
     let reply = EditReply {
         look: "x".into(),
         global: vec![set("exposure_ev", 0.2)],
-        expect: vec![Expect { area: "ground".into(), look: AreaStatement { l: ground.l.map(|v| (v + 8.0).min(100.0)), ab: ground.ab } }],
+        expect: vec![Expect { area: "ground".into(), look: AreaStatement { l: ground.l.map(|v| (v + 8.0).min(100.0)), ab: ground.ab }, change: false }],
         departures: vec![crate::advisor::edits::Departure { area: "ground".into(), why: "the brief leaves it".into() }],
         ..EditReply::default()
     };
@@ -475,4 +478,38 @@ fn the_haze_is_read_on_the_photograph_as_it_came() {
     drop(t);
     let _ = std::fs::remove_dir_all(&develop);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A mask brightened by its own exposure under a frame darkened by the
+/// globals may be stated darker than it starts: the axis the globals push
+/// the other way is not read against the mask, and its goal stays; a mask
+/// whose look runs against its own controls alone leaves, and is named.
+///
+/// MUTATION: read a mask against its own push alone (drop the globals from
+/// `push_of`) — the glow leaves the dose and its reading is missing.
+#[test]
+fn a_masks_look_is_read_against_its_controls_with_the_globals() {
+    let patch = |name: &str, ev: f32| MaskEdit {
+        op: MaskOp::Add,
+        name: name.into(),
+        mask: Some(json!({"kind": "radial", "top": 0.55, "left": 0.2, "bottom": 0.95, "right": 0.8, "feather": 0.2, "roundness": 0.0, "flipped": false})),
+        range: None,
+        inverted: None,
+        set: vec![set("exposure_ev", ev)],
+        curve: None,
+        exclude: None,
+    };
+    let darker = AreaStatement { l: [-6.0; 5], ab: [[0.0, 0.0]; 3] };
+    let reply = |global: f32| EditReply {
+        look: "x".into(),
+        global: vec![set("exposure_ev", global)],
+        masks: vec![patch("glow", 0.3)],
+        expect: vec![Expect { area: "glow".into(), look: darker, change: true }],
+        ..EditReply::default()
+    };
+    let out = laid(reply(-0.8), None);
+    pct(&out, "as answered", "glow");
+    let out = laid(reply(0.0), None);
+    assert!(out.stages.iter().all(|(_, r)| !r.contains("glow")), "{:?}", out.stages);
+    assert!(out.recipe.rationale.contains("its controls brighten it and its look is darker"), "{}", out.recipe.rationale);
 }

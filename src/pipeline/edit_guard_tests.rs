@@ -617,3 +617,58 @@ fn a_short_masks_own_knobs_are_not_cut() {
     let k = applied.knobs().iter().position(|k| k.key == "exposure_ev").unwrap();
     assert!(d.factors[k] >= 1.0 - 1e-6, "the reply's exposure was cut to {}", d.factors[k]);
 }
+
+/// A look stated as a change is laid on the region's measured start: L*
+/// within 0..100 and non-decreasing, a* b* added.
+///
+/// MUTATION: return the change itself from `changed` — the goal reads L* -6
+/// and this goes red.
+#[test]
+fn a_change_is_laid_on_the_measured_start() {
+    let lab = vec![[40.0f32, 2.0, 5.0]; 50];
+    let start = look::measure(&lab, &[1.0; 50]);
+    let d = AreaStatement { l: [-6.0, 0.0, 4.0, 70.0, 8.0], ab: [[2.0, 6.0], [3.0, 10.0], [2.0, 8.0]] };
+    let g = super::changed(&start, &d);
+    assert!((g.l[0] - (start.l[0] - 6.0)).abs() < 1e-4, "{:?}", g.l);
+    assert_eq!(g.l[3], 100.0, "held to 100");
+    assert_eq!(g.l[4], 100.0, "and non-decreasing");
+    assert!((g.ab[1][1] - (start.ab[1][1] + 10.0)).abs() < 1e-4);
+}
+
+/// A stated look that runs against its region's own controls is named: a
+/// mask warmed by its Temp with a cooler look; one warmed and stated warmer
+/// is not, nor one whose controls leave b* alone.
+///
+/// MUTATION: return `None` from `runs_against` — the cooler grass is not
+/// named and the first assertion goes red.
+#[test]
+fn a_look_against_its_own_controls_is_named() {
+    let lab: Vec<[f32; 3]> = (0..50).map(|i| [20.0 + i as f32, 5.0, 20.0]).collect();
+    let start = look::measure(&lab, &[1.0; 50]);
+    let cooler = AreaStatement { l: start.l, ab: [[5.0, 16.0]; 3] };
+    let warmer = AreaStatement { l: start.l, ab: [[5.0, 28.0]; 3] };
+    assert!(super::runs_against(&start, &cooler, [0.0, 0.0, 1.0]).is_some_and(|(k, w)| k == 2 && w.contains("cooler")));
+    assert!(super::runs_against(&start, &warmer, [0.0, 0.0, 1.0]).is_none());
+    assert!(super::runs_against(&start, &cooler, [0.0, 0.0, 0.0]).is_none());
+}
+
+/// The push of a group's own controls: a mask's Temp up warms it (b* +),
+/// the globals' temperature_k up warms the picture.
+///
+/// MUTATION: compare the mask's values against the default in `push`
+/// instead of its start — the glow at Temp 40 changed to 30 reads warmer
+/// and the second assertion goes red.
+#[test]
+fn a_groups_push_is_read_against_its_start() {
+    let start: EditRecipe = serde_json::from_value(serde_json::json!({"temperature_k": 5000.0, "masks": [{
+        "name": "glow", "mask": {"kind": "linear", "zero_x": 0.5, "zero_y": 0.3, "full_x": 0.5, "full_y": 0.1}, "temperature": 40.0
+    }]}))
+    .unwrap();
+    let change = |name: &str, v: f32| crate::advisor::edits::MaskEdit { op: crate::advisor::edits::MaskOp::Change, name: name.into(), mask: None, range: None, inverted: None, set: vec![set("temperature", v)], curve: None, exclude: None };
+    let r = EditReply { look: "x".into(), global: vec![set("temperature_k", 6000.0)], masks: vec![change("glow", 30.0)], ..Default::default() };
+    let applied = edit_apply::apply(&start, &r).unwrap();
+    let global = applied.groups.iter().position(|g| g.kind == edit_apply::GroupKind::Global).unwrap();
+    let glow = applied.groups.iter().position(|g| matches!(&g.kind, edit_apply::GroupKind::Mask(n) if n == "glow")).unwrap();
+    assert_eq!(applied.push(global)[2], 1.0, "a higher Kelvin warms");
+    assert_eq!(applied.push(glow)[2], -1.0, "Temp 40 to 30 cools the glow");
+}

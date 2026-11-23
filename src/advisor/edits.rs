@@ -229,6 +229,13 @@ pub struct Expect {
     /// A base area's name (`sky`, `ground`, ...) or a mask's.
     pub area: String,
     pub look: AreaStatement,
+    /// `look` is a CHANGE from the region's measured start (five dL*, three
+    /// (da*, db*)), not absolute numbers: a mask's, whose start the model
+    /// never saw measured. It stated absolute looks for them by guess, and
+    /// the guesses ran against its own controls — a "warmer" grass stated
+    /// cooler, a "more turquoise" sea stated 15 L* darker (the wider check
+    /// of 2026-11-23).
+    pub change: bool,
 }
 
 /// An area where the model departs from the references' target, and why.
@@ -491,9 +498,9 @@ reviewer named a technical defect (clipping, halos, banding, broken colour).",
     text.push_str(&format!(
         "\n\nAnswer ONLY one JSON object, no prose around it: {{\"look\": \"<one sentence naming the finished look>\", \
 \"guides\": [{guides}], \"global\": [...], \"curves\": [...], \"masks\": [...], \"expect\": [{{\"area\", \"L\": [five], \
-\"ab_shadows\": [a, b], \"ab_mids\": [a, b], \"ab_highlights\": [a, b]}}], \"departures\": [{departures}]}}. \
-Rules: each L list is non-decreasing; keep a believable tonal range; highlights stay below 98 unless they are \
-light sources."
+\"ab_shadows\": [a, b], \"ab_mids\": [a, b], \"ab_highlights\": [a, b]}}] (an area's numbers absolute, a mask's \
+the change from what it measures now), \"departures\": [{departures}]}}. Rules: an area's L list is \
+non-decreasing; keep a believable tonal range; highlights stay below 98 unless they are light sources."
     ));
     if let Some(block) = references_block(ask.references) {
         let block = BoundedUntrustedText::new(&block, super::REFERENCE_BUDGET_BYTES, &[]);
@@ -579,6 +586,18 @@ fn statement_of(v: &Value) -> Result<AreaStatement, String> {
         run = run.max(x);
         run
     });
+    let mut ab = [[0.0f32; 2]; 3];
+    for (k, key) in ["ab_shadows", "ab_mids", "ab_highlights"].iter().enumerate() {
+        ab[k] = finite_numbers::<2>(v, key)?.map(|x| x.clamp(-100.0, 100.0));
+    }
+    Ok(AreaStatement { l, ab })
+}
+
+/// A mask's expected look out of its JSON, as a CHANGE from the mask's
+/// measured start: five dL* (one per anchor) and three (da*, db*), each
+/// within -100..100.
+fn change_of(v: &Value) -> Result<AreaStatement, String> {
+    let l = finite_numbers::<5>(v, "L")?.map(|x| x.clamp(-100.0, 100.0));
     let mut ab = [[0.0f32; 2]; 3];
     for (k, key) in ["ab_shadows", "ab_mids", "ab_highlights"].iter().enumerate() {
         ab[k] = finite_numbers::<2>(v, key)?.map(|x| x.clamp(-100.0, 100.0));
@@ -735,10 +754,13 @@ pub fn parse_edits(
             out.dropped.push((format!("the expected look of \"{area}\""), "it is neither an area nor a mask the edits touch".into()));
             continue;
         }
-        match statement_of(e) {
+        // An area's look is absolute (its measured start is in the request);
+        // a mask's is a change from its own measured start.
+        let is_area = areas.iter().any(|a| a.as_str() == area);
+        match if is_area { statement_of(e) } else { change_of(e) } {
             Ok(look) => {
                 out.expect.retain(|x| x.area != area);
-                out.expect.push(Expect { area, look });
+                out.expect.push(Expect { area, look, change: !is_area });
             }
             Err(why) => out.dropped.push((format!("the expected look of \"{area}\""), why)),
         }

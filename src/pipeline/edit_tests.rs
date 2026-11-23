@@ -7,6 +7,17 @@ use super::*;
 use crate::advisor::edits::{Expect, MaskEdit, MaskOp, SetValue};
 use crate::recipe::{Crop, LocalAdjustment, MaskGeometry, MaskRole};
 
+/// A dumped reply's expected looks read as they were answered: a dump of a
+/// reply made before mask looks were stated as changes carries no `change`
+/// flag, and its masks' looks are absolute numbers.
+fn as_dumped(text: &str, r: &mut EditReply) {
+    let v: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    for e in &mut r.expect {
+        let item = v["expect"].as_array().and_then(|a| a.iter().find(|x| x["area"] == e.area.as_str()));
+        e.change = item.and_then(|x| x.get("change")).and_then(serde_json::Value::as_bool).unwrap_or(false);
+    }
+}
+
 fn set(control: &str, value: f32) -> SetValue {
     SetValue { control: control.into(), value }
 }
@@ -266,7 +277,7 @@ fn a_masks_goal_is_read_over_its_coverage() {
     let mut r = reply();
     r.global.clear();
     r.masks.remove(0);
-    r.expect = vec![Expect { area: "dark sky".into(), look: AreaStatement { l: [5.0, 10.0, 15.0, 20.0, 30.0], ab: [[0.0, -20.0]; 3] } }];
+    r.expect = vec![Expect { area: "dark sky".into(), look: AreaStatement { l: [5.0, 10.0, 15.0, 20.0, 30.0], ab: [[0.0, -20.0]; 3] }, change: false }];
     let applied = edit_apply::apply(&start, &r).unwrap();
     let edited = applied.dosed(&applied.initial()).unwrap();
     let (goals, coverage) = mask_goals(&applied, &edited, &plate, &lab, &r);
@@ -421,11 +432,13 @@ fn edit_probe_on_a_dump() {
     let mut editable: Vec<String> = Vec::new();
     if let Some(first) = std::env::var_os("AUTOSHADE_EDIT_PROBE_FIRST") {
         let first = std::fs::read_to_string(first).unwrap();
-        let r1 = crate::advisor::edits::parse_edits(&first, &names, &mask_names, &[], 0, &[]).expect("the first reply parses");
+        let mut r1 = crate::advisor::edits::parse_edits(&first, &names, &mask_names, &[], 0, &[]).expect("the first reply parses");
+        as_dumped(&first, &mut r1);
         editable.extend(r1.masks.iter().filter(|m| m.op == crate::advisor::edits::MaskOp::Add).map(|m| m.name.clone()));
         session.lay(r1).expect("the first round");
     }
-    let r = crate::advisor::edits::parse_edits(&text, &names, &mask_names, &editable, 0, &[]).expect("the canned reply parses");
+    let mut r = crate::advisor::edits::parse_edits(&text, &names, &mask_names, &editable, 0, &[]).expect("the canned reply parses");
+    as_dumped(&text, &mut r);
     println!("edit probe dropped: {:?}", r.dropped);
     let out = session.lay(r).expect("the reply is laid and dosed");
     for (stage, reading) in &out.stages {

@@ -72,9 +72,16 @@ glow, a dusk) is temperature, exposure and the highlights, which keep the surfac
 clouds ARE its highlights: Highlights down presses them into the blue, thin and flat; to deepen the blue and keep \
 the clouds, lower the blue's luminance (hsl.luminance.blue) or the sky's exposure and leave its Highlights near 0.\n\
 - \"expect\": for each area above that your edits change, and each mask you add or change (by its name), how \
-it should LOOK afterwards in the same numbers (L* at the five anchors; (a*, b*) of its shadows, midtones and \
-highlights). The engine renders your edits, MEASURES each area and mask, and doses each edited control up or \
-down until the result reaches these numbers - so state the look you really want, plainly.",
+it should LOOK afterwards in the numbers the engine measures: L* at the five anchors, and (a*, b*) of its \
+shadows, midtones and highlights. For an AREA give ABSOLUTE numbers: its line in THE AREAS above is what it \
+measures NOW - start from it and move the numbers you mean to change. For a MASK, whose pixels nobody has \
+measured yet, give the CHANGE from what it measures now: \"L\" five changes in L* (+8 clearly brighter, -8 \
+clearly darker, 0 as it is) and each (a*, b*) pair the change in a* and in b* (b* +10 clearly warmer, -10 \
+clearly cooler; a* -10 clearly greener, +10 clearly more magenta). The engine renders your edits, MEASURES each \
+area and mask, lays your change on a mask's measured start, and doses each edited control up or down until the \
+result gets there - so state the look you really want, plainly, and IN THE DIRECTION YOUR CONTROLS PUSH IT: a \
+mask you warm gets a positive b* change, an area you brighten a higher L*. A stated look that runs against your \
+own controls for its region is not dosed toward: there the controls stand as you set them.",
         sliders.join(", "),
         COLOR_GRADE_FIELDS.join("|"),
         GLOBAL_CURVES.join(", "),
@@ -105,6 +112,8 @@ reach that colour's chroma in the area or mask it names - at this strength {name
 AND more chromatic, never greyer: lowering an area's chroma is the opposite of deepening its colour. A MASK's look \
 stays within what light could do to that surface beside what surrounds it: a local change far beyond its \
 neighbourhood's reads as a cut-out, and the engine holds a mask whose edit leaves a step where the picture has \
-no edge."
+no edge. A brief that asks for a change \"a little\", \"slightly\" or \"a touch\" still asks for one a viewer \
+SEES at a glance beside the picture before: a change of 6 or more in L*, or 8 or more in a* or b*, where it is \
+asked - under 3 reads as no change at all."
     )
 }

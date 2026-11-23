@@ -351,7 +351,7 @@ pub(crate) fn dump(
             "inverted": m.inverted, "exclude": m.exclude, "set": set(&m.set), "curve": m.curve
         })).collect::<Vec<_>>(),
         "expect": reply.expect.iter().map(|e| serde_json::json!({
-            "area": e.area, "L": e.look.l, "ab_shadows": e.look.ab[0], "ab_mids": e.look.ab[1], "ab_highlights": e.look.ab[2]
+            "area": e.area, "change": e.change, "L": e.look.l, "ab_shadows": e.look.ab[0], "ab_mids": e.look.ab[1], "ab_highlights": e.look.ab[2]
         })).collect::<Vec<_>>(),
         "departures": reply.departures.iter().map(|d| serde_json::json!({"area": d.area, "why": d.why})).collect::<Vec<_>>(),
         "dropped": reply.dropped,
@@ -438,13 +438,59 @@ pub(crate) fn mask_goals(
         let cov = coverage_of(m, i, plate, edited);
         if let Some(e) = reply.expect.iter().find(|e| &e.area == name) {
             let start = look::measure(start_lab, &cov);
-            if start.share > 0.0 && dose::distance(&start, &e.look) >= dose::GOAL_MIN_DISTANCE {
-                goals.push(Goal { label: name.clone(), source: Source::Stated, group: g, weight: cov.clone(), start, goal: e.look });
+            let goal = if e.change { changed(&start, &e.look) } else { e.look };
+            if start.share > 0.0 && dose::distance(&start, &goal) >= dose::GOAL_MIN_DISTANCE {
+                goals.push(Goal { label: name.clone(), source: Source::Stated, group: g, weight: cov.clone(), start, goal });
             }
         }
         coverage.push((g, cov));
     }
     (goals, coverage)
+}
+
+/// A look stated as a CHANGE (`d`: five dL*, three (da*, db*)) laid on the
+/// region's measured `start`: L* within 0..100 and non-decreasing, a* b*
+/// within -100..100.
+pub(crate) fn changed(start: &look::AreaLook, d: &AreaStatement) -> AreaStatement {
+    let mut run = 0.0f32;
+    let l = std::array::from_fn(|k| {
+        run = run.max((start.l[k] + d.l[k]).clamp(0.0, 100.0));
+        run
+    });
+    let ab = std::array::from_fn(|k| std::array::from_fn(|c| (start.ab[k][c] + d.ab[k][c]).clamp(-100.0, 100.0)));
+    AreaStatement { l, ab }
+}
+
+/// How far (in L* or a*/b* of the midtones) a stated look must move AGAINST
+/// the way the region's own controls push it to run against them.
+pub const AGAINST_MIN: f32 = 2.0;
+
+/// A stated look's change in the midtones from `start`, per axis (L*, a*, b*).
+fn midtone_change(start: &look::AreaLook, goal: &AreaStatement) -> [f32; 3] {
+    [goal.l[2] - start.l[2], goal.ab[1][0] - start.ab[1][0], goal.ab[1][1] - start.ab[1][1]]
+}
+
+/// Does a stated look move WITH `push` on axis `k` by at least [`AGAINST_MIN`]?
+pub(crate) fn moves_with(start: &look::AreaLook, goal: &AreaStatement, push: [f32; 3], k: usize) -> bool {
+    let d = midtone_change(start, goal);
+    push[k] != 0.0 && d[k] * push[k] > 0.0 && d[k].abs() >= AGAINST_MIN
+}
+
+/// The way a stated look runs against its region's own controls, or `None`:
+/// `push` is their direction per axis (L*, a*, b*; [`edit_apply::Applied::push`]),
+/// and the look's change in the midtones from `start` goes the other way on
+/// an axis they push by at least [`AGAINST_MIN`] — a "warmer" grass stated
+/// cooler. The axis and the words for it. The controls then stand: the goal
+/// leaves the dose.
+pub(crate) fn runs_against(start: &look::AreaLook, goal: &AreaStatement, push: [f32; 3]) -> Option<(usize, &'static str)> {
+    let d = midtone_change(start, goal);
+    // Per axis: what the controls do and what the look does, pushed down and up.
+    const WAYS: [[&str; 2]; 3] = [
+        ["its controls darken it and its look is brighter", "its controls brighten it and its look is darker"],
+        ["its controls turn it green and its look is more magenta", "its controls turn it magenta and its look is greener"],
+        ["its controls cool it and its look is warmer", "its controls warm it and its look is cooler"],
+    ];
+    (0..3).find(|&k| push[k] != 0.0 && d[k] * push[k] < 0.0 && d[k].abs() >= AGAINST_MIN).map(|k| (k, WAYS[k][usize::from(push[k] > 0.0)]))
 }
 
 /// The references as the edit request and the judge describe them.

@@ -252,3 +252,24 @@ fn a_colour_range_in_0_255_is_read_on_the_unit_scale() {
     assert!(close(rgb(0), [160.0 / 255.0, 100.0 / 255.0, 95.0 / 255.0]), "{:?}", rgb(0));
     assert!(close(rgb(1), [0.62, 0.43, 0.41]), "{:?}", rgb(1));
 }
+
+/// A mask's expected look is a CHANGE from its measured start (negative L*
+/// changes and all); an area's stays absolute and is held to 0..100.
+///
+/// MUTATION: parse every expected look with `statement_of` — the mask's
+/// dL -6 is refused as an L* outside 0..100 and this goes red.
+#[test]
+fn a_masks_look_is_a_change_and_an_areas_absolute() {
+    let text = serde_json::json!({"look": "x", "masks": [
+        {"op": "add", "name": "far mesas", "mask": {"kind": "linear", "zero_x": 0.5, "zero_y": 0.3, "full_x": 0.5, "full_y": 0.15}, "range": null, "inverted": null, "set": [{"control": "temperature", "value": 30}], "curve": null}
+    ], "expect": [
+        {"area": "far mesas", "L": [-6, 0, 4, 6, 8], "ab_shadows": [2, 6], "ab_mids": [3, 10], "ab_highlights": [2, 8]},
+        {"area": "sky", "L": [20, 30, 40, 50, 60], "ab_shadows": [0, -10], "ab_mids": [0, -15], "ab_highlights": [0, -8]}
+    ]})
+    .to_string();
+    let r = parse_edits(&text, &[AreaName::Sky], &[], &[], 0, &[]).unwrap();
+    let mesas = r.expect.iter().find(|e| e.area == "far mesas").expect("the mask's look");
+    assert!(mesas.change && mesas.look.l[0] == -6.0 && mesas.look.ab[1] == [3.0, 10.0], "{mesas:?}");
+    let sky = r.expect.iter().find(|e| e.area == "sky").expect("the area's look");
+    assert!(!sky.change && sky.look.l[4] == 60.0);
+}

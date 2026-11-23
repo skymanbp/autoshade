@@ -246,6 +246,41 @@ impl<'a> EditSession<'a> {
         let global = applied.groups.iter().position(|g| g.kind == GroupKind::Global).unwrap_or(usize::MAX);
         let (mask_goals, mut coverage) = super::mask_goals(&applied, &edited, small, &self.measured.lab, &reply);
         let areas = super::area_goals(&self.measured, &self.targets, &reply, global);
+        // A stated look that runs against its region's own controls leaves:
+        // the controls stand there (a reference's target is not the model's
+        // statement and is not read so).
+        // The globals serve every area: an area stated against them on an
+        // axis is the model's contradiction only when no other area it
+        // states moves WITH them there (a frame darkened for its sky, the
+        // ground stated brighter, is a ground the engine's tools must carry,
+        // not a contradiction).
+        let carried = |g: &dose::Goal, k: usize| {
+            g.group == global && areas.iter().any(|o| o.label != g.label && o.source == dose::Source::Stated && super::moves_with(&o.start, &o.goal, applied.push(global), k))
+        };
+        // A mask's region moves with the globals too: an axis the globals
+        // push the other way is not the mask's to read (the canyon's glow,
+        // brightened by its mask under a frame darkened a stop, is stated
+        // darker than it starts, and rightly).
+        let push_of = |g: &dose::Goal| {
+            let (own, all) = (applied.push(g.group), applied.push(global));
+            let tones = applied.moves_other_tones(global);
+            if g.group == global { own } else { std::array::from_fn(|k| if own[k] * all[k] < 0.0 || (k == 0 && tones) { 0.0 } else { own[k] }) }
+        };
+        let against_of = |g: &dose::Goal| {
+            (g.source == dose::Source::Stated)
+                .then(|| super::runs_against(&g.start, &g.goal, push_of(g)))
+                .flatten()
+                .filter(|(k, _)| !carried(g, *k))
+                .map(|(_, why)| why)
+        };
+        let against: Vec<(String, String)> = areas
+            .iter()
+            .chain(&mask_goals)
+            .filter_map(|g| against_of(g).map(|why| (format!("the expected look of \"{}\"", g.label), format!("{why}; the controls stand"))))
+            .collect();
+        let (keep_areas, keep_masks): (Vec<bool>, Vec<bool>) = (areas.iter().map(|g| against_of(g).is_none()).collect(), mask_goals.iter().map(|g| against_of(g).is_none()).collect());
+        let areas: Vec<dose::Goal> = areas.into_iter().zip(keep_areas).filter_map(|(g, k)| k.then_some(g)).collect();
+        let mask_goals: Vec<dose::Goal> = mask_goals.into_iter().zip(keep_masks).filter_map(|(g, k)| k.then_some(g)).collect();
         let mask_goals = dose::areas_govern(mask_goals, &areas, &self.measured.lab);
         let mut goals = dose::masks_govern(areas, &mask_goals, &self.measured.lab);
         goals.extend(mask_goals);
@@ -326,7 +361,7 @@ impl<'a> EditSession<'a> {
         if !files.is_empty() {
             notes.push(Note::new(keys::EDIT_GUIDES, vec![("n", files.len().to_string()), ("files", files.join(", "))]));
         }
-        let dropped: Vec<String> = reply.dropped.iter().chain(&applied.dropped).map(|(what, why)| format!("{what}: {why}")).collect();
+        let dropped: Vec<String> = reply.dropped.iter().chain(&applied.dropped).chain(&against).map(|(what, why)| format!("{what}: {why}")).collect();
         if !dropped.is_empty() {
             notes.push(Note::new(keys::EDIT_DROPPED, vec![("edits", dropped.join("; "))]));
         }

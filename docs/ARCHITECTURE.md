@@ -1899,7 +1899,20 @@ through `pipeline::edit::EditSession`:
    so itself);
 6. `pipeline::dose::dose` renders, measures each GOAL (a base area: the
    references' target unless the model named a departure, else its stated
-   look; a mask: its stated look over its coverage) and doses every edited
+   look, in absolute numbers beside the area's measured start the request
+   shows; a mask: its stated CHANGE — five dL*, three (da*, db*) — laid on
+   its measured start over its coverage (`edit::changed`; `Expect::change`):
+   the model never saw a mask's region measured, and its absolute guesses
+   ran against its own controls. A stated look whose midtones move AGAINST
+   its region's own controls by `AGAINST_MIN` (2) or more on an axis they
+   push (`edit::runs_against`, `Applied::push`: exposure on L* when no
+   other tone moves, Tint and the swatch on a* when the white balance does
+   not move, Temp or the white balance on b*) leaves the dose and is named
+   among the edits not applied — the controls stand; a mask is read only on
+   axes the globals do not push the other way (nor on L* when they move a
+   tone), an area under the globals only when no other stated area moves
+   with them there)
+   and doses every edited
    control — each one a KNOB with its own factor on its delta from the start
    (`edit_apply::Applied::knobs`) — by a bounded, damped Gauss-Newton solve:
    each knob's response is measured by rendering it a step further, the
