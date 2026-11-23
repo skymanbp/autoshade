@@ -370,3 +370,35 @@ fn land_masks_are_the_ones_below_the_haze() {
     };
     assert_eq!(land.iter().map(|&g| name(g)).collect::<Vec<_>>(), vec!["land".to_string()]);
 }
+
+/// A mask that subtracts a haze already is land, wherever its centre lies:
+/// the haze read on this render replaces the one it was kept out of before
+/// (the canyon's adjust changed a glow cut off at the old haze, centred
+/// above the new haze's deepest column, and warmed the new haze).
+///
+/// MUTATION: drop the `kept_out` test in `land_groups` — the sky-side
+/// gradient carrying a haze subtraction is left out and this goes red.
+#[test]
+fn a_mask_kept_out_of_a_haze_before_is_land() {
+    let start = EditRecipe::default();
+    let r = EditReply {
+        look: "x".into(),
+        masks: vec![crate::advisor::edits::MaskEdit {
+            op: crate::advisor::edits::MaskOp::Add,
+            name: "glow".into(),
+            mask: Some(serde_json::json!({"kind": "linear", "zero_x": 0.5, "zero_y": 0.25, "full_x": 0.5, "full_y": 0.0})),
+            range: None,
+            inverted: None,
+            set: vec![set("exposure_ev", 0.3)],
+            curve: None,
+            exclude: None,
+        }],
+        ..Default::default()
+    };
+    let mut applied = edit_apply::apply(&start, &r).unwrap();
+    let plate = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 48, image::Rgb([120, 120, 120])));
+    assert!(super::super::edit_haze::land_groups(&applied, &plate, 0.3).unwrap().is_empty());
+    let g = (0..applied.groups.len()).find(|&g| applied.groups[g].mask_index().is_some()).unwrap();
+    applied.subtract_bitmap(g, "ai-haze-0123456789abcdef.png");
+    assert_eq!(super::super::edit_haze::land_groups(&applied, &plate, 0.3).unwrap(), vec![g]);
+}

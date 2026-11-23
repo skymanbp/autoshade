@@ -1874,7 +1874,11 @@ through `pipeline::edit::EditSession`:
    sideways; at most `HAZE_MAX_SHARE` (5 %) of the frame) belongs to the
    sky: every AI sky cut is joined by it (`-air-` rasters, not feathered),
    so a darkened sky runs on to the land's edge, and every reply mask whose
-   coverage lies below it (`edit_haze::land_groups`) has the air subtracted,
+   coverage lies below it, or that already subtracts a haze (the model's, or
+   an earlier session's in an adjust's base, read on another render)
+   (`edit_haze::land_groups`), has this session's air subtracted; the haze
+   itself is never feathered (an `-soft` haze of an older build goes back to
+   its original), as a 4 % feather washed out its 1 % band,
    so light meant for far land does not land in the air behind it, whether
    or not the model names it (`exclude: "haze"` stays for the model to say
    so itself);

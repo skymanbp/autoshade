@@ -155,8 +155,14 @@ pub(crate) fn join_air(air: &str, cut: &str) -> Option<String> {
 }
 
 /// The reply's mask groups that select LAND: not the engine's, not a sky
-/// selection, and with their coverage (on `plate`, the dose's) centred,
-/// by weight, below `haze_bottom` (0..1 of the height).
+/// selection, and either kept out of a haze already (a mask that subtracts
+/// an `ai-haze-` raster, the model's or an earlier session's: it was land
+/// then, and the haze read on THIS render is not the one it carries) or
+/// with their coverage (on `plate`, the dose's) centred, by weight, below
+/// `haze_bottom` (0..1 of the height). The centre alone failed the canyon's
+/// adjust (2026-11-23): its glow, cut off at the old haze, centred at 0.14
+/// of the height, above the new haze's deepest column at 0.15, and the warmth
+/// it was asked for went into the new haze.
 pub(crate) fn land_groups(applied: &super::edit_apply::Applied, plate: &DynamicImage, haze_bottom: f32) -> anyhow::Result<Vec<usize>> {
     let now = applied.dosed(&applied.initial())?;
     let w = plate.width() as usize;
@@ -167,6 +173,13 @@ pub(crate) fn land_groups(applied: &super::edit_apply::Applied, plate: &DynamicI
             let Some(m) = now.masks.get(i) else { return false };
             if matches!(m.mask, crate::recipe::MaskGeometry::AiMask { subtype: 2, .. }) {
                 return false;
+            }
+            let kept_out = m.components.iter().any(|c| {
+                c.mode == crate::recipe::MaskCombine::Subtract
+                    && matches!(&c.geometry, crate::recipe::MaskGeometry::Bitmap { path } if path.contains("ai-haze-"))
+            });
+            if kept_out {
+                return true;
             }
             let cov = super::edit::coverage_of(m, i, plate, &now);
             let (mut sum, mut weight) = (0.0f64, 0.0f64);
