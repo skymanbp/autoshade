@@ -250,21 +250,24 @@ fn an_object_cut_keeps_the_body_under_every_point() {
 }
 
 /// An area whose weight the stated masks cover by half or more is governed
-/// by them: its own goal leaves the dose; one they barely touch keeps it.
+/// by them: its own goal leaves the dose; one they barely touch keeps it,
+/// read on the rest of it.
 ///
 /// MUTATION: keep every area goal — the covered sky stays in and the first
-/// assertion goes red.
+/// assertion goes red; keep the area's whole weight — the last goes red.
 #[test]
 fn the_masks_inside_an_area_govern_it() {
     let n = 100;
     let look = look::measure(&vec![[50.0f32, 0.0, 0.0]; n], &vec![1.0; n]);
-    let goal = |label: &str, weight: Vec<f32>| dose::Goal { label: label.into(), source: dose::Source::Stated, group: 0, weight, start: look, goal: AreaStatement { l: look.l, ab: look.ab } };
+    let goal = |label: &str, weight: Vec<f32>| dose::Goal { label: label.into(), source: dose::Source::Stated, group: 0, weight, start: look, goal: AreaStatement { l: look.l.map(|v| v + 10.0), ab: look.ab } };
     let sky = goal("sky", (0..n).map(|i| if i < 50 { 1.0 } else { 0.0 }).collect());
     let ground = goal("ground", (0..n).map(|i| if i >= 50 { 1.0 } else { 0.0 }).collect());
     let clouds = goal("clouds", (0..n).map(|i| if i < 40 { 1.0 } else if i < 55 { 0.5 } else { 0.0 }).collect());
-    let kept = dose::masks_govern(vec![sky, ground], std::slice::from_ref(&clouds));
+    let lab = vec![[50.0f32, 0.0, 0.0]; n];
+    let kept = dose::masks_govern(vec![sky, ground], std::slice::from_ref(&clouds), &lab);
     assert!(!kept.iter().any(|g| g.label == "sky"), "the clouds mask governs the sky");
-    assert!(kept.iter().any(|g| g.label == "ground"), "the ground keeps its goal");
+    let ground = kept.iter().find(|g| g.label == "ground").expect("the ground keeps its goal");
+    assert!(ground.weight[52] == 0.5 && ground.weight[60] == 1.0, "and is read on the rest of it");
 }
 
 /// A goal the reply itself carried past its mark does not freeze the dose:
@@ -300,21 +303,41 @@ fn a_look_the_reply_overshot_does_not_freeze_the_others() {
 }
 
 /// The haze is the edgeless air of the sky's own colour joined to the sky's
-/// selection, and it stops at the first line in the photograph.
+/// selection, a band, and it stops at the first line in the photograph; a
+/// frame featureless under its sky has none.
 ///
 /// MUTATION: drop the line test from `haze_of` — the haze runs on into the
 /// striped land and the last assertion goes red.
 #[test]
 fn the_haze_is_the_edgeless_air_under_the_skys_selection() {
-    let (w, h) = (160u32, 100u32);
+    let (w, h) = (400u32, 250u32);
     let frame = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| match y {
-        0..30 => image::Rgb([150, 170, 200]),
-        30..45 => image::Rgb([160, 176, 200]),
+        0..75 => image::Rgb([150, 170, 200]),
+        75..85 => image::Rgb([160, 176, 200]),
         _ => if (x / 3) % 2 == 0 { image::Rgb([60, 50, 40]) } else { image::Rgb([170, 176, 196]) },
     }));
-    let sky = image::GrayImage::from_fn(w, h, |_, y| image::Luma([if y < 30 { 255 } else { 0 }]));
+    let sky = image::GrayImage::from_fn(w, h, |_, y| image::Luma([if y < 75 { 255 } else { 0 }]));
     let (haze, span) = super::super::edit_haze::haze_of(&frame, &sky).expect("a band of air");
-    assert!(haze.get_pixel(80, 38).0[0] > 200, "the band under the sky is haze");
-    assert!((span[1] - 0.30).abs() < 0.03 && (span[3] - 0.45).abs() < 0.03, "{span:?}");
-    assert!(haze.get_pixel(80, 70).0[0] < 50, "the striped land is not");
+    assert!(haze.get_pixel(200, 80).0[0] > 200, "the band under the sky is haze");
+    assert!((span[1] - 0.30).abs() < 0.02 && (span[3] - 0.34).abs() < 0.02, "{span:?}");
+    assert!(haze.get_pixel(200, 170).0[0] < 50, "the striped land is not");
+    let flat = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(w, h, image::Rgb([150, 170, 200])));
+    assert!(super::super::edit_haze::haze_of(&flat, &sky).is_none(), "a featureless frame has no haze");
+}
+
+/// A seam is read over the whole contour: a step on one featureless tile of
+/// a boundary the photograph otherwise draws is a short stretch, not a seam
+/// that holds the whole mask.
+///
+/// MUTATION: average over the smooth tiles alone — the one tile reads its
+/// full 20 and this goes red.
+#[test]
+fn one_featureless_tile_of_a_long_edge_is_not_a_seam() {
+    let (w, h) = (100usize, 60usize);
+    let cov: Vec<f32> = (0..w * h).map(|i| if i / w < 30 { 1.0 } else { 0.0 }).collect();
+    // A dark line along the boundary everywhere but the first tile.
+    let photo: Vec<[f32; 3]> = (0..w * h).map(|i| if (29..31).contains(&(i / w)) && i % w >= 8 { [20.0, 0.0, 0.0] } else { [70.0, 0.0, -5.0] }).collect();
+    let darker: Vec<[f32; 3]> = photo.iter().enumerate().map(|(i, p)| if i / w < 30 { [p[0] - 20.0, p[1], p[2]] } else { *p }).collect();
+    let seam = dose::seam_step(&darker, &photo, &photo, &cov, w, h);
+    assert!(seam < dose::SEAM_MAX, "{seam}");
 }

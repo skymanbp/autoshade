@@ -342,3 +342,36 @@ fn a_changed_masks_hard_cut_is_feathered_too() {
     let _ = std::fs::remove_dir_all(&develop);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A revision that changes a mask the first round added is laid with that
+/// mask added again, the change's values over its own, not dropped as "no
+/// mask of that name".
+///
+/// MUTATION: lay the revision's changes as they are — the mask is dropped
+/// and the recipe has no "glow".
+#[test]
+fn a_revision_may_change_a_mask_the_first_round_added() {
+    let (dir, png) = fixture_png("edit-revise-mask");
+    let cfg = stub_cfg("http://127.0.0.1:9");
+    let req = GradeRequest { guide: Guide::Direction, ..GradeRequest::default() };
+    let t = tools(&dir);
+    let session = EditSession::prepare(&png, &cfg, &req, Some("x"), &[], None, &t).expect("the start");
+    let whole = serde_json::json!({"kind": "radial", "top": 0.1, "left": 0.1, "bottom": 0.9, "right": 0.9, "feather": 0.5, "roundness": 0.0, "flipped": false, "angle": 0.0});
+    let first = EditReply {
+        look: "x".into(),
+        masks: vec![MaskEdit { op: MaskOp::Add, name: "glow".into(), mask: Some(whole), range: None, inverted: None, set: vec![set("exposure_ev", 0.3), set("temperature", 20.0)], curve: None, exclude: None }],
+        ..EditReply::default()
+    };
+    session.lay(first).expect("the first round");
+    let revision = EditReply {
+        look: "x".into(),
+        masks: vec![MaskEdit { op: MaskOp::Change, name: "glow".into(), mask: None, range: None, inverted: None, set: vec![set("temperature", 40.0)], curve: None, exclude: None }],
+        ..EditReply::default()
+    };
+    let out = session.lay(revision).expect("the revision");
+    let glow = out.recipe.masks.iter().find(|m| m.name == "glow").expect("the first round's mask, added again");
+    assert!(glow.temperature > 20.0 && glow.exposure_ev > 0.0, "its values carried and changed: {} {}", glow.temperature, glow.exposure_ev);
+    drop(session);
+    drop(t);
+    let _ = std::fs::remove_dir_all(dir);
+}

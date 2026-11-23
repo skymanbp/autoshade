@@ -210,6 +210,7 @@ fn every_moved_caller_reports_the_analysis_role_missing_with_only_an_image_key()
             areas: &[],
             spans: &[],
             haze: None,
+            earlier: &[],
             controls: "",
             masks: &[],
             direction: None,

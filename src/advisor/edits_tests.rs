@@ -28,6 +28,7 @@ fn ask<'a>(controls: &'a str, masks: &'a [String], areas: &'a [(AreaName, AreaLo
         areas,
         spans: &[],
         haze: None,
+        earlier: &[],
         controls,
         masks,
         direction: Some("darken the sky, make the sign stand out"),
@@ -128,7 +129,7 @@ fn a_reply_keeps_its_usable_edits_and_drops_the_rest_with_reasons() {
         "departures": [{"area": "sky", "why": "the reference is a sunset"}]
     })
     .to_string();
-    let r = parse_edits(&text, &[AreaName::Sky, AreaName::Ground], &["the sign".to_string()], 2, &[]).unwrap();
+    let r = parse_edits(&text, &[AreaName::Sky, AreaName::Ground], &["the sign".to_string()], &[], 2, &[]).unwrap();
     assert_eq!(r.guides, vec![1], "a guide the request did not carry is dropped");
     assert_eq!(r.global.iter().map(|s| s.control.as_str()).collect::<Vec<_>>(), vec!["exposure_ev", "hsl.saturation.blue"]);
     assert_eq!(r.curves.len(), 1);
@@ -139,7 +140,7 @@ fn a_reply_keeps_its_usable_edits_and_drops_the_rest_with_reasons() {
     for d in ["warp_drive", "mask \"nonexistent\"", "mask \"no selection\"", "the expected look of \"the moon\""] {
         assert!(dropped.contains(&d), "{d} not dropped: {:?}", r.dropped);
     }
-    assert!(parse_edits(r#"{"look":"x","global":"no"}"#, &[], &[], 0, &[]).is_err(), "a part that is not a list refuses");
+    assert!(parse_edits(r#"{"look":"x","global":"no"}"#, &[], &[], &[], 0, &[]).is_err(), "a part that is not a list refuses");
 }
 
 /// With references, the request carries each one's words AND measured

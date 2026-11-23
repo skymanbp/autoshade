@@ -316,7 +316,7 @@ fn edit_probe_on_a_dump() {
     let object_cut = |points: &[(f32, f32)]| -> Option<image::GrayImage> {
         let holds = |c: &image::GrayImage, (x, y): (f32, f32)| c.get_pixel(((x * c.width() as f32) as u32).min(c.width() - 1), ((y * c.height() as f32) as u32).min(c.height() - 1)).0[0] >= 128;
         cuts.iter()
-            .filter(|c| points.iter().all(|&p| holds(c, p)))
+            .filter(|c| points.iter().all(|&p| holds(c, p)) || (points.len() > 1 && holds(c, points[0]) && !cuts.iter().any(|d| points.iter().all(|&p| holds(d, p)))))
             .min_by_key(|c| c.pixels().filter(|p| p.0[0] >= 128).count())
             .cloned()
     };
@@ -415,7 +415,17 @@ fn edit_probe_on_a_dump() {
     }
     let names: Vec<AreaName> = session.measured_looks().iter().map(|(n, _)| *n).collect();
     let mask_names: Vec<String> = base.as_ref().map(|b| b.masks.iter().map(|m| m.name.clone()).collect()).unwrap_or_default();
-    let r = crate::advisor::edits::parse_edits(&text, &names, &mask_names, 0, &[]).expect("the canned reply parses");
+    // `AUTOSHADE_EDIT_PROBE_FIRST`: the first round's reply, laid before
+    // this one in the same session (this one is then its revision, and may
+    // change the masks the first added).
+    let mut editable: Vec<String> = Vec::new();
+    if let Some(first) = std::env::var_os("AUTOSHADE_EDIT_PROBE_FIRST") {
+        let first = std::fs::read_to_string(first).unwrap();
+        let r1 = crate::advisor::edits::parse_edits(&first, &names, &mask_names, &[], 0, &[]).expect("the first reply parses");
+        editable.extend(r1.masks.iter().filter(|m| m.op == crate::advisor::edits::MaskOp::Add).map(|m| m.name.clone()));
+        session.lay(r1).expect("the first round");
+    }
+    let r = crate::advisor::edits::parse_edits(&text, &names, &mask_names, &editable, 0, &[]).expect("the canned reply parses");
     println!("edit probe dropped: {:?}", r.dropped);
     let out = session.lay(r).expect("the reply is laid and dosed");
     for (stage, reading) in &out.stages {
