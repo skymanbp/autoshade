@@ -288,29 +288,29 @@ impl Checked<'_> {
             Ok((out, j2))
         })();
         let scores = |a: &InstructionJudgement, b: &InstructionJudgement| {
-            vec![("score1", format!("{:.0}", a.carried_out)), ("score2", format!("{:.0}", b.carried_out))]
+            vec![("score1", format!("{:.0}", a.score)), ("score2", format!("{:.0}", b.score))]
         };
         match second {
             Ok((out, j2)) if j1.bettered_by(&j2) => {
-                (self.say)(&format!("the revision carried out the instruction better ({:.0} -> {:.0}) and is kept", j1.carried_out, j2.carried_out));
+                (self.say)(&format!("the revision scored higher ({:.0} -> {:.0}) and is kept", j1.score, j2.score));
                 let (mut recipe, mut notes) = (out.recipe, out.notes);
                 Self::note(&mut recipe, &mut notes, &j2);
                 push(&mut recipe, &mut notes, Note::new(keys::EDIT_REVISED, scores(&j1, &j2)));
                 (recipe, verdict_of(&j2), notes)
             }
             Ok((_, j2)) => {
-                // WHY it lost, as `bettered_by` decided: the technical gate
-                // (the revision failed it and the first did not) — its defect
-                // named — or a score that was not higher.
+                // WHY it lost: its score was not higher — lowered by a
+                // technical defect the first develop did not have (named), or
+                // not higher on the instruction.
                 let failed_gate = j1.technical_ok && !j2.technical_ok;
                 let defect = j2.defects.clone().unwrap_or_else(|| "a technical defect the check did not name".into());
                 (self.say)(&if failed_gate {
                     format!(
-                        "the revision carried the instruction to {:.0} (the first {:.0}) but failed the technical check ({defect}); the first develop is kept",
-                        j2.carried_out, j1.carried_out
+                        "the revision scored {:.0} (the first {:.0}), lowered for a technical defect ({defect}); the first develop is kept",
+                        j2.score, j1.score
                     )
                 } else {
-                    format!("the revision's instruction score was not higher ({:.0} -> {:.0}); the first develop is kept", j1.carried_out, j2.carried_out)
+                    format!("the revision's score was not higher ({:.0} -> {:.0}); the first develop is kept", j1.score, j2.score)
                 });
                 Self::note(&mut held, &mut held_notes, &j1);
                 let note = if failed_gate {

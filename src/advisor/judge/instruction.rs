@@ -74,16 +74,16 @@ pub struct InstructionJudgement {
 }
 
 impl InstructionJudgement {
-    /// Does `other` carry out the instruction BETTER than `self`? A develop
-    /// that passes the technical gate beats one that fails it; between two on
-    /// the same side of the gate, the higher instruction score wins. A tie is
-    /// not better, so it keeps `self` (the first develop).
+    /// Is `other` the BETTER develop? The one with the higher SCORE — the
+    /// judge's own instruction score, already lowered by any technical defect
+    /// it named — so the number that decides is the number the rationale
+    /// shows. A tie is not better, so it keeps `self` (the first develop).
+    /// The road of 2026-11-23 kept a revision at 64 over a first develop at
+    /// 66 (74 on the instruction, lowered for a halo) because a clean develop
+    /// always beat a flawed one, and the rationale then called 74 -> 64
+    /// "better".
     pub fn bettered_by(&self, other: &InstructionJudgement) -> bool {
-        match (self.technical_ok, other.technical_ok) {
-            (false, true) => true,
-            (true, false) => false,
-            _ => other.carried_out > self.carried_out,
-        }
+        other.score > self.score
     }
 }
 
@@ -282,19 +282,19 @@ mod tests {
         assert_eq!(req.schema.as_ref().map(|s| s.0), Some("instruction_judgement"));
     }
 
-    /// The keep-better rule: the technical gate first, then the instruction
-    /// score; a tie keeps the first develop.
+    /// The keep-better rule: the judge's score (the instruction score lowered
+    /// for a named defect) decides; a tie keeps the first develop.
     ///
     /// MUTATION: compare `>=` instead of `>` — the tie case adopts the second
-    /// develop and this goes red; ignore the technical gate — the defect case
-    /// goes red.
+    /// develop and this goes red; compare `carried_out` (or put the technical
+    /// gate first) — one of the defect cases goes red.
     #[test]
     fn the_better_develop_is_the_one_that_carries_out_the_instruction_better_and_a_tie_keeps_the_first() {
         let j = |carried_out: f32, technical_ok: bool| InstructionJudgement {
             carried_out,
             technical_ok,
             defects: None,
-            score: carried_out,
+            score: if technical_ok { carried_out } else { carried_out - 20.0 },
             decision: Decision::Revise,
             critique: String::new(),
             hint: None,
@@ -302,8 +302,9 @@ mod tests {
         assert!(j(60.0, true).bettered_by(&j(80.0, true)));
         assert!(!j(80.0, true).bettered_by(&j(80.0, true)), "a tie keeps the first");
         assert!(!j(80.0, true).bettered_by(&j(60.0, true)));
-        assert!(!j(60.0, true).bettered_by(&j(95.0, false)), "a named defect loses to a clean develop");
-        assert!(j(95.0, false).bettered_by(&j(40.0, true)));
+        assert!(!j(66.0, true).bettered_by(&j(80.0, false)), "a defect's lowered score (60) loses to a clean 66");
+        assert!(j(60.0, true).bettered_by(&j(95.0, false)), "a defect lowered 95 to 75, still above a clean 60");
+        assert!(!j(74.0, false).bettered_by(&j(53.0, true)), "a lower score is never kept as better (54 vs 53)");
     }
 
     /// Scores clamp, non-finite refuses, empty texts are `None`.

@@ -1442,11 +1442,11 @@ pub mod keys {
     /// The judge's separate technical gate failed: the defect it named.
     pub const EDIT_DEFECT: &str = " [Technical check of the AI edit: {defects}]";
     /// The one revision round carried out the instruction better and was kept.
-    pub const EDIT_REVISED: &str = " [The AI edit was revised once with the check's hint: the revision carried out the instruction better ({score1}/100 → {score2}/100) and was kept]";
+    pub const EDIT_REVISED: &str = " [The AI edit was revised once with the check's hint: the revision scored higher ({score1}/100 → {score2}/100) and was kept]";
     /// The revision's instruction score was not higher (a tie included): the first develop was kept.
-    pub const EDIT_REVISION_NOT_KEPT: &str = " [The AI edit was revised once with the check's hint, but the revision's instruction score was not higher ({score1}/100 → {score2}/100) — the first develop was kept]";
+    pub const EDIT_REVISION_NOT_KEPT: &str = " [The AI edit was revised once with the check's hint, but the revision's score was not higher ({score1}/100 → {score2}/100) — the first develop was kept]";
     /// The revision failed the technical check the first develop passed: the first was kept, the defect named.
-    pub const EDIT_REVISION_DEFECT: &str = " [The AI edit was revised once with the check's hint; the revision scored {score2}/100 on the instruction against {score1}/100 but failed the technical check ({defects}) — the first develop was kept]";
+    pub const EDIT_REVISION_DEFECT: &str = " [The AI edit was revised once with the check's hint; the revision scored {score2}/100 against {score1}/100, lowered for a technical defect ({defects}) — the first develop was kept]";
     /// The revision round failed: the first develop was kept.
     pub const EDIT_REVISION_FAILED: &str = " [The revision of the AI edit failed ({e}) — the first develop was kept]";
     /// The develop was not checked against the instruction (the check switched off).

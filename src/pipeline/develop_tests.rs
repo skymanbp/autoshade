@@ -26,7 +26,8 @@ fn checked(decision: &str, carried_out: u32, technical_ok: bool, hint: Option<&s
         "carried_out": carried_out,
         "technical_ok": technical_ok,
         "defects": if technical_ok { Value::Null } else { json!("the highlights are clipped") },
-        "score": carried_out,
+        // The judge lowers its score for a defect it names.
+        "score": if technical_ok { carried_out } else { carried_out.saturating_sub(20) },
         "decision": decision,
         "critique": "the clouds are barely orange",
         "hint": hint,
@@ -351,8 +352,9 @@ fn where_the_ai_edit_fails_or_cannot_run_the_controls_analysis_runs_with_a_note(
     assert_eq!(EDIT_MAX_CALLS, 4);
 }
 
-/// When the revision loses ONLY on the technical gate, the note says so and
-/// names the defect.
+/// When the revision loses because a technical defect lowered its score
+/// (84 on the instruction, 64 after the defect, against a clean 72), the note
+/// says so and names the defect.
 ///
 /// MUTATION: write `EDIT_REVISION_NOT_KEPT` whatever decided — this goes red.
 #[test]
@@ -360,7 +362,7 @@ fn a_revision_lost_on_the_technical_gate_says_so_and_names_the_defect() {
     let r = run(vec![exposure(0.3), checked("revise", 72, true, Some("go further")), exposure(0.5), checked("revise", 84, false, None)], Ask::default());
     assert_eq!(r.recipe.exposure_ev, 0.3, "the first develop is kept");
     assert!(r.notes.iter().any(|n| n.key == keys::EDIT_REVISION_DEFECT), "{}", r.recipe.rationale);
-    assert!(r.recipe.rationale.contains("scored 84/100 on the instruction against 72/100 but failed the technical check (the highlights are clipped)"), "{}", r.recipe.rationale);
+    assert!(r.recipe.rationale.contains("scored 64/100 against 72/100, lowered for a technical defect (the highlights are clipped)"), "{}", r.recipe.rationale);
 }
 
 /// A library that guided the develop and gave it no reference is disclosed
