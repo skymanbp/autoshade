@@ -232,3 +232,23 @@ fn an_objects_also_points_become_its_segmenter_prompt() {
     let crate::recipe::MaskGeometry::AiMask { gesture, .. } = geom else { panic!("an ai selection") };
     assert_eq!(gesture.len(), 1);
 }
+
+/// A colour range written in 0..255 reaches the recipe on its 0..1 scale;
+/// one already in 0..1 is kept. Clamped instead, every channel read 1 and
+/// the range selected white (the sign's letters and the clouds behind it).
+///
+/// MUTATION: drop `colour_on_unit_scale` from `parse_edits` — the first
+/// range keeps r 160 and this goes red.
+#[test]
+fn a_colour_range_in_0_255_is_read_on_the_unit_scale() {
+    let mask = |name: &str, r: f64, g: f64, b: f64| {
+        serde_json::json!({"op": "add", "name": name, "mask": {"kind": "linear", "zero_x": 0.5, "zero_y": 0.3, "full_x": 0.5, "full_y": 0.15},
+            "range": {"kind": "color", "r": r, "g": g, "b": b, "amount": 0.5, "px": 0.5, "py": 0.2}, "inverted": null, "set": [], "curve": null})
+    };
+    let text = serde_json::json!({"look": "x", "masks": [mask("bytes", 160.0, 100.0, 95.0), mask("unit", 0.62, 0.43, 0.41)]}).to_string();
+    let r = parse_edits(&text, &[], &[], &[], 0, &[]).unwrap();
+    let rgb = |i: usize| ["r", "g", "b"].map(|k| r.masks[i].range.as_ref().unwrap()[k].as_f64().unwrap());
+    let close = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6);
+    assert!(close(rgb(0), [160.0 / 255.0, 100.0 / 255.0, 95.0 / 255.0]), "{:?}", rgb(0));
+    assert!(close(rgb(1), [0.62, 0.43, 0.41]), "{:?}", rgb(1));
+}

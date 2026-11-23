@@ -615,6 +615,25 @@ fn curve_points(v: &Value) -> Option<Vec<[u8; 2]>> {
     (out.len() >= 2).then_some(out)
 }
 
+/// A colour range's reference on the engine's 0..1 scale: the model writes
+/// it in 0..255 (as the words ask, and as 13 of the 14 colour ranges of the
+/// live runs to 2026-11-23 did), and the recipe clamps each channel to 1 —
+/// every one of them selected WHITE: the sign's letters and the clouds
+/// behind its railing instead of its red panel, the pale haze over the
+/// mesas instead of their warm faces. A reference whose channels all lie in
+/// 0..1 is already on the unit scale.
+fn colour_on_unit_scale(mut range: Value) -> Value {
+    if range.get("kind").and_then(Value::as_str) == Some("color") {
+        let channels = ["r", "g", "b"].map(|k| range.get(k).and_then(Value::as_f64).unwrap_or(0.0));
+        if channels.iter().any(|c| *c > 1.0) {
+            for (k, c) in ["r", "g", "b"].iter().zip(channels) {
+                range[*k] = json!((c / 255.0).clamp(0.0, 1.0));
+            }
+        }
+    }
+    range
+}
+
 fn bounded(s: &str, max: usize) -> String {
     BoundedUntrustedText::new(s.trim(), max, &[]).into_string()
 }
@@ -701,7 +720,7 @@ pub fn parse_edits(
             op,
             name,
             mask: geometry,
-            range: m.get("range").cloned().filter(|_| op == MaskOp::Add || !m["range"].is_null()),
+            range: m.get("range").cloned().filter(|_| op == MaskOp::Add || !m["range"].is_null()).map(colour_on_unit_scale),
             inverted: m.get("inverted").and_then(Value::as_bool),
             set,
             curve: m.get("curve").and_then(curve_points),

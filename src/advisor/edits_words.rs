@@ -53,7 +53,8 @@ the engine keeps the body under the first point and drops parts joined to it by 
 the sky, the subject and the rest), face, eyes or background (everything but the person); kind \"linear\" a gradient from \
 zero_x, zero_y (no effect) to full_x, full_y (full effect, and everything beyond it to the frame's edge); kind \
 \"radial\" an ellipse inside top/left/bottom/right with feather 0..1 (flipped = the outside) - then \"range\" \
-null or a luminance/colour range that confines it, \"inverted\", \"exclude\" null or an area the selection \
+null or a luminance/colour range that confines it (a luminance range in 0..1 of the brightness; a colour range's r, g, b \
+in 0..255, with px, py a point of that colour), \"inverted\", \"exclude\" null or an area the selection \
 leaves out (\"sky\" or \"subject\", cut by the same segmenter, or \"haze\" where it is listed), and \"set\" its adjustments \
 [{{\"control\", \"value\"}}] from: {}; \"curve\" null or its point curve. A range reads the picture AS YOUR \
 OTHER EDITS LEAVE IT: a sky you darken falls into a luminance range meant for the land below it - to keep a \
