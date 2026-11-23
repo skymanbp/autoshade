@@ -108,6 +108,9 @@ impl<'a> EditSession<'a> {
             m.save(&path).ok()?;
             Some((path.to_string_lossy().into_owned(), span))
         });
+        if crate::config::live_env_os("AUTOSHADE_DOSE_TRACE").is_some() {
+            eprintln!("haze at {:?}", haze.as_ref().map(|(_, s)| *s));
+        }
         let (references, ref_err) = if hits.is_empty() {
             (Vec::new(), None)
         } else {
@@ -229,6 +232,7 @@ impl<'a> EditSession<'a> {
         applied.bind_bitmap(super::super::edit_haze::HAZE_PLACEHOLDER, self.haze.as_ref().map(|(p, _)| p.as_str()));
         let uncut = applied.resolve_masks(|r| (self.tools.masks)(self.raw, r))?;
         applied.soften(&|path, geometry| self.refine_cut(path, geometry));
+        self.keep_land_out_of_haze(&mut applied)?;
         let edited = applied.dosed(&applied.initial())?;
         let small = &self.small;
         let render = |r: &EditRecipe| -> Result<image::DynamicImage> { Ok(crate::render::develop_preview(small, &super::without_framing(r))) };
@@ -386,8 +390,38 @@ impl<'a> EditSession<'a> {
         let object = geometry.get("kind").and_then(serde_json::Value::as_str) == Some("ai_mask")
             && geometry.get("subtype").and_then(serde_json::Value::as_u64) == Some(0);
         let body = object.then(|| prompt_points(geometry)).filter(|p| !p.is_empty()).and_then(|p| keep_body(path, &p));
+        let sky = geometry.get("kind").and_then(serde_json::Value::as_str) == Some("ai_mask")
+            && geometry.get("subtype").and_then(serde_json::Value::as_u64) == Some(2);
+        if sky && let Some(air) = self.with_haze(path) {
+            // The air ends on the land's own edge or fades by itself: no
+            // feather (a feather of 4 % of the width blurred the band away).
+            return Some(air);
+        }
         let path_now = body.as_deref().unwrap_or(path);
         self.soften(path_now).or(body)
+    }
+
+    /// A sky cut joined by the haze under it (`edit_haze`): a darkened sky
+    /// runs on to the land's own edge instead of stopping above a pale
+    /// strip, and a mask leaving out the sky leaves out its haze. Written
+    /// beside the cut (`-air-<hash>.png`); `None` without a haze.
+    fn with_haze(&self, path: &str) -> Option<String> {
+        super::super::edit_haze::join_air(&self.haze.as_ref()?.0, path)
+    }
+
+    /// Keep every mask of the reply that selects LAND out of the haze: a
+    /// mask whose coverage lies, by its centre of weight, below the haze's
+    /// span gets the air (the sky and its haze) subtracted, whether or not
+    /// the model asked — light and colour meant for the far mesas lit the
+    /// air behind them through a gradient, an ellipse and an object alike,
+    /// and the model named the haze in one reply of three (2026-11-23). A
+    /// sky selection is joined to the haze instead ([`Self::with_haze`]).
+    fn keep_land_out_of_haze(&self, applied: &mut edit_apply::Applied) -> Result<()> {
+        let Some((air, span)) = self.haze.as_ref() else { return Ok(()) };
+        for g in super::super::edit_haze::land_groups(applied, &self.small, span[3])? {
+            applied.subtract_bitmap(g, air);
+        }
+        Ok(())
     }
 
     /// A cut selection's hard edge softened where the frame is featureless

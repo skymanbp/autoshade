@@ -1,16 +1,24 @@
-//! The haze: featureless air between the sky's selection and the land below.
+//! The haze: the air between the sky's selection and the land below it.
 //!
 //! The sky segmenter stops where it stops being sure, and over a far horizon
 //! that is above a band of bright, edgeless air (the canyon of 2026-11-23:
-//! the sky's cut ends at 10 % of the height, the far mesas stand at 11 to
-//! 15 %, and the band between belongs to neither). Every selection of the far
-//! land the model can make — a gradient, an ellipse, an object at points, any
-//! of them leaving out the sky — takes that band in, and light meant for the
-//! mesas lit the air behind them (four runs, three kinds of selection). The
-//! haze is found here, offered to the model as an area with its span, and a
-//! mask may leave it out (`exclude: "haze"`) as it leaves out the sky: the
-//! model sees the photograph and knows a hazy mountain from the air above it,
-//! which a pixel rule does not (the road's hazy peaks read the same).
+//! the sky's cut ends at 9 % of the height, the far mesas stand at 11 to
+//! 15 %, and the air between belongs to neither). Every selection of the far
+//! land the model made — a gradient, an ellipse, an object at points, all of
+//! them leaving out the sky — took that air in, and light meant for the
+//! mesas lit the air behind them; a darkened sky stopped above it and left a
+//! pale strip with a hard top. The haze belongs to the sky: the session
+//! joins it to every sky selection and keeps every land mask out of it
+//! (`EditSession::refine_cut`, `EditSession::keep_land_out_of_haze`).
+//!
+//! It is read per COLUMN, from the sky cut's bottom down: through photograph
+//! with no line in it ([`dose::SEAM_EDGE`]), of the sky's own hue and
+//! colourfulness ([`HAZE_COLOUR`] in a* b*) and no darker than the sky's
+//! bottom by more than [`HAZE_DARKER`] — air brightens toward the horizon,
+//! distant land is darker than the sky above it (the road's hazy blue range
+//! has the sky's hue and reads 10 L* and more below it, and is no haze).
+//! Where a column stops on a line it ends hard, on the land's own edge; where
+//! it stops on colour it fades over [`HAZE_RAMP`] of the height.
 
 use image::{DynamicImage, GrayImage};
 
@@ -24,19 +32,25 @@ pub const HAZE_PLACEHOLDER: &str = "<haze>";
 pub const HAZE_MIN_SHARE: f32 = 0.002;
 
 /// The most of the frame a haze may hold: a band of air under the sky, not
-/// the land. A frame with no edges below its sky is not hazy, it is
-/// featureless, and reads as none (the canyon's haze holds 1.1 %).
+/// the land. A frame with no edges below its sky is featureless, not hazy,
+/// and reads as none (the canyon's haze holds under 1 %).
 pub const HAZE_MAX_SHARE: f32 = 0.05;
 
-/// How far (CIE76) from the sky's own colour at its lower edge the air may
-/// be and still be haze.
+/// How far (in a* b*) from the sky's own colour at its bottom the air may be.
 pub const HAZE_COLOUR: f32 = 10.0;
 
-/// The haze under `sky` (a soft mask at `frame`'s size): the pixels joined
-/// to the sky's selection through photograph with no edge in it
-/// (`dose::Crossings`' own line test, [`dose::SEAM_EDGE`]) and within
-/// [`HAZE_COLOUR`] of the sky's colour along its lower edge, read at the
-/// dose's size; the mask at `frame`'s size and its span `[left, top, right,
+/// How much darker (L*) than the sky's bottom the air may be: the canyon's
+/// haze reads up to 5 below it, the road's hazy range 10 and more.
+pub const HAZE_DARKER: f32 = 6.0;
+
+/// The tallest a column of haze may be, as a share of the height.
+pub const HAZE_TALLEST: f32 = 0.08;
+
+/// The fade of a column that stops on colour, as a share of the height.
+pub const HAZE_RAMP: f32 = 0.01;
+
+/// The haze under `sky` (a soft mask at `frame`'s size), read at the dose's
+/// size: its soft mask at `frame`'s size and its span `[left, top, right,
 /// bottom]`, or `None` when it holds less than [`HAZE_MIN_SHARE`] or more
 /// than [`HAZE_MAX_SHARE`].
 pub(crate) fn haze_of(frame: &DynamicImage, sky: &GrayImage) -> Option<(GrayImage, [f32; 4])> {
@@ -50,65 +64,132 @@ pub(crate) fn haze_of(frame: &DynamicImage, sky: &GrayImage) -> Option<(GrayImag
     let lab = crate::advisor::look::lab_of_image(&small.to_rgb8());
     let sky_small = image::imageops::resize(sky, w as u32, h as u32, image::imageops::FilterType::Triangle);
     let inside: Vec<bool> = sky_small.pixels().map(|p| p.0[0] >= 128).collect();
-    if !inside.iter().any(|&v| v) {
-        return None;
-    }
     let r = ((0.005 * w as f32).ceil() as usize).max(2);
-    let outside: Vec<bool> = inside.iter().map(|v| !v).collect();
-    let near_out = dose::dilate(&outside, w, h, r);
-    let (mut sum, mut n) = ([0.0f64; 3], 0usize);
-    for i in 0..w * h {
-        if inside[i] && near_out[i] {
-            for c in 0..3 {
-                sum[c] += f64::from(lab[i][c]);
-            }
-            n += 1;
-        }
-    }
-    if n == 0 {
-        return None;
-    }
-    let edge_colour = sum.map(|s| (s / n as f64) as f32);
     let l: Vec<f32> = lab.iter().map(|p| p[0]).collect();
     let range = dose::local_range(&l, w, h, r);
-    let air = |i: usize| {
-        let d = (0..3).map(|c| (lab[i][c] - edge_colour[c]).powi(2)).sum::<f32>().sqrt();
-        !inside[i] && range[i] < dose::SEAM_EDGE && d < HAZE_COLOUR
-    };
-    // From the sky's selection through the air (4-connected).
-    let mut reached = vec![false; w * h];
-    let mut stack: Vec<usize> = (0..w * h).filter(|&i| inside[i]).collect();
-    while let Some(i) = stack.pop() {
-        let (x, y) = (i % w, i / w);
-        let mut visit = |j: usize| {
-            if !reached[j] && air(j) {
-                reached[j] = true;
-                stack.push(j);
+    let tallest = ((HAZE_TALLEST * h as f32) as usize).max(1);
+    let ramp = ((HAZE_RAMP * h as f32) as usize).max(1);
+    let mut haze = vec![0.0f32; w * h];
+    for x in 0..w {
+        // The sky's bottom in this column: the end of its run from the top.
+        let Some(top) = (0..h).find(|&y| inside[y * w + x]) else { continue };
+        let mut y0 = top;
+        while y0 + 1 < h && inside[(y0 + 1) * w + x] {
+            y0 += 1;
+        }
+        // The sky's own colour just above its bottom, a ring-wide patch.
+        let (mut sum, mut n) = ([0.0f32; 3], 0usize);
+        for yy in y0.saturating_sub(r)..=y0 {
+            for xx in x.saturating_sub(r)..=(x + r).min(w - 1) {
+                if inside[yy * w + xx] {
+                    for c in 0..3 {
+                        sum[c] += lab[yy * w + xx][c];
+                    }
+                    n += 1;
+                }
             }
-        };
-        if x > 0 {
-            visit(i - 1);
         }
-        if x + 1 < w {
-            visit(i + 1);
+        let sky_colour = sum.map(|s| s / n.max(1) as f32);
+        let mut y = y0 + 1;
+        let mut on_edge = false;
+        while y < h && y <= y0 + tallest {
+            let p = lab[y * w + x];
+            if range[y * w + x] >= dose::SEAM_EDGE {
+                on_edge = true;
+                break;
+            }
+            let hue = ((p[1] - sky_colour[1]).powi(2) + (p[2] - sky_colour[2]).powi(2)).sqrt();
+            if hue >= HAZE_COLOUR || p[0] < sky_colour[0] - HAZE_DARKER {
+                break;
+            }
+            y += 1;
         }
-        if y > 0 {
-            visit(i - w);
+        for yy in y0 + 1..y {
+            haze[yy * w + x] = 1.0;
         }
-        if y + 1 < h {
-            visit(i + w);
+        if !on_edge {
+            for i in 0..ramp.min(y.saturating_sub(y0 + 1)) {
+                let yy = y - 1 - i;
+                haze[yy * w + x] = haze[yy * w + x].min((i + 1) as f32 / (ramp + 1) as f32);
+            }
         }
     }
-    let count = reached.iter().filter(|&&v| v).count();
+    // Columns stop a row apart from their neighbours: smoothed sideways over
+    // a few ring widths, the band's lower end is a line, not a comb (the
+    // canyon's first replay showed streaks where columns stopped on colour).
+    let haze = sideways(&haze, w, h, 2 * r);
+    let count = haze.iter().filter(|&&v| v >= 0.5).count();
     if (count as f32) < HAZE_MIN_SHARE * (w * h) as f32 || (count as f32) > HAZE_MAX_SHARE * (w * h) as f32 {
         return None;
     }
     let (mut l0, mut t0, mut r0, mut b0) = (usize::MAX, usize::MAX, 0usize, 0usize);
-    for (i, _) in reached.iter().enumerate().filter(|(_, v)| **v) {
+    for (i, _) in haze.iter().enumerate().filter(|(_, v)| **v >= 0.5) {
         let (x, y) = (i % w, i / w);
         (l0, t0, r0, b0) = (l0.min(x), t0.min(y), r0.max(x), b0.max(y));
     }
     let span = [l0 as f32 / w as f32, t0 as f32 / h as f32, (r0 + 1) as f32 / w as f32, (b0 + 1) as f32 / h as f32];
-    let mask_small = GrayImage::from_fn(w as u32, h as u32, |x, y| image::Luma([if reached[y as usize * w + x as usize] { 255 } else { 0 }]));
+    let mask_small = GrayImage::from_fn(w as u32, h as u32, |x, y| image::Luma([(haze[y as usize * w + x as usize] * 255.0).round() as u8]));
     Some((image::imageops::resize(&mask_small, fw, fh, image::imageops::FilterType::Triangle), span))
+}
+
+/// `cut` (a sky cut's raster) joined by the air raster `air` (the sky and
+/// its haze, at the frame's size): written beside the cut under a name of
+/// its content (`-air-<hash>.png`), or the cut itself when already joined.
+pub(crate) fn join_air(air: &str, cut: &str) -> Option<String> {
+    if cut.contains("-air-") {
+        return Some(cut.to_string());
+    }
+    let raster = image::open(cut).ok()?.to_luma8();
+    let (w, h) = raster.dimensions();
+    let air = image::imageops::resize(&image::open(air).ok()?.to_luma8(), w, h, image::imageops::FilterType::Triangle);
+    let out = GrayImage::from_fn(w, h, |x, y| image::Luma([raster.get_pixel(x, y).0[0].max(air.get_pixel(x, y).0[0])]));
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in out.as_raw() {
+        hash = (hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    let to = format!("{}-air-{:08x}.png", cut.strip_suffix(".png").unwrap_or(cut), hash as u32);
+    if !std::path::Path::new(&to).exists() {
+        out.save(&to).ok()?;
+    }
+    Some(to)
+}
+
+/// The reply's mask groups that select LAND: not the engine's, not a sky
+/// selection, and with their coverage (on `plate`, the dose's) centred,
+/// by weight, below `haze_bottom` (0..1 of the height).
+pub(crate) fn land_groups(applied: &super::edit_apply::Applied, plate: &DynamicImage, haze_bottom: f32) -> anyhow::Result<Vec<usize>> {
+    let now = applied.dosed(&applied.initial())?;
+    let w = plate.width() as usize;
+    Ok((0..applied.groups.len())
+        .filter(|&g| !applied.groups[g].engine)
+        .filter_map(|g| applied.groups[g].mask_index().map(|i| (g, i)))
+        .filter(|&(_, i)| {
+            let Some(m) = now.masks.get(i) else { return false };
+            if matches!(m.mask, crate::recipe::MaskGeometry::AiMask { subtype: 2, .. }) {
+                return false;
+            }
+            let cov = super::edit::coverage_of(m, i, plate, &now);
+            let (mut sum, mut weight) = (0.0f64, 0.0f64);
+            for (k, c) in cov.iter().enumerate() {
+                sum += f64::from(*c) * (k / w) as f64;
+                weight += f64::from(*c);
+            }
+            let rows = (cov.len() / w.max(1)).max(1) as f64;
+            weight > 0.0 && sum / weight / rows > f64::from(haze_bottom)
+        })
+        .map(|(g, _)| g)
+        .collect())
+}
+
+/// The running mean of `v` (`w` x `h`) along each row over `2r+1`.
+fn sideways(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+    let mut out = vec![0.0f32; v.len()];
+    for y in 0..h {
+        let row = &v[y * w..(y + 1) * w];
+        for x in 0..w {
+            let (lo, hi) = (x.saturating_sub(r), (x + r).min(w - 1));
+            out[y * w + x] = row[lo..=hi].iter().sum::<f32>() / (hi - lo + 1) as f32;
+        }
+    }
+    out
 }

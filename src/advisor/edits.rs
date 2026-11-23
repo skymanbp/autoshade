@@ -417,9 +417,9 @@ so the finished picture carries out the brief below - complete, and true to the 
     if let Some(s) = ask.haze {
         text.push_str(&format!(
             "\n- haze: featureless air between the sky's selection and the land below it; it spans x {:.2}-{:.2}, y \
-{:.2}-{:.2} of the frame. It is NOT in the sky's selection, so a mask that leaves out the sky still takes it in: light \
-or colour meant for the land at the horizon (far mesas, buttes, a ridge) leaves it out too (\"exclude\": \"haze\" leaves out the sky and \
-the haze together) - unless what that span holds is land itself (a hazy mountain), which you see in IMAGE 1.",
+{:.2}-{:.2} of the frame. The engine treats it as sky: a sky selection takes it in, and a mask on the land below \
+it is kept out of it, so light or colour meant for the far mesas lands on them, not on the air behind them. \
+(\"exclude\": \"haze\" leaves out the sky and the haze together, for a mask you mean to keep off both.)",
             s[0], s[2], s[1], s[3]
         ));
     }

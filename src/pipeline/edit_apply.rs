@@ -485,6 +485,25 @@ impl Applied {
         Ok(warning)
     }
 
+    /// Add a Subtract component of the bitmap `path` to group `g`'s mask
+    /// (its edited JSON and its start alike), once.
+    pub fn subtract_bitmap(&mut self, g: usize, path: &str) {
+        let Some(i) = self.groups.get(g).and_then(|x| x.mask_index) else { return };
+        let add = |m: &mut Value| {
+            let o = obj(m);
+            let list = o.entry("components").or_insert_with(|| json!([]));
+            if let Some(list) = list.as_array_mut()
+                && !list.iter().any(|c| c["geometry"]["path"] == path)
+            {
+                list.push(json!({"geometry": {"kind": "bitmap", "path": path}, "mode": "subtract"}));
+            }
+        };
+        add(&mut self.edited["masks"][i]);
+        if let Some(s) = self.groups[g].mask_start.as_mut() {
+            add(s);
+        }
+    }
+
     /// Point every component that carries the raster `placeholder` at
     /// `path`, or drop those components when there is none (no haze in this
     /// photograph): in the edited masks and in their starts alike.
