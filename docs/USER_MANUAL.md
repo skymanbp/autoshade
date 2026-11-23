@@ -1545,8 +1545,10 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   reduction stay at the values the model chose; they change edges, which the
   measurement cannot judge. The rationale gives each control's factor,
   what your computer added, how far each area went and what is still short.
-  A step stops before it clips more of the picture or puts a halo around a
-  mask.
+  A step stops before it clips more of the picture, puts a halo around a
+  mask, leaves a seam where the photo itself has no edge, or carries an area
+  past the look the model stated for it. An AI selection of an object keeps
+  the body under the model's point: a sign without the poles it stands on.
   When the reference library guides, its photos' own measured areas, mixed
   with the start by the Strength, are the numbers each area should reach: the
   model may depart from them only with a reason the rationale shows, and the

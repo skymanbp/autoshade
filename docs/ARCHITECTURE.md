@@ -1845,10 +1845,15 @@ through `pipeline::edit::EditSession`:
 5. `pipeline::edit_apply::apply` lays the edits on the start's JSON —
    every control the edits do not mention is the start's byte for byte, at
    every dose — and new selections are cut locally
-   (`pipeline::resolve_develop_masks`), their hard edges widened where the
-   frame is featureless (`mask_refine::widen_smooth_feather`, carried to the
-   raster's own size as a change only — the seam a darkened sky leaves over
-   a hazy horizon);
+   (`pipeline::resolve_develop_masks`). An `ai object` cut keeps the BODY
+   under its point (`keep_body`: everything thinner than `BODY_NECK` of the
+   cut's thickness at the point is eroded, the part still joined to the
+   point grown back within the cut — the segmenter's object is a sign WITH
+   its poles), and every new cut's hard edge is widened where the frame is
+   featureless (`edit_feather::feather_smooth`: within `FEATHER_SHARE` (4 %)
+   of the width of the contour, where the frame's two sides differ by less
+   than `dose::SEAM_SMOOTH`, the alpha is replaced by its own blur; carried
+   to the raster's own size as a change only);
 6. `pipeline::dose::dose` renders, measures each GOAL (a base area: the
    references' target unless the model named a departure, else its stated
    look; a mask: its stated look over its coverage) and doses every edited
@@ -1860,7 +1865,10 @@ through `pipeline::edit::EditSession`:
    damped (`DAMPING`), each knob pulled toward the reply's own value at
    `MODEL_RIDGE` of its response's energy and moved at most `TRUST` (0.5)
    per round, a step that reads worse is halved, at most `DOSE_ROUNDS` (4)
-   rounds — the dose finishes the reply's mix rather than replacing it. The
+   rounds — the dose finishes the reply's mix rather than replacing it. No
+   step carries a goal past `OVERSHOOT_MAX` (110 %) of its way, or further
+   past it than the reply already had it: a stated look is a mark, not a
+   direction. The
    DETAIL controls (clarity, texture, dehaze, sharpening, noise reduction)
    are never dosed: area tone numbers see their edge contrast only as a side
    effect, and dosing them by those numbers left clouds rimmed. So
@@ -1889,7 +1897,13 @@ through `pipeline::edit::EditSession`:
    take in more than `SPILL_MAX` (10 %) beyond what it selected as answered
    (the range reads the developed pixels, so darkening the globals moves
    it), and `dose::hold_haloes` halves a mask's knobs while its edits
-   change the ring just outside it by more than `HALO_RING_DE_MAX` (1.0 ΔE).
+   change the ring just outside it by more than `HALO_RING_DE_MAX` (1.0 ΔE)
+   or leave a SEAM (`dose::seam_step`: its edit differing by more than
+   `SEAM_MAX` (6 ΔE) between the two sides of its boundary where the picture
+   without it has no edge there — a sky cut through featureless haze). A
+   tool moves only to the side where it helps its own goal by itself, never
+   across 0, so tools do not cancel each other's side effects with colours
+   nobody asked for.
    The factors (`EDIT_DOSE`), the tools (`EDIT_TOOLS`), how far each goal
    went (`EDIT_READING`, "sky: 72% of the way to the references' sky") and
    what is still short (`EDIT_SHORT`: what each region lacks, the knobs at
@@ -1908,10 +1922,10 @@ round: the first result, the edits as applied, the reading and the hint with
 the measured shortfall go back to the same edit call
 (`advisor::edits::EditRevision`), which answers edits relative to the start
 again, dosed the same way, and `InstructionJudgement::bettered_by` keeps the
-revision only when it passes the technical gate the first failed, or carries
-out the instruction strictly better on the same side of the gate (a tie
-keeps the first); `EDIT_REVISION_DEFECT` / `EDIT_REVISION_NOT_KEPT` say why
-the first stood. At most `EDIT_MAX_CALLS` (4) analysis-model calls; no
+revision only when the judge's SCORE (its instruction score, lowered for a
+named technical defect) is strictly higher (a tie keeps the first), so the
+numbers the rationale shows are the numbers that decided;
+`EDIT_REVISION_DEFECT` / `EDIT_REVISION_NOT_KEPT` say why the first stood. At most `EDIT_MAX_CALLS` (4) analysis-model calls; no
 reverse fit. The develop is delivered whatever the verdict
 (`pipeline::lands_whatever_the_verdict`). Generated pixels, an analysis model
 that is not set up, or a first round that fails run the controls chain with
