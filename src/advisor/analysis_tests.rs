@@ -209,6 +209,7 @@ fn every_moved_caller_reports_the_analysis_role_missing_with_only_an_image_key()
             adjusting: false,
             areas: &[],
             spans: &[],
+            haze: None,
             controls: "",
             masks: &[],
             direction: None,

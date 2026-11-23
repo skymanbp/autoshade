@@ -308,7 +308,7 @@ fn edit_probe_on_a_dump() {
         .into_iter()
         .flatten()
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "png") && !p.to_string_lossy().ends_with("-soft.png") && !p.to_string_lossy().ends_with("-body.png"))
+        .filter(|p| p.extension().is_some_and(|x| x == "png") && !p.to_string_lossy().contains("-soft") && !p.to_string_lossy().ends_with("-body.png"))
         .filter_map(|p| image::open(p).ok().map(|i| i.to_luma8()))
         .collect();
     // The smallest cut holding every point of the prompt (the first, then
@@ -326,7 +326,44 @@ fn edit_probe_on_a_dump() {
             .max_by_key(|c| c.pixels().filter(|p| p.0[0] >= 128).count())
             .cloned()
     };
-    let text = std::fs::read_to_string(reply).unwrap();
+    let mut text = std::fs::read_to_string(reply).unwrap();
+    // `AUTOSHADE_EDIT_PROBE_BASE` (+ `_BASE_DIR`, where its rasters lie): an
+    // ADJUST replayed on the dump's start, which already shows the base. An
+    // approximation: the base's masks stand in the start with their
+    // adjustments at neutral, its globals at default, and each value the
+    // reply sets on a mask it changes becomes its change from the base.
+    let base: Option<EditRecipe> = std::env::var_os("AUTOSHADE_EDIT_PROBE_BASE").map(|b| {
+        let mut base: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(b).unwrap()).unwrap();
+        let blank = serde_json::to_value(crate::recipe::LocalAdjustment::default()).unwrap();
+        let mut reply_json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let masks = base["masks"].as_array_mut().cloned().unwrap_or_default();
+        let mut neutral = Vec::new();
+        for m in masks {
+            let mut n = m.clone();
+            for (k, v) in m.as_object().unwrap() {
+                if v.is_number() && k != "amount" && blank.get(k).is_some() {
+                    n[k.as_str()] = blank[k.as_str()].clone();
+                }
+            }
+            for e in reply_json["masks"].as_array_mut().into_iter().flatten() {
+                if e["op"] == "change" && e["name"] == m["name"] {
+                    for s in e["set"].as_array_mut().into_iter().flatten() {
+                        let c = s["control"].as_str().unwrap_or("").to_string();
+                        if let (Some(v), Some(from)) = (s["value"].as_f64(), m.get(&c).and_then(serde_json::Value::as_f64)) {
+                            s["value"] = serde_json::json!(v - from);
+                        }
+                    }
+                }
+            }
+            neutral.push(n);
+        }
+        text = reply_json.to_string();
+        let mut r = EditRecipe { masks: serde_json::from_value(serde_json::Value::Array(neutral)).unwrap(), ..Default::default() };
+        if let Some(dir) = std::env::var_os("AUTOSHADE_EDIT_PROBE_BASE_DIR") {
+            crate::store::resolve_mask_paths(&mut r, std::path::Path::new(&dir));
+        }
+        r
+    });
     let scratch = std::env::temp_dir().join(format!("autoshade-edit-probe-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
     let plate_frame = frame.clone();
@@ -372,12 +409,13 @@ fn edit_probe_on_a_dump() {
     let req = crate::pipeline::GradeRequest::default();
     let raw = std::path::Path::new("probe.png");
     let started = std::time::Instant::now();
-    let session = EditSession::prepare(raw, &cfg, &req, None, &[], None, &tools).expect("the start");
+    let session = EditSession::prepare(raw, &cfg, &req, None, &[], base.as_ref(), &tools).expect("the start");
     for (n, a) in &session.measured_looks() {
         println!("edit probe start {}: L {:?} ab {:?}", n.as_str(), a.l, a.ab);
     }
     let names: Vec<AreaName> = session.measured_looks().iter().map(|(n, _)| *n).collect();
-    let r = crate::advisor::edits::parse_edits(&text, &names, &[], 0, &[]).expect("the canned reply parses");
+    let mask_names: Vec<String> = base.as_ref().map(|b| b.masks.iter().map(|m| m.name.clone()).collect()).unwrap_or_default();
+    let r = crate::advisor::edits::parse_edits(&text, &names, &mask_names, 0, &[]).expect("the canned reply parses");
     println!("edit probe dropped: {:?}", r.dropped);
     let out = session.lay(r).expect("the reply is laid and dosed");
     for (stage, reading) in &out.stages {

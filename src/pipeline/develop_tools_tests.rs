@@ -301,3 +301,44 @@ fn an_adjusts_base_renders_its_ai_masks_from_the_photos_develop_dir() {
     let _ = std::fs::remove_dir_all(&develop);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A mask the adjust CHANGES gets the feather a new cut gets: its hard cut
+/// across a featureless frame is softened before the dose reads it.
+///
+/// MUTATION: soften only new selections — the changed mask keeps its hard
+/// raster and this goes red.
+#[test]
+fn a_changed_masks_hard_cut_is_feathered_too() {
+    let (dir, png) = fixture_png("edit-change-soft");
+    let develop = crate::store::develop_dir(&png);
+    std::fs::create_dir_all(&develop).unwrap();
+    image::GrayImage::from_fn(192, 128, |_, y| image::Luma([if y < 64 { 255 } else { 0 }])).save(develop.join("ai-mask-change-test.png")).unwrap();
+    let base: EditRecipe = serde_json::from_value(serde_json::json!({"masks": [{
+        "name": "top",
+        "mask": {"kind": "ai_mask", "name": "Sky 1", "subtype": 2, "ref_x": 0.5, "ref_y": 0.25, "blend_mode": 0, "value": 1.0,
+                 "inverted": false, "mask_version": 1, "provenance": [], "gesture": [], "raster": "ai-mask-change-test.png"},
+        "exposure_ev": -0.2
+    }]}))
+    .expect("a base with a cut");
+    let flat = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(96, 64, image::Rgb([150, 150, 160])));
+    let mut t = tools(&dir);
+    t.source = Box::new(move |_, _| Ok((crate::render::Plate::baked(flat.clone()), EditRecipe::default())));
+    let cfg = stub_cfg("http://127.0.0.1:9");
+    let req = GradeRequest::default();
+    let session = EditSession::prepare(&png, &cfg, &req, Some("x"), &[], Some(&base), &t).expect("the start");
+    let reply = EditReply {
+        look: "x".into(),
+        masks: vec![MaskEdit { op: MaskOp::Change, name: "top".into(), mask: None, range: None, inverted: None, set: vec![set("exposure_ev", -1.0)], curve: None, exclude: None }],
+        ..EditReply::default()
+    };
+    let out = session.lay(reply).expect("laid");
+    let raster = match &out.recipe.masks[0].mask {
+        crate::recipe::MaskGeometry::AiMask { raster: Some(r), .. } => r.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert!(raster.contains("-soft"), "{raster}");
+    drop(session);
+    drop(t);
+    let _ = std::fs::remove_dir_all(&develop);
+    let _ = std::fs::remove_dir_all(dir);
+}

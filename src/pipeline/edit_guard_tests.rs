@@ -23,7 +23,7 @@ fn an_object_cut_keeps_the_body_under_its_point_and_drops_a_thin_pole() {
     let board = |x: u32, y: u32| (40..160).contains(&x) && (20..80).contains(&y);
     let pole = |x: u32, y: u32| (96..104).contains(&x) && (80..160).contains(&y);
     image::GrayImage::from_fn(w, h, |x, y| image::Luma([if board(x, y) || pole(x, y) { 255 } else { 0 }])).save(&path).unwrap();
-    let body = super::session::keep_body(path.to_str().unwrap(), (0.5, 0.3)).expect("the pole is dropped");
+    let body = super::session::keep_body(path.to_str().unwrap(), &[(0.5, 0.3)]).expect("the pole is dropped");
     let m = image::open(&body).unwrap().to_luma8();
     assert_eq!(m.get_pixel(100, 150).0[0], 0, "the pole's foot is gone");
     assert_eq!(m.get_pixel(60, 50).0[0], 255, "the board stays whole");
@@ -223,4 +223,98 @@ fn a_colour_tool_answers_colours_and_a_tone_tool_tones() {
     assert!(!dose::tool_answers("exposure_ev", 9, 0.0, 3.0), "Exposure does not colour");
     assert!(!dose::tool_answers("saturation", 8, -1.5, 9.0), "the controls made it bluer; no tool makes it less blue");
     assert!(dose::tool_answers("saturation", 8, -0.2, 9.0), "a number the controls barely moved is open");
+}
+
+/// Two boards joined by a thin bar, a point on each: both bodies stay and
+/// the bar goes; a point on one keeps only that one.
+///
+/// MUTATION: keep the body under the first point only — the second board is
+/// dropped and the second assertion goes red.
+#[test]
+fn an_object_cut_keeps_the_body_under_every_point() {
+    let dir = std::env::temp_dir().join(format!("autoshade-bodies-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("cut.png");
+    let (w, h) = (240u32, 100u32);
+    let left = |x: u32, y: u32| (10..50).contains(&x) && (20..80).contains(&y);
+    let right = |x: u32, y: u32| (190..230).contains(&x) && (20..80).contains(&y);
+    let bar = |x: u32, y: u32| (50..190).contains(&x) && (47..53).contains(&y);
+    image::GrayImage::from_fn(w, h, |x, y| image::Luma([if left(x, y) || right(x, y) || bar(x, y) { 255 } else { 0 }])).save(&path).unwrap();
+    let both = image::open(super::session::keep_body(path.to_str().unwrap(), &[(0.125, 0.5), (0.875, 0.5)]).expect("the bar is dropped")).unwrap().to_luma8();
+    assert_eq!(both.get_pixel(120, 50).0[0], 0, "the bar is gone");
+    assert_eq!(both.get_pixel(210, 50).0[0], 255, "the second board stays");
+    assert_eq!(both.get_pixel(30, 50).0[0], 255, "and the first");
+    let one = image::open(super::session::keep_body(path.to_str().unwrap(), &[(0.125, 0.5)]).expect("one body")).unwrap().to_luma8();
+    assert_eq!(one.get_pixel(210, 50).0[0], 0, "one point keeps one board");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// An area whose weight the stated masks cover by half or more is governed
+/// by them: its own goal leaves the dose; one they barely touch keeps it.
+///
+/// MUTATION: keep every area goal — the covered sky stays in and the first
+/// assertion goes red.
+#[test]
+fn the_masks_inside_an_area_govern_it() {
+    let n = 100;
+    let look = look::measure(&vec![[50.0f32, 0.0, 0.0]; n], &vec![1.0; n]);
+    let goal = |label: &str, weight: Vec<f32>| dose::Goal { label: label.into(), source: dose::Source::Stated, group: 0, weight, start: look, goal: AreaStatement { l: look.l, ab: look.ab } };
+    let sky = goal("sky", (0..n).map(|i| if i < 50 { 1.0 } else { 0.0 }).collect());
+    let ground = goal("ground", (0..n).map(|i| if i >= 50 { 1.0 } else { 0.0 }).collect());
+    let clouds = goal("clouds", (0..n).map(|i| if i < 40 { 1.0 } else if i < 55 { 0.5 } else { 0.0 }).collect());
+    let kept = dose::masks_govern(vec![sky, ground], std::slice::from_ref(&clouds));
+    assert!(!kept.iter().any(|g| g.label == "sky"), "the clouds mask governs the sky");
+    assert!(kept.iter().any(|g| g.label == "ground"), "the ground keeps its goal");
+}
+
+/// A goal the reply itself carried past its mark does not freeze the dose:
+/// the other goals still reach theirs.
+///
+/// MUTATION: guard every goal past `OVERSHOOT_MAX` against moving further —
+/// a step that lifts the mask also lifts the overshot half a hair, is
+/// refused, a knob is held and the second goal stays short.
+#[test]
+fn a_look_the_reply_overshot_does_not_freeze_the_others() {
+    let plate = crate::render::Plate::baked(image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 48, image::Rgb([90, 90, 90]))));
+    let render = |r: &EditRecipe| -> Result<image::DynamicImage> { Ok(crate::render::develop_preview(&plate, r)) };
+    let start = EditRecipe::default();
+    let start_lab = look::lab_of_image(&render(&start).unwrap().to_rgb8());
+    let left: Vec<f32> = (0..start_lab.len()).map(|i| if i % 64 < 32 { 1.0 } else { 0.0 }).collect();
+    let right: Vec<f32> = left.iter().map(|v| 1.0 - v).collect();
+    let now_l = look::measure(&start_lab, &left);
+    let now_r = look::measure(&start_lab, &right);
+    let lift = |a: &AreaLook, d: f32| AreaStatement { l: a.l.map(|v| v + d), ab: a.ab };
+    let half = serde_json::json!({"kind": "radial", "top": -0.5, "left": 0.5, "bottom": 1.5, "right": 1.6, "feather": 0.1, "roundness": 0.0, "flipped": false, "angle": 0.0});
+    let mask = crate::advisor::edits::MaskEdit { op: crate::advisor::edits::MaskOp::Add, name: "right".into(), mask: Some(half), range: None, inverted: None, set: vec![set("exposure_ev", 0.2)], curve: None, exclude: None };
+    let r = EditReply { look: "x".into(), global: vec![set("exposure_ev", 0.4)], masks: vec![mask], ..Default::default() };
+    let applied = edit_apply::apply(&start, &r).unwrap();
+    let g = applied.groups.iter().position(|x| matches!(&x.kind, edit_apply::GroupKind::Mask(n) if n == "right")).unwrap();
+    let goals = vec![
+        dose::Goal { label: "left".into(), source: dose::Source::Stated, group: 0, weight: left.clone(), start: now_l, goal: lift(&now_l, 3.0) },
+        dose::Goal { label: "right".into(), source: dose::Source::Stated, group: g, weight: right.clone(), start: now_r, goal: lift(&now_r, 15.0) },
+    ];
+    let weights = vec![left.clone(), right.clone()];
+    let d = dose::dose(&applied, &goals, &start_lab, &dose::Guards::plain(&weights), &render, dose::Stage::own(&applied)).unwrap();
+    let p = |l: &str| d.readings.iter().find(|x| x.label == l).unwrap().progress;
+    assert!(p("right") > 0.8, "the mask goal is reached: {} (left {})", p("right"), p("left"));
+}
+
+/// The haze is the edgeless air of the sky's own colour joined to the sky's
+/// selection, and it stops at the first line in the photograph.
+///
+/// MUTATION: drop the line test from `haze_of` — the haze runs on into the
+/// striped land and the last assertion goes red.
+#[test]
+fn the_haze_is_the_edgeless_air_under_the_skys_selection() {
+    let (w, h) = (160u32, 100u32);
+    let frame = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| match y {
+        0..30 => image::Rgb([150, 170, 200]),
+        30..45 => image::Rgb([160, 176, 200]),
+        _ => if (x / 3) % 2 == 0 { image::Rgb([60, 50, 40]) } else { image::Rgb([170, 176, 196]) },
+    }));
+    let sky = image::GrayImage::from_fn(w, h, |_, y| image::Luma([if y < 30 { 255 } else { 0 }]));
+    let (haze, span) = super::super::edit_haze::haze_of(&frame, &sky).expect("a band of air");
+    assert!(haze.get_pixel(80, 38).0[0] > 200, "the band under the sky is haze");
+    assert!((span[1] - 0.30).abs() < 0.03 && (span[3] - 0.45).abs() < 0.03, "{span:?}");
+    assert!(haze.get_pixel(80, 70).0[0] < 50, "the striped land is not");
 }
