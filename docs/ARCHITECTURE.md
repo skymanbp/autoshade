@@ -1874,8 +1874,10 @@ through `pipeline::edit::EditSession`:
    grows — the widened edge falls on the side the mask keeps, never back
    into the sky it leaves out). A reply SHAPE (gradient, ellipse) that
    changes colour is kept off each object or subject the reply cut and
-   colours itself (`Applied::keep_shapes_off_cuts`: a Subtract of that cut;
-   a sky cut is left alone). A colour range's reference written in 0..255
+   colours ANOTHER way itself (`Applied::keep_shapes_off_cuts`: a Subtract
+   of that cut, when `colours_disagree` — saturations of opposite signs, or
+   Temp/Tint/swatch pushes in a* b* more than 60° apart; a shape warming a
+   warm cut is meant for it; a sky cut is left alone). A colour range's reference written in 0..255
    is read on the recipe's 0..1 scale (`parse_edits`); clamped, it read
    white. The HAZE (`edit_haze::haze_of`, read on the photograph as it came
    — an adjust's base had moved the colours it is read by —
@@ -1915,7 +1917,12 @@ through `pipeline::edit::EditSession`:
    by them (`dose::masks_govern`): its own goal leaves the dose, so a look
    stated for the whole sky does not pull against the masks inside it; an
    area they cover less is read on the REST of it, so a mask's own change is
-   not counted to the area it sits in. A revision is laid on the start
+   not counted to the area it sits in. Only a mask no more than
+   `WIDER_THAN_AREA` (1.25) times the area's weight governs it: a wider mask
+   is the less specific region, and its goal is read without the area's
+   pixels (`dose::areas_govern`) — a grass gradient over a road stated grey
+   was half road, and the dose drove the grass far past its look to bring
+   the mean there. A revision is laid on the start
    again: a change it makes to a mask the first round ADDED is carried as
    that mask added anew, the change's values over its own
    (`EditSession::carry_earlier`). The
@@ -1931,7 +1938,8 @@ through `pipeline::edit::EditSession`:
    contrast, saturation, Temp, Tint and the Color swatch, its hue set toward
    the colour the region lacks — the one control that turns a near-neutral
    surface toward a colour, at the reply's own swatch hue when it set one):
-   inside a mask the reply added, or in a mask of the engine's own for the
+   inside a mask the reply added or changed (from the mask's own values), or
+   in a mask of the engine's own for the
    SKY when the globals cannot move it apart from the land ("AI dose: sky",
    no swatch). A ground, a subject or a background is many surfaces, and one
    mask pushing all of it toward the area's mean washes its parts out, so

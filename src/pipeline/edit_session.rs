@@ -245,7 +245,9 @@ impl<'a> EditSession<'a> {
         let render = |r: &EditRecipe| -> Result<image::DynamicImage> { Ok(crate::render::develop_preview(small, &super::without_framing(r))) };
         let global = applied.groups.iter().position(|g| g.kind == GroupKind::Global).unwrap_or(usize::MAX);
         let (mask_goals, mut coverage) = super::mask_goals(&applied, &edited, small, &self.measured.lab, &reply);
-        let mut goals = dose::masks_govern(super::area_goals(&self.measured, &self.targets, &reply, global), &mask_goals, &self.measured.lab);
+        let areas = super::area_goals(&self.measured, &self.targets, &reply, global);
+        let mask_goals = dose::areas_govern(mask_goals, &areas, &self.measured.lab);
+        let mut goals = dose::masks_govern(areas, &mask_goals, &self.measured.lab);
         goals.extend(mask_goals);
         let pixels = self.measured.lab.len();
         let weights_of = |applied: &edit_apply::Applied, coverage: &[(usize, Vec<f32>)]| -> Vec<Vec<f32>> {

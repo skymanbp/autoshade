@@ -298,10 +298,15 @@ pub const GOVERNED_SHARE: f32 = 0.5;
 /// a mask's own change is not counted to the area it sits in (the road's
 /// adjust of 2026-11-23 read the ground at 208 % of a look stated as "left
 /// as it is": the darkened mountains inside it were the whole of the move).
+///
+/// Only a mask no wider than the area ([`WIDER_THAN_AREA`]) governs it: a
+/// wider one is the less specific region, and the area keeps its pixels
+/// from it ([`areas_govern`]).
 pub fn masks_govern(areas: Vec<Goal>, masks: &[Goal], start_lab: &[[f32; 3]]) -> Vec<Goal> {
     areas
         .into_iter()
         .filter_map(|mut a| {
+            let masks: Vec<&Goal> = masks.iter().filter(|m| !wider(m, &a)).collect();
             let free: Vec<f32> = a.weight.iter().enumerate().map(|(i, w)| w * (1.0 - masks.iter().map(|m| m.weight[i]).fold(0.0f32, f32::max))).collect();
             let total: f32 = a.weight.iter().sum();
             let rest: f32 = free.iter().sum();
@@ -313,6 +318,43 @@ pub fn masks_govern(areas: Vec<Goal>, masks: &[Goal], start_lab: &[[f32; 3]]) ->
                 a.weight = free;
             }
             (distance(&a.start, &a.goal) >= GOAL_MIN_DISTANCE).then_some(a)
+        })
+        .collect()
+}
+
+/// How much wider (in total weight) than an area a mask goal must be for
+/// the AREA to govern the pixels they share ([`areas_govern`]).
+pub const WIDER_THAN_AREA: f32 = 1.25;
+
+/// Is mask goal `m` wider than area goal `a` ([`WIDER_THAN_AREA`])?
+fn wider(m: &Goal, a: &Goal) -> bool {
+    m.weight.iter().sum::<f32>() > WIDER_THAN_AREA * a.weight.iter().sum::<f32>()
+}
+
+/// The mask goals `masks`, each read without the pixels of every area goal
+/// (`areas`) it is wider than: the area is the more specific region, and
+/// its own stated look governs it. The road of 2026-11-23: a "golden grass"
+/// gradient over the whole lower frame took in the road the reply stated
+/// as near grey; half its coverage was road whose colour barely moves, and
+/// the dose drove the grass to b* 45 (the owner's finish 31) to bring the
+/// mean of grass and road to the grass's look, and warmed the road. A goal
+/// left with too little to read, or asking for nothing there, leaves.
+pub fn areas_govern(masks: Vec<Goal>, areas: &[Goal], start_lab: &[[f32; 3]]) -> Vec<Goal> {
+    masks
+        .into_iter()
+        .filter_map(|mut m| {
+            let over: Vec<&Goal> = areas.iter().filter(|a| wider(&m, a)).collect();
+            if over.is_empty() {
+                return Some(m);
+            }
+            let free: Vec<f32> = m.weight.iter().enumerate().map(|(i, w)| w * (1.0 - over.iter().map(|a| a.weight[i]).fold(0.0f32, f32::max))).collect();
+            let start = look::measure(start_lab, &free);
+            if start.share <= 0.0 || distance(&start, &m.goal) < GOAL_MIN_DISTANCE {
+                return None;
+            }
+            m.start = start;
+            m.weight = free;
+            Some(m)
         })
         .collect()
 }
