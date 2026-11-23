@@ -894,7 +894,31 @@ pub(crate) fn expand_ai_mask_intents(v: &mut Value) -> Vec<String> {
         let (geometry, role) = match what.as_str() {
             "sky" => (segmenter(2, "Sky 1"), None),
             "subject" => (segmenter(1, "Subject 1"), None),
-            "object" => (segmenter(0, "Object 1"), None),
+            "object" => {
+                // More points on the same object (the AI edit's `also`): the
+                // segmenter takes them with the first as one prompt, the
+                // gesture dabs Lightroom sends for an object (`segment::
+                // gesture_prompt_points`). One point on a sign's letter
+                // selects the letter (the cafe of 2026-11-23: 1.0 % of the
+                // frame, the panel 9.2 %); points across the panel select
+                // the panel.
+                let mut g = segmenter(0, "Object 1");
+                let also: Vec<String> = geom
+                    .get("also")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| Some((p.get(0)?.as_f64()?, p.get(1)?.as_f64()?)))
+                    .filter(|(x, y)| x.is_finite() && y.is_finite())
+                    .take(super::catalogue::AI_OBJECT_ALSO_MAX)
+                    .map(|(x, y)| format!("d {:.4} {:.4}", x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)))
+                    .collect();
+                if !also.is_empty() {
+                    let stroke = crate::recipe::BrushStroke { dabs: also.join("\n"), ..Default::default() };
+                    g["gesture"] = json!([stroke]);
+                }
+                (g, None)
+            }
             "face" | "eyes" => (json!({"kind": "bitmap", "path": ""}), Some(what.as_str())),
             "background" => (segmenter(1, "Subject 1"), Some("background")),
             _ => {

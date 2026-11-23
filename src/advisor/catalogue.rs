@@ -2254,10 +2254,20 @@ fn mask_geometry_schema() -> Value {
 }
 
 /// The mask selection schema (linear, radial, `ai`), for the AI edit's own
-/// reply schema.
+/// reply schema: an `ai` selection also takes `also`, more points on the
+/// same object, sent to the segmenter with the first as one prompt
+/// (`openai::expand_ai_selection`).
 pub(crate) fn geometry_schema() -> Value {
-    mask_geometry_schema()
+    let mut s = mask_geometry_schema();
+    let ai = &mut s["anyOf"][2];
+    ai["required"].as_array_mut().expect("the ai selection's required list").push(json!("also"));
+    ai["properties"]["also"] = json!({"type": "array", "maxItems": AI_OBJECT_ALSO_MAX,
+        "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}});
+    s
 }
+
+/// At most this many `also` points beside an `ai` object's first.
+pub(crate) const AI_OBJECT_ALSO_MAX: usize = 4;
 
 /// The range schema (luminance, colour, or null), for the AI edit.
 pub(crate) fn range_schema() -> Value {

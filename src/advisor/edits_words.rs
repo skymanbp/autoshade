@@ -9,9 +9,13 @@ use crate::recipe::{GradeStrength, StrengthTier};
 /// Lessons of the live runs of 2026-11-22/23 are written into it: an
 /// `ai subject` is whatever the segmenter calls the main subject (a sign
 /// WITH its poles, the road of a landscape) — the AREAS list gives its span;
-/// an `ai object` is the whole thing the segmenter sees under the point,
-/// poles included, and the engine keeps the body (`keep_body` in the edit
-/// session); the swatch paints a flat patch when used heavily; and a
+/// an `ai object` is the thing the segmenter sees under the point — a
+/// letter of a sign under a point on it, the panel with its poles under a
+/// point on the panel — so the model gives more points across it (`also`),
+/// and the engine keeps the body (`keep_body` in the edit session); the
+/// swatch paints a flat patch when used heavily; in a sky the highlights are
+/// the clouds (the road of 2026-11-23: the sky mask's Highlights -40 took the
+/// clouds' lead over the blue from 5.8 to 2.8 L*); and a
 /// luminance range reads the picture as the other edits leave it, so a land
 /// mask that leans on one to stay off the sky takes the sky in once the sky
 /// is darkened — `exclude` leaves the sky out by the sky's own selection.
@@ -41,9 +45,12 @@ color_grade.<{}> (hues 0..360, the rest -100..100).\n\
 - \"masks\": local adjustments. op \"add\" makes a new one: \"name\" (short, unique), \"mask\" its selection - \
 kind \"ai\" with what = sky (the area \"sky\" above), subject (EXACTLY the area \"subject\" above, where one is \
 listed - mind its span: it may hold more than the thing you mean, a sign together with its poles), object (the \
-object under the point ref_x, ref_y; frame coordinates 0..1, origin top-left - the segmenter takes the WHOLE \
-thing it sees under the point, with what it stands on (a sign with its poles); the engine keeps the body under the \
-point and drops parts joined to it by a narrow neck, so put the point on the body of what you mean), face, eyes or background (everything but the person); kind \"linear\" a gradient from \
+object under the point ref_x, ref_y; frame coordinates 0..1, origin top-left - the segmenter takes the thing it \
+sees under the point: on a letter of a sign, the letter alone; on the panel, the panel with what it stands on (its \
+poles). Put ref_x, ref_y on the body of what you mean and give 2 to 4 more points across it in \"also\" \
+([[x, y], ...]: the panel's corners, between the letters) - the segmenter takes the one thing holding them all; \
+the engine keeps the body under the first point and drops parts joined to it by a narrow neck. \"also\" is [] for \
+the sky, the subject and the rest), face, eyes or background (everything but the person); kind \"linear\" a gradient from \
 zero_x, zero_y (no effect) to full_x, full_y (full effect, and everything beyond it to the frame's edge); kind \
 \"radial\" an ellipse inside top/left/bottom/right with feather 0..1 (flipped = the outside) - then \"range\" \
 null or a luminance/colour range that confines it, \"inverted\", \"exclude\" null or an area the selection \
@@ -60,7 +67,9 @@ the whole picture goes on the globals. A colour a surface does not have (a red o
 comes from the mask's Color swatch, toning_hue with toning_amount; saturation and hue only scale or turn the \
 colour it already has. The swatch adds the SAME colour to every pixel it covers, shadows and highlights alike: a \
 little of it tints, a lot of it paints a flat patch with a cut-out edge. Light that falls on a surface (a last \
-glow, a dusk) is temperature, exposure and the highlights, which keep the surface's own shading.\n\
+glow, a dusk) is temperature, exposure and the highlights, which keep the surface's own shading. In a sky the \
+clouds ARE its highlights: Highlights down presses them into the blue, thin and flat; to deepen the blue and keep \
+the clouds, lower the blue's luminance (hsl.luminance.blue) or the sky's exposure and leave its Highlights near 0.\n\
 - \"expect\": for each area above that your edits change, and each mask you add or change (by its name), how \
 it should LOOK afterwards in the same numbers (L* at the five anchors; (a*, b*) of its shadows, midtones and \
 highlights). The engine renders your edits, MEASURES each area and mask, and doses each edited control up or \

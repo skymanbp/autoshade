@@ -206,11 +206,27 @@ fn the_request_tells_the_scale_the_spans_and_how_selections_behave() {
     a.spans = &spans;
     let t = edit_request(&a).instruction;
     assert!(t.contains("it spans x 0.52-0.83, y 0.05-1.00 of the frame"), "{t}");
-    assert!(t.contains("keeps the body under the point") && t.contains("EXACTLY the area \"subject\""), "{t}");
+    assert!(t.contains("keeps the body under the first point") && t.contains("more points across it in \"also\"") && t.contains("clouds ARE its highlights") && t.contains("EXACTLY the area \"subject\""), "{t}");
     assert!(t.contains("exclude the sky") && t.contains("AS YOUR OTHER EDITS LEAVE IT"), "{t}");
     assert!(t.contains("paints a flat patch") && t.contains("reads as a cut-out"), "{t}");
     assert!(t.contains("THE SCALE OF THE NUMBERS") && t.contains("a strong colour (chroma 28 or more)"), "strength 0.8 is committed: {t}");
     assert!(t.contains("there are no references' targets to depart from"), "{t}");
     let schema = edit_schema().to_string();
     assert!(schema.contains("\"exclude\""), "{schema}");
+}
+
+/// An `ai object` with `also` points goes to the segmenter as one prompt:
+/// the points ride as the object's gesture dabs after its first point.
+///
+/// MUTATION: ignore `also` — the gesture stays empty and this goes red.
+#[test]
+fn an_objects_also_points_become_its_segmenter_prompt() {
+    let mut v = serde_json::json!({"masks": [{"mask": {"kind": "ai", "what": "object", "ref_x": 0.58, "ref_y": 0.25, "also": [[0.52, 0.12], [0.86, 0.18], [0.85, 0.55]]}}]});
+    assert!(crate::advisor::expand_ai_selection(&mut v).is_empty());
+    let g = &v["masks"][0]["mask"];
+    assert_eq!(g["kind"], "ai_mask");
+    assert_eq!(g["gesture"][0]["dabs"], "d 0.5200 0.1200\nd 0.8600 0.1800\nd 0.8500 0.5500");
+    let geom: crate::recipe::MaskGeometry = serde_json::from_value(g.clone()).expect("the engine's own selection");
+    let crate::recipe::MaskGeometry::AiMask { gesture, .. } = geom else { panic!("an ai selection") };
+    assert_eq!(gesture.len(), 1);
 }
