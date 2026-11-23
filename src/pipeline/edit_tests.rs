@@ -311,9 +311,12 @@ fn edit_probe_on_a_dump() {
         .filter(|p| p.extension().is_some_and(|x| x == "png") && !p.to_string_lossy().ends_with("-soft.png") && !p.to_string_lossy().ends_with("-body.png"))
         .filter_map(|p| image::open(p).ok().map(|i| i.to_luma8()))
         .collect();
-    let object_cut = |x: f32, y: f32| -> Option<image::GrayImage> {
+    // The smallest cut holding every point of the prompt (the first, then
+    // the gesture's dabs: the segmenter's one object for them all).
+    let object_cut = |points: &[(f32, f32)]| -> Option<image::GrayImage> {
+        let holds = |c: &image::GrayImage, (x, y): (f32, f32)| c.get_pixel(((x * c.width() as f32) as u32).min(c.width() - 1), ((y * c.height() as f32) as u32).min(c.height() - 1)).0[0] >= 128;
         cuts.iter()
-            .filter(|c| c.get_pixel(((x * c.width() as f32) as u32).min(c.width() - 1), ((y * c.height() as f32) as u32).min(c.height() - 1)).0[0] >= 128)
+            .filter(|c| points.iter().all(|&p| holds(c, p)))
             .min_by_key(|c| c.pixels().filter(|p| p.0[0] >= 128).count())
             .cloned()
     };
@@ -336,8 +339,17 @@ fn edit_probe_on_a_dump() {
             let n = rec.masks.len();
             let geometries = rec.masks.iter_mut().flat_map(|m| std::iter::once(&mut m.mask).chain(m.components.iter_mut().map(|c| &mut c.geometry)));
             for (k, g) in geometries.enumerate() {
-                if let MaskGeometry::AiMask { subtype, ref_x, ref_y, raster, .. } = g {
-                    let object = (*subtype == 0).then(|| object_cut(*ref_x, *ref_y)).flatten();
+                if let MaskGeometry::AiMask { subtype, ref_x, ref_y, raster, gesture, .. } = g {
+                    let mut points = vec![(*ref_x, *ref_y)];
+                    for s in gesture.iter() {
+                        for d in s.dabs.lines() {
+                            let f: Vec<f32> = d.split_whitespace().skip(1).filter_map(|v| v.parse().ok()).collect();
+                            if d.starts_with("d ") && f.len() == 2 {
+                                points.push((f[0], f[1]));
+                            }
+                        }
+                    }
+                    let object = (*subtype == 0).then(|| object_cut(&points)).flatten();
                     // The live run's own sky cut when there is one: the
                     // dump's sky is the measurement's refined area mask.
                     let sky_cut = (*subtype == 2).then(|| largest_cut(0.5, 0.02)).flatten();
@@ -381,6 +393,39 @@ fn edit_probe_on_a_dump() {
         frame.to_rgb8().save(dir.join("probe-start.png")).unwrap();
         let small = crate::render::Plate::baked(frame.clone());
         crate::render::develop_preview(&small, &without_framing(&out.recipe)).to_rgb8().save(dir.join("probe-result.png")).unwrap();
+        // `AUTOSHADE_EDIT_PROBE_ABLATE`: the result again with each control
+        // the edit moved put back to its default, one at a time, to find
+        // which one makes a defect.
+        if std::env::var_os("AUTOSHADE_EDIT_PROBE_ABLATE").is_some() {
+            let full = serde_json::to_value(without_framing(&out.recipe)).unwrap();
+            let base = serde_json::to_value(EditRecipe::default()).unwrap();
+            let blank = serde_json::to_value(crate::recipe::LocalAdjustment::default()).unwrap();
+            let mut cases: Vec<(String, serde_json::Value)> = Vec::new();
+            for (k, v) in full.as_object().unwrap() {
+                if k != "masks" && base.get(k) != Some(v) {
+                    let mut r = full.clone();
+                    r[k.as_str()] = base[k.as_str()].clone();
+                    cases.push((format!("global-{k}"), r));
+                }
+            }
+            for (i, m) in full["masks"].as_array().unwrap().iter().enumerate() {
+                let name: String = m["name"].as_str().unwrap_or("").chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+                for (k, v) in m.as_object().unwrap() {
+                    if v.is_number() && blank.get(k).is_some_and(|d| d != v) {
+                        let mut r = full.clone();
+                        r["masks"][i][k.as_str()] = blank[k.as_str()].clone();
+                        cases.push((format!("mask-{name}-{k}"), r));
+                    }
+                }
+                let mut r = full.clone();
+                r["masks"].as_array_mut().unwrap().remove(i);
+                cases.push((format!("mask-{name}-all"), r));
+            }
+            for (label, r) in cases {
+                let recipe: EditRecipe = serde_json::from_value(r).unwrap();
+                crate::render::develop_preview(&small, &recipe).to_rgb8().save(dir.join(format!("ablate-{label}.png"))).unwrap();
+            }
+        }
     }
     drop(session);
     drop(tools);

@@ -168,6 +168,28 @@ pub const SEAM_MAX: f32 = 6.0;
 /// picture without the mask's edit) under which a crossing has no edge.
 pub const SEAM_SMOOTH: f32 = 4.0;
 
+/// A line in the photograph across a crossing: the 95th percentile of the
+/// L* range over a ring-wide window. The canyon's haze reads 6 to 14, a
+/// sign's rim, a pole's side and a mountain's ridge 20 to 64 (2026-11-23).
+pub const SEAM_EDGE: f32 = 17.0;
+
+/// The engine's tools that answer a goal's tones; the rest (saturation,
+/// Temp, Tint, the Color swatch) answer its colours.
+pub const TONE_TOOLS: [&str; 2] = ["exposure_ev", "contrast"];
+
+/// Does an engine tool (`key`) answer number `j` of its goal (0..5 the L*
+/// anchors, 5..11 the bands' a* b*), which the reply's own controls moved by
+/// `own` and which still misses by `miss`? A tone tool answers tones, a
+/// colour tool colours, and neither a number the controls moved by
+/// [`OWN_MIN`] or more the other way.
+pub fn tool_answers(key: &str, j: usize, own: f32, miss: f64) -> bool {
+    (j < 5) == TONE_TOOLS.contains(&key) && !(own.abs() >= OWN_MIN && f64::from(own) * miss < 0.0)
+}
+
+/// A number the reply's own controls moved by at least this much (L* or a*
+/// b*, one anchor or band) has a direction the engine's tools keep.
+pub const OWN_MIN: f32 = 0.5;
+
 /// Where a goal comes from — named in the reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -257,6 +279,15 @@ fn vector(a: &AreaLook) -> [f32; 11] {
 
 fn stated(s: &AreaStatement) -> [f32; 11] {
     [s.l[0], s.l[1], s.l[2], s.l[3], s.l[4], s.ab[0][0], s.ab[0][1], s.ab[1][0], s.ab[1][1], s.ab[2][0], s.ab[2][1]]
+}
+
+/// A goal's standing for the protection: its progress up to the mark, and
+/// past it the mark less the overshoot (130 % stands as 70 %). The canyon of
+/// 2026-11-23 had the sky at 144 % as answered; the protection read pulling it
+/// back toward 100 % as the sky LOSING ground and refused it, and the sky
+/// stayed at 121 %.
+pub fn standing(progress: f32) -> f32 {
+    if progress <= 1.0 { progress } else { 2.0 - progress }
 }
 
 /// How far `now` went from `start` toward `goal` (projection on the line).
@@ -460,6 +491,14 @@ pub fn dose(
         .filter(|&&k| applied.knobs()[k].tool)
         .filter_map(|&k| applied.groups[applied.knobs()[k].group].serves.as_deref())
         .collect();
+    // Each goal's change by the reply's own controls where the stage starts
+    // (the tools' stage starts where the reply's own dose ended): a tool adds
+    // where those controls fell short, so it may not push a number back
+    // against the way they moved it ([`OWN_MIN`]).
+    let own: Vec<[f32; 11]> = goals.iter().zip(&cur.now).map(|(g, m)| {
+        let (s, n) = (vector(&g.start), vector(m));
+        std::array::from_fn(|k| n[k] - s[k])
+    }).collect();
     if !goals.is_empty() && !free.is_empty() {
         // A knob whose step a guard refuses at every length is held where
         // it is and the rest solved again without it: the global exposure
@@ -486,9 +525,27 @@ pub fn dose(
                 // response in the other goals' numbers is not a reason to
                 // move it (the protection below keeps them from paying).
                 if let Some(serves) = applied.knobs()[k].tool.then(|| applied.groups[applied.knobs()[k].group].serves.as_deref()).flatten() {
-                    for (g, rows) in goals.iter().zip(col.chunks_mut(11)) {
+                    for (gi, (g, rows)) in goals.iter().zip(col.chunks_mut(11)).enumerate() {
                         if g.label != serves {
                             rows.iter_mut().for_each(|v| *v = 0.0);
+                            continue;
+                        }
+                        // The numbers the reply's controls moved one way and
+                        // the goal asks the other: the stated look and the
+                        // controls disagree, and the tool follows the
+                        // controls. The road of 2026-11-23: dehaze made the
+                        // range bluer, the look stated for a mask whose start
+                        // the model never saw asked it less blue, and the
+                        // tools drained the range (saturation -38, tint +49).
+                        // A tone tool answers the goal's tones (its five L*
+                        // anchors), a colour tool its colours (the bands'
+                        // a* b*): solved on every number, Tint +55 darkened
+                        // the road's range (it moves L* a little) and turned
+                        // it violet.
+                        for (j, v) in rows.iter_mut().enumerate() {
+                            if !tool_answers(&applied.knobs()[k].key, j, own[gi][j], r[gi * 11 + j]) {
+                                *v = 0.0;
+                            }
                         }
                     }
                 }
@@ -560,7 +617,7 @@ pub fn dose(
                 }
                 let robbed = stage.protect
                     && goals.iter().zip(e.now.iter().zip(&before)).any(|(g, (a, &b))| {
-                        !served.contains(&g.label.as_str()) && progress(&g.start, a, &g.goal) < b - PROTECT_PROGRESS
+                        !served.contains(&g.label.as_str()) && standing(progress(&g.start, a, &g.goal)) < standing(b) - PROTECT_PROGRESS
                     });
                 if e.err < cur.err && !robbed {
                     // A step the trust region shortened goes on whatever it
@@ -666,51 +723,150 @@ pub fn ring_change(a: &[[f32; 3]], b: &[[f32; 3]], coverage: &[f32], w: usize, h
     if n == 0 { 0.0 } else { (s / n as f64) as f32 }
 }
 
+/// A mask's boundary crossings: the rings `r` pixels (half a hundredth of the
+/// width, at least 2) each side of its half-coverage contour, cut in square
+/// tiles of 4 % of the width. `side[i]`: 0 the inner ring, 1 the outer, 2
+/// neither.
+pub(crate) struct Crossings {
+    pub r: usize,
+    pub tile: usize,
+    pub tw: usize,
+    pub side: Vec<u8>,
+}
+
+impl Crossings {
+    pub(crate) fn of(inside: &[bool], w: usize, h: usize) -> Option<Self> {
+        if !inside.iter().any(|&c| c) || inside.iter().all(|&c| c) {
+            return None;
+        }
+        // Rings a hair wide: a step is a change over a short distance; a
+        // feathered edit falls over many of them and passes.
+        let r = ((0.005 * w as f32).ceil() as usize).max(2);
+        let outside: Vec<bool> = inside.iter().map(|v| !v).collect();
+        let (near_out, near_in) = (dilate(&outside, w, h, r), dilate(inside, w, h, r));
+        let tile = ((0.04 * w as f32).ceil() as usize).max(2 * r);
+        let side = (0..inside.len())
+            .map(|i| if inside[i] && near_out[i] { 0 } else if !inside[i] && near_in[i] { 1 } else { 2 })
+            .collect();
+        Some(Crossings { r, tile, tw: w.div_ceil(tile), side })
+    }
+
+    /// Per tile and side: the mean of `img` and the pixel count, over the
+    /// tile's square widened by the rings' width — a contour on a tile's
+    /// border would otherwise put its inner ring in one tile and its outer
+    /// ring in the next, and no tile would hold the crossing.
+    fn means(&self, img: &[[f32; 3]], w: usize, h: usize) -> Vec<[[f64; 4]; 2]> {
+        let th = h.div_ceil(self.tile);
+        let mut acc = vec![[[0.0f64; 4]; 2]; self.tw * th];
+        for ty in 0..th {
+            for tx in 0..self.tw {
+                let a = &mut acc[ty * self.tw + tx];
+                let (y0, y1) = ((ty * self.tile).saturating_sub(self.r), ((ty + 1) * self.tile + self.r).min(h));
+                let (x0, x1) = ((tx * self.tile).saturating_sub(self.r), ((tx + 1) * self.tile + self.r).min(w));
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let i = y * w + x;
+                        let s = self.side[i];
+                        if s < 2 {
+                            for c in 0..3 {
+                                a[s as usize][c] += f64::from(img[i][c]);
+                            }
+                            a[s as usize][3] += 1.0;
+                        }
+                    }
+                }
+                for s in a.iter_mut() {
+                    if s[3] > 0.0 {
+                        for c in 0..3 {
+                            s[c] /= s[3];
+                        }
+                    }
+                }
+            }
+        }
+        acc
+    }
+
+    /// Per tile: does it hold a crossing (both rings, 4 pixels each) where
+    /// `photo` has no edge — its two sides differ by less than
+    /// [`SEAM_SMOOTH`] (CIE76) AND no line runs between them (the 95th
+    /// percentile of the L* range over a ring-wide window in the band stays
+    /// under [`SEAM_EDGE`])? The means alone call a faded sign's rim against
+    /// a white cloud smooth (2026-11-23: 66 against 68 L*, one tile of the
+    /// panel's whole contour, with a 64 L* line between them), and the guard
+    /// held the whole sign for it.
+    pub(crate) fn smooth(&self, photo: &[[f32; 3]], w: usize, h: usize) -> Vec<bool> {
+        let l: Vec<f32> = photo.iter().map(|p| p[0]).collect();
+        let range = local_range(&l, w, h, self.r);
+        let th = h.div_ceil(self.tile);
+        let means = self.means(photo, w, h);
+        (0..self.tw * th)
+            .map(|t| {
+                let [a, b] = &means[t];
+                if a[3] < 4.0 || b[3] < 4.0 || gap(a, b) >= f64::from(SEAM_SMOOTH) {
+                    return false;
+                }
+                let (ty, tx) = (t / self.tw, t % self.tw);
+                let (y0, y1) = ((ty * self.tile).saturating_sub(self.r), ((ty + 1) * self.tile + self.r).min(h));
+                let (x0, x1) = ((tx * self.tile).saturating_sub(self.r), ((tx + 1) * self.tile + self.r).min(w));
+                let mut v: Vec<f32> = (y0..y1).flat_map(|y| (x0..x1).map(move |x| y * w + x)).filter(|&i| self.side[i] < 2).map(|i| range[i]).collect();
+                let k = ((v.len() as f32 * 0.95) as usize).min(v.len() - 1);
+                v.select_nth_unstable_by(k, f32::total_cmp);
+                v[k] < SEAM_EDGE
+            })
+            .collect()
+    }
+}
+
+/// The range (max - min) of `v` over a `(2r+1)` square, separable.
+fn local_range(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+    let pass = |src: &[f32], max: bool, horizontal: bool| -> Vec<f32> {
+        let pick = |a: f32, b: f32| if max { a.max(b) } else { a.min(b) };
+        let mut out = vec![0.0f32; src.len()];
+        for y in 0..h {
+            for x in 0..w {
+                let mut m = src[y * w + x];
+                if horizontal {
+                    for k in x.saturating_sub(r)..=(x + r).min(w - 1) {
+                        m = pick(m, src[y * w + k]);
+                    }
+                } else {
+                    for k in y.saturating_sub(r)..=(y + r).min(h - 1) {
+                        m = pick(m, src[k * w + x]);
+                    }
+                }
+                out[y * w + x] = m;
+            }
+        }
+        out
+    };
+    let hi = pass(&pass(v, true, true), true, false);
+    let lo = pass(&pass(v, false, true), false, false);
+    hi.iter().zip(&lo).map(|(a, b)| a - b).collect()
+}
+
+fn gap(a: &[f64; 4], b: &[f64; 4]) -> f64 {
+    (0..3).map(|c| (a[c] - b[c]).powi(2)).sum::<f64>().sqrt()
+}
+
 /// How much a mask's edit (`with` against `without` it) differs between the
-/// two sides of its boundary where `without` has no edge there: a ring half a
-/// hundredth of the frame's width each side of its half-coverage contour, in
-/// tiles of 4 % of the width, each tile's two sides read as one crossing; the
-/// mean over the smooth crossings, weighted by their pixels. A STEP: an edit
-/// feathered over the width (`edit_feather`) changes little between two
-/// rings this close.
-pub fn seam_step(with: &[[f32; 3]], without: &[[f32; 3]], coverage: &[f32], w: usize, h: usize) -> f32 {
+/// two sides of its boundary where the PHOTOGRAPH (`photo`, the start) has no
+/// edge there: the mean over the smooth crossings ([`Crossings`]), weighted
+/// by their pixels. A STEP: an edit feathered over the width
+/// (`edit_feather`) changes little between two rings this close. Read on the
+/// photo, not on `without`: there another mask's edit draws its own step on
+/// the same line (the canyon of 2026-11-23: the dark sky's step hid the warm
+/// glow's, and the glow's the sky's, and neither was read).
+pub fn seam_step(with: &[[f32; 3]], without: &[[f32; 3]], photo: &[[f32; 3]], coverage: &[f32], w: usize, h: usize) -> f32 {
     let inside: Vec<bool> = coverage.iter().map(|&c| c >= 0.5).collect();
-    if !inside.iter().any(|&c| c) || inside.iter().all(|&c| c) {
-        return 0.0;
-    }
-    // Rings a hair wide each side of the contour: a step is a change over a
-    // short distance; a feathered edit falls over many of them and passes.
-    let r = ((0.005 * w as f32).ceil() as usize).max(2);
-    let outside: Vec<bool> = inside.iter().map(|v| !v).collect();
-    let (near_out, near_in) = (dilate(&outside, w, h, r), dilate(&inside, w, h, r));
-    let tile = ((0.04 * w as f32).ceil() as usize).max(2 * r);
-    let (tw, th) = (w.div_ceil(tile), h.div_ceil(tile));
-    // Per tile and side: the summed picture, the summed edit, the count.
-    let mut acc = vec![[[0.0f64; 7]; 2]; tw * th];
-    for i in 0..coverage.len() {
-        let side = if inside[i] && near_out[i] {
-            0
-        } else if !inside[i] && near_in[i] {
-            1
-        } else {
-            continue;
-        };
-        let a = &mut acc[(i / w / tile) * tw + (i % w) / tile][side];
-        for c in 0..3 {
-            a[c] += f64::from(without[i][c]);
-            a[3 + c] += f64::from(with[i][c] - without[i][c]);
-        }
-        a[6] += 1.0;
-    }
+    let Some(cross) = Crossings::of(&inside, w, h) else { return 0.0 };
+    let smooth = cross.smooth(photo, w, h);
+    let edit: Vec<[f32; 3]> = with.iter().zip(without).map(|(a, b)| [a[0] - b[0], a[1] - b[1], a[2] - b[2]]).collect();
     let (mut sum, mut weight) = (0.0f64, 0.0f64);
-    for [a, b] in &acc {
-        if a[6] < 4.0 || b[6] < 4.0 {
-            continue;
-        }
-        let gap = |o: usize| (0..3).map(|c| (a[o + c] / a[6] - b[o + c] / b[6]).powi(2)).sum::<f64>().sqrt();
-        if gap(0) < f64::from(SEAM_SMOOTH) {
-            let n = a[6].min(b[6]);
-            sum += gap(3) * n;
+    for (t, [a, b]) in cross.means(&edit, w, h).iter().enumerate() {
+        if smooth[t] {
+            let n = a[3].min(b[3]);
+            sum += gap(a, b) * n;
             weight += n;
         }
     }
@@ -731,6 +887,9 @@ pub fn hold_haloes(
     render: &dyn Fn(&EditRecipe) -> Result<DynamicImage>,
 ) -> Result<()> {
     let mut changed = false;
+    // The photograph as the edit started: where it has no edge.
+    let photo = look::lab_of_image(&render(&applied.dosed(&vec![0.0; dosed.factors.len()])?)?.to_rgb8());
+    dosed.renders += 1;
     for (g, cov) in coverage {
         if !matches!(applied.groups[*g].kind, GroupKind::Mask(_)) {
             continue;
@@ -744,7 +903,7 @@ pub fn hold_haloes(
             let a = look::lab_of_image(&render(&applied.dosed(&dosed.factors)?)?.to_rgb8());
             let b = look::lab_of_image(&render(&applied.dosed(&without)?)?.to_rgb8());
             dosed.renders += 2;
-            let seam = seam_step(&a, &b, cov, size.0, size.1);
+            let seam = seam_step(&a, &b, &photo, cov, size.0, size.1);
             if crate::config::live_env_os("AUTOSHADE_DOSE_TRACE").is_some() {
                 eprintln!("guards of {}: ring {:.2}, seam {seam:.2}", applied.groups[*g].label(), ring_change(&a, &b, cov, size.0, size.1));
             }

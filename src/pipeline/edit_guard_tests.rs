@@ -32,22 +32,30 @@ fn an_object_cut_keeps_the_body_under_its_point_and_drops_a_thin_pole() {
 }
 
 /// The seam guard reads a mask's edit across its boundary only where the
-/// picture has no edge: a darkened half of a flat frame is a seam, the same
-/// darkening along a real edge (two different colours meeting) is not.
+/// PHOTOGRAPH has no edge: a darkened half of a flat frame is a seam, the same
+/// darkening along a real edge (two different colours meeting) is not, and
+/// another mask's step on the same line does not hide it.
 ///
 /// MUTATION: count every crossing, smooth or not — the edge case reads the
-/// full step and the last assertion goes red.
+/// full step and its assertion goes red; read smoothness on `without` instead
+/// of the photo — the last assertion goes red.
 #[test]
 fn a_seam_is_a_step_in_the_edit_where_the_picture_has_no_edge() {
     let (w, h) = (100usize, 60usize);
     let cov: Vec<f32> = (0..w * h).map(|i| if i / w < 30 { 1.0 } else { 0.0 }).collect();
     let flat = vec![[60.0f32, 0.0, -5.0]; w * h];
     let darker: Vec<[f32; 3]> = (0..w * h).map(|i| if i / w < 30 { [40.0, 0.0, -5.0] } else { [60.0, 0.0, -5.0] }).collect();
-    let seam = dose::seam_step(&darker, &flat, &cov, w, h);
+    let seam = dose::seam_step(&darker, &flat, &flat, &cov, w, h);
     assert!(seam > dose::SEAM_MAX, "20 L* darker inside a featureless frame: {seam}");
     let edged: Vec<[f32; 3]> = (0..w * h).map(|i| if i / w < 30 { [80.0, -10.0, -30.0] } else { [40.0, 10.0, 20.0] }).collect();
     let edged_darker: Vec<[f32; 3]> = edged.iter().enumerate().map(|(i, p)| if i / w < 30 { [p[0] - 20.0, p[1], p[2]] } else { *p }).collect();
-    assert!(dose::seam_step(&edged_darker, &edged, &cov, w, h) < 1e-6, "a real edge hides the step");
+    assert!(dose::seam_step(&edged_darker, &edged, &edged, &cov, w, h) < 1e-6, "a real edge hides the step");
+    // Another mask brightened the outside by 15 L* first: `without` now has
+    // an edge on the line, the photograph still has none.
+    let other: Vec<[f32; 3]> = (0..w * h).map(|i| if i / w < 30 { [60.0, 0.0, -5.0] } else { [75.0, 0.0, -5.0] }).collect();
+    let both: Vec<[f32; 3]> = other.iter().enumerate().map(|(i, p)| if i / w < 30 { [p[0] - 20.0, p[1], p[2]] } else { *p }).collect();
+    let hidden = dose::seam_step(&both, &other, &flat, &cov, w, h);
+    assert!(hidden > dose::SEAM_MAX, "another mask's step does not hide this one's: {hidden}");
 }
 
 fn set(control: &str, value: f32) -> SetValue {
@@ -95,4 +103,124 @@ fn a_cut_is_feathered_only_where_the_picture_has_no_edge() {
     assert!(a(&soft, 57) < 250 && a(&soft, 62) > 5, "the alpha ramps across the line: {} {}", a(&soft, 57), a(&soft, 62));
     let edged = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |_, y| if y < 60 { image::Rgb([60, 90, 160]) } else { image::Rgb([190, 150, 90]) }));
     assert!(super::super::edit_feather::feather_smooth(&edged, &cut).is_none(), "a real edge keeps the cut");
+}
+
+/// A look the reply carried past its mark is pulled back under the
+/// protection: past 100 % a goal stands as the mark less the overshoot, so
+/// coming back is a gain, not a loss.
+///
+/// MUTATION: protect raw progress instead of `standing` — the step back reads
+/// as the goal losing ground, is refused, and the goal stays near 200 %.
+#[test]
+fn the_protection_lets_an_overshot_look_come_back_to_its_mark() {
+    let plate = crate::render::Plate::baked(image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 48, image::Rgb([90, 90, 90]))));
+    let render = |r: &EditRecipe| -> Result<image::DynamicImage> { Ok(crate::render::develop_preview(&plate, r)) };
+    let start = EditRecipe::default();
+    let start_lab = look::lab_of_image(&render(&start).unwrap().to_rgb8());
+    let weight = vec![1.0f32; start_lab.len()];
+    let now = look::measure(&start_lab, &weight);
+    let lifted = look::measure(&look::lab_of_image(&render(&EditRecipe { exposure_ev: 0.5, ..Default::default() }).unwrap().to_rgb8()), &weight);
+    // The mark: half of what Exposure +0.5 does.
+    let goal = AreaStatement { l: std::array::from_fn(|k| (now.l[k] + lifted.l[k]) / 2.0), ab: now.ab };
+    let goals = vec![dose::Goal { label: "lift".into(), source: dose::Source::Stated, group: 0, weight: weight.clone(), start: now, goal }];
+    let r = EditReply { look: "x".into(), global: vec![set("exposure_ev", 0.5)], ..Default::default() };
+    let applied = edit_apply::apply(&start, &r).unwrap();
+    let stage = dose::Stage { protect: true, ..dose::Stage::own(&applied) };
+    let d = dose::dose(&applied, &goals, &start_lab, &dose::Guards::plain(std::slice::from_ref(&weight)), &render, stage).unwrap();
+    let p = d.readings[0].progress;
+    assert!((p - 1.0).abs() < 0.2, "the overshot look comes back near its mark: {p}");
+    assert!((dose::standing(1.3) - 0.7).abs() < 1e-6);
+}
+
+/// The engine's tools add where the reply's controls fell short and never
+/// push a number back against them: a mask the reply darkened whose stated
+/// look asks it brighter gets no brightening from the tools (Contrast lifts a
+/// light grey).
+///
+/// MUTATION: drop the direction check in the tools' columns — the contrast
+/// tool brightens the mask and the last assertion goes red.
+#[test]
+fn the_engines_tools_never_reverse_the_replys_own_direction() {
+    let plate = crate::render::Plate::baked(image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 48, image::Rgb([200, 200, 200]))));
+    let render = |r: &EditRecipe| -> Result<image::DynamicImage> { Ok(crate::render::develop_preview(&plate, r)) };
+    let start = EditRecipe::default();
+    let start_lab = look::lab_of_image(&render(&start).unwrap().to_rgb8());
+    let weight = vec![1.0f32; start_lab.len()];
+    let now = look::measure(&start_lab, &weight);
+    let whole = serde_json::json!({"kind": "radial", "top": -0.5, "left": -0.5, "bottom": 1.5, "right": 1.5, "feather": 0.0, "roundness": 0.0, "flipped": false, "angle": 0.0});
+    let mask = crate::advisor::edits::MaskEdit {
+        op: crate::advisor::edits::MaskOp::Add,
+        name: "m".into(),
+        mask: Some(whole),
+        range: None,
+        inverted: None,
+        set: vec![set("exposure_ev", -0.8)],
+        curve: None,
+        exclude: None,
+    };
+    let r = EditReply { look: "x".into(), masks: vec![mask], ..Default::default() };
+    let mut applied = edit_apply::apply(&start, &r).unwrap();
+    let g = applied.groups.iter().position(|x| matches!(&x.kind, edit_apply::GroupKind::Mask(n) if n == "m")).unwrap();
+    // The stated look: 8 L* brighter, against the reply's own darkening.
+    let goal = AreaStatement { l: now.l.map(|v| v + 8.0), ab: now.ab };
+    let goals = vec![dose::Goal { label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal }];
+    let guards = dose::Guards::plain(std::slice::from_ref(&weight));
+    let own = dose::dose(&applied, &goals, &start_lab, &guards, &render, dose::Stage::own(&applied)).unwrap();
+    let l_of = |f: &[f32], a: &edit_apply::Applied| look::measure(&look::lab_of_image(&render(&a.dosed(f).unwrap()).unwrap().to_rgb8()), &weight).l[2];
+    let l_own = l_of(&own.factors, &applied);
+    let before = applied.knobs().to_vec();
+    applied.add_tools(g, None, "m");
+    let from = applied.carry(&before, &own.factors);
+    let stage = dose::Stage { free: applied.knobs().iter().map(|k| k.tool).collect(), from, protect: true, allowance: None };
+    let tools = dose::dose(&applied, &goals, &start_lab, &guards, &render, stage).unwrap();
+    let l_tools = l_of(&tools.factors, &applied);
+    assert!(l_own < now.l[2] - 1.0, "the reply darkened the mask: {l_own} from {}", now.l[2]);
+    assert!(l_tools <= l_own + 0.5, "the tools do not brighten it back: {l_tools} after {l_own}");
+}
+
+/// A contour that runs along a tile's border is still read: each tile takes
+/// its rings over its square widened by the rings' width.
+///
+/// MUTATION: count only the pixels inside each tile — the inner ring falls
+/// in one tile row, the outer in the next, and the seam reads 0.
+#[test]
+fn a_seam_on_a_tile_border_is_still_read() {
+    let (w, h) = (100usize, 64usize);
+    // The tiles are 4 px (4 % of 100): row 32 is a tile border.
+    let cov: Vec<f32> = (0..w * h).map(|i| if i / w < 32 { 1.0 } else { 0.0 }).collect();
+    let flat = vec![[60.0f32, 0.0, -5.0]; w * h];
+    let darker: Vec<[f32; 3]> = (0..w * h).map(|i| if i / w < 32 { [40.0, 0.0, -5.0] } else { [60.0, 0.0, -5.0] }).collect();
+    let seam = dose::seam_step(&darker, &flat, &flat, &cov, w, h);
+    assert!(seam > dose::SEAM_MAX, "{seam}");
+}
+
+/// Two sides of the same colour with a line between them (a sign's rim
+/// against a cloud of its own brightness) are an edge, not a smooth
+/// crossing: the seam guard does not read the step there.
+///
+/// MUTATION: drop the line test from `Crossings::smooth` — the rim reads as
+/// featureless and the step counts as a seam.
+#[test]
+fn a_line_between_two_sides_of_one_colour_is_an_edge() {
+    let (w, h) = (100usize, 60usize);
+    let cov: Vec<f32> = (0..w * h).map(|i| if i / w < 30 { 1.0 } else { 0.0 }).collect();
+    let rimmed: Vec<[f32; 3]> = (0..w * h).map(|i| if (29..31).contains(&(i / w)) { [20.0, 0.0, 0.0] } else { [70.0, 0.0, -5.0] }).collect();
+    let redder: Vec<[f32; 3]> = rimmed.iter().enumerate().map(|(i, p)| if i / w < 30 { [p[0] - 15.0, p[1] + 30.0, p[2]] } else { *p }).collect();
+    assert!(dose::seam_step(&redder, &rimmed, &rimmed, &cov, w, h) < 1e-6, "the rim is an edge");
+}
+
+/// A tone tool answers a goal's L* anchors and a colour tool its a* b*,
+/// and neither a number the reply's controls moved the other way.
+///
+/// MUTATION: let every tool answer every number — Tint answers an L* anchor
+/// (the road's range: Tint +55 to darken it, and it went violet) and the
+/// first assertion goes red.
+#[test]
+fn a_colour_tool_answers_colours_and_a_tone_tool_tones() {
+    assert!(!dose::tool_answers("tint", 2, 0.0, -5.0), "Tint does not darken");
+    assert!(dose::tool_answers("tint", 7, 0.0, 3.0));
+    assert!(dose::tool_answers("exposure_ev", 2, 0.0, -5.0));
+    assert!(!dose::tool_answers("exposure_ev", 9, 0.0, 3.0), "Exposure does not colour");
+    assert!(!dose::tool_answers("saturation", 8, -1.5, 9.0), "the controls made it bluer; no tool makes it less blue");
+    assert!(dose::tool_answers("saturation", 8, -0.2, 9.0), "a number the controls barely moved is open");
 }
