@@ -435,6 +435,10 @@ fn edit_probe_on_a_dump() {
         println!("edit probe note {}: {:?}", n.key.trim(), n.args);
     }
     println!("edit probe applied: {}", out.applied);
+    for m in &out.recipe.masks {
+        let comps: Vec<String> = m.components.iter().map(|c| format!("{:?} {}", c.mode, serde_json::to_string(&c.geometry).unwrap_or_default().chars().take(140).collect::<String>())).collect();
+        println!("edit probe mask {}: {} | {:?}", m.name, serde_json::to_string(&m.mask).unwrap_or_default().chars().take(140).collect::<String>(), comps);
+    }
     println!("edit probe: {w}x{h}, {:.1} s", started.elapsed().as_secs_f32());
     if let Some(dir) = std::env::var_os("AUTOSHADE_EDIT_PROBE_OUT").map(std::path::PathBuf::from) {
         std::fs::create_dir_all(&dir).unwrap();
