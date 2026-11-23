@@ -1749,9 +1749,10 @@ px, measures each goal and doses every edited control by its own factor
 (a bounded, damped Gauss-Newton solve over the measured response of each,
 bounded 0.25..4), then — for a region still under 80 % of its way — brings
 its own tools (exposure, contrast, saturation, Temp, Tint and a colour tint
-inside a mask the reply added, or in a mask of its own for the sky, the
-ground or the subject), refusing a step that clips more of a region or rings
-a mask with a halo. With the library guiding, the
+inside a mask the reply added, or in a mask of its own for the sky), refusing
+a step that clips more of a region, spreads a mask's range or rings a mask
+with a halo; the detail controls (clarity, texture, dehaze) are never
+dosed. With the library guiding, the
 references' measured areas, mixed with the start by the strength, are the
 goals. An instruction judge then scores first whether the develop carried
 out the instruction far enough for the strength (with the engine's own

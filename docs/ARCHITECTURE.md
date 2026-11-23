@@ -1831,15 +1831,24 @@ through `pipeline::edit::EditSession`:
    gets back EDITS relative to the start — global sliders, HSL cells,
    colour-grading fields, point curves, masks to add / change / remove in the
    controls proposer's own selection vocabulary (`ai` sky / subject / object
-   at a point / face / eyes / background, linear, radial, a range) — the look
-   each touched area or mask should have, and any departure from a
-   reference target with its reason. A clause bound to a place or an object
+   at a point / face / eyes / background, linear, radial, a range, and an
+   area to EXCLUDE — the sky or the subject as a Subtract component, which
+   keeps a land mask off a sky that a luminance range would take in once it
+   is darkened) — the look each touched area or mask should have, and any
+   departure from a reference target with its reason (written to the
+   rationale only for an area that had a target). The request gives each
+   area's span in the frame and the scale of the numbers
+   (`advisor::edits_words::scale`: the chroma a grey, a tint, a named colour
+   and paint read at, and the chroma a named colour needs at the strength). A clause bound to a place or an object
    is a mask, never a global move. A single unusable edit is dropped with its
    reason (`EDIT_DROPPED`), the rest stands;
 5. `pipeline::edit_apply::apply` lays the edits on the start's JSON —
    every control the edits do not mention is the start's byte for byte, at
    every dose — and new selections are cut locally
-   (`pipeline::resolve_develop_masks`);
+   (`pipeline::resolve_develop_masks`), their hard edges widened where the
+   frame is featureless (`mask_refine::widen_smooth_feather`, carried to the
+   raster's own size as a change only — the seam a darkened sky leaves over
+   a hazy horizon);
 6. `pipeline::dose::dose` renders, measures each GOAL (a base area: the
    references' target unless the model named a departure, else its stated
    look; a mask: its stated look over its coverage) and doses every edited
@@ -1848,7 +1857,13 @@ through `pipeline::edit::EditSession`:
    each knob's response is measured by rendering it a step further, the
    least-squares step toward all the goals is taken within the knobs'
    bounds (`KNOB_MIN`..`KNOB_MAX`, 0.25..4, and each control's legal range),
-   a step that reads worse is halved, at most `DOSE_ROUNDS` (4) rounds. So
+   damped (`DAMPING`), each knob pulled toward the reply's own value at
+   `MODEL_RIDGE` of its response's energy and moved at most `TRUST` (0.5)
+   per round, a step that reads worse is halved, at most `DOSE_ROUNDS` (4)
+   rounds — the dose finishes the reply's mix rather than replacing it. The
+   DETAIL controls (clarity, texture, dehaze, sharpening, noise reduction)
+   are never dosed: area tone numbers see their edge contrast only as a side
+   effect, and dosing them by those numbers left clouds rimmed. So
    two global knobs that move the sky and the ground differently are set
    apart, and a knob held at its range's end stops responding while the
    others take over. A step a guard refuses at every length holds the knob
@@ -1857,12 +1872,16 @@ through `pipeline::edit::EditSession`:
    its way gets the engine's TOOLS (`edit_apply::MASK_TOOLS`: exposure,
    contrast, saturation, Temp, Tint and the Color swatch, its hue set toward
    the colour the region lacks — the one control that turns a near-neutral
-   surface toward a colour): inside a mask the reply added, or in a mask of
-   the engine's own for a base area the globals cannot separate ("AI dose:
-   sky", the sky's ground as its inverse, the subject, the background). The
-   tools are solved the same way with the reply's knobs held, each tool
-   costing `TOOL_RIDGE` per unit squared so the engine adds the least change
-   that gets a region there; an engine mask
+   surface toward a colour, at the reply's own swatch hue when it set one):
+   inside a mask the reply added, or in a mask of the engine's own for the
+   SKY when the globals cannot move it apart from the land ("AI dose: sky",
+   no swatch). A ground, a subject or a background is many surfaces, and one
+   mask pushing all of it toward the area's mean washes its parts out, so
+   the engine makes none for them. The tools are solved the same way with
+   the reply's knobs held, each against the goal it was brought for alone,
+   each costing `TOOL_RIDGE` per unit squared so the engine adds the least
+   change that gets a region there, and no other goal may lose more than
+   `PROTECT_PROGRESS` (5 %) of its way to them; an engine mask
    whose tools all stay at 0 is not written, and no control the start had or
    a mask the reply only changed ever gains a tool. A step that clips more
    than `CLIP_GROWTH_MAX` of a region beyond the model's own edit is

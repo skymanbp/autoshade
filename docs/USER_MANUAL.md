@@ -1540,8 +1540,10 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   control that cannot give what is missing — saturation cannot turn a faded
   brown sign red), your computer brings its own: exposure, contrast,
   saturation, Temp, Tint and a colour tint inside a mask the model added, or
-  a mask of its own for the sky, the ground or the subject when the global
-  controls move them together. The rationale gives each control's factor,
+  a mask of its own for the sky when the global controls move the sky and
+  the land together. Clarity, texture, dehaze, sharpening and noise
+  reduction stay at the values the model chose; they change edges, which the
+  measurement cannot judge. The rationale gives each control's factor,
   what your computer added, how far each area went and what is still short.
   A step stops before it clips more of the picture or puts a halo around a
   mask.
