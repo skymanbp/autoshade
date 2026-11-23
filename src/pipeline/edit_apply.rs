@@ -726,11 +726,24 @@ impl Applied {
         held.clamp();
         let held_json = serde_json::to_value(&held)?;
         let mut back = serde_json::to_value(&recipe)?;
+        // A held value that serializes as its default is LEFT OUT of the
+        // held JSON (`skip_serializing_if`: a grayscale switch off, a gray
+        // mix at 0): it is taken out here too, never written as null — the
+        // revisions of the aurora and the city night of 2026-11-23 failed
+        // with "the held recipe does not parse" on such a null.
+        let take = |to: &mut Value, from: &Value, k: &str| match from.get(k) {
+            Some(v) => {
+                obj(to).insert(k.to_string(), v.clone());
+            }
+            None => {
+                obj(to).remove(k);
+            }
+        };
         for g in &self.groups {
             match g.kind {
                 GroupKind::Global => {
                     for k in &g.keys {
-                        obj(&mut back).insert(k.clone(), held_json[k.as_str()].clone());
+                        take(&mut back, &held_json, k);
                     }
                 }
                 GroupKind::Mask(_) => {
@@ -739,7 +752,7 @@ impl Applied {
                         back["masks"][i] = held_json["masks"][i].clone();
                     } else {
                         for k in g.keys.iter().chain(&g.tools) {
-                            obj(&mut back["masks"][i]).insert(k.clone(), held_json["masks"][i][k.as_str()].clone());
+                            take(&mut back["masks"][i], &held_json["masks"][i], k);
                         }
                     }
                 }
