@@ -1534,10 +1534,17 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   under a point, a face, the eyes or the background, cut on your computer, or
   a linear or radial gradient — never a change to the whole picture. Your
   computer then renders the edits, MEASURES each area and mask against the
-  look the model stated, and scales each group of edits (the global controls
-  as one, each mask as one) up or down until the result gets there — the
-  rationale gives each group's factor and how far each area went. A scale-up
-  stops before it clips more of the picture or puts a halo around a mask.
+  look the model stated, and scales each control it edited up or down, each
+  by its own amount, until the result gets there. Where the model's controls
+  cannot get an area or a mask there (a slider already at its end, or a
+  control that cannot give what is missing — saturation cannot turn a faded
+  brown sign red), your computer brings its own: exposure, contrast,
+  saturation, Temp, Tint and a colour tint inside a mask the model added, or
+  a mask of its own for the sky, the ground or the subject when the global
+  controls move them together. The rationale gives each control's factor,
+  what your computer added, how far each area went and what is still short.
+  A step stops before it clips more of the picture or puts a halo around a
+  mask.
   When the reference library guides, its photos' own measured areas, mixed
   with the start by the Strength, are the numbers each area should reach: the
   model may depart from them only with a reason the rationale shows, and the
@@ -1547,7 +1554,8 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   measured reading): first whether it was carried out, visibly and far
   enough for the Strength; separately, whether it has a technical defect
   (clipping, halos, banding, broken colour). When the check finds it short,
-  the model sees the result, the edits as applied and the check's hint and
+  or the measurement says an area is still short, the model sees the result,
+  the edits as applied, the check's hint and what each area still lacks, and
   makes the edits once more, and the check keeps whichever of the two
   develops carries out the instruction better (a tie keeps the first). So one
   analysis makes at most 4 analysis-model calls with pictures. The develop is

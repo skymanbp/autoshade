@@ -1745,10 +1745,13 @@ curves, masks to add / change / remove with the controls proposer's own
 selection vocabulary) and the look each touched area or mask should have.
 `pipeline::edit_apply` lays the edits on the start's JSON — an unmentioned
 control is the start's byte for byte — and `pipeline::dose` renders at 640
-px, measures each goal and scales each group's deltas by one factor (the
-least-squares point along the change it makes, with a halving line search,
-bounded 0.25..2.5, at most six renders), holding a scale-up that clips more
-of a region or rings a mask with a halo. With the library guiding, the
+px, measures each goal and doses every edited control by its own factor
+(a bounded, damped Gauss-Newton solve over the measured response of each,
+bounded 0.25..4), then — for a region still under 80 % of its way — brings
+its own tools (exposure, contrast, saturation, Temp, Tint and a colour tint
+inside a mask the reply added, or in a mask of its own for the sky, the
+ground or the subject), refusing a step that clips more of a region or rings
+a mask with a halo. With the library guiding, the
 references' measured areas, mixed with the start by the strength, are the
 goals. An instruction judge then scores first whether the develop carried
 out the instruction far enough for the strength (with the engine's own

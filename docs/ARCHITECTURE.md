@@ -1842,17 +1842,39 @@ through `pipeline::edit::EditSession`:
    (`pipeline::resolve_develop_masks`);
 6. `pipeline::dose::dose` renders, measures each GOAL (a base area: the
    references' target unless the model named a departure, else its stated
-   look; a mask: its stated look over its coverage) and scales each GROUP of
-   edits (the globals as one, each mask as one) by ONE factor on its deltas
-   from the start: the least-squares point of its goals along the change it
-   makes, a halving line search when a try reads worse, bounded
-   `DOSE_MIN`..`DOSE_MAX` (0.25..2.5), at most `DOSE_ROUNDS` (6) renders after
-   the first, the render nearest its goals kept. A scale-up that clips more
-   than `CLIP_GROWTH_MAX` of a region beyond the model's own edit is held,
-   and `dose::hold_haloes` halves a mask's dose while its edits change the
-   ring just outside it by more than `HALO_RING_DE_MAX` (1.0 ΔE). The
-   factors (`EDIT_DOSE`) and how far each goal went (`EDIT_READING`, "sky:
-   72% of the way to the references' sky") ride the rationale.
+   look; a mask: its stated look over its coverage) and doses every edited
+   control — each one a KNOB with its own factor on its delta from the start
+   (`edit_apply::Applied::knobs`) — by a bounded, damped Gauss-Newton solve:
+   each knob's response is measured by rendering it a step further, the
+   least-squares step toward all the goals is taken within the knobs'
+   bounds (`KNOB_MIN`..`KNOB_MAX`, 0.25..4, and each control's legal range),
+   a step that reads worse is halved, at most `DOSE_ROUNDS` (4) rounds. So
+   two global knobs that move the sky and the ground differently are set
+   apart, and a knob held at its range's end stops responding while the
+   others take over. A step a guard refuses at every length holds the knob
+   that moved the picture most and solves the rest again;
+7. a goal the reply's own knobs leave under `dose::SHORT_BELOW` (80 %) of
+   its way gets the engine's TOOLS (`edit_apply::MASK_TOOLS`: exposure,
+   contrast, saturation, Temp, Tint and the Color swatch, its hue set toward
+   the colour the region lacks — the one control that turns a near-neutral
+   surface toward a colour): inside a mask the reply added, or in a mask of
+   the engine's own for a base area the globals cannot separate ("AI dose:
+   sky", the sky's ground as its inverse, the subject, the background). The
+   tools are solved the same way with the reply's knobs held, each tool
+   costing `TOOL_RIDGE` per unit squared so the engine adds the least change
+   that gets a region there; an engine mask
+   whose tools all stay at 0 is not written, and no control the start had or
+   a mask the reply only changed ever gains a tool. A step that clips more
+   than `CLIP_GROWTH_MAX` of a region beyond the model's own edit is
+   refused, so is one that lets a reply mask's luminance or colour range
+   take in more than `SPILL_MAX` (10 %) beyond what it selected as answered
+   (the range reads the developed pixels, so darkening the globals moves
+   it), and `dose::hold_haloes` halves a mask's knobs while its edits
+   change the ring just outside it by more than `HALO_RING_DE_MAX` (1.0 ΔE).
+   The factors (`EDIT_DOSE`), the tools (`EDIT_TOOLS`), how far each goal
+   went (`EDIT_READING`, "sky: 72% of the way to the references' sky") and
+   what is still short (`EDIT_SHORT`: what each region lacks, the knobs at
+   their end) ride the rationale.
 
 The INSTRUCTION is the brief (`advisor::edits::brief_paragraph`): the typed
 direction or the adjust request, else the library's look, else "commit to a
@@ -1862,8 +1884,9 @@ carries the WHOLE instruction — the words, the references' words, numbers
 and targets, their pictures with the opt-in — and the engine's reading:
 FIRST whether the develop carried out the instruction, visibly and far
 enough for the strength, SECOND a separate technical gate. A develop not
-accepted buys ONE revision round: the first result, the edits as applied, the
-reading and the hint go back to the same edit call
+accepted — or accepted while the dose left a goal short — buys ONE revision
+round: the first result, the edits as applied, the reading and the hint with
+the measured shortfall go back to the same edit call
 (`advisor::edits::EditRevision`), which answers edits relative to the start
 again, dosed the same way, and `InstructionJudgement::bettered_by` keeps the
 revision only when it passes the technical gate the first failed, or carries
