@@ -1867,7 +1867,8 @@ through `pipeline::edit::EditSession`:
    segmenter left it and written under a name of its own content; carried
    to the raster's own size as a change only). The HAZE (`edit_haze::haze_of`: the edgeless air
    of the sky's own colour joined to the sky's selection, which the
-   segmenter leaves out over a far horizon) is listed with its span, and a
+   segmenter leaves out over a far horizon, a band of at most
+   `HAZE_MAX_SHARE` (5 %) of the frame) is listed with its span, and a
    mask may leave it out (`exclude: "haze"`, the sky and the haze together):
    light meant for far land otherwise lands in the air behind it;
 6. `pipeline::dose::dose` renders, measures each GOAL (a base area: the
@@ -1888,7 +1889,12 @@ through `pipeline::edit::EditSession`:
    it froze every knob that moved it a hair). An area whose weight the
    reply's stated masks cover by `GOVERNED_SHARE` (half) or more is governed
    by them (`dose::masks_govern`): its own goal leaves the dose, so a look
-   stated for the whole sky does not pull against the masks inside it. The
+   stated for the whole sky does not pull against the masks inside it; an
+   area they cover less is read on the REST of it, so a mask's own change is
+   not counted to the area it sits in. A revision is laid on the start
+   again: a change it makes to a mask the first round ADDED is carried as
+   that mask added anew, the change's values over its own
+   (`EditSession::carry_earlier`). The
    DETAIL controls (clarity, texture, dehaze, sharpening, noise reduction)
    are never dosed: area tone numbers see their edge contrast only as a side
    effect, and dosing them by those numbers left clouds rimmed. So
@@ -1928,8 +1934,9 @@ through `pipeline::edit::EditSession`:
    it), and `dose::hold_haloes` halves a mask's knobs while its edits
    change the ring just outside it by more than `HALO_RING_DE_MAX` (1.0 ΔE)
    or leave a SEAM (`dose::seam_step`: its edit differing by more than
-   `SEAM_MAX` (6 ΔE) between the two sides of its boundary where the
-   PHOTOGRAPH has no edge there — a sky cut through featureless haze; read on
+   `SEAM_MAX` (6 ΔE), averaged over its whole contour, between the two sides
+   of its boundary where the PHOTOGRAPH has no edge there (a crossing the
+   photograph hides counting 0, so one short stretch does not hold a mask) — a sky cut through featureless haze; read on
    the start, not on the picture without the mask, where another mask's step
    on the same line would hide it; a crossing whose sides agree but with a
    line between them, the 95th percentile of the L* range over a ring-wide
