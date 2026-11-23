@@ -150,6 +150,9 @@ pub struct EditAsk<'a> {
     pub controls: &'a str,
     /// The start's masks an edit may change or remove, by name.
     pub masks: &'a [String],
+    /// On a revision, the masks the first round added: the revision may add
+    /// them anew or change them.
+    pub earlier: &'a [String],
     /// The photographer's own words: the typed direction or the adjust
     /// request. THE BRIEF when given.
     pub direction: Option<&'a str>,
@@ -628,6 +631,7 @@ pub fn parse_edits(
     text: &str,
     areas: &[AreaName],
     masks: &[String],
+    earlier: &[String],
     reference_count: usize,
     secrets: &[&str],
 ) -> Result<EditReply, AdvisorError> {
@@ -674,13 +678,18 @@ pub fn parse_edits(
         };
         let geometry = m.get("mask").filter(|g| !g.is_null()).cloned();
         let exists = masks.contains(&name);
+        // A mask the first round added: a revision, laid on the start again,
+        // may add it anew or change it (the session carries the change as
+        // that mask added, `EditSession::carry_earlier`).
+        let again = earlier.contains(&name);
         let taken = out.masks.iter().any(|e| e.name == name);
         let why = match op {
             _ if name.is_empty() => Some("it has no name"),
             _ if taken => Some("another edit already names it"),
             MaskOp::Add if geometry.is_none() => Some("it adds a mask with no selection"),
             MaskOp::Add if exists => Some("a mask of that name exists; change it instead"),
-            MaskOp::Change | MaskOp::Remove if !exists => Some("no mask of that name can be edited"),
+            MaskOp::Change if !exists && !again => Some("no mask of that name can be edited"),
+            MaskOp::Remove if !exists => Some("no mask of that name can be edited"),
             _ => None,
         };
         if let Some(why) = why {
@@ -731,7 +740,7 @@ pub fn ask_edits(cfg: &Config, ask: &EditAsk<'_>) -> Result<EditReply, AdvisorEr
     let req = edit_request(ask);
     let text = role.vision(&req, super::PROPOSE_TIMEOUT_SECS, "could not locate structured output in the control edits response")?;
     let names: Vec<AreaName> = ask.areas.iter().map(|(n, _)| *n).collect();
-    parse_edits(&text, &names, ask.masks, ask.references.len(), &role.secrets())
+    parse_edits(&text, &names, ask.masks, ask.earlier, ask.references.len(), &role.secrets())
 }
 
 #[path = "edits_words.rs"]

@@ -42,6 +42,12 @@ pub struct EditSession<'a> {
     spans: Vec<Option<[f32; 4]>>,
     /// The haze's raster and span ([`super::super::edit_haze::haze_of`]).
     haze: Option<(String, [f32; 4])>,
+    /// The masks the first round ADDED, and their names (which a revision
+    /// may add anew or change): the revision is laid on the start again, and
+    /// a change of a mask the first round made is carried as that mask added
+    /// anew (the road of 2026-11-23: "golden plains" and "mountains" were
+    /// dropped as "no mask of that name", and the kept revision lost both).
+    earlier: std::cell::OnceCell<(Vec<edits::MaskEdit>, Vec<String>)>,
     controls: String,
     masks: Vec<String>,
     frame_jpeg: Vec<u8>,
@@ -138,6 +144,7 @@ impl<'a> EditSession<'a> {
             masks,
             spans,
             haze,
+            earlier: std::cell::OnceCell::new(),
             frame_jpeg,
             notes,
             rounds: Cell::new(0),
@@ -183,6 +190,10 @@ impl<'a> EditSession<'a> {
             haze: self.haze.as_ref().map(|(_, s)| *s),
             controls: &self.controls,
             masks: &self.masks,
+            earlier: match (&revision, self.earlier.get()) {
+                (Some(_), Some((_, names))) => names,
+                _ => &[],
+            },
             direction: self.direction,
             adherence: self.req.adherence,
             strength: self.req.strength,
@@ -208,6 +219,11 @@ impl<'a> EditSession<'a> {
 
     /// A reply laid on the start and dosed (the second half of a round).
     pub(crate) fn lay(&self, reply: edits::EditReply) -> Result<EditOutcome> {
+        let reply = self.carry_earlier(reply);
+        let _ = self.earlier.set((
+            reply.masks.iter().filter(|m| m.op == edits::MaskOp::Add).cloned().collect(),
+            reply.masks.iter().filter(|m| m.op == edits::MaskOp::Add).map(|m| m.name.clone()).collect(),
+        ));
         let mut notes = self.notes.clone();
         let mut applied = edit_apply::apply(&self.start, &reply)?;
         applied.bind_bitmap(super::super::edit_haze::HAZE_PLACEHOLDER, self.haze.as_ref().map(|(p, _)| p.as_str()));
@@ -218,7 +234,7 @@ impl<'a> EditSession<'a> {
         let render = |r: &EditRecipe| -> Result<image::DynamicImage> { Ok(crate::render::develop_preview(small, &super::without_framing(r))) };
         let global = applied.groups.iter().position(|g| g.kind == GroupKind::Global).unwrap_or(usize::MAX);
         let (mask_goals, mut coverage) = super::mask_goals(&applied, &edited, small, &self.measured.lab, &reply);
-        let mut goals = dose::masks_govern(super::area_goals(&self.measured, &self.targets, &reply, global), &mask_goals);
+        let mut goals = dose::masks_govern(super::area_goals(&self.measured, &self.targets, &reply, global), &mask_goals, &self.measured.lab);
         goals.extend(mask_goals);
         let pixels = self.measured.lab.len();
         let weights_of = |applied: &edit_apply::Applied, coverage: &[(usize, Vec<f32>)]| -> Vec<Vec<f32>> {
@@ -330,6 +346,37 @@ impl<'a> EditSession<'a> {
         }
         let applied_text = applied.describe(&recipe);
         Ok(EditOutcome { recipe, look: reply.look, reading, short, applied: applied_text, stages, notes: all })
+    }
+
+    /// `reply` with each CHANGE of a mask the first round added (not in the
+    /// start) carried as that mask added again: its selection, range,
+    /// exclusion and settings, the change's own values over them.
+    fn carry_earlier(&self, mut reply: edits::EditReply) -> edits::EditReply {
+        let Some((added, _)) = self.earlier.get() else { return reply };
+        for m in &mut reply.masks {
+            if m.op != edits::MaskOp::Change || self.masks.contains(&m.name) {
+                continue;
+            }
+            let Some(first) = added.iter().find(|a| a.name == m.name) else { continue };
+            let mut set = first.set.clone();
+            for s in &m.set {
+                match set.iter_mut().find(|x| x.control == s.control) {
+                    Some(x) => x.value = s.value,
+                    None => set.push(s.clone()),
+                }
+            }
+            *m = edits::MaskEdit {
+                op: edits::MaskOp::Add,
+                name: m.name.clone(),
+                mask: m.mask.clone().or_else(|| first.mask.clone()),
+                range: m.range.clone().or_else(|| first.range.clone()),
+                inverted: m.inverted.or(first.inverted),
+                set,
+                curve: m.curve.clone().or_else(|| first.curve.clone()),
+                exclude: m.exclude.clone().or_else(|| first.exclude.clone()),
+            };
+        }
+        reply
     }
 
     /// A cut selection made what the reply means: an `ai object` keeps the
