@@ -139,6 +139,8 @@ pub(crate) fn produce_develop_with(
     sink: &dyn crate::diag::Sink,
     tools: &EditTools<'_>,
 ) -> Result<(EditRecipe, Verdict, Vec<Note>)> {
+    let anchored = super::edit::anchored_base(raw, base);
+    let base = anchored.as_ref();
     let fallback = |note: Note| -> Result<(EditRecipe, Verdict, Vec<Note>)> {
         let (mut recipe, verdict, mut notes) = super::produce_recipe(raw, pixels, cfg, verbose, guidance, base, req, judge, sink)?;
         push(&mut recipe, &mut notes, note);

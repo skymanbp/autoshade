@@ -66,6 +66,8 @@ impl<'a> EditSession<'a> {
         tools: &'a EditTools<'a>,
     ) -> Result<Self> {
         let mut notes: Vec<Note> = Vec::new();
+        let anchored = super::anchored_base(raw, base);
+        let base = anchored.as_ref();
         let (plate, initial) = (tools.source)(raw, base).context("develop the photograph for the AI edit")?;
         let plate = super::super::plate_in_rendered_frame(plate, &initial);
         let start = base.cloned().unwrap_or(initial);

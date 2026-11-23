@@ -266,3 +266,38 @@ fn a_hard_cut_over_a_featureless_frame_is_softened() {
     drop(t);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// An adjust's base names its AI mask's raster by bare file name, as the
+/// store and `/api/recipe` serve it: the session anchors it to the photo's
+/// develop dir, so the start the edit is laid on renders that mask.
+///
+/// MUTATION: drop `anchored_base` from `EditSession::prepare` — the bare
+/// name resolves against the working folder, the mask is inert, and the sky
+/// reads as bright as the ground.
+#[test]
+fn an_adjusts_base_renders_its_ai_masks_from_the_photos_develop_dir() {
+    let (dir, png) = fixture_png("edit-anchor");
+    let develop = crate::store::develop_dir(&png);
+    std::fs::create_dir_all(&develop).unwrap();
+    image::GrayImage::from_fn(96, 64, |_, y| image::Luma([if y < 32 { 255 } else { 0 }])).save(develop.join("ai-mask-anchor-test.png")).unwrap();
+    let base: EditRecipe = serde_json::from_value(serde_json::json!({"masks": [{
+        "name": "dark top",
+        "mask": {"kind": "ai_mask", "name": "Object 1", "subtype": 0, "ref_x": 0.5, "ref_y": 0.25, "blend_mode": 0, "value": 1.0,
+                 "inverted": false, "mask_version": 1, "provenance": [], "gesture": [], "raster": "ai-mask-anchor-test.png"},
+        "exposure_ev": -3.0
+    }]}))
+    .expect("a base with an AI mask");
+    let flat = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(96, 64, image::Rgb([150, 150, 150])));
+    let mut t = tools(&dir);
+    t.source = Box::new(move |_, _| Ok((crate::render::Plate::baked(flat.clone()), EditRecipe::default())));
+    let cfg = stub_cfg("http://127.0.0.1:9");
+    let req = GradeRequest::default();
+    let session = EditSession::prepare(&png, &cfg, &req, Some("x"), &[], Some(&base), &t).expect("the start");
+    let looks = session.measured_looks();
+    let l = |n: AreaName| looks.iter().find(|(a, _)| *a == n).map(|(_, x)| x.l[2]).expect("the area");
+    assert!(l(AreaName::Sky) < l(AreaName::Ground) - 10.0, "the base's mask darkens the top: sky {} ground {}", l(AreaName::Sky), l(AreaName::Ground));
+    drop(session);
+    drop(t);
+    let _ = std::fs::remove_dir_all(&develop);
+    let _ = std::fs::remove_dir_all(dir);
+}

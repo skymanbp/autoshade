@@ -91,6 +91,25 @@ impl<'a> EditTools<'a> {
     }
 }
 
+/// `base` with its rasters anchored to the photo's develop dir: a recipe as
+/// the store and `/api/recipe` serve it names its masks' rasters by bare file
+/// name, and a bare name read anywhere else resolves against the working
+/// folder — the web adjust of 2026-11-23 rendered its base's AI masks inert
+/// ("could not be loaded"), and the judge saw no pixels. Absolute paths (the
+/// GUI's base, resolved where it was loaded) are kept as they are, and so is
+/// every name when the photo has no develop dir yet (nothing there to name;
+/// the store's resolver would disable the reference for good).
+pub(crate) fn anchored_base(raw: &std::path::Path, base: Option<&EditRecipe>) -> Option<EditRecipe> {
+    base.map(|b| {
+        let mut b = b.clone();
+        let dir = crate::store::develop_dir(raw);
+        if dir.is_dir() {
+            crate::store::resolve_mask_paths(&mut b, &dir);
+        }
+        b
+    })
+}
+
 /// A unique scratch path under the temp root.
 fn scratch(tag: &str, ext: &str) -> std::path::PathBuf {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
