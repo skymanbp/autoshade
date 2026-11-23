@@ -143,6 +143,9 @@ pub struct EditAsk<'a> {
     /// Each area's extent in the frame, `[left, top, right, bottom]` in 0..1
     /// (where its weight is at least a half), in the areas' order.
     pub spans: &'a [Option<[f32; 4]>],
+    /// The haze's span: featureless air between the sky's selection and the
+    /// land below it, which a mask may leave out (`pipeline::edit_haze`).
+    pub haze: Option<[f32; 4]>,
     /// The start's controls, compact (`controls_text::describe`).
     pub controls: &'a str,
     /// The start's masks an edit may change or remove, by name.
@@ -215,7 +218,7 @@ pub struct MaskEdit {
 }
 
 /// The areas a mask may leave out.
-pub const EXCLUDABLE: [&str; 2] = ["sky", "subject"];
+pub const EXCLUDABLE: [&str; 3] = ["sky", "subject", "haze"];
 
 /// The look an area or a mask should have after the edits.
 #[derive(Debug, Clone, PartialEq)]
@@ -408,6 +411,15 @@ so the finished picture carries out the brief below - complete, and true to the 
         })
         .collect();
     text.push_str(&measured.join("\n"));
+    if let Some(s) = ask.haze {
+        text.push_str(&format!(
+            "\n- haze: featureless air between the sky's selection and the land below it; it spans x {:.2}-{:.2}, y \
+{:.2}-{:.2} of the frame. It is NOT in the sky's selection, so a mask that leaves out the sky still takes it in: light \
+or colour meant for the land at the horizon (far mesas, buttes, a ridge) leaves it out too (\"exclude\": \"haze\" leaves out the sky and \
+the haze together) - unless what that span holds is land itself (a hazy mountain), which you see in IMAGE 1.",
+            s[0], s[2], s[1], s[3]
+        ));
+    }
     let mut frames = vec![VisionFrame { b64: b64(ask.frame_jpeg), detail: "high" }];
     if !ask.shown.is_empty() {
         let last = 1 + ask.shown.len();

@@ -54,7 +54,7 @@ the sky, the subject and the rest), face, eyes or background (everything but the
 zero_x, zero_y (no effect) to full_x, full_y (full effect, and everything beyond it to the frame's edge); kind \
 \"radial\" an ellipse inside top/left/bottom/right with feather 0..1 (flipped = the outside) - then \"range\" \
 null or a luminance/colour range that confines it, \"inverted\", \"exclude\" null or an area the selection \
-leaves out (\"sky\" or \"subject\", cut by the same segmenter), and \"set\" its adjustments \
+leaves out (\"sky\" or \"subject\", cut by the same segmenter, or \"haze\" where it is listed), and \"set\" its adjustments \
 [{{\"control\", \"value\"}}] from: {}; \"curve\" null or its point curve. A range reads the picture AS YOUR \
 OTHER EDITS LEAVE IT: a sky you darken falls into a luminance range meant for the land below it - to keep a \
 mask on the land off the sky, exclude the sky. A gradient band takes in EVERYTHING across it - the rock, the \

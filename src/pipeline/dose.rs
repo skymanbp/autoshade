@@ -281,6 +281,28 @@ fn stated(s: &AreaStatement) -> [f32; 11] {
     [s.l[0], s.l[1], s.l[2], s.l[3], s.l[4], s.ab[0][0], s.ab[0][1], s.ab[1][0], s.ab[1][1], s.ab[2][0], s.ab[2][1]]
 }
 
+/// A share of an area's weight the reply's stated masks cover at which they,
+/// not the area's own goal, govern it ([`masks_govern`]).
+pub const GOVERNED_SHARE: f32 = 0.5;
+
+/// The area goals `areas` without those whose weight the stated masks'
+/// goals (`masks`) cover by at least
+/// [`GOVERNED_SHARE`]: the model stated a look for the whole sky and others
+/// for the masks inside it, and the two pulled against each other (the cafe
+/// of 2026-11-23: the subject's look held the red panel at 49 %; the adjust
+/// of the sky took the clouds' mask from 109 % back to 64 %). The most
+/// specific look governs a region.
+pub fn masks_govern(areas: Vec<Goal>, masks: &[Goal]) -> Vec<Goal> {
+    areas
+        .into_iter()
+        .filter(|a| {
+            let total: f32 = a.weight.iter().sum();
+            let covered: f32 = a.weight.iter().enumerate().map(|(i, w)| w * masks.iter().map(|m| m.weight[i]).fold(0.0f32, f32::max)).sum();
+            total <= 0.0 || covered / total < GOVERNED_SHARE
+        })
+        .collect()
+}
+
 /// A goal's standing for the protection: its progress up to the mark, and
 /// past it the mark less the overshoot (130 % stands as 70 %). The canyon of
 /// 2026-11-23 had the sky at 144 % as answered; the protection read pulling it
@@ -495,10 +517,29 @@ pub fn dose(
     // (the tools' stage starts where the reply's own dose ended): a tool adds
     // where those controls fell short, so it may not push a number back
     // against the way they moved it ([`OWN_MIN`]).
-    let own: Vec<[f32; 11]> = goals.iter().zip(&cur.now).map(|(g, m)| {
-        let (s, n) = (vector(&g.start), vector(m));
-        std::array::from_fn(|k| n[k] - s[k])
-    }).collect();
+    // The change is the goal's OWN group's: its knobs set back to the
+    // start against the stage's start. Read from the goal's start instead,
+    // the canyon's cool globals (Temp 3500 K) made the far mesas bluer and
+    // the rule blocked every warm tool its warm glow mask was owed
+    // (2026-11-23). Only read where a tool is free to move.
+    let any_tool = free.iter().any(|&k| applied.knobs()[k].tool);
+    let mut own: Vec<[f32; 11]> = vec![[0.0; 11]; goals.len()];
+    if any_tool {
+        for (gi, g) in goals.iter().enumerate() {
+            let mine: Vec<usize> = (0..x.len()).filter(|&k| applied.knobs()[k].group == g.group && !applied.knobs()[k].tool).collect();
+            if mine.is_empty() {
+                continue;
+            }
+            let mut without = x.clone();
+            for &k in &mine {
+                without[k] = 0.0;
+            }
+            let e = eval(&without)?;
+            renders += 1;
+            let (n, w) = (vector(&cur.now[gi]), vector(&e.now[gi]));
+            own[gi] = std::array::from_fn(|k| n[k] - w[k]);
+        }
+    }
     if !goals.is_empty() && !free.is_empty() {
         // A knob whose step a guard refuses at every length is held where
         // it is and the rest solved again without it: the global exposure
@@ -602,9 +643,13 @@ pub fn dose(
                 let e = eval(&next)?;
                 renders += 1;
                 let clips = (0..n).any(|g| clip_growth(&e.lab, g) > allowance[g]);
+                // Only a goal within its mark where the stage starts is
+                // guarded: one the reply itself carried past it (the road's
+                // subject at 262 % on 2026-11-23) is already a miss the solve
+                // pulls back, and guarding it refused every step that moved
+                // it a hair — nine knobs held, every other goal stalled.
                 let overshoots = goals.iter().zip(e.now.iter().zip(&before)).any(|(g, (a, &b))| {
-                    let p = progress(&g.start, a, &g.goal);
-                    p > OVERSHOOT_MAX.max(b) + 1e-3
+                    b <= OVERSHOOT_MAX && progress(&g.start, a, &g.goal) > OVERSHOOT_MAX + 1e-3
                 });
                 if overshoots {
                     guarded = guarded.or(Some("overshooting a stated look"));
@@ -819,7 +864,7 @@ impl Crossings {
 }
 
 /// The range (max - min) of `v` over a `(2r+1)` square, separable.
-fn local_range(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+pub(crate) fn local_range(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
     let pass = |src: &[f32], max: bool, horizontal: bool| -> Vec<f32> {
         let pick = |a: f32, b: f32| if max { a.max(b) } else { a.min(b) };
         let mut out = vec![0.0f32; src.len()];

@@ -28,6 +28,7 @@ pub use fit_run::{FitRun, ZonedRun, run_fit};
 pub mod edit;
 mod edit_apply;
 mod edit_feather;
+mod edit_haze;
 mod dose;
 mod statement_cache;
 mod references;

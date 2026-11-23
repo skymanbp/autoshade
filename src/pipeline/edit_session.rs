@@ -40,6 +40,8 @@ pub struct EditSession<'a> {
     targets: Vec<(AreaName, AreaStatement)>,
     /// Each area's extent in the frame, for the request.
     spans: Vec<Option<[f32; 4]>>,
+    /// The haze's raster and span ([`super::super::edit_haze::haze_of`]).
+    haze: Option<(String, [f32; 4])>,
     controls: String,
     masks: Vec<String>,
     frame_jpeg: Vec<u8>,
@@ -84,6 +86,22 @@ impl<'a> EditSession<'a> {
         // A subject the segmenter cannot cut is simply not an area.
         let subject = (tools.subject)(&frame).ok().map(|m| super::soft_area_mask(&frame, &m));
         let measured = super::measure_areas(&start_small, sky.as_ref(), subject.as_ref());
+        // The air between the sky's selection and the land, as a raster in
+        // the photo's develop dir (named by its content).
+        // The raster holds the sky's selection AND the haze: one exclusion
+        // leaves out all the air above the land.
+        let haze = sky.as_ref().and_then(|s| super::super::edit_haze::haze_of(&frame, s).map(|h| (h, s))).and_then(|((band, span), s)| {
+            let m = image::GrayImage::from_fn(band.width(), band.height(), |x, y| image::Luma([band.get_pixel(x, y).0[0].max(s.get_pixel(x, y).0[0])]));
+            let dir = crate::store::develop_dir(raw);
+            std::fs::create_dir_all(&dir).ok()?;
+            let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+            for b in m.as_raw() {
+                hash = (hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+            }
+            let path = dir.join(format!("ai-haze-{hash:016x}.png"));
+            m.save(&path).ok()?;
+            Some((path.to_string_lossy().into_owned(), span))
+        });
         let (references, ref_err) = if hits.is_empty() {
             (Vec::new(), None)
         } else {
@@ -119,6 +137,7 @@ impl<'a> EditSession<'a> {
             controls,
             masks,
             spans,
+            haze,
             frame_jpeg,
             notes,
             rounds: Cell::new(0),
@@ -161,6 +180,7 @@ impl<'a> EditSession<'a> {
             adjusting: self.adjusting,
             areas: &self.measured.looks,
             spans: &self.spans,
+            haze: self.haze.as_ref().map(|(_, s)| *s),
             controls: &self.controls,
             masks: &self.masks,
             direction: self.direction,
@@ -190,14 +210,15 @@ impl<'a> EditSession<'a> {
     pub(crate) fn lay(&self, reply: edits::EditReply) -> Result<EditOutcome> {
         let mut notes = self.notes.clone();
         let mut applied = edit_apply::apply(&self.start, &reply)?;
+        applied.bind_bitmap(super::super::edit_haze::HAZE_PLACEHOLDER, self.haze.as_ref().map(|(p, _)| p.as_str()));
         let uncut = applied.resolve_masks(|r| (self.tools.masks)(self.raw, r))?;
         applied.soften(&|path, geometry| self.refine_cut(path, geometry));
         let edited = applied.dosed(&applied.initial())?;
         let small = &self.small;
         let render = |r: &EditRecipe| -> Result<image::DynamicImage> { Ok(crate::render::develop_preview(small, &super::without_framing(r))) };
         let global = applied.groups.iter().position(|g| g.kind == GroupKind::Global).unwrap_or(usize::MAX);
-        let mut goals = super::area_goals(&self.measured, &self.targets, &reply, global);
         let (mask_goals, mut coverage) = super::mask_goals(&applied, &edited, small, &self.measured.lab, &reply);
+        let mut goals = dose::masks_govern(super::area_goals(&self.measured, &self.targets, &reply, global), &mask_goals);
         goals.extend(mask_goals);
         let pixels = self.measured.lab.len();
         let weights_of = |applied: &edit_apply::Applied, coverage: &[(usize, Vec<f32>)]| -> Vec<Vec<f32>> {
@@ -315,11 +336,9 @@ impl<'a> EditSession<'a> {
     /// body under its point ([`keep_body`]), then every cut's hard edge is
     /// softened where the frame is featureless ([`Self::soften`]).
     fn refine_cut(&self, path: &str, geometry: &serde_json::Value) -> Option<String> {
-        let point = (geometry.get("kind").and_then(serde_json::Value::as_str) == Some("ai_mask")
-            && geometry.get("subtype").and_then(serde_json::Value::as_u64) == Some(0))
-        .then(|| Some((geometry.get("ref_x")?.as_f64()? as f32, geometry.get("ref_y")?.as_f64()? as f32)))
-        .flatten();
-        let body = point.and_then(|p| keep_body(path, p));
+        let object = geometry.get("kind").and_then(serde_json::Value::as_str) == Some("ai_mask")
+            && geometry.get("subtype").and_then(serde_json::Value::as_u64) == Some(0);
+        let body = object.then(|| prompt_points(geometry)).filter(|p| !p.is_empty()).and_then(|p| keep_body(path, &p));
         let path_now = body.as_deref().unwrap_or(path);
         self.soften(path_now).or(body)
     }
@@ -333,14 +352,18 @@ impl<'a> EditSession<'a> {
     /// 2026-11-22: a hard line between the navy sky and the haze above the
     /// mesas). The widening is read at the frame's size and only its CHANGE
     /// is carried to the raster's own size, so an edge the frame draws stays
-    /// exactly as cut. A copy is written beside the raster (`-soft.png`);
+    /// exactly as cut. A copy is written beside the raster (`-soft-<hash>.png`);
     /// `None` when nothing is widened or the raster is not in the frame's
     /// shape.
     fn soften(&self, path: &str) -> Option<String> {
-        if path.ends_with("-soft.png") {
-            return None;
-        }
-        let raster = image::open(path).ok()?.to_luma8();
+        // Always from the cut as the segmenter (or the body) left it: a
+        // raster softened by an earlier round or build is softened again
+        // from its original, under the feather that stands now (the road's
+        // mountains carried a round-9 `-soft` and were never feathered where
+        // the guard reads, 2026-11-23).
+        let original = path.split_once("-soft").map(|(head, _)| format!("{head}.png")).filter(|o| std::path::Path::new(o).exists());
+        let source = original.as_deref().unwrap_or(path);
+        let raster = image::open(source).ok()?.to_luma8();
         let (fw, fh) = (self.frame.width(), self.frame.height());
         let (rw, rh) = raster.dimensions();
         if !self.start.quarter_turns.is_multiple_of(4) || ((rw as f32 / rh as f32) - (fw as f32 / fh as f32)).abs() > 0.01 {
@@ -358,8 +381,19 @@ impl<'a> EditSession<'a> {
             let d = change.get_pixel(x, y).0[0] * 510.0 - 255.0;
             image::Luma([(f32::from(raster.get_pixel(x, y).0[0]) + d).round().clamp(0.0, 255.0) as u8])
         });
-        let soft = format!("{}-soft.png", path.strip_suffix(".png").unwrap_or(path));
-        out.save(&soft).ok()?;
+        // Named by its content: a raster an older version names is never
+        // overwritten with a different feather.
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in out.as_raw() {
+            hash = (hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+        }
+        let soft = format!("{}-soft-{:08x}.png", source.strip_suffix(".png").unwrap_or(source), hash as u32);
+        if soft == path {
+            return None;
+        }
+        if !std::path::Path::new(&soft).exists() {
+            out.save(&soft).ok()?;
+        }
         Some(soft)
     }
 
@@ -421,44 +455,96 @@ pub const BODY_NECK: f32 = 0.5;
 /// a sliver of a few pixels is the cut's own ragged edge, not a second thing.
 pub const BODY_MIN_DROP: f32 = 0.05;
 
-/// The BODY of an `ai object` cut under its point `(x, y)` (0..1): the
+/// An `ai` selection's prompt points (0..1): its reference point, then its
+/// gesture's dabs (`d x y`, the AI edit's `also`).
+fn prompt_points(geometry: &serde_json::Value) -> Vec<(f32, f32)> {
+    let mut out: Vec<(f32, f32)> = Vec::new();
+    if let (Some(x), Some(y)) = (geometry.get("ref_x").and_then(serde_json::Value::as_f64), geometry.get("ref_y").and_then(serde_json::Value::as_f64)) {
+        out.push((x as f32, y as f32));
+    }
+    for stroke in geometry.get("gesture").and_then(serde_json::Value::as_array).into_iter().flatten() {
+        for d in stroke.get("dabs").and_then(serde_json::Value::as_str).unwrap_or("").lines() {
+            let f: Vec<f32> = d.split_whitespace().skip(1).filter_map(|v| v.parse().ok()).collect();
+            if d.starts_with("d ") && f.len() == 2 {
+                out.push((f[0], f[1]));
+            }
+        }
+    }
+    out
+}
+
+/// The BODY of an `ai object` cut under its points (0..1): the
 /// segmenter's object is the whole connected thing it sees, a sign with the
 /// poles it stands on, while the reply's point names the board. The body is
-/// the part of the cut that stays connected to the point once everything
-/// thinner than [`BODY_NECK`] of the cut's thickness at the point is eroded
+/// the parts of the cut that stay connected to a point once everything
+/// thinner than [`BODY_NECK`] of the cut's thickness at that point is eroded
 /// away, grown back by the same radius within the cut (an opening by
-/// reconstruction, so the body keeps its own outline). Written beside the
-/// raster (`-body.png`); `None` when the point is outside the cut or the
-/// body is the whole cut (less than [`BODY_MIN_DROP`] removed).
-pub(crate) fn keep_body(path: &str, (x, y): (f32, f32)) -> Option<String> {
-    if path.ends_with("-body.png") || path.ends_with("-soft.png") {
+/// reconstruction, so a body keeps its own outline), one per point, kept
+/// together. Written beside the raster (`-body.png`); `None` when no point is
+/// inside the cut or the bodies are the whole cut (less than
+/// [`BODY_MIN_DROP`] removed).
+pub(crate) fn keep_body(path: &str, points: &[(f32, f32)]) -> Option<String> {
+    if path.ends_with("-body.png") || path.contains("-soft") {
         return None;
     }
     let raster = image::open(path).ok()?.to_luma8();
     let (w, h) = (raster.width() as usize, raster.height() as usize);
     let inside: Vec<bool> = raster.pixels().map(|p| p.0[0] >= 128).collect();
-    let (px, py) = (((x * w as f32) as usize).min(w - 1), ((y * h as f32) as usize).min(h - 1));
-    if !inside[py * w + px] {
+    let outside: Vec<bool> = inside.iter().map(|v| !v).collect();
+    // Each point's body, kept together: the canyon of 2026-11-23 named five
+    // far mesas, and the body under the first alone kept 0.4 % of a 2.8 %
+    // cut.
+    let mut body = vec![false; w * h];
+    let mut any = false;
+    for &(x, y) in points {
+        let (px, py) = (((x * w as f32) as usize).min(w - 1), ((y * h as f32) as usize).min(h - 1));
+        if !inside[py * w + px] || body[py * w + px] {
+            continue;
+        }
+        let Some(part) = body_at(&inside, &outside, w, h, px, py) else { continue };
+        for (b, p) in body.iter_mut().zip(part) {
+            *b |= p;
+        }
+        any = true;
+    }
+    if !any {
         return None;
     }
+    let total = inside.iter().filter(|v| **v).count().max(1);
+    let kept = inside.iter().zip(&body).filter(|(a, b)| **a && **b).count();
+    if (total - kept) as f32 / (total as f32) < BODY_MIN_DROP {
+        return None;
+    }
+    let out = image::GrayImage::from_fn(w as u32, h as u32, |x, y| {
+        let i = y as usize * w + x as usize;
+        image::Luma([if body[i] { raster.get_pixel(x, y).0[0] } else { 0 }])
+    });
+    let to = format!("{}-body.png", path.strip_suffix(".png").unwrap_or(path));
+    out.save(&to).ok()?;
+    Some(to)
+}
+
+/// The body of a cut (`inside`) under one pixel: the part still connected to
+/// it once everything thinner than [`BODY_NECK`] of the cut's thickness
+/// there is eroded, grown back by the same radius (plus 2) within reach.
+fn body_at(inside: &[bool], outside: &[bool], w: usize, h: usize, px: usize, py: usize) -> Option<Vec<bool>> {
     // The cut's thickness at the point: the Chebyshev distance to its edge.
     let mut depth = 0usize;
     'grow: for r in 1..w.max(h) {
         for (dx, dy) in (0..=2 * r).flat_map(|k| [(k, 0), (k, 2 * r), (0, k), (2 * r, k)]) {
             let (sx, sy) = ((px + dx).checked_sub(r), (py + dy).checked_sub(r));
-            let outside = match (sx, sy) {
+            let out = match (sx, sy) {
                 (Some(sx), Some(sy)) if sx < w && sy < h => !inside[sy * w + sx],
                 _ => true,
             };
-            if outside {
+            if out {
                 break 'grow;
             }
         }
         depth = r;
     }
     let radius = ((depth as f32 * BODY_NECK) as usize).max(1);
-    let outside: Vec<bool> = inside.iter().map(|v| !v).collect();
-    let core: Vec<bool> = super::super::dose::dilate(&outside, w, h, radius).into_iter().map(|v| !v).collect();
+    let core: Vec<bool> = super::super::dose::dilate(outside, w, h, radius).into_iter().map(|v| !v).collect();
     if !core[py * w + px] {
         return None;
     }
@@ -487,19 +573,8 @@ pub(crate) fn keep_body(path: &str, (x, y): (f32, f32)) -> Option<String> {
             visit(i + w);
         }
     }
-    let body = super::super::dose::dilate(&reached, w, h, radius + 2);
-    let total = inside.iter().filter(|v| **v).count().max(1);
-    let kept = inside.iter().zip(&body).filter(|(a, b)| **a && **b).count();
-    if (total - kept) as f32 / (total as f32) < BODY_MIN_DROP {
-        return None;
-    }
-    let out = image::GrayImage::from_fn(w as u32, h as u32, |x, y| {
-        let i = y as usize * w + x as usize;
-        image::Luma([if body[i] { raster.get_pixel(x, y).0[0] } else { 0 }])
-    });
-    let to = format!("{}-body.png", path.strip_suffix(".png").unwrap_or(path));
-    out.save(&to).ok()?;
-    Some(to)
+    let grown = super::super::dose::dilate(&reached, w, h, radius + 2);
+    Some(grown.iter().zip(inside).map(|(g, i)| *g && *i).collect())
 }
 
 /// Where a weight is at least a half, as `[left, top, right, bottom]` in

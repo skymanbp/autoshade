@@ -208,7 +208,13 @@ fn ai_geometry(what: &str) -> Result<Value, String> {
 /// Leave `what` (an `ai` area: the sky, the subject) out of mask `m`: a
 /// Subtract component cut by the same segmenter, after its other ones.
 fn exclude(m: &mut Value, what: &str) -> Result<(), String> {
-    let geometry = ai_geometry(what)?;
+    // The haze is the session's own raster, bound once the edits are laid
+    // (`Applied::bind_bitmap`).
+    let geometry = if what == "haze" {
+        json!({"kind": "bitmap", "path": super::edit_haze::HAZE_PLACEHOLDER})
+    } else {
+        ai_geometry(what)?
+    };
     let o = obj(m);
     let list = o.entry("components").or_insert_with(|| json!([]));
     list.as_array_mut().ok_or("its components are not a list")?.push(json!({ "geometry": geometry, "mode": "subtract" }));
@@ -479,6 +485,34 @@ impl Applied {
         Ok(warning)
     }
 
+    /// Point every component that carries the raster `placeholder` at
+    /// `path`, or drop those components when there is none (no haze in this
+    /// photograph): in the edited masks and in their starts alike.
+    pub fn bind_bitmap(&mut self, placeholder: &str, path: Option<&str>) {
+        let fix = |m: &mut Value| {
+            if let Some(list) = m.get_mut("components").and_then(Value::as_array_mut) {
+                match path {
+                    Some(p) => {
+                        for c in list.iter_mut() {
+                            if c["geometry"]["path"] == placeholder {
+                                c["geometry"]["path"] = json!(p);
+                            }
+                        }
+                    }
+                    None => list.retain(|c| c["geometry"]["path"] != placeholder),
+                }
+            }
+        };
+        if let Some(list) = self.edited.get_mut("masks").and_then(Value::as_array_mut) {
+            list.iter_mut().for_each(fix);
+        }
+        for g in &mut self.groups {
+            if let Some(s) = g.mask_start.as_mut() {
+                fix(s);
+            }
+        }
+    }
+
     /// Refine the cut selections of the masks resolved since the last call:
     /// every raster path in their geometry and components goes through
     /// `soft` with its geometry (`None` keeps it). The mask's start is updated alike, so the
@@ -486,12 +520,25 @@ impl Applied {
     pub fn soften(&mut self, soft: &dyn Fn(&str, &Value) -> Option<String>) {
         for g in 0..self.groups.len() {
             let group = &self.groups[g];
-            let (true, false, Some(i)) = (group.resolved, group.softened, group.mask_index) else { continue };
+            // A new selection once cut, and a mask the reply changes: the
+            // adjust of the road darkened the existing mountains' cut, and
+            // its hard edge across the haze held it at half (2026-11-23).
+            let (true, false, Some(i)) = (group.resolved || !group.new_selection, group.softened, group.mask_index) else { continue };
+            // A segmenter's cut (`raster`) and the haze (a `bitmap` the
+            // session made, `edit_haze`); no other bitmap is the engine's to
+            // reshape.
             let swap = |geom: &mut Value| {
-                if let Some(path) = geom.get("raster").and_then(Value::as_str)
+                let key = if geom.get("raster").is_some() {
+                    "raster"
+                } else if geom.get("path").and_then(Value::as_str).is_some_and(|p| p.contains("ai-haze-")) {
+                    "path"
+                } else {
+                    return;
+                };
+                if let Some(path) = geom.get(key).and_then(Value::as_str)
                     && let Some(new) = soft(path, geom)
                 {
-                    geom["raster"] = json!(new);
+                    geom[key] = json!(new);
                 }
             };
             swap(&mut self.edited["masks"][i]["mask"]);

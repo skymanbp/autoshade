@@ -57,25 +57,35 @@ fn box_mean(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
 /// `mask` (at `guide`'s size) with its alpha replaced by its own blur
 /// where its contour crosses the guide smoothly (each smooth tile's weight
 /// spread over a tile, so the feather fades in along the contour too);
-/// `None` when no crossing is smooth.
+/// `None` when no crossing is smooth. Smoothness is read where the seam
+/// guard reads it, on the guide and the mask at the dose's size
+/// (`dose::DOSE_EDGE`): read at the frame's own size the two disagreed, and
+/// a seam the guard held was never feathered.
 pub(crate) fn feather_smooth(guide: &DynamicImage, mask: &GrayImage) -> Option<GrayImage> {
     let (w, h) = (mask.width() as usize, mask.height() as usize);
     if w < 8 || h < 8 || (guide.width() as usize, guide.height() as usize) != (w, h) {
         return None;
     }
-    let alpha: Vec<f32> = mask.pixels().map(|p| f32::from(p.0[0]) / 255.0).collect();
-    let inside: Vec<bool> = alpha.iter().map(|&a| a >= 0.5).collect();
-    let cross = dose::Crossings::of(&inside, w, h)?;
-    let lab = crate::advisor::look::lab_of_image(&guide.to_rgb8());
-    let smooth = cross.smooth(&lab, w, h);
+    let scale = (dose::DOSE_EDGE as f32 / w.max(h) as f32).min(1.0);
+    let (sw, sh) = (((w as f32 * scale).round() as u32).max(8), ((h as f32 * scale).round() as u32).max(8));
+    let small_guide = guide.resize_exact(sw, sh, image::imageops::FilterType::Triangle);
+    let small_mask = image::imageops::resize(mask, sw, sh, image::imageops::FilterType::Triangle);
+    let (sw, sh) = (sw as usize, sh as usize);
+    let inside: Vec<bool> = small_mask.pixels().map(|p| p.0[0] >= 128).collect();
+    let cross = dose::Crossings::of(&inside, sw, sh)?;
+    let lab = crate::advisor::look::lab_of_image(&small_guide.to_rgb8());
+    let smooth = cross.smooth(&lab, sw, sh);
     if !smooth.iter().any(|&s| s) {
         return None;
     }
-    let at: Vec<f32> = (0..w * h).map(|i| if smooth[(i / w / cross.tile) * cross.tw + (i % w) / cross.tile] { 1.0 } else { 0.0 }).collect();
-    let weight = box_mean(&at, w, h, cross.tile / 2);
+    let at: Vec<f32> = (0..sw * sh).map(|i| if smooth[(i / sw / cross.tile) * cross.tw + (i % sw) / cross.tile] { 1.0 } else { 0.0 }).collect();
+    let weight_small = box_mean(&at, sw, sh, cross.tile / 2);
+    let weight_img = image::ImageBuffer::<image::Luma<f32>, Vec<f32>>::from_raw(sw as u32, sh as u32, weight_small)?;
+    let weight = image::imageops::resize(&weight_img, w as u32, h as u32, image::imageops::FilterType::Triangle);
+    let alpha: Vec<f32> = mask.pixels().map(|p| f32::from(p.0[0]) / 255.0).collect();
     let r = ((FEATHER_SHARE * w as f32).ceil() as usize).max(2);
     // Twice a box of half the width: a triangle-like ramp with no corners.
     let blurred = box_mean(&box_mean(&alpha, w, h, r / 2), w, h, r / 2);
-    let out: Vec<f32> = (0..w * h).map(|i| alpha[i] + weight[i] * (blurred[i] - alpha[i])).collect();
+    let out: Vec<f32> = (0..w * h).map(|i| alpha[i] + weight.as_raw()[i] * (blurred[i] - alpha[i])).collect();
     Some(GrayImage::from_fn(w as u32, h as u32, |x, y| image::Luma([(out[(y as usize) * w + x as usize] * 255.0).round().clamp(0.0, 255.0) as u8])))
 }
