@@ -262,7 +262,9 @@ fn the_masks_inside_an_area_govern_it() {
     let goal = |label: &str, weight: Vec<f32>| dose::Goal { label: label.into(), source: dose::Source::Stated, group: 0, weight, start: look, goal: AreaStatement { l: look.l.map(|v| v + 10.0), ab: look.ab } };
     let sky = goal("sky", (0..n).map(|i| if i < 50 { 1.0 } else { 0.0 }).collect());
     let ground = goal("ground", (0..n).map(|i| if i >= 50 { 1.0 } else { 0.0 }).collect());
-    let clouds = goal("clouds", (0..n).map(|i| if i < 40 { 1.0 } else if i < 55 { 0.5 } else { 0.0 }).collect());
+    let mut clouds = goal("clouds", (0..n).map(|i| if i < 40 { 1.0 } else if i < 55 { 0.5 } else { 0.0 }).collect());
+    // A look of its own, not the areas' repeated.
+    clouds.goal.l[2] += 2.0;
     let lab = vec![[50.0f32, 0.0, 0.0]; n];
     let kept = dose::masks_govern(vec![sky, ground], std::slice::from_ref(&clouds), &lab);
     assert!(!kept.iter().any(|g| g.label == "sky"), "the clouds mask governs the sky");
@@ -543,4 +545,75 @@ fn an_area_inside_a_wider_mask_keeps_its_own_look() {
     assert_eq!(road.weight[10], 1.0, "on its whole weight");
     assert_eq!(masks[0].weight[10], 0.0, "the grass is read without the road");
     assert_eq!(masks[0].weight[60], 1.0);
+}
+
+/// A global the reply sets to a value that serializes as its default (the
+/// grayscale switch off, a gray mix at 0) doses and holds: the held recipe
+/// leaves it out, and it is left out, not written as null.
+///
+/// MUTATION: insert the held JSON's value as it stands in `dosed_both` — a
+/// null lands on `convert_to_grayscale` and the held recipe does not parse.
+#[test]
+fn a_global_at_its_default_holds() {
+    let start = EditRecipe::default();
+    let r = EditReply { look: "x".into(), global: vec![set("convert_to_grayscale", 0.0), set("gray_red", 0.0), set("exposure_ev", 0.2)], ..Default::default() };
+    let applied = edit_apply::apply(&start, &r).unwrap();
+    let held = applied.dosed(&applied.initial()).expect("the held recipe parses");
+    assert!(!held.convert_to_grayscale && held.gray_red == 0.0 && (held.exposure_ev - 0.2).abs() < 1e-6);
+}
+
+/// An area whose stated look repeats a mask's is that mask's statement: it
+/// leaves the dose, though the mask covers little of it.
+///
+/// MUTATION: drop the `repeated` filter from `masks_govern` — the subject
+/// keeps its goal and this goes red.
+#[test]
+fn an_area_stating_a_masks_look_again_leaves() {
+    let n = 100;
+    let lab = vec![[40.0f32, 2.0, 2.0]; n];
+    let look = look::measure(&lab, &vec![1.0; n]);
+    let warm = AreaStatement { l: look.l, ab: [[9.0, 12.0]; 3] };
+    let goal = |label: &str, weight: Vec<f32>| dose::Goal { label: label.into(), source: dose::Source::Stated, group: 0, weight, start: look, goal: warm };
+    let subject = goal("subject", vec![1.0; n]);
+    let brick = goal("warm brick building", (0..n).map(|i| if i < 30 { 1.0 } else { 0.0 }).collect());
+    let kept = dose::masks_govern(vec![subject], std::slice::from_ref(&brick), &lab);
+    assert!(kept.is_empty(), "{:?}", kept.iter().map(|g| &g.label).collect::<Vec<_>>());
+}
+
+/// A mask whose stated look is still short of its mark keeps the reply's
+/// own knobs at least as the reply gave them: the dose may add, not cut.
+///
+/// MUTATION: drop the `short` floor from `dose` — the knob that overshoots
+/// one number of a look it cannot reach whole is cut below 1 and this goes
+/// red.
+#[test]
+fn a_short_masks_own_knobs_are_not_cut() {
+    let (w, h) = (48u32, 32u32);
+    let plate = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(w, h, image::Rgb([120, 120, 120])));
+    let start = EditRecipe::default();
+    let mask = crate::advisor::edits::MaskEdit {
+        op: crate::advisor::edits::MaskOp::Add,
+        name: "m".into(),
+        mask: Some(serde_json::json!({"kind": "linear", "zero_x": 0.5, "zero_y": 1.2, "full_x": 0.5, "full_y": 1.1})),
+        range: None,
+        inverted: None,
+        set: vec![set("exposure_ev", 1.0)],
+        curve: None,
+        exclude: None,
+    };
+    let r = EditReply { look: "x".into(), masks: vec![mask], ..Default::default() };
+    let applied = edit_apply::apply(&start, &r).unwrap();
+    let render = |rc: &EditRecipe| -> anyhow::Result<image::DynamicImage> { Ok(crate::render::develop_preview(&plate, rc)) };
+    let start_lab = look::lab_of_image(&render(&start).unwrap().to_rgb8());
+    let weight = vec![1.0f32; (w * h) as usize];
+    let now = look::measure(&start_lab, &weight);
+    // A look a little brighter (the knob overshoots it) and far bluer (no
+    // knob of the reply reaches it): short as a whole.
+    let goal = AreaStatement { l: now.l.map(|v| v + 3.0), ab: [[now.ab[0][0], now.ab[0][1] - 40.0]; 3] };
+    let g = applied.groups.iter().position(|x| matches!(&x.kind, edit_apply::GroupKind::Mask(_))).unwrap();
+    let goals = vec![dose::Goal { label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal }];
+    let guards = dose::Guards::plain(std::slice::from_ref(&weight));
+    let d = dose::dose(&applied, &goals, &start_lab, &guards, &render, dose::Stage::own(&applied)).unwrap();
+    let k = applied.knobs().iter().position(|k| k.key == "exposure_ev").unwrap();
+    assert!(d.factors[k] >= 1.0 - 1e-6, "the reply's exposure was cut to {}", d.factors[k]);
 }

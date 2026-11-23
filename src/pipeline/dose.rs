@@ -302,9 +302,17 @@ pub const GOVERNED_SHARE: f32 = 0.5;
 /// Only a mask no wider than the area ([`WIDER_THAN_AREA`]) governs it: a
 /// wider one is the less specific region, and the area keeps its pixels
 /// from it ([`areas_govern`]).
+///
+/// An area whose stated look IS a mask's (every number within half a unit)
+/// is that mask's statement repeated, and leaves: the city street's adjust
+/// stated one warm look for the subject and for the brick building inside
+/// it, the subject reached 108 % on the pixels around the building, and
+/// the overshoot guard held the building at 65 % (2026-11-23).
 pub fn masks_govern(areas: Vec<Goal>, masks: &[Goal], start_lab: &[[f32; 3]]) -> Vec<Goal> {
+    let repeated = |a: &Goal| masks.iter().any(|m| stated(&m.goal).iter().zip(stated(&a.goal)).all(|(x, y)| (x - y).abs() <= 0.5));
     areas
         .into_iter()
+        .filter(|a| !repeated(a))
         .filter_map(|mut a| {
             let masks: Vec<&Goal> = masks.iter().filter(|m| !wider(m, &a)).collect();
             let free: Vec<f32> = a.weight.iter().enumerate().map(|(i, w)| w * (1.0 - masks.iter().map(|m| m.weight[i]).fold(0.0f32, f32::max))).collect();
@@ -562,7 +570,26 @@ pub fn dose(
     let mut held: Vec<(usize, &'static str)> = Vec::new();
     let mut renders = 1usize;
     let free: Vec<usize> = (0..x.len()).filter(|&k| stage.free.get(k).copied().unwrap_or(false)).collect();
-    let bounds = |k: usize| applied.bounds(k);
+    // A reply knob of a MASK whose stated looks all stand SHORT of their
+    // marks where the stage starts is not dosed below what the reply asked:
+    // cutting it trades the visible change the brief asked for against the
+    // numbers of a look the model states without having measured the
+    // region (the wider check of 2026-11-23: the adjusts' masks read 13 to
+    // 65 % with their knobs cut to as little as a quarter — the sea's
+    // turquoise to its floor because the stated a* was a quarter of what its
+    // swatch gave, while the darker sea the same look asked for could not be
+    // reached at all). A mask carried past its mark is still pulled back.
+    let short: Vec<bool> = (0..n)
+        .map(|g| {
+            let mine: Vec<f32> = goals.iter().zip(&before).filter(|(goal, _)| goal.group == g).map(|(_, p)| *p).collect();
+            matches!(applied.groups[g].kind, GroupKind::Mask(_)) && !mine.is_empty() && mine.iter().all(|p| *p < 1.0)
+        })
+        .collect();
+    let bounds = |k: usize| {
+        let (lo, hi) = applied.bounds(k);
+        let knob = &applied.knobs()[k];
+        if !knob.tool && short[knob.group] { (lo.max(1.0), hi) } else { (lo, hi) }
+    };
     // The goals the free tools were brought for.
     let served: Vec<&str> = free
         .iter()
@@ -748,6 +775,12 @@ pub fn dose(
         }
     }
     let readings = readings_of(goals, &cur.now);
+    if trace {
+        for (g, m) in goals.iter().zip(&cur.now) {
+            let r = |v: [f32; 11]| v.iter().map(|x| format!("{x:.0}")).collect::<Vec<_>>().join(" ");
+            eprintln!("goal {}: start [{}] stated [{}] now [{}]", g.label, r(vector(&g.start)), r(stated(&g.goal)), r(vector(m)));
+        }
+    }
     Ok(Dosed { recipe: cur.recipe, factors: x, readings, renders, held, allowance })
 }
 

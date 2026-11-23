@@ -1922,7 +1922,13 @@ through `pipeline::edit::EditSession`:
    is the less specific region, and its goal is read without the area's
    pixels (`dose::areas_govern`) — a grass gradient over a road stated grey
    was half road, and the dose drove the grass far past its look to bring
-   the mean there. A revision is laid on the start
+   the mean there. An area whose stated look repeats a mask's (every number
+   within half a unit) is that mask's statement and leaves. A MASK whose
+   stated looks all stand short of their marks where a stage starts keeps
+   the reply's own knobs at least at 1 (the dose may add, not cut): the
+   model states a region's look without having measured it, and trading the
+   brief's visible change against a number it cannot reach left the wider
+   check's adjusts timid; a mask past its mark is still pulled back. A revision is laid on the start
    again: a change it makes to a mask the first round ADDED is carried as
    that mask added anew, the change's values over its own
    (`EditSession::carry_earlier`). The
