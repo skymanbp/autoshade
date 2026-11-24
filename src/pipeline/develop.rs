@@ -14,7 +14,9 @@
 //! hint, the result and the dosed edits go back to the same call, the hint's
 //! parts bind the revision's goals, and the revision is kept only when its
 //! check — the first develop shown beside it — judges it the better of the
-//! two. The develop is delivered whatever the verdict
+//! two; the develop delivered carries that check's verdict (one that accepts
+//! a revision no better than the first accepts the first). The develop is
+//! delivered whatever the verdict
 //! ([`lands_whatever_the_verdict`]). At most [`EDIT_MAX_CALLS`]
 //! analysis-model calls; no reverse fit.
 //!
@@ -339,7 +341,17 @@ impl Checked<'_> {
             }
             Ok((_, j2)) => {
                 // Not judged the better of the two; named with the technical
-                // defect the revision has and the first develop had not.
+                // defect the revision has and the first develop had not. The
+                // first develop is delivered with the verdict of the check
+                // that saw BOTH: one that accepts the revision and finds it no
+                // better than the first accepts the first as well (the aurora
+                // of 2026-11-24: revise at the first look, accept at the
+                // second, "no better" — the first was delivered as revise).
+                let verdict = if j2.decision == Decision::Accept {
+                    Verdict { decision: Decision::Accept, reasons: vec![j2.critique.clone()], revised_hint: None }
+                } else {
+                    verdict_of(&j1)
+                };
                 let failed_gate = j1.technical_ok && !j2.technical_ok;
                 let defect = j2.defects.clone().unwrap_or_else(|| "a technical defect the check did not name".into());
                 (self.say)(&if failed_gate {
@@ -359,7 +371,7 @@ impl Checked<'_> {
                     Note::new(keys::EDIT_REVISION_NOT_KEPT, scores(&j1, &j2))
                 };
                 push(&mut held, &mut held_notes, note);
-                (held, verdict_of(&j1), held_notes)
+                (held, verdict, held_notes)
             }
             Err(e) => {
                 Self::note(&mut held, &mut held_notes, &j1);

@@ -321,6 +321,21 @@ fn one_revision_at_most_and_the_better_develop_is_kept() {
     assert!(worse.notes.iter().any(|n| n.key == keys::EDIT_REVISION_NOT_KEPT), "{}", worse.recipe.rationale);
 }
 
+/// The delivered develop carries the verdict of the check that saw both
+/// develops: one that accepts the revision but judges it no better than the
+/// first delivers the first as ACCEPTED — the second look found the two
+/// alike and the revision acceptable.
+///
+/// MUTATION: deliver the first with the first check's verdict whatever the
+/// comparison said — the verdict reads Revise and this goes red.
+#[test]
+fn an_accepted_revision_no_better_than_the_first_delivers_the_first_accepted() {
+    let r = run(vec![exposure(0.3), checked("revise", 60, true, Some("brighter")), exposure(0.6), rechecked("accept", 76, true, false)], Ask::default());
+    assert_eq!(r.recipe.exposure_ev, 0.3, "the first develop is delivered");
+    assert_eq!(r.verdict.decision, Decision::Accept, "as accepted");
+    assert!(r.notes.iter().any(|n| n.key == keys::EDIT_REVISION_NOT_KEPT), "{}", r.recipe.rationale);
+}
+
 /// The dump keeps BOTH checks beside their rounds: the first's verdict and
 /// its hint in words and in parts, the revision's verdict with its
 /// comparison — so a kept or lost revision can be audited afterwards.

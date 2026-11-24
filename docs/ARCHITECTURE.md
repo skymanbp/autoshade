@@ -2078,7 +2078,9 @@ The revision's check sees the FIRST develop beside it (IMAGE 3) and says
 whether the revision is the better of the two against the instruction
 (`better_than_first`); `InstructionJudgement::beats_first` delivers the
 revision only on that verdict — the scores are reported, not compared (the
-bridge's milky revision scored 55 against 42). `EDIT_REVISED` /
+bridge's milky revision scored 55 against 42). The develop delivered carries
+the verdict of that check, which saw both: one that accepts the revision and
+finds it no better than the first delivers the first as accepted. `EDIT_REVISED` /
 `EDIT_REVISION_DEFECT` / `EDIT_REVISION_NOT_KEPT` say which stood, and
 `AUTOSHADE_EDIT_DUMP` saves both checks (`round-<n>/edit-check.json`). At most `EDIT_MAX_CALLS` (4) analysis-model calls; no
 reverse fit. The develop is delivered whatever the verdict
