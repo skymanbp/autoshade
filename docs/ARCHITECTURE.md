@@ -1885,8 +1885,12 @@ through `pipeline::edit::EditSession`:
    no line in it, of the sky's own hue and colourfulness (`HAZE_COLOUR` in
    a* b*) and no more than `HAZE_DARKER` (6 L*) darker than the sky's bottom
    — air brightens toward the horizon, distant land is darker — ending hard
-   on a line and fading over `HAZE_RAMP` where it ends on colour, smoothed
-   sideways; at most `HAZE_MAX_SHARE` (5 %) of the frame) belongs to the
+   on a line and fading over `HAZE_RAMP` where it ends on colour, no column
+   ending more than the seam guard's ring width below either neighbour (cut
+   back, it fades), smoothed sideways; at most `HAZE_MAX_SHARE` (5 %) of the
+   frame; joined to the sky's soft selection with no dip between the two,
+   `edit_haze::join_band`, whose plain union fell to half along the sky's
+   contour and drew a bright line around fogged peaks) belongs to the
    sky: every AI sky cut is joined by it (`-air-` rasters, not feathered),
    so a darkened sky runs on to the land's edge, and every reply mask whose
    coverage lies below it, or that already subtracts a haze (the model's, or

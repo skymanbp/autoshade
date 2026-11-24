@@ -672,3 +672,46 @@ fn a_groups_push_is_read_against_its_start() {
     assert_eq!(applied.push(global)[2], 1.0, "a higher Kelvin warms");
     assert_eq!(applied.push(glow)[2], -1.0, "Temp 40 to 30 cools the glow");
 }
+
+/// The air joins the sky and its band with no dip between them: a column
+/// whose sky fades out above where its band begins is held up between the
+/// two (the darkened fog kept a bright line around the snow peaks).
+///
+/// MUTATION: join the two by a plain per-pixel max in `join_band` — the row
+/// between the sky's fade and the band reads about half and this goes red.
+#[test]
+fn the_air_has_no_dip_between_the_sky_and_its_band() {
+    let (w, h) = (8u32, 40u32);
+    let sky = image::GrayImage::from_fn(w, h, |_, y| image::Luma([match y {
+        0..10 => 255,
+        10..20 => (255 - (y - 10) * 25) as u8,
+        _ => 0,
+    }]));
+    let band = image::GrayImage::from_fn(w, h, |_, y| image::Luma([if (16..30).contains(&y) { 255 } else { 0 }]));
+    let air = super::super::edit_haze::join_band(&band, &sky);
+    assert!((0..30).all(|y| air.get_pixel(3, y).0[0] >= 250), "{:?}", (0..32).map(|y| air.get_pixel(3, y).0[0]).collect::<Vec<_>>());
+    assert_eq!(air.get_pixel(3, 35).0[0], 0, "the land under the band stays out");
+}
+
+/// Neighbouring columns of the haze end at most a ring width apart: a run
+/// of columns that found no edge beside columns that stopped on one is cut
+/// back to a slope, not left as a block with a vertical side.
+///
+/// MUTATION: drop the neighbour limit from `haze_of` — the band's end jumps
+/// from 2 rows to the tallest run at the block's side and this goes red.
+#[test]
+fn the_haze_has_no_step_between_neighbouring_columns() {
+    let (w, h) = (400u32, 250u32);
+    let frame = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| match y {
+        0..75 => image::Rgb([150, 170, 200]),
+        // Left: a line right under the sky; right: featureless air.
+        77..79 if x < 200 => image::Rgb([40, 40, 40]),
+        75..140 => image::Rgb([160, 176, 200]),
+        _ => if (x / 3) % 2 == 0 { image::Rgb([60, 50, 40]) } else { image::Rgb([170, 176, 196]) },
+    }));
+    let sky = image::GrayImage::from_fn(w, h, |_, y| image::Luma([if y < 75 { 255 } else { 0 }]));
+    let (haze, _) = super::super::edit_haze::haze_of(&frame, &sky).expect("a band of air");
+    let end = |x: u32| (75..h).find(|&y| haze.get_pixel(x, y).0[0] < 128).unwrap_or(h) as i64;
+    let worst = (150..260).map(|x| (end(x + 1) - end(x)).abs()).max().unwrap();
+    assert!(worst <= 4, "a step of {worst} rows between neighbouring columns");
+}

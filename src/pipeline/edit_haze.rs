@@ -69,7 +69,9 @@ pub(crate) fn haze_of(frame: &DynamicImage, sky: &GrayImage) -> Option<(GrayImag
     let range = dose::local_range(&l, w, h, r);
     let tallest = ((HAZE_TALLEST * h as f32) as usize).max(1);
     let ramp = ((HAZE_RAMP * h as f32) as usize).max(1);
-    let mut haze = vec![0.0f32; w * h];
+    // Each column's band: from the row under the sky's bottom to the row it
+    // stops at, and whether it stopped on the land's own edge.
+    let mut runs: Vec<Option<(usize, usize, bool)>> = vec![None; w];
     for x in 0..w {
         // The sky's bottom in this column: the end of its run from the top.
         let Some(top) = (0..h).find(|&y| inside[y * w + x]) else { continue };
@@ -104,6 +106,30 @@ pub(crate) fn haze_of(frame: &DynamicImage, sky: &GrayImage) -> Option<(GrayImag
             }
             y += 1;
         }
+        runs[x] = Some((y0, y, on_edge));
+    }
+    // No step between neighbouring columns: a column's band ends at most a
+    // ring width (`r`, the seam guard's own) below where either neighbour's
+    // ends, cut back where it is deeper — the fogged snow peaks of
+    // 2026-11-24 ran some columns 8 % down the white slope beside columns
+    // that stopped at its top, and the darkened sky showed vertical steps.
+    // A column cut back no longer ends on its own edge, so it fades.
+    let mut end: Vec<Option<usize>> = runs.iter().map(|c| c.map(|(_, y, _)| y)).collect();
+    for x in 1..w {
+        if let (Some(e), Some(prev)) = (end[x], end[x - 1]) {
+            end[x] = Some(e.min(prev + r));
+        }
+    }
+    for x in (0..w.saturating_sub(1)).rev() {
+        if let (Some(e), Some(next)) = (end[x], end[x + 1]) {
+            end[x] = Some(e.min(next + r));
+        }
+    }
+    let mut haze = vec![0.0f32; w * h];
+    for x in 0..w {
+        let (Some((y0, stop, edge)), Some(y)) = (runs[x], end[x]) else { continue };
+        let y = y.max(y0 + 1);
+        let on_edge = edge && y == stop;
         for yy in y0 + 1..y {
             haze[yy * w + x] = 1.0;
         }
@@ -130,6 +156,38 @@ pub(crate) fn haze_of(frame: &DynamicImage, sky: &GrayImage) -> Option<(GrayImag
     let span = [l0 as f32 / w as f32, t0 as f32 / h as f32, (r0 + 1) as f32 / w as f32, (b0 + 1) as f32 / h as f32];
     let mask_small = GrayImage::from_fn(w as u32, h as u32, |x, y| image::Luma([(haze[y as usize * w + x as usize] * 255.0).round() as u8]));
     Some((image::imageops::resize(&mask_small, fw, fh, image::imageops::FilterType::Triangle), span))
+}
+
+/// The air raster: the sky's selection (`sky`, soft) and its haze band
+/// (`band`, the same size) with no dip between them. The two are drawn at
+/// different sizes — the band at the dose's, from the row under the sky's
+/// HALF point; the sky's soft edge at the frame's — and their plain union
+/// fell to about half along the sky's contour: the darkened fog of
+/// 2026-11-24 kept a bright line around the snow peaks, a contour of its
+/// own. Per column, a pixel between the sky above it and the band below it
+/// holds at least the lesser of the most of the sky above and the most of
+/// the band below.
+pub(crate) fn join_band(band: &GrayImage, sky: &GrayImage) -> GrayImage {
+    let (w, h) = band.dimensions();
+    let mut out = GrayImage::new(w, h);
+    for x in 0..w {
+        let (mut above, mut below) = (vec![0u8; h as usize], vec![0u8; h as usize]);
+        let mut most = 0u8;
+        for y in 0..h {
+            most = most.max(sky.get_pixel(x, y).0[0]);
+            above[y as usize] = most;
+        }
+        most = 0;
+        for y in (0..h).rev() {
+            most = most.max(band.get_pixel(x, y).0[0]);
+            below[y as usize] = most;
+        }
+        for y in 0..h {
+            let (s, b) = (sky.get_pixel(x, y).0[0], band.get_pixel(x, y).0[0]);
+            out.put_pixel(x, y, image::Luma([s.max(b).max(above[y as usize].min(below[y as usize]))]));
+        }
+    }
+    out
 }
 
 /// How near (CIE76, L* a* b*) to the sky's own colour close by a pixel at

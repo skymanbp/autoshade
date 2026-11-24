@@ -103,7 +103,7 @@ impl<'a> EditSession<'a> {
         // The raster holds the sky's selection AND the haze: one exclusion
         // leaves out all the air above the land.
         let haze = sky.as_ref().and_then(|s| super::super::edit_haze::haze_of(as_it_came.as_ref().unwrap_or(&frame), s).map(|h| (h, s))).and_then(|((band, span), s)| {
-            let m = image::GrayImage::from_fn(band.width(), band.height(), |x, y| image::Luma([band.get_pixel(x, y).0[0].max(s.get_pixel(x, y).0[0])]));
+            let m = super::super::edit_haze::join_band(&band, s);
             let dir = crate::store::develop_dir(raw);
             std::fs::create_dir_all(&dir).ok()?;
             let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
