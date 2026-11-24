@@ -363,7 +363,7 @@ impl<'a> EditSession<'a> {
         let weights = weights_of(&applied, &coverage);
         let select = |g: usize, r: &EditRecipe| selection(&applied, small, g, r);
         let guards = dose::Guards { weights: &weights, ranged: &ranged, select: &select };
-        let mut dosed = dose::dose(&applied, &goals, &self.measured.lab, &guards, &render, dose::Stage { hinted, ..dose::Stage::own(&applied) })?;
+        let mut dosed = dose::dose(&applied, &goals, &self.measured.lab, &guards, &render, dose::Stage { hinted: hinted.clone(), ..dose::Stage::own(&applied) })?;
         let own = dosed.readings.clone();
         stages.push(("its own controls dosed", reading_of(&own)));
         let mut uncut2 = None;
@@ -381,16 +381,18 @@ impl<'a> EditSession<'a> {
                     coverage.push((g, super::coverage_of(&m, i, small, &now)));
                 }
             }
+            let (renders, held) = (dosed.renders, applied.carry_held(&knobs_before, &dosed.held));
+            // The tools are free variables of the SAME solve as the reply's
+            // own knobs (those a guard held stay held): a tool that holds
+            // L95 lets the reply's lift go back up where it was cut for it.
             let stage = dose::Stage {
-                free: applied.knobs().iter().map(|k| k.tool).collect(),
+                free: (0..applied.knobs().len()).map(|k| !held.iter().any(|(h, _)| *h == k)).collect(),
                 from,
-                protect: true,
                 // The engine's masks are allowed what any region is beyond
                 // the reply's own clipping.
                 allowance: Some((0..applied.groups.len()).map(|g| dosed.allowance.get(g).copied().unwrap_or(dose::CLIP_GROWTH_MAX)).collect()),
-                hinted: Vec::new(),
+                hinted,
             };
-            let (renders, held) = (dosed.renders, applied.carry_held(&knobs_before, &dosed.held));
             let weights = weights_of(&applied, &coverage);
             let select = |g: usize, r: &EditRecipe| selection(&applied, small, g, r);
             let guards = dose::Guards { weights: &weights, ranged: &ranged, select: &select };
@@ -647,8 +649,10 @@ impl<'a> EditSession<'a> {
     /// short: into a mask the reply added (its goal), or into a mask of the
     /// engine's own for a base area — the sky (or the ground, the sky
     /// inverted) when a sky was cut, the subject (or the background) when
-    /// one was. The Color swatch tool's hue points at the colour the region
-    /// still lacks. Whether any tool was brought.
+    /// one was; for an area the globals dose, the global stage's tone-region
+    /// tools the reply and the start left unset. The Color swatch tool's hue
+    /// points at the colour the region still lacks. Whether any tool was
+    /// brought.
     fn bring_tools(&self, applied: &mut edit_apply::Applied, goals: &[dose::Goal], dosed: &dose::Dosed) -> bool {
         let before = applied.knobs().len();
         for (goal, reading) in goals.iter().zip(&dosed.readings) {
@@ -662,6 +666,11 @@ impl<'a> EditSession<'a> {
             if goal.group != usize::MAX && applied.groups.get(goal.group).is_some_and(|g| g.takes_tools()) {
                 applied.add_tools(goal.group, lacks, &goal.label);
                 continue;
+            }
+            // An area goal the globals dose: the global stage's tone-region
+            // tools the reply left unset (`edit_apply::is_global_tool`).
+            if goal.group != usize::MAX && applied.groups.get(goal.group).is_some_and(|g| g.kind == GroupKind::Global) {
+                applied.add_global_tools();
             }
             // The engine makes a mask of its own for the SKY alone: the one
             // area a picture's global controls cannot move apart from the

@@ -31,7 +31,7 @@ use anyhow::Result;
 use image::DynamicImage;
 
 use super::edit_apply::{Applied, GroupKind};
-use crate::advisor::control_kind::{kind_of, kind_of_number, Kind};
+use crate::advisor::control_kind::{kind_of, kind_of_number};
 use crate::advisor::look::{self, AreaLook, AreaStatement};
 use crate::recipe::EditRecipe;
 
@@ -151,28 +151,24 @@ fn spill(answered: &[f32], now: &[f32]) -> f32 {
     if base > 0.0 { grown / base } else if grown > 0.0 { f32::INFINITY } else { 0.0 }
 }
 
-/// How much of its way a goal the engine's tools were NOT brought for may
-/// lose to a step of them: the road of 2026-11-22 had its subject area
-/// pushed from 26 % back to 11 % of its way so that the ground and the grass
-/// could move further — tools are brought for a goal, not traded between
-/// goals. Measured on progress (the share of each goal's own way), not on
-/// the bare distance, so a mask inside a larger area (the far mesas inside
-/// the ground) may move that area's mean by its own small share: the canyon
-/// replay's glow changed the ground's distance by more than 1 ΔE while
-/// costing it under 2 % of its way.
+/// THE progress guard, in every stage (the reply's own dose, the engine's
+/// tools beside it): a step may not lower ANY goal's share closed
+/// ([`progress`]) by more than this below its share where the stage
+/// started — a goal the step's tools serve included. A stated look is where
+/// the reply wanted a region; no step buys one goal at another's expense, and
+/// one carried past its look loses share closed like any other miss. The
+/// road of 2026-11-22 had its subject area pushed from 26 % back to 11 % of
+/// its way so that the ground and the grass could move further; the road of
+/// 2026-11-23 dosed its roadside verge past its stated green (chroma 12 ->
+/// 47, neon). Measured on the share of each goal's own way, so a mask inside
+/// a larger area (the far mesas inside the ground) may move that area's mean
+/// by its own small share: the canyon's glow cost the ground about 1 % of
+/// its way. One guard for what an overshoot mark and a protection of the
+/// goals the tools did not serve guarded apart: the mark refused steps that
+/// brought a goal nearer its look (the upper sky of 2026-11-24 closing 40 ->
+/// 41 % while the sky it sat in went 17 -> 28 %), the protection let a
+/// served goal pay.
 pub const PROTECT_PROGRESS: f32 = 0.05;
-
-/// A goal's MARK reaches this share of its way beyond its look: a goal whose
-/// numbers went past what it asks by more ([`sides`]) is past its mark. The
-/// overshoot guard: a step may not carry a goal across it. A stated look is
-/// where the reply wanted a region, not a direction to keep going in: the
-/// road of 2026-11-23 dosed its roadside verge to 117 % of its stated green
-/// (chroma 12 -> 47, neon) because pushing the shared global colour controls
-/// helped other regions more than the overshoot cost. One already past its
-/// mark is simply far from its look, and the solve pulls it in: guarding it
-/// refused every step that moved it a hair (the road's subject at 262 %,
-/// nine knobs held, every other goal stalled).
-pub const PAST_MARK: f32 = 0.1;
 
 /// The seam guard: where the picture itself has no edge across a mask's
 /// boundary (the two sides differ by less than [`SEAM_SMOOTH`] there), the
@@ -196,48 +192,20 @@ pub const SEAM_SMOOTH: f32 = 4.0;
 pub const SEAM_EDGE: f32 = 17.0;
 
 /// Does an engine tool (`key`) answer number `j` of its goal (0..5 the L*
-/// anchors, 5..11 the bands' a* b*), which the reply's own controls OF THAT
-/// NUMBER'S KIND moved by `own` and which still misses by `miss`? A tool
-/// answers the numbers of its own kind (`advisor::control_kind`: a tone tool
-/// the L* anchors, a colour tool the a* b*), and never one the reply's
-/// controls of that kind moved by [`OWN_MIN`] or more the other way — there
-/// the reply asked for it. A number moved only as a BY-PRODUCT of controls
-/// of the other kind (a lift of the shadows turning dusk shadows blue) is
-/// opposed by nothing the reply asked, and the tool corrects it.
-pub fn tool_answers(key: &str, j: usize, own: f32, miss: f64) -> bool {
-    kind_of(key) == Some(kind_of_number(j)) && !(own.abs() >= OWN_MIN && f64::from(own) * miss < 0.0)
+/// anchors, 5..11 the bands' a* b*)? A tool answers the numbers of its own
+/// kind (`advisor::control_kind`: a tone tool the L* anchors, a colour tool
+/// the a* b*). What belongs to the reply is read per CONTROL: a control the
+/// reply set is dosed through its own factor and is never a tool
+/// (`edit_apply::Applied::add_tools`), so no tool reverses the reply on the
+/// same control; every control it left unset is the engine's to use toward
+/// the stated numbers — the people of 2026-11-24, stated mids up and L95 +3,
+/// had their exposure cut to x0.79 because the lift raised L95 by 11 and
+/// nothing could hold the highlights apart. Where a stated number opposes the
+/// reply's own controls, round 17's check drops it before the dose.
+pub fn tool_answers(key: &str, j: usize) -> bool {
+    kind_of(key) == Some(kind_of_number(j))
 }
 
-/// Per goal, the numbers a stage measures it on. Where the reply's own knobs
-/// are dosed and the goal's group takes the engine's tools, a goal is read
-/// only on the numbers of the kinds its group's knobs have
-/// (`advisor::control_kind`): a number of the other kind moves there only as
-/// a by-product, the tools of its kind correct it after, and it does not cut
-/// the knobs that carry what the reply asked. The bridge of 2026-11-24: its
-/// lift (shadows, blacks, exposure) turned the dusk shadows blue, and the
-/// dose cut every lift knob to a quarter to keep them grey. Everywhere else
-/// a goal is read on all eleven.
-fn counted(applied: &Applied, goals: &[Goal], free: &[bool]) -> Vec<[bool; 11]> {
-    let knobs = applied.knobs();
-    let reply = knobs.iter().zip(free).any(|(k, f)| *f && !k.tool);
-    goals
-        .iter()
-        .map(|g| {
-            let tools = applied.groups.get(g.group).is_some_and(|x| x.takes_tools());
-            let kinds: Vec<Option<Kind>> = knobs.iter().filter(|k| k.group == g.group && !k.tool).map(|k| kind_of(&k.key)).collect();
-            if !reply || !tools || kinds.is_empty() || kinds.iter().any(|k| !matches!(k, Some(Kind::Tone | Kind::Colour))) {
-                return [true; 11];
-            }
-            std::array::from_fn(|j| kinds.contains(&Some(kind_of_number(j))))
-        })
-        .collect()
-}
-
-/// The distance from `now` to `goal` over the numbers `counted`.
-fn distance_over(now: &AreaLook, goal: &AreaStatement, counted: &[bool; 11]) -> f32 {
-    let (n, g) = (vector(now), stated(goal));
-    (0..11).filter(|&k| counted[k]).map(|k| (n[k] - g[k]).powi(2)).sum::<f32>().sqrt()
-}
 
 /// A number the reply's own controls moved by at least this much (L* or a*
 /// b*, one anchor or band) has a direction the engine's tools keep.
@@ -304,10 +272,6 @@ pub struct Stage {
     pub free: Vec<bool>,
     /// The factors it starts from.
     pub from: Vec<f32>,
-    /// No goal the free tools were not brought for may lose more than
-    /// [`PROTECT_PROGRESS`] of its way (the engine's tools: each is brought
-    /// for one goal and may not buy it at another's expense).
-    pub protect: bool,
     /// Per group: the clipped share allowed (a later stage keeps the first's
     /// allowance, so stages cannot compound it). `None`: read at `from`.
     pub allowance: Option<Vec<f32>>,
@@ -320,7 +284,7 @@ pub struct Stage {
 impl Stage {
     /// The reply's own knobs, from the edits as given.
     pub fn own(applied: &Applied) -> Self {
-        Stage { free: applied.knobs().iter().map(|k| !k.tool).collect(), from: applied.initial(), protect: false, allowance: None, hinted: Vec::new() }
+        Stage { free: applied.knobs().iter().map(|k| !k.tool).collect(), from: applied.initial(), allowance: None, hinted: Vec::new() }
     }
 }
 
@@ -641,12 +605,11 @@ pub fn dose(
     let n = applied.groups.len();
     // A diagnostic switch: each dose tried, its miss and its progress.
     let trace = crate::config::live_env_os("AUTOSHADE_DOSE_TRACE").is_some();
-    let counted = counted(applied, goals, &stage.free);
     let eval = |f: &[f32]| -> Result<Eval> {
         let recipe = applied.dosed(f)?;
         let lab = look::lab_of_image(&render(&recipe)?.to_rgb8());
         let now: Vec<AreaLook> = goals.iter().map(|g| look::measure(&lab, &g.weight)).collect();
-        let err = now.iter().zip(goals).zip(&counted).map(|((m, g), c)| distance_over(m, &g.goal, c)).sum::<f32>() / goals.len().max(1) as f32;
+        let err = now.iter().zip(goals).map(|(m, g)| distance(m, &g.goal)).sum::<f32>() / goals.len().max(1) as f32;
         if trace {
             let p: Vec<String> = goals.iter().zip(&now).map(|(g, m)| format!("{} {:.0}%", g.label, 100.0 * progress(&g.start, m, &g.goal))).collect();
             eprintln!("dose {f:?}: mean miss {err:.2}, {}", p.join(", "));
@@ -665,7 +628,7 @@ pub fn dose(
             eprintln!("goal {} at the stage's start: start [{}] stated [{}] now [{}]", g.label, numbers(vector(&g.start)), numbers(stated(&g.goal)), numbers(vector(m)));
         }
     }
-    // Each goal's progress where the stage starts: what the protection keeps.
+    // Each goal's progress where the stage starts: what the progress guard keeps.
     let before: Vec<f32> = goals.iter().zip(&cur.now).map(|(g, m)| progress(&g.start, m, &g.goal)).collect();
     let allowance = stage.allowance.unwrap_or_else(|| (0..n).map(|g| clip_growth(&cur.lab, g).max(0.0) + CLIP_GROWTH_MAX).collect());
     let mut held: Vec<(usize, &'static str)> = Vec::new();
@@ -699,51 +662,6 @@ pub fn dose(
         let knob = &applied.knobs()[k];
         if !knob.tool && short[knob.group] { (lo.max(1.0), hi) } else { (lo, hi) }
     };
-    // The goals the free tools were brought for.
-    let served: Vec<&str> = free
-        .iter()
-        .filter(|&&k| applied.knobs()[k].tool)
-        .filter_map(|&k| applied.groups[applied.knobs()[k].group].serves.as_deref())
-        .collect();
-    // Each goal's change by the reply's own controls where the stage starts
-    // (the tools' stage starts where the reply's own dose ended): a tool adds
-    // where those controls fell short, so it may not push a number back
-    // against the way they moved it ([`OWN_MIN`]).
-    // The change is the goal's OWN group's: its knobs set back to the
-    // start against the stage's start. Read from the goal's start instead,
-    // the canyon's cool globals (Temp 3500 K) made the far mesas bluer and
-    // the rule blocked every warm tool its warm glow mask was owed
-    // (2026-11-23). Only read where a tool is free to move. Each number's
-    // change is its own KIND's (`tool_answers`): the tone numbers' by the
-    // group's tone knobs, the colour numbers' by its colour knobs (a knob of
-    // no known kind counts for both).
-    let any_tool = free.iter().any(|&k| applied.knobs()[k].tool);
-    let mut own: Vec<[f32; 11]> = vec![[0.0; 11]; goals.len()];
-    if any_tool {
-        for (gi, g) in goals.iter().enumerate() {
-            for kind in [Kind::Tone, Kind::Colour] {
-                let mine: Vec<usize> = (0..x.len())
-                    .filter(|&k| {
-                        let knob = &applied.knobs()[k];
-                        knob.group == g.group && !knob.tool && kind_of(&knob.key).is_none_or(|c| c == kind)
-                    })
-                    .collect();
-                if mine.is_empty() {
-                    continue;
-                }
-                let mut without = x.clone();
-                for &k in &mine {
-                    without[k] = 0.0;
-                }
-                let e = eval(&without)?;
-                renders += 1;
-                let (n, w) = (vector(&cur.now[gi]), vector(&e.now[gi]));
-                for j in (0..11).filter(|&j| kind_of_number(j) == kind) {
-                    own[gi][j] = n[j] - w[j];
-                }
-            }
-        }
-    }
     if !goals.is_empty() && !free.is_empty() {
         // A knob whose step a guard refuses at every length is held where
         // it is and the rest solved again without it: the global exposure
@@ -757,9 +675,7 @@ pub fn dose(
         while rounds < DOSE_ROUNDS && !free.is_empty() {
             let base = cur.numbers();
             let target: Vec<f32> = goals.iter().flat_map(|g| stated(&g.goal)).collect();
-            // A number the stage does not read (`counted`) is no residual.
-            let read: Vec<bool> = counted.iter().flatten().copied().collect();
-            let r: Vec<f64> = target.iter().zip(&base).zip(&read).map(|((t, b), c)| if *c { f64::from(t - b) } else { 0.0 }).collect();
+            let r: Vec<f64> = target.iter().zip(&base).map(|(t, b)| f64::from(t - b)).collect();
             // Each free knob's response, a step further (back, at its end).
             let (mut jac, mut cols) = (Vec::new(), Vec::new());
             for &k in &free {
@@ -770,31 +686,20 @@ pub fn dose(
                 probe[k] += h;
                 let e = eval(&probe)?;
                 renders += 1;
-                let mut col: Vec<f64> =
-                    e.numbers().iter().zip(&base).zip(&read).map(|((a, b), c)| if *c { f64::from(a - b) / f64::from(h) } else { 0.0 }).collect();
-                // A tool is solved against the goal it was brought for: its
-                // response in the other goals' numbers is not a reason to
-                // move it (the protection below keeps them from paying).
-                if let Some(serves) = applied.knobs()[k].tool.then(|| applied.groups[applied.knobs()[k].group].serves.as_deref()).flatten() {
-                    for (gi, (g, rows)) in goals.iter().zip(col.chunks_mut(11)).enumerate() {
-                        if g.label != serves {
-                            rows.iter_mut().for_each(|v| *v = 0.0);
-                            continue;
-                        }
-                        // The numbers the reply's controls moved one way and
-                        // the goal asks the other: the stated look and the
-                        // controls disagree, and the tool follows the
-                        // controls. The road of 2026-11-23: dehaze made the
-                        // range bluer, the look stated for a mask whose start
-                        // the model never saw asked it less blue, and the
-                        // tools drained the range (saturation -38, tint +49).
-                        // A tone tool answers the goal's tones (its five L*
-                        // anchors), a colour tool its colours (the bands'
-                        // a* b*): solved on every number, Tint +55 darkened
-                        // the road's range (it moves L* a little) and turned
-                        // it violet.
+                let mut col: Vec<f64> = e.numbers().iter().zip(&base).map(|(a, b)| f64::from(a - b) / f64::from(h)).collect();
+                // A tool is solved against the goal it was brought for (a
+                // global tool, brought for every area, against them all):
+                // its response in the other goals' numbers is not a reason
+                // to move it (the progress guard keeps them from paying). A
+                // tone tool answers the goal's tones (its five L* anchors), a
+                // colour tool its colours (the bands' a* b*): solved on every
+                // number, Tint +55 darkened the road's range (it moves L* a
+                // little) and turned it violet (2026-11-23).
+                if applied.knobs()[k].tool {
+                    let serves = applied.groups[applied.knobs()[k].group].serves.as_deref();
+                    for (g, rows) in goals.iter().zip(col.chunks_mut(11)) {
                         for (j, v) in rows.iter_mut().enumerate() {
-                            if !tool_answers(&applied.knobs()[k].key, j, own[gi][j], r[gi * 11 + j]) {
+                            if serves.is_some_and(|s| s != g.label) || !tool_answers(&applied.knobs()[k].key, j) {
                                 *v = 0.0;
                             }
                         }
@@ -862,9 +767,8 @@ pub fn dose(
                         .iter()
                         .zip(e.now.iter().zip(cur.now.iter().zip(&before)))
                         .map(|(g, (a, (c, &b)))| {
-                            let served_now = if served.contains(&g.label.as_str()) { " served" } else { "" };
                             format!(
-                                "{}{served_now} past {:.2}->{:.2} closed {:.0}%->{:.0}% (stage start {:.0}%)",
+                                "{} past {:.2}->{:.2} closed {:.0}%->{:.0}% (stage start {:.0}%)",
                                 g.label,
                                 sides(&g.start, c, &g.goal).1,
                                 sides(&g.start, a, &g.goal).1,
@@ -874,16 +778,13 @@ pub fn dose(
                             )
                         })
                         .collect();
-                    eprintln!("dose step t {t}: miss {:.2} -> {:.2}, clips {clips}, spills {spill_now}, protect {}; {}", cur.err, e.err, stage.protect, goals_now.join("; "));
+                    eprintln!("dose step t {t}: miss {:.2} -> {:.2}, clips {clips}, spills {spill_now}; {}", cur.err, e.err, goals_now.join("; "));
                 }
-                // A step may not carry a goal across its mark ([`PAST_MARK`]);
-                // one already past it is far from its look, and the solve's
-                // own miss pulls it in.
-                let overshoots = goals.iter().zip(e.now.iter().zip(&cur.now)).any(|(g, (a, c))| {
-                    sides(&g.start, c, &g.goal).1 <= PAST_MARK && sides(&g.start, a, &g.goal).1 > PAST_MARK + 1e-3
-                });
-                if overshoots {
-                    guarded = guarded.or(Some("overshooting a stated look"));
+                // THE progress guard ([`PROTECT_PROGRESS`]): no goal loses
+                // more than its small share below where the stage started.
+                let robbed = goals.iter().zip(e.now.iter().zip(&before)).any(|(g, (a, &b))| progress(&g.start, a, &g.goal) < b - PROTECT_PROGRESS);
+                if robbed {
+                    guarded = guarded.or(Some("a goal losing ground"));
                     continue;
                 }
                 let spills = guards.ranged.iter().any(|(g, answered)| spill(answered, &(guards.select)(*g, &e.recipe)) > SPILL_MAX);
@@ -891,11 +792,7 @@ pub fn dose(
                     guarded = Some(if clips { "clipping" } else { "a mask's range taking in more of the picture" });
                     continue;
                 }
-                let robbed = stage.protect
-                    && goals.iter().zip(e.now.iter().zip(&before)).any(|(g, (a, &b))| {
-                        !served.contains(&g.label.as_str()) && progress(&g.start, a, &g.goal) < b - PROTECT_PROGRESS
-                    });
-                if e.err < cur.err && !robbed {
+                if e.err < cur.err {
                     // A step the trust region shortened goes on whatever it
                     // gained: the solve is not done, it was only held back.
                     enough = trusted || cur.err - e.err >= resolve;

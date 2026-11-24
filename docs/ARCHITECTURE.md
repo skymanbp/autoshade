@@ -1936,11 +1936,14 @@ through `pipeline::edit::EditSession`:
    and a result farther than the start reads below 0 and is said in words
    ("moved away from its stated look"); the projection on the way it
    replaced let an overshoot in one number and a drift in another cancel (the
-   bridge's revision read 96 % farther from its look than the start). No
-   step carries a goal across its MARK — `PAST_MARK` (a tenth of its way)
-   beyond the stated numbers it asks to move (`dose::sides`): a stated look
-   is a mark, not a direction; a goal already past it is simply far from its
-   look and the solve's own miss pulls it in. An area whose weight the
+   bridge's revision read 96 % farther from its look than the start). In
+   every stage ONE progress guard holds: a step may not lower any goal's
+   share closed by more than `PROTECT_PROGRESS` (5 points) below its share
+   where the stage started, a goal the step's tools serve included — no goal
+   is bought at another's expense, and a goal carried past its look loses
+   share closed like any other miss (it replaces an overshoot mark, which
+   refused steps that brought a goal nearer its look, and a protection of
+   the goals the tools did not serve). An area whose weight the
    reply's stated masks cover by `GOVERNED_SHARE` (half) or more is governed
    by them (`dose::masks_govern`): its own goal leaves the dose, so a look
    stated for the whole sky does not pull against the masks inside it; an
@@ -1971,7 +1974,8 @@ through `pipeline::edit::EditSession`:
    that moved the picture most and solves the rest again;
 7. a goal the reply's own knobs leave under `dose::SHORT_BELOW` (80 %) of
    its way gets the engine's TOOLS (`edit_apply::MASK_TOOLS`: exposure,
-   contrast, saturation, Temp, Tint and the Color swatch, its hue set toward
+   contrast, the highlights, shadows, whites and blacks, saturation, Temp,
+   Tint and the Color swatch, its hue set toward
    the colour the region lacks — the one control that turns a near-neutral
    surface toward a colour, at the reply's own swatch hue when it set one):
    inside a mask the reply added or changed (from the mask's own values), or
@@ -1979,27 +1983,27 @@ through `pipeline::edit::EditSession`:
    SKY when the globals cannot move it apart from the land ("AI dose: sky",
    no swatch). A ground, a subject or a background is many surfaces, and one
    mask pushing all of it toward the area's mean washes its parts out, so
-   the engine makes none for them. The tools are solved the same way with
-   the reply's knobs held, each against the goal it was brought for alone,
-   each costing `TOOL_RIDGE` per unit squared so the engine adds the least
-   change that gets a region there, and no other goal may lose more than
-   `PROTECT_PROGRESS` (5 %) of its way to them — the reading counts an
-   overshoot as a miss, so pulling an overshot look back is a gain. A tool adds where the reply's own controls fell
-   short. Every control and tool has one KIND (`advisor::control_kind`:
+   the engine makes no mask for them; an area the globals dose gets the
+   global stage's tone-region tools the reply left unset instead (contrast,
+   the highlights to the blacks: `edit_apply::is_global_tool`), solved
+   against every area. What belongs to the reply is read per CONTROL: a
+   control the reply set is dosed through its own factor and is never a
+   tool, so no tool reverses the reply on the same control; every control it
+   left unset is the engine's to use toward the stated numbers. The tools
+   are free variables of the SAME solve as the reply's own knobs (those a
+   guard held stay held), so a highlights tool holding L95 lets the reply's
+   lift go back up where its own dose had cut it — the people of 2026-11-24,
+   stated mids up and L95 +3, had their exposure cut to x0.79 because the
+   lift raised L95 by 11. Each tool is solved against the goal it was
+   brought for alone, costing `TOOL_RIDGE` per unit squared so the engine
+   adds the least change that gets a region there, under the one progress
+   guard. Every control and tool has one KIND (`advisor::control_kind`:
    tone — exposure, contrast, the highlights to the blacks, a tone curve;
    colour — white balance, saturation, the Color swatch, the colour curves,
-   HSL and colour grading; detail — never dosed), and a tool answers only the
-   numbers of its kind (a tone tool the L* anchors, a colour tool the a* b*)
-   and never one the goal's own group's controls OF THAT KIND (the stage
-   against the same with those knobs at their start) moved by `OWN_MIN`
-   (0.5) or more the other way — there the reply asked for it, and the
-   controls stand (`dose::tool_answers`). A number moved only as a
-   BY-PRODUCT of controls of the other kind (a lift of the shadows turning
-   dusk shadows blue) is opposed by nothing the reply asked: in the reply's
-   own dose a goal whose group takes tools is read only on the numbers of
-   its knobs' kinds (`dose::counted`), so the by-product does not cut the
-   knobs that carry the asked change, and the tools of its kind then take it
-   back; an engine mask
+   HSL and colour grading; detail — never dosed), and a tool answers only
+   the numbers of its kind (a tone tool the L* anchors, a colour tool the
+   a* b*: `dose::tool_answers`). No mask carries a curve the dose could solve
+   point by point, so no curve is a tool; an engine mask
    whose tools all stay at 0 is not written, and no control the start had or
    a mask the reply only changed ever gains a tool. A step that clips more
    than `CLIP_GROWTH_MAX` of a region beyond the model's own edit is

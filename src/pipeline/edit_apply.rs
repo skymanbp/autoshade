@@ -97,8 +97,16 @@ pub struct Knob {
     pub tool: bool,
 }
 
-/// The engine's tools inside a new mask: the adjustment, the unit a tool
-/// knob moves it by, and the bounds of that knob in units. Exposure, contrast
+/// The engine's tools: the adjustment, the unit a tool knob moves it by, and
+/// the bounds of that knob in units. A tool is a control the reply did NOT
+/// set on that mask (or in the globals): what the reply set is dosed through
+/// its own factor. The tone-region controls (contrast, the highlights to the
+/// blacks) move one part of the tone scale apart from another — the one way
+/// a stated look that lifts the mids and holds L95 or the black point can be
+/// reached when the reply's own lift moves them together (the people and the
+/// bridge of 2026-11-24, both cut to a timid grey lift). The global stage
+/// takes those alone ([`GLOBAL_TOOLS`]). No mask carries a curve the dose
+/// could solve point by point, so no curve is a tool. Exposure, contrast
 /// and saturation move a region's tones and colourfulness; Temp and Tint
 /// shift its colour along the two white-balance axes; the Color swatch
 /// (`toning_amount`, its hue set toward the colour the region still lacks)
@@ -107,14 +115,26 @@ pub struct Knob {
 /// or a hue slider cannot, since both only scale or turn the colour a pixel
 /// already has. The bounds reach each slider's legal range (`EditRecipe::
 /// clamp` holds the value there).
-pub const MASK_TOOLS: [(&str, f64, f32, f32); 6] = [
+pub const MASK_TOOLS: [(&str, f64, f32, f32); 10] = [
     ("exposure_ev", 0.25, -8.0, 8.0),
     ("contrast", 10.0, -6.0, 6.0),
+    ("highlights", 10.0, -10.0, 10.0),
+    ("shadows", 10.0, -10.0, 10.0),
+    ("whites", 10.0, -10.0, 10.0),
+    ("blacks", 10.0, -10.0, 10.0),
     ("saturation", 10.0, -10.0, 10.0),
     ("temperature", 10.0, -10.0, 10.0),
     ("tint", 10.0, -10.0, 10.0),
     ("toning_amount", 10.0, 0.0, 10.0),
 ];
+
+/// The tools the GLOBAL stage takes for an area goal short of its look: the
+/// tone-region controls of [`MASK_TOOLS`] (the tone kind but exposure, which
+/// moves the whole scale) — the area goals of a picture share the globals, so
+/// only what separates one part of the tone scale from another is brought.
+pub fn is_global_tool(key: &str) -> bool {
+    key != "exposure_ev" && kind_of(key) == Some(Kind::Tone) && MASK_TOOLS.iter().any(|t| t.0 == key)
+}
 
 /// The bounds on a reply's own knob: never cut below a quarter of itself
 /// (the model asked for it; a knob that moves its regions the wrong way is
@@ -479,6 +499,33 @@ impl Applied {
         self.index_knobs();
     }
 
+    /// Bring the global tone-region tools ([`is_global_tool`]) the reply did
+    /// not set into the globals, each at one unit (dosed from 0), solved
+    /// against every area goal (they serve none alone). Whether any was
+    /// brought.
+    pub fn add_global_tools(&mut self) -> bool {
+        let Some(g) = self.groups.iter().position(|x| x.kind == GroupKind::Global) else { return false };
+        let mut tools: Vec<String> = Vec::new();
+        for (key, unit, _, _) in MASK_TOOLS.into_iter().filter(|t| is_global_tool(t.0)) {
+            let group = &self.groups[g];
+            // A control the start already has (an adjust's base, the owner's
+            // own contrast) stays as it was: every control the edits do not
+            // name keeps the start's value, and the engine brings only what
+            // the start leaves at neutral.
+            let set_at_start = self.start.get(key).is_some_and(|v| differs(v, &default_global(key)));
+            if set_at_start || group.keys.iter().any(|k| k == key) || group.tools.iter().any(|k| k == key) {
+                continue;
+            }
+            let from = default_global(key).as_f64().unwrap_or(0.0);
+            obj(&mut self.edited).insert(key.to_string(), json!(from + unit));
+            tools.push(key.to_string());
+        }
+        let any = !tools.is_empty();
+        self.groups[g].tools.extend(tools);
+        self.index_knobs();
+        any
+    }
+
     /// The engine's own mask for an area: an `ai` selection (`what` = sky or
     /// subject, `inverted` for the ground or the background), appended after
     /// every other mask, with its tools at 0. Its group, or why not.
@@ -792,7 +839,7 @@ impl Applied {
         for g in &self.groups {
             match g.kind {
                 GroupKind::Global => {
-                    for k in &g.keys {
+                    for k in g.keys.iter().chain(&g.tools) {
                         take(&mut back, &held_json, k);
                     }
                 }
@@ -871,6 +918,17 @@ impl Applied {
     pub fn describe_tools(&self, recipe: &EditRecipe) -> String {
         let Ok(now) = serde_json::to_value(recipe) else { return String::new() };
         let mut parts = Vec::new();
+        for g in self.groups.iter().filter(|g| g.kind == GroupKind::Global) {
+            let sets: Vec<String> = g
+                .tools
+                .iter()
+                .filter(|k| now[k.as_str()] != self.start.get(k.as_str()).cloned().unwrap_or_else(|| default_global(k)))
+                .map(|k| format!("{k} {}", compact(&now[k.as_str()])))
+                .collect();
+            if !sets.is_empty() {
+                parts.push(format!("the global controls: {}", sets.join(", ")));
+            }
+        }
         for g in &self.groups {
             let GroupKind::Mask(n) = &g.kind else { continue };
             let Some(m) = g.mask_index.and_then(|i| now["masks"].get(i)).filter(|m| m["name"] == json!(n)) else { continue };
@@ -910,7 +968,7 @@ impl Applied {
         for g in &self.groups {
             match &g.kind {
                 GroupKind::Global => {
-                    for k in &g.keys {
+                    for k in g.keys.iter().chain(&g.tools) {
                         changed_leaves(k, self.start.get(k).unwrap_or(&Value::Null), &now[k.as_str()], &mut parts);
                     }
                 }

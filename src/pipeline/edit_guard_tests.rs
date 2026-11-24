@@ -64,12 +64,15 @@ fn set(control: &str, value: f32) -> SetValue {
 
 /// Two goals on one region asking +6 and +30 L* of one knob: the least
 /// squares point between them would carry the first to several times its
-/// way; the overshoot guard holds it at its mark (`PAST_MARK`).
+/// way. The progress guard, in the reply's own dose as in every stage, keeps
+/// the near goal within `PROTECT_PROGRESS` of the share it had where the
+/// stage started.
 ///
-/// MUTATION: drop the overshoot check — the near goal is carried past its
-/// mark and this goes red.
+/// MUTATION: apply the progress guard only where the engine's tools are free
+/// (as the protection was) — the near goal is carried far past its look and
+/// the first assertion goes red.
 #[test]
-fn the_dose_never_carries_a_stated_look_past_its_mark() {
+fn no_step_buys_one_goal_at_anothers_expense() {
     let plate = crate::render::Plate::baked(image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 48, image::Rgb([90, 90, 90]))));
     let render = |r: &EditRecipe| -> Result<image::DynamicImage> { Ok(crate::render::develop_preview(&plate, r)) };
     let start = EditRecipe::default();
@@ -82,11 +85,11 @@ fn the_dose_never_carries_a_stated_look_past_its_mark() {
     let r = EditReply { look: "x".into(), global: vec![set("exposure_ev", 0.2)], ..Default::default() };
     let applied = edit_apply::apply(&start, &r).unwrap();
     let d = dose::dose(&applied, &goals, &start_lab, &dose::Guards::plain(std::slice::from_ref(&weight)), &render, dose::Stage::own(&applied)).unwrap();
-    let near = goals.iter().zip(&d.readings).find(|(g, _)| g.label == "near").map(|(g, r)| (g, r.progress)).unwrap();
-    let now_near = look::measure(&look::lab_of_image(&render(&d.recipe).unwrap().to_rgb8()), &weight);
-    let past = dose::sides(&near.0.start, &now_near, &near.0.goal).1;
-    assert!(past <= dose::PAST_MARK + 0.05, "the near look is not carried past its mark: {past}");
-    assert!(near.1 > 0.5, "but it is reached: {}", near.1);
+    let first = look::measure(&look::lab_of_image(&render(&applied.dosed(&applied.initial()).unwrap()).unwrap().to_rgb8()), &weight);
+    let at_start = dose::progress(&now, &first, &goals[0].goal);
+    let near = d.readings.iter().find(|r| r.label == "near").unwrap().progress;
+    assert!(near >= at_start - dose::PROTECT_PROGRESS - 1e-3, "the near look loses no more than its share: {at_start} -> {near}");
+    assert!(near > 0.5, "and it is reached: {near}");
 }
 
 /// A cut across a featureless frame is feathered (its alpha ramps over the
@@ -128,21 +131,21 @@ fn the_protection_lets_an_overshot_look_come_back_to_its_mark() {
     let goals = vec![dose::Goal { label: "lift".into(), source: dose::Source::Stated, group: 0, weight: weight.clone(), start: now, goal }];
     let r = EditReply { look: "x".into(), global: vec![set("exposure_ev", 0.5)], ..Default::default() };
     let applied = edit_apply::apply(&start, &r).unwrap();
-    let stage = dose::Stage { protect: true, ..dose::Stage::own(&applied) };
+    let stage = dose::Stage::own(&applied);
     let d = dose::dose(&applied, &goals, &start_lab, &dose::Guards::plain(std::slice::from_ref(&weight)), &render, stage).unwrap();
     let p = d.readings[0].progress;
     assert!(p > 0.8, "the overshot look comes back near its mark: {p}");
 }
 
-/// The engine's tools add where the reply's controls fell short and never
-/// push a number back against them: a mask the reply darkened whose stated
-/// look asks it brighter gets no brightening from the tools (Contrast lifts a
-/// light grey).
+/// What belongs to the reply is read per CONTROL: a control the reply set
+/// on a mask is never one of the engine's tools there (it is dosed through
+/// its own factor), and every tone-region and colour control it left unset
+/// is.
 ///
-/// MUTATION: drop the direction check in the tools' columns — the contrast
-/// tool brightens the mask and the last assertion goes red.
+/// MUTATION: let `add_tools` bring a control the reply set — exposure
+/// appears among the tools and the first assertion goes red.
 #[test]
-fn the_engines_tools_never_reverse_the_replys_own_direction() {
+fn a_control_the_reply_set_is_never_a_tool() {
     let plate = crate::render::Plate::baked(image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 48, image::Rgb([200, 200, 200]))));
     let render = |r: &EditRecipe| -> Result<image::DynamicImage> { Ok(crate::render::develop_preview(&plate, r)) };
     let start = EditRecipe::default();
@@ -167,17 +170,13 @@ fn the_engines_tools_never_reverse_the_replys_own_direction() {
     let goal = AreaStatement { l: now.l.map(|v| v + 8.0), ab: now.ab };
     let goals = vec![dose::Goal { label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal }];
     let guards = dose::Guards::plain(std::slice::from_ref(&weight));
-    let own = dose::dose(&applied, &goals, &start_lab, &guards, &render, dose::Stage::own(&applied)).unwrap();
-    let l_of = |f: &[f32], a: &edit_apply::Applied| look::measure(&look::lab_of_image(&render(&a.dosed(f).unwrap()).unwrap().to_rgb8()), &weight).l[2];
-    let l_own = l_of(&own.factors, &applied);
-    let before = applied.knobs().to_vec();
+    let _ = (&goals, &guards, &start_lab);
     applied.add_tools(g, None, "m");
-    let from = applied.carry(&before, &own.factors);
-    let stage = dose::Stage { free: applied.knobs().iter().map(|k| k.tool).collect(), from, protect: true, allowance: None, hinted: Vec::new() };
-    let tools = dose::dose(&applied, &goals, &start_lab, &guards, &render, stage).unwrap();
-    let l_tools = l_of(&tools.factors, &applied);
-    assert!(l_own < now.l[2] - 1.0, "the reply darkened the mask: {l_own} from {}", now.l[2]);
-    assert!(l_tools <= l_own + 0.5, "the tools do not brighten it back: {l_tools} after {l_own}");
+    let tools: Vec<&str> = applied.knobs().iter().filter(|k| k.tool && k.group == g).map(|k| k.key.as_str()).collect();
+    assert!(!tools.contains(&"exposure_ev"), "the reply's exposure is its own: {tools:?}");
+    for key in ["contrast", "highlights", "shadows", "whites", "blacks", "saturation", "temperature", "tint"] {
+        assert!(tools.contains(&key), "{key} is the engine's to use: {tools:?}");
+    }
 }
 
 /// A contour that runs along a tile's border is still read: each tile takes
@@ -211,20 +210,17 @@ fn a_line_between_two_sides_of_one_colour_is_an_edge() {
     assert!(dose::seam_step(&redder, &rimmed, &rimmed, &cov, w, h) < 1e-6, "the rim is an edge");
 }
 
-/// A tone tool answers a goal's L* anchors and a colour tool its a* b*,
-/// and neither a number the reply's controls moved the other way.
+/// A tone tool answers a goal's L* anchors and a colour tool its a* b*.
 ///
 /// MUTATION: let every tool answer every number — Tint answers an L* anchor
 /// (the road's range: Tint +55 to darken it, and it went violet) and the
 /// first assertion goes red.
 #[test]
 fn a_colour_tool_answers_colours_and_a_tone_tool_tones() {
-    assert!(!dose::tool_answers("tint", 2, 0.0, -5.0), "Tint does not darken");
-    assert!(dose::tool_answers("tint", 7, 0.0, 3.0));
-    assert!(dose::tool_answers("exposure_ev", 2, 0.0, -5.0));
-    assert!(!dose::tool_answers("exposure_ev", 9, 0.0, 3.0), "Exposure does not colour");
-    assert!(!dose::tool_answers("saturation", 8, -1.5, 9.0), "the controls made it bluer; no tool makes it less blue");
-    assert!(dose::tool_answers("saturation", 8, -0.2, 9.0), "a number the controls barely moved is open");
+    assert!(!dose::tool_answers("tint", 2), "Tint does not darken");
+    assert!(dose::tool_answers("tint", 7));
+    assert!(dose::tool_answers("highlights", 4));
+    assert!(!dose::tool_answers("highlights", 9), "Highlights do not colour");
 }
 
 /// Two boards joined by a thin bar, a point on each: both bodies stay and
@@ -277,9 +273,9 @@ fn the_masks_inside_an_area_govern_it() {
 /// A goal the reply itself carried past its mark does not freeze the dose:
 /// the other goals still reach theirs.
 ///
-/// MUTATION: guard a goal already past its mark (`PAST_MARK`) against going
-/// further — a step that lifts the mask also lifts the overshot half a hair,
-/// is refused, a knob is held and the second goal stays short.
+/// MUTATION: guard a goal already past its look against going any further
+/// (no share at all) — a step that lifts the mask also lifts the overshot
+/// half a hair, is refused, a knob is held and the second goal stays short.
 #[test]
 fn a_look_the_reply_overshot_does_not_freeze_the_others() {
     let plate = crate::render::Plate::baked(image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 48, image::Rgb([90, 90, 90]))));
@@ -302,10 +298,15 @@ fn a_look_the_reply_overshot_does_not_freeze_the_others() {
     ];
     let weights = vec![left.clone(), right.clone()];
     let d = dose::dose(&applied, &goals, &start_lab, &dose::Guards::plain(&weights), &render, dose::Stage::own(&applied)).unwrap();
-    // Reached in its midtones: its darkest anchor sits in the mask's feather,
-    // which the share of the distance closed counts as a miss.
-    let now = look::measure(&look::lab_of_image(&render(&d.recipe).unwrap().to_rgb8()), &right);
-    assert!((now.l[2] - goals[1].goal.l[2]).abs() < 2.0, "the mask goal is reached: L* {} of {}", now.l[2], goals[1].goal.l[2]);
+    // The mask's lift spills a little over the overshot half (its feather):
+    // the progress guard lets that half lose its small share and no more,
+    // and the mask goal still goes on.
+    let first = applied.dosed(&applied.initial()).unwrap();
+    let lab0 = look::lab_of_image(&render(&first).unwrap().to_rgb8());
+    let at = |gi: usize| dose::progress(&goals[gi].start, &look::measure(&lab0, &goals[gi].weight), &goals[gi].goal);
+    let p = |l: &str| d.readings.iter().find(|x| x.label == l).unwrap().progress;
+    assert!(p("right") >= at(1) + 0.08, "the mask goal goes on: {} -> {}", at(1), p("right"));
+    assert!(p("left") >= at(0) - dose::PROTECT_PROGRESS - 1e-3, "the overshot half loses no more than its share: {} -> {}", at(0), p("left"));
 }
 
 /// The haze is the edgeless air of the sky's own colour joined to the sky's
@@ -811,15 +812,14 @@ fn the_checks_hint_binds_the_revision_by_the_controls_rule() {
     assert!(super::hint_goal("bridge", start, vec![1.0; 50], 0, &start, &hint).is_none(), "nothing broken, nothing bound");
 }
 
-/// A lift whose colour shift is a by-product does not cut the lift, and the
-/// colour tools take the shift back: on a dark blue frame a mask's exposure
-/// lift also deepens the blue; its stated look asks the lift with the colour
-/// held. The reply's own dose reads that goal on its tones (its knob's kind)
-/// and keeps the lift; the tools then answer the colour, which no colour
-/// control of the reply moved.
+/// A lift whose colour shift is a by-product keeps the lift, and the colour
+/// tools take the shift back: on a dark blue frame a mask's exposure lift
+/// also deepens the blue; its stated look asks the lift with the colour
+/// held. The tools are free variables of the same solve as the reply's own
+/// knob, so the exposure goes back to the lift while they hold the colour.
 ///
-/// MUTATION: read every goal on all eleven numbers in `counted` — the blue
-/// the lift brings cuts the exposure below its stated lift and the first
+/// MUTATION: free only the tools in the second stage (the reply's knobs held
+/// where its own dose cut them) — the exposure stays cut and the first
 /// assertion goes red.
 #[test]
 fn a_by_product_drift_does_not_cut_the_lift_and_the_tools_take_it_back() {
@@ -850,15 +850,66 @@ fn a_by_product_drift_does_not_cut_the_lift_and_the_tools_take_it_back() {
     let goals = vec![dose::Goal { label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal }];
     let guards = dose::Guards::plain(std::slice::from_ref(&weight));
     let own = dose::dose(&applied, &goals, &start_lab, &guards, &render, dose::Stage::own(&applied)).unwrap();
-    let k = applied.knobs().iter().position(|k| k.key == "exposure_ev").unwrap();
-    assert!(own.factors[k] >= 0.9, "the lift is kept: x{}", own.factors[k]);
     let b_of = |f: &[f32], a: &edit_apply::Applied| look::measure(&look::lab_of_image(&render(&a.dosed(f).unwrap()).unwrap().to_rgb8()), &weight).ab[1][1];
     let b_own = b_of(&own.factors, &applied);
     let before = applied.knobs().to_vec();
     applied.add_tools(g, None, "m");
     let from = applied.carry(&before, &own.factors);
-    let stage = dose::Stage { free: applied.knobs().iter().map(|k| k.tool).collect(), from, protect: true, allowance: None, hinted: Vec::new() };
+    let stage = dose::Stage { free: vec![true; applied.knobs().len()], from, allowance: None, hinted: Vec::new() };
     let tools = dose::dose(&applied, &goals, &start_lab, &guards, &render, stage).unwrap();
+    let k = applied.knobs().iter().position(|k| k.key == "exposure_ev" && !k.tool).unwrap();
+    assert!(tools.factors[k] >= 0.9, "the lift is kept: x{} (its own dose x{})", tools.factors[k], own.factors[k]);
     let b_tools = b_of(&tools.factors, &applied);
     assert!((b_tools - now.ab[1][1]).abs() < (b_own - now.ab[1][1]).abs() - 1.0, "the tools take the blue back: {} -> {} (start {})", b_own, b_tools, now.ab[1][1]);
+}
+
+/// A stated look that lifts the mids and HOLDS the highlights, on a mask the
+/// reply lifts with exposure (which moves both): the engine's tone-region
+/// tools hold L95 apart while the reply's exposure carries the mids — the
+/// people of 2026-11-24 stopped at 57 % with their exposure cut to x0.79.
+///
+/// MUTATION: take the tone-region controls out of `MASK_TOOLS` — the mids
+/// and L95 can only move together, the solve stops short and the share
+/// assertion goes red.
+#[test]
+fn the_tone_tools_hold_one_part_of_the_scale_while_the_lift_carries_another() {
+    let (w, h) = (64u32, 32u32);
+    let plate = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, _| {
+        let v = (20 + x * 3) as u8;
+        image::Rgb([v, v, v])
+    }));
+    let render = |rc: &EditRecipe| -> anyhow::Result<image::DynamicImage> { Ok(crate::render::develop_preview(&plate, rc)) };
+    let start = EditRecipe::default();
+    let mask = crate::advisor::edits::MaskEdit {
+        op: crate::advisor::edits::MaskOp::Add,
+        name: "people".into(),
+        mask: Some(serde_json::json!({"kind": "linear", "zero_x": 0.5, "zero_y": 1.2, "full_x": 0.5, "full_y": 1.1})),
+        range: None,
+        inverted: None,
+        set: vec![set("exposure_ev", 0.5)],
+        curve: None,
+        exclude: None,
+    };
+    let start_lab = look::lab_of_image(&render(&start).unwrap().to_rgb8());
+    let weight = vec![1.0f32; (w * h) as usize];
+    let now = look::measure(&start_lab, &weight);
+    let mut applied = edit_apply::apply(&start, &EditReply { look: "x".into(), masks: vec![mask], ..Default::default() }).unwrap();
+    let lifted = look::measure(&look::lab_of_image(&render(&applied.dosed(&applied.initial()).unwrap()).unwrap().to_rgb8()), &weight);
+    // The mids as the lift takes them, the highlights and the black point
+    // held where they start.
+    let goal = AreaStatement { l: [now.l[0], lifted.l[1], lifted.l[2], lifted.l[3], now.l[4]], ab: now.ab };
+    assert!(lifted.l[4] - now.l[4] >= 4.0, "the premise: the lift raises L95 too ({} -> {})", now.l[4], lifted.l[4]);
+    let g = applied.groups.iter().position(|x| matches!(&x.kind, edit_apply::GroupKind::Mask(_))).unwrap();
+    let goals = vec![dose::Goal { label: "people".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal }];
+    let guards = dose::Guards::plain(std::slice::from_ref(&weight));
+    let own = dose::dose(&applied, &goals, &start_lab, &guards, &render, dose::Stage::own(&applied)).unwrap();
+    let before = applied.knobs().to_vec();
+    applied.add_tools(g, None, "people");
+    let from = applied.carry(&before, &own.factors);
+    let stage = dose::Stage { free: vec![true; applied.knobs().len()], from, allowance: None, hinted: Vec::new() };
+    let joint = dose::dose(&applied, &goals, &start_lab, &guards, &render, stage).unwrap();
+    let (p_own, p_joint) = (own.readings[0].progress, joint.readings[0].progress);
+    assert!(p_joint >= p_own + 0.3, "the tools separate the scale: {p_own} -> {p_joint}");
+    let now_l = look::measure(&look::lab_of_image(&render(&joint.recipe).unwrap().to_rgb8()), &weight).l;
+    assert!((now_l[2] - goals[0].goal.l[2]).abs() < 1.0, "the mids reach their lift: {} of {}", now_l[2], goals[0].goal.l[2]);
 }
