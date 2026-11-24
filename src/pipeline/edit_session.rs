@@ -652,9 +652,10 @@ impl<'a> EditSession<'a> {
     fn bring_tools(&self, applied: &mut edit_apply::Applied, goals: &[dose::Goal], dosed: &dose::Dosed) -> bool {
         let before = applied.knobs().len();
         for (goal, reading) in goals.iter().zip(&dosed.readings) {
-            // Tools add what a region still lacks (`dose::behind`): one past
-            // its look has too much, and its own knobs' dose pulls it in.
-            if !reading.behind {
+            // Tools for a goal still under its mark: which of its numbers each
+            // may answer is `dose::tool_answers`' (never against the reply's
+            // own controls of that kind, a by-product of the other kind yes).
+            if reading.progress >= dose::SHORT_BELOW {
                 continue;
             }
             let lacks = lacking_hue(goal, &dosed.recipe, &self.small);

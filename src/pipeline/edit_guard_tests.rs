@@ -740,7 +740,7 @@ fn the_reading_is_the_share_of_the_distance_closed() {
     assert!((p(&at(15.0, 0.0)) - 0.5).abs() < 1e-3, "half as far again reads 50 %: {}", p(&at(15.0, 0.0)));
     assert!(p(&at(10.0, 8.0)) < 0.5, "on the look's L* with a drift in b*: {}", p(&at(10.0, 8.0)));
     assert!(p(&at(-5.0, 0.0)) < 0.0, "farther than the start");
-    let r = dose::Reading { label: "bridge".into(), source: dose::Source::Stated, progress: p(&at(-5.0, 0.0)), behind: false, short: None };
+    let r = dose::Reading { label: "bridge".into(), source: dose::Source::Stated, progress: p(&at(-5.0, 0.0)), short: None };
     assert_eq!(r.line(), "bridge: moved away from its stated look");
     assert_eq!(dose::sides(&start, &at(15.0, 0.0), &goal).0, 0.0, "past, not behind");
     assert!(!dose::behind(&start, &at(25.0, 0.0), &goal), "a look carried far past reads under the mark but is not behind it");
@@ -809,4 +809,56 @@ fn the_checks_hint_binds_the_revision_by_the_controls_rule() {
     let held = super::hint_goal("bridge", start, vec![1.0; 50], 0, &answered, &hint).expect("the answered black point breaks the hold");
     assert_eq!((held.goal.l[0], held.goal.l[1]), (start.l[0], answered.l[1]));
     assert!(super::hint_goal("bridge", start, vec![1.0; 50], 0, &start, &hint).is_none(), "nothing broken, nothing bound");
+}
+
+/// A lift whose colour shift is a by-product does not cut the lift, and the
+/// colour tools take the shift back: on a dark blue frame a mask's exposure
+/// lift also deepens the blue; its stated look asks the lift with the colour
+/// held. The reply's own dose reads that goal on its tones (its knob's kind)
+/// and keeps the lift; the tools then answer the colour, which no colour
+/// control of the reply moved.
+///
+/// MUTATION: read every goal on all eleven numbers in `counted` — the blue
+/// the lift brings cuts the exposure below its stated lift and the first
+/// assertion goes red.
+#[test]
+fn a_by_product_drift_does_not_cut_the_lift_and_the_tools_take_it_back() {
+    let (w, h) = (48u32, 32u32);
+    // A dark blue ramp (the bands need a spread of L*).
+    let plate = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, _| image::Rgb([(10 + x / 2) as u8, (14 + x / 2) as u8, (30 + x) as u8])));
+    let render = |rc: &EditRecipe| -> anyhow::Result<image::DynamicImage> { Ok(crate::render::develop_preview(&plate, rc)) };
+    let start = EditRecipe::default();
+    let mask = |ev: f32| crate::advisor::edits::MaskEdit {
+        op: crate::advisor::edits::MaskOp::Add,
+        name: "m".into(),
+        mask: Some(serde_json::json!({"kind": "linear", "zero_x": 0.5, "zero_y": 1.2, "full_x": 0.5, "full_y": 1.1})),
+        range: None,
+        inverted: None,
+        set: vec![set("exposure_ev", ev)],
+        curve: None,
+        exclude: None,
+    };
+    let start_lab = look::lab_of_image(&render(&start).unwrap().to_rgb8());
+    let weight = vec![1.0f32; (w * h) as usize];
+    let now = look::measure(&start_lab, &weight);
+    let lifted_applied = edit_apply::apply(&start, &EditReply { look: "x".into(), masks: vec![mask(1.0)], ..Default::default() }).unwrap();
+    let lifted = look::measure(&look::lab_of_image(&render(&lifted_applied.dosed(&lifted_applied.initial()).unwrap()).unwrap().to_rgb8()), &weight);
+    assert!((lifted.ab[1][1] - now.ab[1][1]).abs() >= 2.0, "the premise: the lift shifts the blue ({} -> {})", now.ab[1][1], lifted.ab[1][1]);
+    let goal = AreaStatement { l: lifted.l, ab: now.ab };
+    let mut applied = edit_apply::apply(&start, &EditReply { look: "x".into(), masks: vec![mask(1.0)], ..Default::default() }).unwrap();
+    let g = applied.groups.iter().position(|x| matches!(&x.kind, edit_apply::GroupKind::Mask(_))).unwrap();
+    let goals = vec![dose::Goal { label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal }];
+    let guards = dose::Guards::plain(std::slice::from_ref(&weight));
+    let own = dose::dose(&applied, &goals, &start_lab, &guards, &render, dose::Stage::own(&applied)).unwrap();
+    let k = applied.knobs().iter().position(|k| k.key == "exposure_ev").unwrap();
+    assert!(own.factors[k] >= 0.9, "the lift is kept: x{}", own.factors[k]);
+    let b_of = |f: &[f32], a: &edit_apply::Applied| look::measure(&look::lab_of_image(&render(&a.dosed(f).unwrap()).unwrap().to_rgb8()), &weight).ab[1][1];
+    let b_own = b_of(&own.factors, &applied);
+    let before = applied.knobs().to_vec();
+    applied.add_tools(g, None, "m");
+    let from = applied.carry(&before, &own.factors);
+    let stage = dose::Stage { free: applied.knobs().iter().map(|k| k.tool).collect(), from, protect: true, allowance: None, hinted: Vec::new() };
+    let tools = dose::dose(&applied, &goals, &start_lab, &guards, &render, stage).unwrap();
+    let b_tools = b_of(&tools.factors, &applied);
+    assert!((b_tools - now.ab[1][1]).abs() < (b_own - now.ab[1][1]).abs() - 1.0, "the tools take the blue back: {} -> {} (start {})", b_own, b_tools, now.ab[1][1]);
 }

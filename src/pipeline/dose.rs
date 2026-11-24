@@ -31,6 +31,7 @@ use anyhow::Result;
 use image::DynamicImage;
 
 use super::edit_apply::{Applied, GroupKind};
+use crate::advisor::control_kind::{kind_of, kind_of_number, Kind};
 use crate::advisor::look::{self, AreaLook, AreaStatement};
 use crate::recipe::EditRecipe;
 
@@ -63,12 +64,12 @@ pub const READING_RESOLUTION: f32 = 0.01;
 /// for no change worth dosing: a judge cannot see it.
 pub const GOAL_MIN_DISTANCE: f32 = 2.0;
 
-/// A goal the reply's own knobs leave under this share of its way, behind
-/// its look rather than past it ([`behind`]), is SHORT: the engine brings
-/// its tools for it
-/// (`edit_session`). Four fifths: the cafe dump's sign stopped at 49 % with
-/// its saturation at 100, the canyon's sky at 41 % with only global knobs to
-/// move it — both plainly short of what the model said it wanted; a goal at
+/// A goal the reply's own knobs leave under this share of its way is SHORT:
+/// the engine brings its tools for it (`edit_session`; which numbers each
+/// tool may answer is [`tool_answers`]'s), and a mask behind its look
+/// ([`behind`]) keeps the floor under its own knobs. Four fifths: the cafe
+/// dump's sign stopped at 49 % with its saturation at 100, the canyon's sky
+/// at 41 % with only global knobs to move it — both plainly short of what the model said it wanted; a goal at
 /// 80 % reads as carried out. Both were short along their way, where the
 /// share of the distance closed and the old reading (the projection on the
 /// way) are the same number, so the mark carries over.
@@ -194,17 +195,48 @@ pub const SEAM_SMOOTH: f32 = 4.0;
 /// sign's rim, a pole's side and a mountain's ridge 20 to 64 (2026-11-23).
 pub const SEAM_EDGE: f32 = 17.0;
 
-/// The engine's tools that answer a goal's tones; the rest (saturation,
-/// Temp, Tint, the Color swatch) answer its colours.
-pub const TONE_TOOLS: [&str; 2] = ["exposure_ev", "contrast"];
-
 /// Does an engine tool (`key`) answer number `j` of its goal (0..5 the L*
-/// anchors, 5..11 the bands' a* b*), which the reply's own controls moved by
-/// `own` and which still misses by `miss`? A tone tool answers tones, a
-/// colour tool colours, and neither a number the controls moved by
-/// [`OWN_MIN`] or more the other way.
+/// anchors, 5..11 the bands' a* b*), which the reply's own controls OF THAT
+/// NUMBER'S KIND moved by `own` and which still misses by `miss`? A tool
+/// answers the numbers of its own kind (`advisor::control_kind`: a tone tool
+/// the L* anchors, a colour tool the a* b*), and never one the reply's
+/// controls of that kind moved by [`OWN_MIN`] or more the other way — there
+/// the reply asked for it. A number moved only as a BY-PRODUCT of controls
+/// of the other kind (a lift of the shadows turning dusk shadows blue) is
+/// opposed by nothing the reply asked, and the tool corrects it.
 pub fn tool_answers(key: &str, j: usize, own: f32, miss: f64) -> bool {
-    (j < 5) == TONE_TOOLS.contains(&key) && !(own.abs() >= OWN_MIN && f64::from(own) * miss < 0.0)
+    kind_of(key) == Some(kind_of_number(j)) && !(own.abs() >= OWN_MIN && f64::from(own) * miss < 0.0)
+}
+
+/// Per goal, the numbers a stage measures it on. Where the reply's own knobs
+/// are dosed and the goal's group takes the engine's tools, a goal is read
+/// only on the numbers of the kinds its group's knobs have
+/// (`advisor::control_kind`): a number of the other kind moves there only as
+/// a by-product, the tools of its kind correct it after, and it does not cut
+/// the knobs that carry what the reply asked. The bridge of 2026-11-24: its
+/// lift (shadows, blacks, exposure) turned the dusk shadows blue, and the
+/// dose cut every lift knob to a quarter to keep them grey. Everywhere else
+/// a goal is read on all eleven.
+fn counted(applied: &Applied, goals: &[Goal], free: &[bool]) -> Vec<[bool; 11]> {
+    let knobs = applied.knobs();
+    let reply = knobs.iter().zip(free).any(|(k, f)| *f && !k.tool);
+    goals
+        .iter()
+        .map(|g| {
+            let tools = applied.groups.get(g.group).is_some_and(|x| x.takes_tools());
+            let kinds: Vec<Option<Kind>> = knobs.iter().filter(|k| k.group == g.group && !k.tool).map(|k| kind_of(&k.key)).collect();
+            if !reply || !tools || kinds.is_empty() || kinds.iter().any(|k| !matches!(k, Some(Kind::Tone | Kind::Colour))) {
+                return [true; 11];
+            }
+            std::array::from_fn(|j| kinds.contains(&Some(kind_of_number(j))))
+        })
+        .collect()
+}
+
+/// The distance from `now` to `goal` over the numbers `counted`.
+fn distance_over(now: &AreaLook, goal: &AreaStatement, counted: &[bool; 11]) -> f32 {
+    let (n, g) = (vector(now), stated(goal));
+    (0..11).filter(|&k| counted[k]).map(|k| (n[k] - g[k]).powi(2)).sum::<f32>().sqrt()
 }
 
 /// A number the reply's own controls moved by at least this much (L* or a*
@@ -243,9 +275,6 @@ pub struct Reading {
     /// target; an overshoot or a drift reads lower; below 0, farther from the
     /// look than the start.
     pub progress: f32,
-    /// Behind its look ([`behind`]): short of it, not past it — the engine
-    /// brings its tools only for such a goal.
-    pub behind: bool,
     /// What it still lacks, in words ("12 L* darker, 6 b* toward blue"),
     /// when it is under [`SHORT_BELOW`] — short of its look, past it or off
     /// it: the words name the way back to it either way.
@@ -612,11 +641,12 @@ pub fn dose(
     let n = applied.groups.len();
     // A diagnostic switch: each dose tried, its miss and its progress.
     let trace = crate::config::live_env_os("AUTOSHADE_DOSE_TRACE").is_some();
+    let counted = counted(applied, goals, &stage.free);
     let eval = |f: &[f32]| -> Result<Eval> {
         let recipe = applied.dosed(f)?;
         let lab = look::lab_of_image(&render(&recipe)?.to_rgb8());
         let now: Vec<AreaLook> = goals.iter().map(|g| look::measure(&lab, &g.weight)).collect();
-        let err = now.iter().zip(goals).map(|(m, g)| distance(m, &g.goal)).sum::<f32>() / goals.len().max(1) as f32;
+        let err = now.iter().zip(goals).zip(&counted).map(|((m, g), c)| distance_over(m, &g.goal, c)).sum::<f32>() / goals.len().max(1) as f32;
         if trace {
             let p: Vec<String> = goals.iter().zip(&now).map(|(g, m)| format!("{} {:.0}%", g.label, 100.0 * progress(&g.start, m, &g.goal))).collect();
             eprintln!("dose {f:?}: mean miss {err:.2}, {}", p.join(", "));
@@ -683,23 +713,35 @@ pub fn dose(
     // start against the stage's start. Read from the goal's start instead,
     // the canyon's cool globals (Temp 3500 K) made the far mesas bluer and
     // the rule blocked every warm tool its warm glow mask was owed
-    // (2026-11-23). Only read where a tool is free to move.
+    // (2026-11-23). Only read where a tool is free to move. Each number's
+    // change is its own KIND's (`tool_answers`): the tone numbers' by the
+    // group's tone knobs, the colour numbers' by its colour knobs (a knob of
+    // no known kind counts for both).
     let any_tool = free.iter().any(|&k| applied.knobs()[k].tool);
     let mut own: Vec<[f32; 11]> = vec![[0.0; 11]; goals.len()];
     if any_tool {
         for (gi, g) in goals.iter().enumerate() {
-            let mine: Vec<usize> = (0..x.len()).filter(|&k| applied.knobs()[k].group == g.group && !applied.knobs()[k].tool).collect();
-            if mine.is_empty() {
-                continue;
+            for kind in [Kind::Tone, Kind::Colour] {
+                let mine: Vec<usize> = (0..x.len())
+                    .filter(|&k| {
+                        let knob = &applied.knobs()[k];
+                        knob.group == g.group && !knob.tool && kind_of(&knob.key).is_none_or(|c| c == kind)
+                    })
+                    .collect();
+                if mine.is_empty() {
+                    continue;
+                }
+                let mut without = x.clone();
+                for &k in &mine {
+                    without[k] = 0.0;
+                }
+                let e = eval(&without)?;
+                renders += 1;
+                let (n, w) = (vector(&cur.now[gi]), vector(&e.now[gi]));
+                for j in (0..11).filter(|&j| kind_of_number(j) == kind) {
+                    own[gi][j] = n[j] - w[j];
+                }
             }
-            let mut without = x.clone();
-            for &k in &mine {
-                without[k] = 0.0;
-            }
-            let e = eval(&without)?;
-            renders += 1;
-            let (n, w) = (vector(&cur.now[gi]), vector(&e.now[gi]));
-            own[gi] = std::array::from_fn(|k| n[k] - w[k]);
         }
     }
     if !goals.is_empty() && !free.is_empty() {
@@ -715,7 +757,9 @@ pub fn dose(
         while rounds < DOSE_ROUNDS && !free.is_empty() {
             let base = cur.numbers();
             let target: Vec<f32> = goals.iter().flat_map(|g| stated(&g.goal)).collect();
-            let r: Vec<f64> = target.iter().zip(&base).map(|(t, b)| f64::from(t - b)).collect();
+            // A number the stage does not read (`counted`) is no residual.
+            let read: Vec<bool> = counted.iter().flatten().copied().collect();
+            let r: Vec<f64> = target.iter().zip(&base).zip(&read).map(|((t, b), c)| if *c { f64::from(t - b) } else { 0.0 }).collect();
             // Each free knob's response, a step further (back, at its end).
             let (mut jac, mut cols) = (Vec::new(), Vec::new());
             for &k in &free {
@@ -726,7 +770,8 @@ pub fn dose(
                 probe[k] += h;
                 let e = eval(&probe)?;
                 renders += 1;
-                let mut col: Vec<f64> = e.numbers().iter().zip(&base).map(|(a, b)| f64::from(a - b) / f64::from(h)).collect();
+                let mut col: Vec<f64> =
+                    e.numbers().iter().zip(&base).zip(&read).map(|((a, b), c)| if *c { f64::from(a - b) / f64::from(h) } else { 0.0 }).collect();
                 // A tool is solved against the goal it was brought for: its
                 // response in the other goals' numbers is not a reason to
                 // move it (the protection below keeps them from paying).
@@ -808,6 +853,29 @@ pub fn dose(
                 let e = eval(&next)?;
                 renders += 1;
                 let clips = (0..n).any(|g| clip_growth(&e.lab, g) > allowance[g]);
+                if trace {
+                    // Each step tried: the miss, each goal's past share and
+                    // share closed before and after it, and the guards'
+                    // inputs, so a refused step can be read afterwards.
+                    let spill_now = guards.ranged.iter().any(|(g, answered)| spill(answered, &(guards.select)(*g, &e.recipe)) > SPILL_MAX);
+                    let goals_now: Vec<String> = goals
+                        .iter()
+                        .zip(e.now.iter().zip(cur.now.iter().zip(&before)))
+                        .map(|(g, (a, (c, &b)))| {
+                            let served_now = if served.contains(&g.label.as_str()) { " served" } else { "" };
+                            format!(
+                                "{}{served_now} past {:.2}->{:.2} closed {:.0}%->{:.0}% (stage start {:.0}%)",
+                                g.label,
+                                sides(&g.start, c, &g.goal).1,
+                                sides(&g.start, a, &g.goal).1,
+                                100.0 * progress(&g.start, c, &g.goal),
+                                100.0 * progress(&g.start, a, &g.goal),
+                                100.0 * b
+                            )
+                        })
+                        .collect();
+                    eprintln!("dose step t {t}: miss {:.2} -> {:.2}, clips {clips}, spills {spill_now}, protect {}; {}", cur.err, e.err, stage.protect, goals_now.join("; "));
+                }
                 // A step may not carry a goal across its mark ([`PAST_MARK`]);
                 // one already past it is far from its look, and the solve's
                 // own miss pulls it in.
@@ -874,7 +942,6 @@ pub fn readings_of(goals: &[Goal], now: &[AreaLook]) -> Vec<Reading> {
                 label: g.label.clone(),
                 source: g.source,
                 progress: p,
-                behind: behind(&g.start, m, &g.goal),
                 short: (p < SHORT_BELOW).then(|| lacking(m, &g.goal)).flatten(),
             }
         })

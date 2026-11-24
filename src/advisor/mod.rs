@@ -14,6 +14,7 @@
 //! (batch, or parallel GPT/Claude) can move this to async later if needed.
 
 pub mod catalogue;
+pub mod control_kind;
 pub mod presets;
 pub mod analysis;
 mod claude;

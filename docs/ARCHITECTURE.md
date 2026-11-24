@@ -1969,8 +1969,8 @@ through `pipeline::edit::EditSession`:
    apart, and a knob held at its range's end stops responding while the
    others take over. A step a guard refuses at every length holds the knob
    that moved the picture most and solves the rest again;
-7. a goal the reply's own knobs leave behind its look (`dose::behind`)
-   gets the engine's TOOLS (`edit_apply::MASK_TOOLS`: exposure,
+7. a goal the reply's own knobs leave under `dose::SHORT_BELOW` (80 %) of
+   its way gets the engine's TOOLS (`edit_apply::MASK_TOOLS`: exposure,
    contrast, saturation, Temp, Tint and the Color swatch, its hue set toward
    the colour the region lacks — the one control that turns a near-neutral
    surface toward a colour, at the reply's own swatch hue when it set one):
@@ -1985,13 +1985,21 @@ through `pipeline::edit::EditSession`:
    change that gets a region there, and no other goal may lose more than
    `PROTECT_PROGRESS` (5 %) of its way to them — the reading counts an
    overshoot as a miss, so pulling an overshot look back is a gain. A tool adds where the reply's own controls fell
-   short: a number the goal's own group of controls (the stage against the
-   same with that group at its start) moved by `OWN_MIN` (0.5) or more one way
-   that the goal asks the other way is left out of the tool's solve (the
-   stated look and the controls disagree, and the tools follow the
-   controls), and a tone tool (`TONE_TOOLS`: exposure, contrast) answers
-   only the goal's L* anchors, a colour tool only its a* b*
-   (`dose::tool_answers`); an engine mask
+   short. Every control and tool has one KIND (`advisor::control_kind`:
+   tone — exposure, contrast, the highlights to the blacks, a tone curve;
+   colour — white balance, saturation, the Color swatch, the colour curves,
+   HSL and colour grading; detail — never dosed), and a tool answers only the
+   numbers of its kind (a tone tool the L* anchors, a colour tool the a* b*)
+   and never one the goal's own group's controls OF THAT KIND (the stage
+   against the same with those knobs at their start) moved by `OWN_MIN`
+   (0.5) or more the other way — there the reply asked for it, and the
+   controls stand (`dose::tool_answers`). A number moved only as a
+   BY-PRODUCT of controls of the other kind (a lift of the shadows turning
+   dusk shadows blue) is opposed by nothing the reply asked: in the reply's
+   own dose a goal whose group takes tools is read only on the numbers of
+   its knobs' kinds (`dose::counted`), so the by-product does not cut the
+   knobs that carry the asked change, and the tools of its kind then take it
+   back; an engine mask
    whose tools all stay at 0 is not written, and no control the start had or
    a mask the reply only changed ever gains a tool. A step that clips more
    than `CLIP_GROWTH_MAX` of a region beyond the model's own edit is

@@ -26,6 +26,7 @@ use crate::recipe::{EditRecipe, LocalAdjustment};
 
 #[path = "edit_apply_values.rs"]
 mod values;
+use crate::advisor::control_kind::{kind_of, Kind};
 use values::{NOT_DOSED, NOT_DOSED_GRADE, changed_leaves, compact, default_global, default_local, differs, lerp, lerp_temperature};
 
 /// What one group of edits is: the globals, or one mask by its name.
@@ -155,13 +156,12 @@ pub(crate) fn colours_disagree(a: &Value, b: &Value) -> bool {
     np > 1e-6 && nq > 1e-6 && (p[0] * q[0] + p[1] * q[1]) / (np * nq) <= 0.5
 }
 
-/// The tone controls other than exposure ([`Applied::moves_other_tones`]).
-const OTHER_TONES: [&str; 5] = ["contrast", "highlights", "shadows", "whites", "blacks"];
-
-/// The controls that change a surface's COLOUR (not its tones): a shape that
-/// sets one is kept off the surfaces the reply cut and colours itself
+/// Is `key` a colour control (`advisor::control_kind`): a shape that sets
+/// one is kept off the surfaces the reply cut and colours itself
 /// ([`Applied::keep_shapes_off_cuts`]).
-pub const SURFACE_COLOUR: [&str; 6] = ["temperature", "tint", "saturation", "hue", "toning_hue", "toning_amount"];
+fn colours_surface(key: &str) -> bool {
+    kind_of(key) == Some(Kind::Colour)
+}
 pub const KNOB_MAX: f32 = 4.0;
 
 /// The edits laid on a start: both recipes as JSON, and the groups.
@@ -557,10 +557,10 @@ impl Applied {
         }
     }
 
-    /// Does group `g` move a tone control other than exposure (contrast, the
-    /// highlights to the blacks, a curve)?
+    /// Does group `g` move a tone control (`advisor::control_kind`) other
+    /// than exposure (contrast, the highlights to the blacks, a tone curve)?
     pub fn moves_other_tones(&self, g: usize) -> bool {
-        self.groups.get(g).is_some_and(|group| group.keys.iter().any(|k| OTHER_TONES.contains(&k.as_str()) || k.contains("curve")))
+        self.groups.get(g).is_some_and(|group| group.keys.iter().any(|k| k != "exposure_ev" && kind_of(k) == Some(Kind::Tone)))
     }
 
     /// The way group `g`'s own controls push its region, per axis (L*, a*,
@@ -618,7 +618,7 @@ impl Applied {
     /// rule, `EditSession::keep_land_out_of_haze`). The groups kept off, as
     /// (shape, cut).
     pub fn keep_shapes_off_cuts(&mut self) -> Vec<(usize, usize)> {
-        let colours = |g: &Group| g.keys.iter().any(|k| SURFACE_COLOUR.contains(&k.as_str()));
+        let colours = |g: &Group| g.keys.iter().any(|k| colours_surface(k));
         let mask_of = |g: &Group| g.mask_index.map(|i| self.edited["masks"][i]["mask"].clone());
         let mut pairs = Vec::new();
         for (s, shape) in self.groups.iter().enumerate() {
