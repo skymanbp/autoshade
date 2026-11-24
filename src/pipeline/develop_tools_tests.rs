@@ -491,12 +491,13 @@ fn the_haze_is_read_on_the_photograph_as_it_came() {
 }
 
 /// A mask brightened by its own exposure under a frame darkened by the
-/// globals may be stated darker than it starts: the axis the globals push
-/// the other way is not read against the mask, and its goal stays; a mask
-/// whose look runs against its own controls alone leaves, and is named.
+/// globals more may be stated darker than it starts: the edits as answered
+/// leave it darker, measured, and its goal stays; a mask whose look runs
+/// against what the edits measurably do to it leaves, and is named.
 ///
-/// MUTATION: read a mask against its own push alone (drop the globals from
-/// `push_of`) — the glow leaves the dose and its reading is missing.
+/// MUTATION: read a mask against its own exposure alone instead of the
+/// measured change (`edit::measured_push`) — the glow leaves the dose and
+/// its reading is missing.
 #[test]
 fn a_masks_look_is_read_against_its_controls_with_the_globals() {
     let patch = |name: &str, ev: f32| MaskEdit {
@@ -521,5 +522,5 @@ fn a_masks_look_is_read_against_its_controls_with_the_globals() {
     pct(&out, "as answered", "glow");
     let out = laid(reply(0.0), None);
     assert!(out.stages.iter().all(|(_, r)| !r.contains("glow")), "{:?}", out.stages);
-    assert!(out.recipe.rationale.contains("its controls brighten it and its look is darker"), "{}", out.recipe.rationale);
+    assert!(out.recipe.rationale.contains("its edits brighten it and its look is darker"), "{}", out.recipe.rationale);
 }

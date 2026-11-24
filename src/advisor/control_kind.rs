@@ -13,8 +13,9 @@
 //!
 //! Read by the dose (`pipeline::dose::tool_answers`, the reply's knobs
 //! against the by-products the tools correct) and by the edit's laying
-//! (`edit_apply::Applied::push`, `moves_other_tones`, the surface-colour
-//! test of `keep_shapes_off_cuts`).
+//! (the global tone tools, the surface-colour test of
+//! `keep_shapes_off_cuts`). It never says which WAY a control moves a
+//! region: that is measured (`pipeline::edit::measured_push`).
 
 /// What a control is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

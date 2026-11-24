@@ -254,29 +254,28 @@ impl<'a> EditSession<'a> {
         let global = applied.groups.iter().position(|g| g.kind == GroupKind::Global).unwrap_or(usize::MAX);
         let (mask_goals, mut coverage) = super::mask_goals(&applied, &edited, small, &self.measured.lab, &reply);
         let areas = super::area_goals(&self.measured, &self.targets, &reply, global);
-        // A stated look that runs against its region's own controls leaves:
-        // the controls stand there (a reference's target is not the model's
-        // statement and is not read so).
+        // The edits AS ANSWERED, measured over each region: the way they move
+        // it is what a stated look and a part of the check's hint are read
+        // against — the response itself, not the controls' kinds (the grass
+        // of 2026-11-24: a white balance and an orange swatch reddened it
+        // while its Tint, the one control its kind called green, greened it a
+        // little; the look stated greener stood against what the edits did).
+        let answered = crate::advisor::look::lab_of_image(&render(&edited)?.to_rgb8());
+        let moved = |g: &dose::Goal| super::measured_push(&g.start, &crate::advisor::look::measure(&answered, &g.weight));
+        // A stated look that runs against the way the edits move its region
+        // leaves: the controls stand there (a reference's target is not the
+        // model's statement and is not read so).
         // The globals serve every area: an area stated against them on an
         // axis is the model's contradiction only when no other area it
-        // states moves WITH them there (a frame darkened for its sky, the
-        // ground stated brighter, is a ground the engine's tools must carry,
-        // not a contradiction).
+        // states moves WITH its own region there (a frame darkened for its
+        // sky, the ground stated brighter, is a ground the engine's tools
+        // must carry, not a contradiction).
         let carried = |g: &dose::Goal, k: usize| {
-            g.group == global && areas.iter().any(|o| o.label != g.label && o.source == dose::Source::Stated && super::moves_with(&o.start, &o.goal, applied.push(global), k))
-        };
-        // A mask's region moves with the globals too: an axis the globals
-        // push the other way is not the mask's to read (the canyon's glow,
-        // brightened by its mask under a frame darkened a stop, is stated
-        // darker than it starts, and rightly).
-        let push_of = |g: &dose::Goal| {
-            let (own, all) = (applied.push(g.group), applied.push(global));
-            let tones = applied.moves_other_tones(global);
-            if g.group == global { own } else { std::array::from_fn(|k| if own[k] * all[k] < 0.0 || (k == 0 && tones) { 0.0 } else { own[k] }) }
+            g.group == global && areas.iter().any(|o| o.label != g.label && o.source == dose::Source::Stated && super::moves_with(&o.start, &o.goal, moved(o), k))
         };
         let against_of = |g: &dose::Goal| {
             (g.source == dose::Source::Stated)
-                .then(|| super::runs_against(&g.start, &g.goal, push_of(g)))
+                .then(|| super::runs_against(&g.start, &g.goal, moved(g)))
                 .flatten()
                 .filter(|(k, _)| !carried(g, *k))
                 .map(|(_, why)| why)
@@ -300,7 +299,6 @@ impl<'a> EditSession<'a> {
         // judge saw what those values did.
         let mut hinted: Vec<usize> = Vec::new();
         if !hint.is_empty() {
-            let answered = crate::advisor::look::lab_of_image(&render(&edited)?.to_rgb8());
             for g in areas.iter_mut().chain(mask_goals.iter_mut()) {
                 let now = crate::advisor::look::measure(&answered, &g.weight);
                 let why = super::bound_by_hint(g, hint, Some(&now));
@@ -348,8 +346,7 @@ impl<'a> EditSession<'a> {
         let reading_of = |readings: &[dose::Reading]| readings.iter().map(dose::Reading::line).collect::<Vec<_>>().join("; ");
         let mut stages: Vec<(&'static str, String)> = Vec::new();
         if !goals.is_empty() {
-            let lab = crate::advisor::look::lab_of_image(&render(&edited)?.to_rgb8());
-            let now: Vec<_> = goals.iter().map(|g| crate::advisor::look::measure(&lab, &g.weight)).collect();
+            let now: Vec<_> = goals.iter().map(|g| crate::advisor::look::measure(&answered, &g.weight)).collect();
             stages.push(("as answered", reading_of(&dose::readings_of(&goals, &now))));
         }
         // The reply's masks confined by a range, with their selections as

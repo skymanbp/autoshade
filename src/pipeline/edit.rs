@@ -472,25 +472,37 @@ fn midtone_change(start: &look::AreaLook, goal: &AreaStatement) -> [f32; 3] {
     [goal.l[2] - start.l[2], goal.ab[1][0] - start.ab[1][0], goal.ab[1][1] - start.ab[1][1]]
 }
 
+/// The way the edits AS ANSWERED moved a region from its `start`, per axis
+/// of its midtones (L*, a*, b*): +1 or -1, 0 where they moved it by less
+/// than [`dose::OWN_MIN`]. The measured response is the one direction the
+/// contradiction rule reads — a stated look against it, a part of the check's
+/// hint against it: the controls' kinds cannot say it (a white balance moves
+/// a* as well as b*, an orange swatch both; a mask's lift under a frame
+/// darkened a stop leaves its region darker).
+pub(crate) fn measured_push(start: &look::AreaLook, answered: &look::AreaLook) -> [f32; 3] {
+    let d = [answered.l[2] - start.l[2], answered.ab[1][0] - start.ab[1][0], answered.ab[1][1] - start.ab[1][1]];
+    d.map(|v| if v >= dose::OWN_MIN { 1.0 } else if v <= -dose::OWN_MIN { -1.0 } else { 0.0 })
+}
+
 /// Does a stated look move WITH `push` on axis `k` by at least [`AGAINST_MIN`]?
 pub(crate) fn moves_with(start: &look::AreaLook, goal: &AreaStatement, push: [f32; 3], k: usize) -> bool {
     let d = midtone_change(start, goal);
     push[k] != 0.0 && d[k] * push[k] > 0.0 && d[k].abs() >= AGAINST_MIN
 }
 
-/// The way a stated look runs against its region's own controls, or `None`:
-/// `push` is their direction per axis (L*, a*, b*; [`edit_apply::Applied::push`]),
-/// and the look's change in the midtones from `start` goes the other way on
-/// an axis they push by at least [`AGAINST_MIN`] — a "warmer" grass stated
-/// cooler. The axis and the words for it. The controls then stand: the goal
-/// leaves the dose.
+/// The way a stated look runs against the edits, or `None`: `push` is the
+/// way the edits as answered moved its region, per axis (L*, a*, b*;
+/// [`measured_push`]), and the look's change in the midtones from `start`
+/// goes the other way on an axis they moved by at least [`AGAINST_MIN`] — a
+/// "warmer" grass stated cooler. The axis and the words for it. The controls
+/// then stand: the goal leaves the dose.
 pub(crate) fn runs_against(start: &look::AreaLook, goal: &AreaStatement, push: [f32; 3]) -> Option<(usize, &'static str)> {
     let d = midtone_change(start, goal);
     // Per axis: what the controls do and what the look does, pushed down and up.
     const WAYS: [[&str; 2]; 3] = [
-        ["its controls darken it and its look is brighter", "its controls brighten it and its look is darker"],
-        ["its controls turn it green and its look is more magenta", "its controls turn it magenta and its look is greener"],
-        ["its controls cool it and its look is warmer", "its controls warm it and its look is cooler"],
+        ["its edits darken it and its look is brighter", "its edits brighten it and its look is darker"],
+        ["its edits turn it green and its look is more magenta", "its edits turn it magenta and its look is greener"],
+        ["its edits cool it and its look is warmer", "its edits warm it and its look is cooler"],
     ];
     (0..3).find(|&k| push[k] != 0.0 && d[k] * push[k] < 0.0 && d[k].abs() >= AGAINST_MIN).map(|k| (k, WAYS[k][usize::from(push[k] > 0.0)]))
 }
@@ -571,3 +583,7 @@ pub(crate) mod tests;
 #[cfg(test)]
 #[path = "edit_guard_tests.rs"]
 mod guard_tests;
+
+#[cfg(test)]
+#[path = "edit_round20_tests.rs"]
+mod round20_tests;

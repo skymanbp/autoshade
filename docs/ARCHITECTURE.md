@@ -1908,14 +1908,13 @@ through `pipeline::edit::EditSession`:
    its measured start over its coverage (`edit::changed`; `Expect::change`):
    the model never saw a mask's region measured, and its absolute guesses
    ran against its own controls. A stated look whose midtones move AGAINST
-   its region's own controls by `AGAINST_MIN` (2) or more on an axis they
-   push (`edit::runs_against`, `Applied::push`: exposure on L* when no
-   other tone moves, Tint and the swatch on a* when the white balance does
-   not move, Temp or the white balance on b*) leaves the dose and is named
-   among the edits not applied — the controls stand; a mask is read only on
-   axes the globals do not push the other way (nor on L* when they move a
-   tone), an area under the globals only when no other stated area moves
-   with them there)
+   the way the edits as answered MEASURABLY move its region, by
+   `AGAINST_MIN` (2) or more on an axis they move by `OWN_MIN` or more
+   (`edit::runs_against` over `edit::measured_push`: the response itself,
+   never the controls' kinds — a white balance and an orange swatch redden a
+   grass whose Tint greens it a little), leaves the dose and is named among
+   the edits not applied — the controls stand; an area under the globals is
+   read so only when no other stated area moves with its own region there)
    and doses every edited
    control — each one a KNOB with its own factor on its delta from the start
    (`edit_apply::Applied::knobs`) — by a bounded, damped Gauss-Newton solve:

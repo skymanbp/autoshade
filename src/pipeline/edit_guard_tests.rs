@@ -640,9 +640,9 @@ fn a_change_is_laid_on_the_measured_start() {
     assert!((g.ab[1][1] - (start.ab[1][1] + 10.0)).abs() < 1e-4);
 }
 
-/// A stated look that runs against its region's own controls is named: a
-/// mask warmed by its Temp with a cooler look; one warmed and stated warmer
-/// is not, nor one whose controls leave b* alone.
+/// A stated look that runs against the way the edits move its region is
+/// named: a region warmed with a cooler look; one warmed and stated warmer
+/// is not, nor one the edits leave alone in b*.
 ///
 /// MUTATION: return `None` from `runs_against` — the cooler grass is not
 /// named and the first assertion goes red.
@@ -655,27 +655,6 @@ fn a_look_against_its_own_controls_is_named() {
     assert!(super::runs_against(&start, &cooler, [0.0, 0.0, 1.0]).is_some_and(|(k, w)| k == 2 && w.contains("cooler")));
     assert!(super::runs_against(&start, &warmer, [0.0, 0.0, 1.0]).is_none());
     assert!(super::runs_against(&start, &cooler, [0.0, 0.0, 0.0]).is_none());
-}
-
-/// The push of a group's own controls: a mask's Temp up warms it (b* +),
-/// the globals' temperature_k up warms the picture.
-///
-/// MUTATION: compare the mask's values against the default in `push`
-/// instead of its start — the glow at Temp 40 changed to 30 reads warmer
-/// and the second assertion goes red.
-#[test]
-fn a_groups_push_is_read_against_its_start() {
-    let start: EditRecipe = serde_json::from_value(serde_json::json!({"temperature_k": 5000.0, "masks": [{
-        "name": "glow", "mask": {"kind": "linear", "zero_x": 0.5, "zero_y": 0.3, "full_x": 0.5, "full_y": 0.1}, "temperature": 40.0
-    }]}))
-    .unwrap();
-    let change = |name: &str, v: f32| crate::advisor::edits::MaskEdit { op: crate::advisor::edits::MaskOp::Change, name: name.into(), mask: None, range: None, inverted: None, set: vec![set("temperature", v)], curve: None, exclude: None };
-    let r = EditReply { look: "x".into(), global: vec![set("temperature_k", 6000.0)], masks: vec![change("glow", 30.0)], ..Default::default() };
-    let applied = edit_apply::apply(&start, &r).unwrap();
-    let global = applied.groups.iter().position(|g| g.kind == edit_apply::GroupKind::Global).unwrap();
-    let glow = applied.groups.iter().position(|g| matches!(&g.kind, edit_apply::GroupKind::Mask(n) if n == "glow")).unwrap();
-    assert_eq!(applied.push(global)[2], 1.0, "a higher Kelvin warms");
-    assert_eq!(applied.push(glow)[2], -1.0, "Temp 40 to 30 cools the glow");
 }
 
 /// The air joins the sky and its band with no dip between them: a column
