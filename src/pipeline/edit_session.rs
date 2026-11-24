@@ -355,7 +355,8 @@ impl<'a> EditSession<'a> {
                 }
             }
         }
-        let mut goals = dose::masks_govern(areas, &mask_goals);
+        let mask_goals = dose::areas_govern(mask_goals, &areas, &self.measured.lab);
+        let mut goals = dose::masks_govern(areas, &mask_goals, &self.measured.lab);
         goals.extend(mask_goals);
         let pixels = self.measured.lab.len();
         let weights_of = |applied: &edit_apply::Applied, coverage: &[(usize, Vec<f32>)]| -> Vec<Vec<f32>> {

@@ -74,7 +74,9 @@ the clouds, lower the blue's luminance (hsl.luminance.blue) or the sky's exposur
 - \"expect\": for each area above that your edits change, and each mask you add or change (by its name), how \
 it should LOOK afterwards in the numbers the engine measures: L* at the five anchors, and (a*, b*) of its \
 shadows, midtones and highlights. For an AREA give ABSOLUTE numbers: its line in THE AREAS above is what it \
-measures NOW - start from it and move the numbers you mean to change. For a MASK, whose pixels nobody has \
+measures NOW - start from it and move the numbers you mean to change. An area's look speaks only for the part of \
+the area outside your masks, measured from the start numbers shown: if that part should stay as it is, the look \
+repeats the start. For a MASK, whose pixels nobody has \
 measured yet, give the CHANGE from what it measures now: \"L\" five changes in L* (+8 clearly brighter, -8 \
 clearly darker, 0 as it is) and each (a*, b*) pair the change in a* and in b* (b* +10 clearly warmer, -10 \
 clearly cooler; a* -10 clearly greener, +10 clearly more magenta). The engine renders your edits, MEASURES each \
