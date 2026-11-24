@@ -570,8 +570,11 @@ pub fn dose(
     let mut held: Vec<(usize, &'static str)> = Vec::new();
     let mut renders = 1usize;
     let free: Vec<usize> = (0..x.len()).filter(|&k| stage.free.get(k).copied().unwrap_or(false)).collect();
-    // A reply knob of a MASK whose stated looks all stand SHORT of their
-    // marks where the stage starts is not dosed below what the reply asked:
+    // A reply knob of a MASK whose stated looks all stand SHORT
+    // ([`SHORT_BELOW`]) where the stage starts is not dosed below what the
+    // reply asked — one near its mark may give way to the others (the
+    // interior's window at 99 % held the globals' pull-back of shadows the
+    // reply had opened to 250 %, 2026-11-23):
     // cutting it trades the visible change the brief asked for against the
     // numbers of a look the model states without having measured the
     // region (the wider check of 2026-11-23: the adjusts' masks read 13 to
@@ -582,7 +585,7 @@ pub fn dose(
     let short: Vec<bool> = (0..n)
         .map(|g| {
             let mine: Vec<f32> = goals.iter().zip(&before).filter(|(goal, _)| goal.group == g).map(|(_, p)| *p).collect();
-            matches!(applied.groups[g].kind, GroupKind::Mask(_)) && !mine.is_empty() && mine.iter().all(|p| *p < 1.0)
+            matches!(applied.groups[g].kind, GroupKind::Mask(_)) && !mine.is_empty() && mine.iter().all(|p| *p < SHORT_BELOW)
         })
         .collect();
     let bounds = |k: usize| {

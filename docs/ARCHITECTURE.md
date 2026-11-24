@@ -1937,7 +1937,7 @@ through `pipeline::edit::EditSession`:
    was half road, and the dose drove the grass far past its look to bring
    the mean there. An area whose stated look repeats a mask's (every number
    within half a unit) is that mask's statement and leaves. A MASK whose
-   stated looks all stand short of their marks where a stage starts keeps
+   stated looks all stand short (under `SHORT_BELOW`, 80 %) where a stage starts keeps
    the reply's own knobs at least at 1 (the dose may add, not cut): the
    model states a region's look without having measured it, and trading the
    brief's visible change against a number it cannot reach left the wider
