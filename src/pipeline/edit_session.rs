@@ -301,11 +301,11 @@ impl<'a> EditSession<'a> {
         if !hint.is_empty() {
             for g in areas.iter_mut().chain(mask_goals.iter_mut()) {
                 let now = crate::advisor::look::measure(&answered, &g.weight);
-                let why = super::bound_by_hint(g, hint, Some(&now));
+                let (why, unbound) = super::bound_by_hint(g, hint, Some(&now));
                 if !why.is_empty() {
                     hinted.push(g.group);
                 }
-                for why in why {
+                for why in why.into_iter().chain(unbound) {
                     against.push((format!("the expected look of \"{}\"", g.label), why));
                 }
             }

@@ -2065,7 +2065,15 @@ revision's look, or its edits as answered, move against it goes back to the
 start, and the group of a goal so bound keeps no floor under the reply's
 own knobs (`dose::Stage::hinted`) — the judge has seen what those values
 did; a region the hint names with no look stated gets a goal where the
-edits as answered break it.
+edits as answered break it. A part goes through the same contradiction rule
+as a stated look: a colour HOLD on one band of a region whose look moves the
+colour of its other bands the way the edits move this one does not bind
+(`edit::colour_hold_conflicts`) — no control the edit can bring moves one
+band's colour apart, and the instruction outranks the check's side note; the
+revision is told, in words, that what inside the mask should keep its colour
+belongs outside its selection (a brick building's "keep the roof and the
+trims neutral" had cut every warm control of the brick to hold its
+highlight colour).
 The revision's check sees the FIRST develop beside it (IMAGE 3) and says
 whether the revision is the better of the two against the instruction
 (`better_than_first`); `InstructionJudgement::beats_first` delivers the

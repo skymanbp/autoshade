@@ -181,3 +181,36 @@ fn the_reading_names_what_is_short_past_or_off_in_visible_steps() {
     assert!(line.contains("still short: shadows 3 L* brighter, midtones 4 L* brighter"), "{line}");
     assert!(line.contains("past it: highlights 3 L* too bright, white point 9 L* too bright") && line.contains("off it: midtone colour 3 a* too magenta"), "{line}");
 }
+
+/// A colour HOLD on one band of a region whose stated look moves the colour
+/// of its other bands the same way — what the region's colour controls do
+/// to every band together — does not bind: the instruction outranks the
+/// check's side note, and the conflict is said in words (the brick of
+/// 2026-11-24, its warmth cut to hold its highlight colour). A tone hold
+/// still binds, as does a colour hold the look does not run through.
+///
+/// MUTATION: bind every hold as before (drop `colour_hold_conflicts`) — the
+/// brick's highlight colour is set back to its start and the first assertion
+/// goes red.
+#[test]
+fn a_colour_hold_the_asked_controls_cannot_keep_does_not_bind() {
+    use crate::advisor::{HintPart, HintWay};
+    let lab: Vec<[f32; 3]> = (0..50).map(|i| [10.0 + i as f32, 2.0, 0.0]).collect();
+    let start = look::measure(&lab, &[1.0; 50]);
+    let warm = AreaStatement { l: start.l, ab: [[start.ab[0][0] + 5.0, start.ab[0][1] + 9.0], [start.ab[1][0] + 9.0, start.ab[1][1] + 16.0], [start.ab[2][0] + 7.0, start.ab[2][1] + 13.0]] };
+    let answered = look::AreaLook { ab: [[0.0, 0.0], [0.0, 0.0], [start.ab[2][0] + 6.0, start.ab[2][1] + 11.0]], ..start };
+    let part = |point: usize, way: HintWay| HintPart { area: "brick".into(), point, way };
+    let mut goal = dose::Goal { label: "brick".into(), source: dose::Source::Stated, group: 1, weight: vec![1.0; 50], start, goal: warm };
+    let (bound, unbound) = super::bound_by_hint(&mut goal, &[part(7, HintWay::Hold), part(4, HintWay::Hold)], Some(&answered));
+    assert_eq!(goal.goal.ab[2], warm.ab[2], "the highlight colour stays the look's");
+    assert!(unbound.len() == 1 && unbound[0].contains("outside its selection"), "{unbound:?}");
+    assert!(bound.is_empty(), "the white point the edits leave alone binds nothing: {bound:?}");
+    let raised = look::AreaLook { l: start.l.map(|v| v + 4.0), ..answered };
+    let mut toned = dose::Goal { goal: warm, ..goal.clone() };
+    let (bound, _) = super::bound_by_hint(&mut toned, &[part(4, HintWay::Hold)], Some(&raised));
+    assert_eq!((bound.len(), toned.goal.l[4]), (1, start.l[4]), "a tone hold binds: the tone tools move one point apart");
+    let only = AreaStatement { l: start.l, ab: [start.ab[0], start.ab[1], [start.ab[2][0] + 7.0, start.ab[2][1] + 13.0]] };
+    let mut alone = dose::Goal { goal: only, ..goal };
+    let (bound, unbound) = super::bound_by_hint(&mut alone, &[part(7, HintWay::Hold)], Some(&answered));
+    assert!(bound.len() == 1 && unbound.is_empty(), "a hold on the one band the look colours binds: {bound:?} {unbound:?}");
+}

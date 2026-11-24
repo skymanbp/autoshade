@@ -780,7 +780,7 @@ fn the_checks_hint_binds_the_revision_by_the_controls_rule() {
     stated.l[3] += 6.0; // the highlights: bound only in the sky
     stated.ab[0][1] -= 4.0; // the shadows bluer: against the colour hold
     let mut goal = dose::Goal { label: "bridge".into(), source: dose::Source::Stated, group: 0, weight: vec![1.0; 50], start, goal: stated };
-    let why = super::bound_by_hint(&mut goal, &hint, None);
+    let (why, _) = super::bound_by_hint(&mut goal, &hint, None);
     assert_eq!(goal.goal.l[0], start.l[0], "the black point is held");
     assert_eq!(goal.goal.ab[0][1], start.ab[0][1], "and the shadows' colour");
     assert_eq!((goal.goal.l[2], goal.goal.l[3]), (stated.l[2], stated.l[3]), "a small change and another area's part stand");
@@ -789,8 +789,8 @@ fn the_checks_hint_binds_the_revision_by_the_controls_rule() {
     // it 1 up: the hint binds it all the same.
     let mut small = dose::Goal { goal: AreaStatement { l: start.l.map(|v| v + 1.0), ab: start.ab }, ..goal.clone() };
     let raised = AreaLook { l: start.l.map(|v| v + 3.0), ..start };
-    assert!(super::bound_by_hint(&mut small.clone(), &hint, None).is_empty());
-    assert_eq!(super::bound_by_hint(&mut small, &hint, Some(&raised)).len(), 1);
+    assert!(super::bound_by_hint(&mut small.clone(), &hint, None).0.is_empty());
+    assert_eq!(super::bound_by_hint(&mut small, &hint, Some(&raised)).0.len(), 1);
     assert_eq!(small.goal.l[0], start.l[0]);
     let answered = AreaLook { l: start.l.map(|v| v + 3.0), ..start };
     let held = super::hint_goal("bridge", start, vec![1.0; 50], 0, &answered, &hint).expect("the answered black point breaks the hold");

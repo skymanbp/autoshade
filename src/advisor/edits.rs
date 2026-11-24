@@ -479,6 +479,25 @@ visible step or more): {}. A reviewer compared it with the brief and found: \"{}
         if let Some(h) = rev.hint.map(str::trim).filter(|h| !h.is_empty()) {
             text.push_str(&format!(" What is missing: \"{}\"", BoundedUntrustedText::new(h, DIRECTION_MAX_BYTES * 4, &[])));
         }
+        // A colour the reviewer asked kept in ONE band of a region: a mask's
+        // colour controls move every band of its region together, so the
+        // engine cannot hold it while it colours the rest — a selection
+        // problem the revision can solve, not a number the dose can keep.
+        let held: Vec<String> = rev
+            .parts
+            .iter()
+            .filter(|p| p.way == crate::advisor::HintWay::Hold && p.point >= 5)
+            .map(|p| format!("the {} of \"{}\"", crate::advisor::HINT_POINTS[p.point], BoundedUntrustedText::new(p.area.as_str(), 120, &[])))
+            .collect();
+        if !held.is_empty() {
+            text.push_str(&format!(
+                " The reviewer asked {} kept as it was. A region's colour controls move the colour of all its tones together: \
+the engine cannot keep one band of a region as it was while it colours the rest, and the brief comes first. If something \
+inside that mask should keep its colour (a roof, window trims, a white wall), take it out of the mask's selection - \
+tighten the mask, exclude it, or confine the mask by a colour range.",
+                held.join(" and ")
+            ));
+        }
         text.push_str(
             "
 Where a region is still short and the controls that carried it are at the end of their range, or cannot move what it lacks, bring a DIFFERENT control that can: a mask for one region the global controls move together with another (the sky darker than the ground), the mask's Color swatch (toning_hue and toning_amount) for a colour a near-neutral surface lacks, which saturation and hue cannot give it, a curve or the highlights and shadows for one band of tones.",

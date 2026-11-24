@@ -521,6 +521,25 @@ fn against_way(d: f32, way: i8) -> bool {
     if way == 0 { d.abs() >= AGAINST_MIN } else { d * f32::from(way) <= -AGAINST_MIN }
 }
 
+/// Is a colour HOLD on number `k` (an a* or b* of one band) one the asked
+/// controls cannot keep: the edits as answered (`answered`, else the stated
+/// look) move it by [`AGAINST_MIN`] or more, and the stated look moves the
+/// same axis of ANOTHER band that far the same way — the look asks the
+/// region's colour moved, and its controls move every band of it together.
+/// No control the edit can bring moves one band's colour apart (the engine's
+/// colour tools, saturation, Temp, Tint and the swatch, move them all); the
+/// tone points have the highlights, shadows, whites and blacks.
+fn colour_hold_conflicts(goal: &Goal, answered: Option<&look::AreaLook>, k: usize) -> bool {
+    if k < 5 {
+        return false;
+    }
+    let s = |k: usize| number(&goal.start.l, &goal.start.ab, k);
+    let asked = |k: usize| number(&goal.goal.l, &goal.goal.ab, k) - s(k);
+    let moved = answered.map_or_else(|| asked(k), |a| number(&a.l, &a.ab, k) - s(k));
+    let axis = (k - 5) % 2;
+    moved.abs() >= AGAINST_MIN && (0..3).map(|b| 5 + 2 * b + axis).filter(|&o| o != k).any(|o| asked(o) * moved > 0.0 && asked(o).abs() >= AGAINST_MIN)
+}
+
 /// `goal` bound by the parts of the check's hint that name its region: each
 /// number a part binds that the goal's stated look, or the edits as answered
 /// (`answered`, measured over the region), move against it ([`against_way`])
@@ -529,11 +548,26 @@ fn against_way(d: f32, way: i8) -> bool {
 /// rule over the edits, the reply's stated look and the judge's hint, with
 /// one threshold. The bridge of 2026-11-24: the check asked the blacks kept
 /// black; the revision stated its black point 1 L* up and its controls
-/// raised it 2.6. What bound it, in words.
-pub(crate) fn bound_by_hint(goal: &mut Goal, hint: &[HintPart], answered: Option<&look::AreaLook>) -> Vec<String> {
-    let mut out = Vec::new();
+/// raised it 2.6.
+///
+/// The hint goes through the same contradiction rule: a colour hold the
+/// asked controls cannot keep ([`colour_hold_conflicts`]) does not bind —
+/// the instruction outranks the check's side note, and what in the region
+/// should keep its colour belongs outside the mask's selection (the brick of
+/// 2026-11-24: "keep the roof and the window trims neutral" became "the
+/// brick's highlight colour: hold", and the dose cut every warm control of
+/// the brick to hold it). What bound it, and what it left unbound, in words.
+pub(crate) fn bound_by_hint(goal: &mut Goal, hint: &[HintPart], answered: Option<&look::AreaLook>) -> (Vec<String>, Vec<String>) {
+    let (mut out, mut unbound) = (Vec::new(), Vec::new());
     for part in hint.iter().filter(|p| p.area == goal.label) {
         let mut bound = false;
+        if part.way == HintWay::Hold && part.numbers().iter().any(|&(k, _)| colour_hold_conflicts(goal, answered, k)) {
+            unbound.push(format!(
+                "the check's hint to keep its {} as it was is not held: its look moves the colour of every band, and so do its controls; what in it should keep its colour belongs outside its selection",
+                HINT_POINTS[part.point]
+            ));
+            continue;
+        }
         for (k, way) in part.numbers() {
             let s = number(&goal.start.l, &goal.start.ab, k);
             let stated = against_way(number(&goal.goal.l, &goal.goal.ab, k) - s, way);
@@ -555,7 +589,7 @@ pub(crate) fn bound_by_hint(goal: &mut Goal, hint: &[HintPart], answered: Option
             });
         }
     }
-    out
+    (out, unbound)
 }
 
 /// A goal for a region the hint names that the revision states no look for:
@@ -564,7 +598,7 @@ pub(crate) fn bound_by_hint(goal: &mut Goal, hint: &[HintPart], answered: Option
 /// they move none so — nothing to bind.
 pub(crate) fn hint_goal(label: &str, start: look::AreaLook, weight: Vec<f32>, group: usize, answered: &look::AreaLook, hint: &[HintPart]) -> Option<Goal> {
     let mut goal = Goal { label: label.to_string(), source: Source::Stated, group, weight, start, goal: AreaStatement { l: answered.l, ab: answered.ab } };
-    (!bound_by_hint(&mut goal, hint, None).is_empty()).then_some(goal)
+    (!bound_by_hint(&mut goal, hint, None).0.is_empty()).then_some(goal)
 }
 
 /// The references as the edit request and the judge describe them.
