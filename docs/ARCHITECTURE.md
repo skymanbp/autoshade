@@ -1924,25 +1924,27 @@ through `pipeline::edit::EditSession`:
    damped (`DAMPING`), each knob pulled toward the reply's own value at
    `MODEL_RIDGE` of its response's energy and moved at most `TRUST` (0.5)
    per round, a step that reads worse is halved — the dose finishes the
-   reply's mix rather than replacing it. The solve goes on while a round
-   still lowers the mean miss by `READING_RESOLUTION` (1 %) of the goals'
-   mean way — the finest step the whole-percent readings show — within a
+   reply's mix rather than replacing it. ONE VISIBLE STEP
+   (`dose::GOAL_MIN_DISTANCE`, 2 in L* or a*/b*) is the one unit every
+   decision reads. A goal's READING (`dose::misses`, `dose::Reading::line`)
+   is what it still visibly misses: each of its eleven numbers a step or more
+   from its stated value, SHORT of it in the way asked, PAST it, or OFF it (a
+   number the look leaves alone, moved), named at the check's own points in
+   L* and a*/b* ("people against its stated look: still short: midtones 3 L*
+   brighter; past it: white point 9 L* too bright"); a goal with nothing
+   left beyond a step is ON TARGET. The share of the start-to-goal distance
+   closed (`dose::progress`) rides along in brackets and decides nothing —
+   relative to the asked distance, it read a small ask a step from its look
+   as 60 % and the check took it for under-done. The solve goes on while a
+   goal is not on target and a round still lowers the mean miss, within a
    safety bound of `DOSE_ROUNDS` (16: the rounds `TRUST` needs to carry a
    knob across 0.25..4 and back); a fixed four rounds stopped the fogged lake
-   with its miss still falling. A goal's READING (`dose::progress`) is the
-   share of its start-to-goal distance closed, over the eleven numbers the
-   solve minimises: an overshoot or a drift off the way reads below 100 %,
-   and a result farther than the start reads below 0 and is said in words
-   ("moved away from its stated look"); the projection on the way it
-   replaced let an overshoot in one number and a drift in another cancel (the
-   bridge's revision read 96 % farther from its look than the start). In
-   every stage ONE progress guard holds: a step may not lower any goal's
-   share closed by more than `PROTECT_PROGRESS` (5 points) below its share
-   where the stage started, a goal the step's tools serve included — no goal
-   is bought at another's expense, and a goal carried past its look loses
-   share closed like any other miss (it replaces an overshoot mark, which
-   refused steps that brought a goal nearer its look, and a protection of
-   the goals the tools did not serve). An area whose weight the
+   with its miss still falling. In every stage ONE progress guard holds: a
+   step may not leave any goal farther from its look by a visible step or
+   more than it stood where the stage started, a goal the step's tools serve
+   included — no goal is bought at another's expense, a goal carried past its
+   look is as far from it as any other miss, and a change a goal does not
+   show is not refused. An area whose weight the
    reply's stated masks cover by `GOVERNED_SHARE` (half) or more is governed
    by them (`dose::masks_govern`): its own goal leaves the dose, so a look
    stated for the whole sky does not pull against the masks inside it. Every
@@ -1957,14 +1959,16 @@ through `pipeline::edit::EditSession`:
    rule above reads them. Only a mask no more than `WIDER_THAN_AREA` (1.25)
    times the area's weight governs it: a wider mask is the less specific
    region. An area whose stated look repeats a mask's (every number within
-   half a unit) is that mask's statement and leaves. A MASK whose
-   stated looks all stand BEHIND (under `SHORT_BELOW`, 80 %, the numbers they
-   ask to move lacking more than they went past: `dose::behind`) where a
-   stage starts keeps the reply's own knobs at least at 1 (the dose may add,
-   not cut): the
-   model states a region's look without having measured it, and trading the
-   brief's visible change against a number it cannot reach left the wider
-   check's adjusts timid; a mask past its mark is still pulled back. A revision is laid on the start
+   half a unit) is that mask's statement and leaves. A MASK's reply
+   knob is not cut below the reply's value — nor below where it stands, when
+   an earlier stage cut it — while its measured response still brings its
+   own goals' ASKED numbers nearer their looks (`dose::still_asks`; a
+   by-product number does not count): trading the brief's visible change
+   against the by-products left the wider check's adjusts timid, and a knob
+   that carries its asked numbers past them is pulled back. The test is read
+   every round from the measurement, never latched where a stage starts (a
+   side test at a stage's start dragged the bridge's lift from x0.25 back to
+   x1 and the veil returned). A revision is laid on the start
    again: a change it makes to a mask the first round ADDED is carried as
    that mask added anew, the change's values over its own
    (`EditSession::carry_earlier`). The
@@ -1975,8 +1979,8 @@ through `pipeline::edit::EditSession`:
    apart, and a knob held at its range's end stops responding while the
    others take over. A step a guard refuses at every length holds the knob
    that moved the picture most and solves the rest again;
-7. a goal the reply's own knobs leave under `dose::SHORT_BELOW` (80 %) of
-   its way gets the engine's TOOLS (`edit_apply::MASK_TOOLS`: exposure,
+7. a goal the reply's own knobs leave off target (a number a visible step
+   or more from its look) gets the engine's TOOLS (`edit_apply::MASK_TOOLS`: exposure,
    contrast, the highlights, shadows, whites and blacks, saturation, Temp,
    Tint and the Color swatch, its hue set toward
    the colour the region lacks — the one control that turns a near-neutral
@@ -2024,13 +2028,21 @@ through `pipeline::edit::EditSession`:
    line between them, the 95th percentile of the L* range over a ring-wide
    window at `SEAM_EDGE` (17) or more, is an edge: a sign's rim against a
    cloud of its own brightness). A
-   tool moves only to the side where it helps its own goal by itself, never
-   across 0, so tools do not cancel each other's side effects with colours
-   nobody asked for.
-   The factors (`EDIT_DOSE`), the tools (`EDIT_TOOLS`), how far each goal
-   went (`EDIT_READING`, "sky: 72% of the way to the references' sky") and
-   what is still short (`EDIT_SHORT`: what each region lacks, the knobs at
-   their end) ride the rationale.
+   tool moves only to the side where it helps its own goal by itself, read
+   every round, and may cross 0 toward it; the others never push it further
+   to the side where it does not help, so tools do not cancel each other's
+   side effects with colours nobody asked for.
+   The factors (`EDIT_DOSE`), the tools (`EDIT_TOOLS`), where each goal
+   stands (`EDIT_READING`, "sky against the references' sky: on target,
+   within one visible step (91% of the distance closed)") and what is still
+   visibly short (`EDIT_SHORT`: the numbers each region lacks, the knobs at
+   their end) ride the rationale. The instruction check reads the same
+   reading as evidence it can check by eye: an area still visibly short in
+   the way asked is under-done and its hint names it, one within a visible
+   step is on target, one past or off its look is a different fault named as
+   such; it decides from the picture against the instruction. An accepted
+   develop the dose left visibly short still gets the one revision round;
+   the check that sees both develops decides which is delivered.
 
 The INSTRUCTION is the brief (`advisor::edits::brief_paragraph`): the typed
 direction or the adjust request, else the library's look, else "commit to a

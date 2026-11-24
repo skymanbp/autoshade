@@ -174,7 +174,8 @@ pub struct EditAsk<'a> {
 pub struct EditRevision<'a> {
     /// The first edits as they were applied (after the dose), compact.
     pub previous: &'a str,
-    /// How far the result moved toward each target, one line.
+    /// Where the result stands against each look, one line: what is still
+    /// short, past or off by a visible step or more.
     pub progress: &'a str,
     /// The first result, a JPEG: the request's last image.
     pub result_jpeg: &'a [u8],
@@ -469,7 +470,8 @@ colour, how much contrast - not to hue or brightness.",
         let image = frames.len() + 1;
         text.push_str(&format!(
             "\n\nREVISION. Your first edits were applied, dosed by the engine and rendered: IMAGE {image} is that \
-result. The edits as applied: {}. How far it moved: {}. A reviewer compared it with the brief and found: \"{}\"",
+result. The edits as applied: {}. Where it stands against each look you stated (short, past or off by a \
+visible step or more): {}. A reviewer compared it with the brief and found: \"{}\"",
             BoundedUntrustedText::new(rev.previous, 4096, &[]),
             BoundedUntrustedText::new(rev.progress, 1024, &[]),
             BoundedUntrustedText::new(rev.critique, DIRECTION_MAX_BYTES * 2, &[])

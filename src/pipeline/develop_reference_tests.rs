@@ -80,9 +80,9 @@ fn every_call_carries_the_references_words_numbers_and_pictures() {
 fn a_reply_that_ignores_the_reference_is_dosed_toward_it() {
     let d = guided(&["bright"], vec![exposure(0.05), checked("accept", 80, true, None)]);
     assert!(d.recipe.exposure_ev > 0.08, "dosed up toward the references: {}", d.recipe.exposure_ev);
-    assert!(d.recipe.rationale.contains("of the way to the references' sky") || d.recipe.rationale.contains("of the way to the references' ground"), "{}", d.recipe.rationale);
+    assert!(d.recipe.rationale.contains("against the references' sky") || d.recipe.rationale.contains("against the references' ground"), "{}", d.recipe.rationale);
     let check = text_of(&d.bodies[1]);
-    assert!(check.contains("of the way to the references'"), "the judge reads the same reading: {check}");
+    assert!(check.contains("against the references'"), "the judge reads the same reading: {check}");
     assert!(d.notes.iter().any(|n| n.key == keys::EDIT_READING));
 }
 

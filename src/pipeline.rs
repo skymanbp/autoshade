@@ -29,7 +29,8 @@ pub mod edit;
 mod edit_apply;
 mod edit_feather;
 mod edit_haze;
-mod dose;
+// The dose; its one visible step is also the unit the instruction check reads.
+pub(crate) mod dose;
 mod statement_cache;
 mod references;
 // The AI edit with its instruction check, and the controls chain where it cannot run.

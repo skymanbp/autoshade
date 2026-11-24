@@ -217,9 +217,9 @@ fn an_under_done_edit_is_dosed_toward_its_stated_look() {
     assert!(r.recipe.exposure_ev > 0.25, "raised from 0.15: {}", r.recipe.exposure_ev);
     let dose = r.notes.iter().find(|n| n.key == keys::EDIT_DOSE).expect("the dose is reported");
     assert!(dose.args.iter().any(|(_, v)| v.contains("the global controls: exposure_ev x")), "{:?}", dose.args);
-    assert!(r.recipe.rationale.contains("ground:") && r.recipe.rationale.contains("of the way to its stated look"), "{}", r.recipe.rationale);
+    assert!(r.recipe.rationale.contains("ground against its stated look"), "{}", r.recipe.rationale);
     let check = text_of(&r.bodies[1]);
-    assert!(check.contains("MEASURED - the engine's reading") && check.contains("ground:"), "the judge reads the same reading: {check}");
+    assert!(check.contains("MEASURED - the engine's reading") && check.contains("ground against"), "the judge reads the same reading: {check}");
 }
 
 /// An ADJUST of a reverse-fitted variant changes ONLY what the edits name:

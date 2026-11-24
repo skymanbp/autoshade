@@ -37,16 +37,18 @@ fn area(name: AreaName) -> AreaLook {
     areas().into_iter().find(|(n, _)| *n == name).expect("the area is measured").1
 }
 
-/// A stage's percentage for one label: "ground: 41% of the way ..." -> 41;
-/// "ground: moved away from ..." (farther than the start) -> -100, below
-/// every share of the way.
+/// A stage's share of the distance closed for one label (the reading's
+/// secondary figure): "ground against ...: ... (41% of the distance closed)"
+/// -> 41; "(farther from it than the start)" -> -100, below every share.
 fn pct(out: &EditOutcome, stage: &str, label: &str) -> f32 {
     let line = &out.stages.iter().find(|(s, _)| *s == stage).unwrap_or_else(|| panic!("no stage {stage}: {:?}", out.stages)).1;
-    let at = line.find(&format!("{label}: ")).unwrap_or_else(|| panic!("{label} not in {line}")) + label.len() + 2;
-    if line[at..].starts_with("moved away") {
+    let at = line.find(&format!("{label} against ")).unwrap_or_else(|| panic!("{label} not in {line}"));
+    let goal = line[at..].split(" | ").next().unwrap();
+    if goal.ends_with("(farther from it than the start)") {
         return -100.0;
     }
-    line[at..].split('%').next().unwrap().parse().unwrap()
+    let open = goal.rfind('(').unwrap();
+    goal[open + 1..].split('%').next().unwrap().parse().unwrap()
 }
 
 fn set(control: &str, value: f32) -> SetValue {

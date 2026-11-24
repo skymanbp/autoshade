@@ -1431,11 +1431,12 @@ pub mod keys {
     pub const EDIT_DEPARTURE: &str = " [The AI edit departs from the references' {area}: {why}]";
     /// The factor each edited control was scaled by after measuring, and the renders it took.
     pub const EDIT_DOSE: &str = " [Dose after measuring the result ({n} local renders): {doses}]";
-    /// How far each area and mask moved toward its target or its stated look.
-    pub const EDIT_READING: &str = " [How far the result moved: {reading}]";
+    /// Where each area and mask stands against its target or its stated look:
+    /// what is still short, past or off by a visible step, or on target.
+    pub const EDIT_READING: &str = " [Where the result stands: {reading}]";
     /// The engine's own tools, brought where the AI's controls fell short.
     pub const EDIT_TOOLS: &str = " [Where the AI's controls fell short the engine added: {tools}]";
-    /// What the dose could not reach.
+    /// What the dose left visibly short.
     pub const EDIT_SHORT: &str = " [Still short after the dose: {short}]";
     /// The instruction judge's word on the develop: the score (lowered only for a technical defect) and its critique.
     pub const EDIT_JUDGE: &str = " [Instruction check of the AI edit: {score}/100 — {critique}]";

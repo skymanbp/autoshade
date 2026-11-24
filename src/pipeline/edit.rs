@@ -295,11 +295,12 @@ pub struct EditOutcome {
     pub recipe: EditRecipe,
     /// The model's sentence naming the look.
     pub look: String,
-    /// How far the result moved toward each goal, one line (the judge and
-    /// the revision read it).
+    /// Where the result stands against each goal, one line: what is still
+    /// short, past or off by one visible step or more, or on target (the
+    /// judge and the revision read it).
     pub reading: String,
-    /// What the dose could not reach, one line (empty when every goal closed
-    /// at least [`dose::SHORT_BELOW`] of its way): the revision is asked for
+    /// What the dose left visibly short, one line (empty when no goal has a
+    /// number one visible step short of its look): the revision is asked for
     /// it.
     pub short: String,
     /// The edits as applied, compact (the revision reads it).

@@ -4,12 +4,14 @@
 //!
 //! A GOAL is a region (a base area, or a mask's coverage), what it measured
 //! at the start, and the look it should reach: the references' target, or the
-//! look the model stated. A goal's PROGRESS is the share of the distance from
-//! its start to its goal the result closed, in the eleven numbers an area is
-//! measured in (L* at five anchors, (a*, b*) in three tonal bands) — the
-//! distance the solve itself minimises: 100 % is on target, 40 % under-done,
-//! and an overshoot or a drift off the way reads below 100 % too; a result
-//! farther from the goal than the start reads below 0.
+//! look the model stated. A goal's READING is what it still VISIBLY misses,
+//! in the eleven numbers an area is measured in (L* at five anchors, (a*, b*)
+//! in three tonal bands): each number one visible step
+//! ([`GOAL_MIN_DISTANCE`]) or more from its stated value, short of it in the
+//! way asked, past it, or off it (a number the look leaves alone, moved);
+//! with nothing left beyond one step the goal is ON TARGET. The share of the
+//! start-to-goal distance closed ([`progress`]) rides along as a secondary
+//! figure and decides nothing.
 //!
 //! Every KNOB — each control an edit changed, each tool the engine brought
 //! (`edit_apply::MASK_TOOLS`) — has its own factor, and the factors are solved
@@ -44,8 +46,8 @@ pub const DOSE_EDGE: u32 = 640;
 
 /// The safety bound on Gauss-Newton rounds per solve (each: one render per
 /// free knob for the response, up to three for the step). A solve ends when
-/// it CONVERGES ([`READING_RESOLUTION`]); the bound only keeps a pathological
-/// one finite: the rounds the trust region ([`TRUST`]) needs to carry a
+/// no gain worth one visible step is left — every goal on target — or a round
+/// gains nothing; the bound only keeps a pathological one finite: the rounds the trust region ([`TRUST`]) needs to carry a
 /// reply's knob across its whole range
 /// ([`KNOB_MIN`](super::edit_apply::KNOB_MIN) to
 /// [`KNOB_MAX`](super::edit_apply::KNOB_MAX)), twice — there and back. A
@@ -53,27 +55,15 @@ pub const DOSE_EDGE: u32 = 640;
 /// still falling and its goals left past their marks.
 pub const DOSE_ROUNDS: usize = 2 * (((super::edit_apply::KNOB_MAX - super::edit_apply::KNOB_MIN) as f64 / TRUST) as usize + 1);
 
-/// The finest step the readings resolve: they are whole percents of each
-/// goal's way ([`Reading::line`]). A round that lowers the mean miss by less
-/// than this share of the goals' mean distance from their starts moves the
-/// mean reading by less than one percent — no reading shows it — and the
-/// solve has converged.
-pub const READING_RESOLUTION: f32 = 0.01;
-
-/// A goal nearer its start than this (Euclidean, over the eleven numbers) asks
-/// for no change worth dosing: a judge cannot see it.
+/// ONE VISIBLE STEP (CIELAB, L* or a*/b*): the one unit every decision of
+/// the dose reads. A goal nearer its start than this (Euclidean, over the
+/// eleven numbers) asks for no change worth dosing: a judge cannot see it.
+/// A number of a goal whose miss is under it is on its look ([`misses`]); a
+/// goal with no number beyond it is on target, and a solve whose goals all
+/// are has no gain worth a step left; no step may leave a goal farther from
+/// its look than it stood where the stage started by this much (the
+/// progress guard); a goal not on target gets the engine's tools.
 pub const GOAL_MIN_DISTANCE: f32 = 2.0;
-
-/// A goal the reply's own knobs leave under this share of its way is SHORT:
-/// the engine brings its tools for it (`edit_session`; which numbers each
-/// tool may answer is [`tool_answers`]'s), and a mask behind its look
-/// ([`behind`]) keeps the floor under its own knobs. Four fifths: the cafe
-/// dump's sign stopped at 49 % with its saturation at 100, the canyon's sky
-/// at 41 % with only global knobs to move it — both plainly short of what the model said it wanted; a goal at
-/// 80 % reads as carried out. Both were short along their way, where the
-/// share of the distance closed and the old reading (the projection on the
-/// way) are the same number, so the mark carries over.
-pub const SHORT_BELOW: f32 = 0.8;
 
 /// The Levenberg damping on each knob's own response: a knob that barely
 /// moves the goals is not sent far on the strength of a linear guess. The
@@ -151,25 +141,6 @@ fn spill(answered: &[f32], now: &[f32]) -> f32 {
     if base > 0.0 { grown / base } else if grown > 0.0 { f32::INFINITY } else { 0.0 }
 }
 
-/// THE progress guard, in every stage (the reply's own dose, the engine's
-/// tools beside it): a step may not lower ANY goal's share closed
-/// ([`progress`]) by more than this below its share where the stage
-/// started — a goal the step's tools serve included. A stated look is where
-/// the reply wanted a region; no step buys one goal at another's expense, and
-/// one carried past its look loses share closed like any other miss. The
-/// road of 2026-11-22 had its subject area pushed from 26 % back to 11 % of
-/// its way so that the ground and the grass could move further; the road of
-/// 2026-11-23 dosed its roadside verge past its stated green (chroma 12 ->
-/// 47, neon). Measured on the share of each goal's own way, so a mask inside
-/// a larger area (the far mesas inside the ground) may move that area's mean
-/// by its own small share: the canyon's glow cost the ground about 1 % of
-/// its way. One guard for what an overshoot mark and a protection of the
-/// goals the tools did not serve guarded apart: the mark refused steps that
-/// brought a goal nearer its look (the upper sky of 2026-11-24 closing 40 ->
-/// 41 % while the sky it sat in went 17 -> 28 %), the protection let a
-/// served goal pay.
-pub const PROTECT_PROGRESS: f32 = 0.05;
-
 /// The seam guard: where the picture itself has no edge across a mask's
 /// boundary (the two sides differ by less than [`SEAM_SMOOTH`] there), the
 /// mask's own edit may not differ between the two sides — a hundredth of the
@@ -234,35 +205,113 @@ pub struct Goal {
     pub goal: AreaStatement,
 }
 
+/// Which side of its stated value a number a goal still visibly misses
+/// stands on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    /// Not yet there in the way asked (or moved the other way).
+    Short,
+    /// Carried beyond it, away from the start.
+    Past,
+    /// A number the look leaves alone (moved by less than [`OWN_MIN`]), moved.
+    Off,
+}
+
+/// One number (0..5 the L* anchors, 5..11 the bands' a* b*) a goal still
+/// misses by one visible step or more.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Miss {
+    pub number: usize,
+    pub side: Side,
+    /// The stated value minus the measured one.
+    pub by: f32,
+}
+
+impl Miss {
+    /// "midtones 3 L* brighter", "shadow colour 4 b* toward yellow" (short);
+    /// "white point 9 L* too bright", "midtone colour 5 a* too magenta" (past
+    /// or off) — the point named as the check's hint names it.
+    pub fn words(&self) -> String {
+        let k = self.number;
+        let point = crate::advisor::HINT_POINTS[if k < 5 { k } else { 5 + (k - 5) / 2 }];
+        let (unit, up, down, too_up, too_down) = match k {
+            0..5 => ("L*", "brighter", "darker", "bright", "dark"),
+            _ if (k - 5) % 2 == 0 => ("a*", "toward magenta", "toward green", "magenta", "green"),
+            _ => ("b*", "toward yellow", "toward blue", "yellow", "blue"),
+        };
+        let amount = self.by.abs();
+        match self.side {
+            Side::Short => format!("{point} {amount:.0} {unit} {}", if self.by > 0.0 { up } else { down }),
+            Side::Past | Side::Off => format!("{point} {amount:.0} {unit} too {}", if self.by < 0.0 { too_up } else { too_down }),
+        }
+    }
+}
+
+/// The numbers `now` misses `goal` by one visible step ([`GOAL_MIN_DISTANCE`])
+/// or more, each with its side: a number the goal moves by [`OWN_MIN`] or
+/// more from `start` is SHORT until it gets there and PAST beyond it; one it
+/// leaves alone is OFF when it moved.
+pub fn misses(start: &AreaLook, now: &AreaLook, goal: &AreaStatement) -> Vec<Miss> {
+    let (s, n, g) = (vector(start), vector(now), stated(goal));
+    (0..11)
+        .filter(|&k| (g[k] - n[k]).abs() >= GOAL_MIN_DISTANCE)
+        .map(|k| {
+            let side = if (g[k] - s[k]).abs() < OWN_MIN {
+                Side::Off
+            } else if (n[k] - g[k]) * (g[k] - s[k]) > 0.0 {
+                Side::Past
+            } else {
+                Side::Short
+            };
+            Miss { number: k, side, by: g[k] - n[k] }
+        })
+        .collect()
+}
+
 /// One goal's reading in the result.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reading {
     pub label: String,
     pub source: Source,
-    /// The share of the start-to-goal distance closed ([`progress`]): 1.0 on
-    /// target; an overshoot or a drift reads lower; below 0, farther from the
-    /// look than the start.
+    /// The share of the start-to-goal distance closed ([`progress`]): a
+    /// secondary figure, deciding nothing.
     pub progress: f32,
-    /// What it still lacks, in words ("12 L* darker, 6 b* toward blue"),
-    /// when it is under [`SHORT_BELOW`] — short of its look, past it or off
-    /// it: the words name the way back to it either way.
-    pub short: Option<String>,
+    /// What it still visibly misses ([`misses`]); empty: on target.
+    pub misses: Vec<Miss>,
 }
 
 impl Reading {
-    /// "sky: 72% of the way to the references' sky"; a result farther from
-    /// its look than the start, in plain words: "sky: moved away from the
-    /// references' sky".
+    /// No number left beyond one visible step.
+    pub fn on_target(&self) -> bool {
+        self.misses.is_empty()
+    }
+
+    /// The numbers still short of the look in the way asked.
+    pub fn short(&self) -> Vec<&Miss> {
+        self.misses.iter().filter(|m| m.side == Side::Short).collect()
+    }
+
+    /// "people against its stated look: still short: midtones 3 L* brighter;
+    /// past it: white point 9 L* too bright (53% of the distance closed)";
+    /// "sky against the references' sky: on target, within one visible step
+    /// (91% of the distance closed)".
     pub fn line(&self) -> String {
         let to = match self.source {
             Source::References => format!("the references' {}", self.label),
             Source::Stated => "its stated look".to_string(),
         };
-        if self.progress < 0.0 {
-            format!("{}: moved away from {to}", self.label)
-        } else {
-            format!("{}: {:.0}% of the way to {to}", self.label, self.progress * 100.0)
+        let share = if self.progress < 0.0 { "farther from it than the start".to_string() } else { format!("{:.0}% of the distance closed", self.progress * 100.0) };
+        if self.on_target() {
+            return format!("{} against {to}: on target, within one visible step ({share})", self.label);
         }
+        let parts: Vec<String> = [(Side::Short, "still short"), (Side::Past, "past it"), (Side::Off, "off it")]
+            .into_iter()
+            .filter_map(|(side, name)| {
+                let list: Vec<String> = self.misses.iter().filter(|m| m.side == side).map(Miss::words).collect();
+                (!list.is_empty()).then(|| format!("{name}: {}", list.join(", ")))
+            })
+            .collect();
+        format!("{} against {to}: {} ({share})", self.label, parts.join("; "))
     }
 }
 
@@ -406,40 +455,27 @@ pub fn sides(start: &AreaLook, now: &AreaLook, goal: &AreaStatement) -> (f32, f3
     (behind.sqrt() / way, past.sqrt() / way)
 }
 
-/// Is a goal BEHIND its look: under [`SHORT_BELOW`] with the numbers it asks
-/// to move lacking more than they went past ([`sides`])? A look the reply's
-/// knob overshoots in one number but cannot reach whole (a little brighter
-/// and far bluer) is behind; one its knobs carried past is not, and its
-/// knobs' dose pulls it in.
-pub fn behind(start: &AreaLook, now: &AreaLook, goal: &AreaStatement) -> bool {
-    let (behind, past) = sides(start, now, goal);
-    progress(start, now, goal) < SHORT_BELOW && behind > past
+/// Does a knob still move group `group`'s goals' ASKED numbers (those a goal
+/// moves by [`OWN_MIN`] or more from its start) toward their looks: its
+/// measured response `col` (per unit, every goal's eleven numbers in order)
+/// along their miss `r` (stated minus now) is positive, so rising brings them
+/// nearer. A number the goal leaves alone is a by-product and does not count:
+/// the tools take a drift back, the reply's knob is not cut for it.
+pub fn still_asks(goals: &[Goal], group: usize, col: &[f64], r: &[f64]) -> bool {
+    let mut along = 0.0f64;
+    for (gi, g) in goals.iter().enumerate().filter(|(_, g)| g.group == group) {
+        let (s, t) = (vector(&g.start), stated(&g.goal));
+        for j in (0..11).filter(|&j| (t[j] - s[j]).abs() >= OWN_MIN) {
+            along += col[gi * 11 + j] * r[gi * 11 + j];
+        }
+    }
+    along > 0.0
 }
 
 /// The distance from a start to its goal (does the goal ask for anything?).
 pub fn distance(start: &AreaLook, goal: &AreaStatement) -> f32 {
     let (s, g) = (vector(start), stated(goal));
     s.iter().zip(&g).map(|(a, b)| (a - b) * (a - b)).sum::<f32>().sqrt()
-}
-
-/// What a region still lacks of its goal, in words: the mean L* over the
-/// anchors and the mean a* and b* over the bands, each named when it is 2 or
-/// more.
-pub fn lacking(now: &AreaLook, goal: &AreaStatement) -> Option<String> {
-    let dl = (0..5).map(|k| goal.l[k] - now.l[k]).sum::<f32>() / 5.0;
-    let da = (0..3).map(|k| goal.ab[k][0] - now.ab[k][0]).sum::<f32>() / 3.0;
-    let db = (0..3).map(|k| goal.ab[k][1] - now.ab[k][1]).sum::<f32>() / 3.0;
-    let mut parts = Vec::new();
-    if dl.abs() >= 2.0 {
-        parts.push(format!("{:.0} L* {}", dl.abs(), if dl < 0.0 { "darker" } else { "brighter" }));
-    }
-    if da.abs() >= 2.0 {
-        parts.push(format!("{:.0} a* {}", da.abs(), if da > 0.0 { "toward magenta-red" } else { "toward green" }));
-    }
-    if db.abs() >= 2.0 {
-        parts.push(format!("{:.0} b* {}", db.abs(), if db > 0.0 { "toward yellow" } else { "toward blue" }));
-    }
-    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
 fn clipped_share(lab: &[[f32; 3]], weight: &[f32]) -> f32 {
@@ -598,40 +634,15 @@ pub fn dose(
             eprintln!("goal {} at the stage's start: start [{}] stated [{}] now [{}]", g.label, numbers(vector(&g.start)), numbers(stated(&g.goal)), numbers(vector(m)));
         }
     }
-    // Each goal's progress where the stage starts: what the progress guard keeps.
-    let before: Vec<f32> = goals.iter().zip(&cur.now).map(|(g, m)| progress(&g.start, m, &g.goal)).collect();
+    // Each goal's distance from its look where the stage starts: what the
+    // progress guard keeps.
+    let before: Vec<f32> = goals.iter().zip(&cur.now).map(|(g, m)| distance(m, &g.goal)).collect();
+    // No gain worth one visible step is left once every goal is on target.
+    let on_target = |e: &Eval| goals.iter().zip(&e.now).all(|(g, m)| misses(&g.start, m, &g.goal).is_empty());
     let allowance = stage.allowance.unwrap_or_else(|| (0..n).map(|g| clip_growth(&cur.lab, g).max(0.0) + CLIP_GROWTH_MAX).collect());
     let mut held: Vec<(usize, &'static str)> = Vec::new();
     let mut renders = 1usize;
     let free: Vec<usize> = (0..x.len()).filter(|&k| stage.free.get(k).copied().unwrap_or(false)).collect();
-    // A reply knob of a MASK whose stated looks all stand SHORT
-    // ([`SHORT_BELOW`]) where the stage starts is not dosed below what the
-    // reply asked — one near its mark may give way to the others (the
-    // interior's window at 99 % held the globals' pull-back of shadows the
-    // reply had opened to 250 %, 2026-11-23):
-    // cutting it trades the visible change the brief asked for against the
-    // numbers of a look the model states without having measured the
-    // region (the wider check of 2026-11-23: the adjusts' masks read 13 to
-    // 65 % with their knobs cut to as little as a quarter — the sea's
-    // turquoise to its floor because the stated a* was a quarter of what its
-    // swatch gave, while the darker sea the same look asked for could not be
-    // reached at all). A mask carried past its mark is still pulled back.
-    let short: Vec<bool> = (0..n)
-        .map(|g| {
-            let mine: Vec<bool> = goals
-                .iter()
-                .zip(cur.now.iter().zip(&before))
-                .filter(|(goal, _)| goal.group == g)
-                .map(|(goal, (m, _))| behind(&goal.start, m, &goal.goal))
-                .collect();
-            matches!(applied.groups[g].kind, GroupKind::Mask(_)) && !mine.is_empty() && mine.iter().all(|s| *s) && !stage.hinted.contains(&g)
-        })
-        .collect();
-    let bounds = |k: usize| {
-        let (lo, hi) = applied.bounds(k);
-        let knob = &applied.knobs()[k];
-        if !knob.tool && short[knob.group] { (lo.max(1.0), hi) } else { (lo, hi) }
-    };
     if !goals.is_empty() && !free.is_empty() {
         // A knob whose step a guard refuses at every length is held where
         // it is and the rest solved again without it: the global exposure
@@ -639,17 +650,18 @@ pub fn dose(
         // beside it still move.
         let mut free = free;
         let mut rounds = 0;
-        // The least gain a round must make for the solve to go on: what the
-        // readings resolve of the goals' mean way ([`READING_RESOLUTION`]).
-        let resolve = READING_RESOLUTION * goals.iter().map(|g| distance(&g.start, &g.goal)).sum::<f32>() / goals.len() as f32;
-        while rounds < DOSE_ROUNDS && !free.is_empty() {
+        // The solve goes on while a goal still visibly misses its look and a
+        // round still lowers the mean miss: the readings are in visible
+        // steps, and a gain under one in a round adds up over the rounds (the
+        // fogged lake stopped with its miss still falling at a fixed four).
+        while rounds < DOSE_ROUNDS && !free.is_empty() && !on_target(&cur) {
             let base = cur.numbers();
             let target: Vec<f32> = goals.iter().flat_map(|g| stated(&g.goal)).collect();
             let r: Vec<f64> = target.iter().zip(&base).map(|(t, b)| f64::from(t - b)).collect();
             // Each free knob's response, a step further (back, at its end).
             let (mut jac, mut cols) = (Vec::new(), Vec::new());
             for &k in &free {
-                let (lo, hi) = bounds(k);
+                let (lo, hi) = applied.bounds(k);
                 let unit = if applied.knobs()[k].tool { 1.0 } else { 0.5 };
                 let h = if x[k] + unit <= hi { unit } else if x[k] - unit >= lo { -unit } else { continue };
                 let mut probe = x.clone();
@@ -684,42 +696,63 @@ pub fn dose(
                 break;
             }
             // A tool moves only to the side where it helps its own goal on
-            // its own (its response along the miss), and never across 0: the
+            // its own (its response along the miss, measured this round): the
             // engine brings a tool to push a region toward its look, not to
-            // cancel another tool's side effect. The canyon replay of
+            // cancel another tool's side effect (the canyon replay of
             // 2026-11-23 had the far-mesa glow's tools answer a warm goal with
             // Tint -72 (green) beside Contrast +43 — numbers met, colours
-            // nobody asked for.
+            // nobody asked for). The side is read again every round and the
+            // tool may cross 0 toward it; the others never push it further to
+            // the side where it does not help. Latched by its first move, the
+            // upper sky's Tint of 2026-11-24 stayed magenta (+0.02 to +0.15)
+            // while the sky drifted 3.6 a* magenta.
             let helps: Vec<(usize, bool)> = cols
                 .iter()
                 .zip(&jac)
                 .map(|(&k, col)| (k, col.iter().zip(&r).map(|(u, v)| u * v).sum::<f64>() >= 0.0))
                 .collect();
+            // A reply knob of a MASK is not cut below what the reply asked —
+            // nor below where it stands, when an earlier stage cut it — while
+            // it still moves its own goals' ASKED numbers toward their looks
+            // (`still_asks`): cutting it would trade the visible change the
+            // brief asked for against the by-products and the other regions
+            // (the wider check of 2026-11-23: the adjusts' masks read 13 to
+            // 65 % with their knobs cut to as little as a quarter). Read each
+            // round from the measured response, never latched where a stage
+            // started: the bridge of 2026-11-24 had its lift cut to x0.25 in
+            // its own dose (its highlights far past their look), then a side
+            // test at the next stage's start dragged it back to x1 and the
+            // veil returned. A hinted group keeps no floor: the hint stands.
+            let holds: Vec<usize> = cols
+                .iter()
+                .zip(&jac)
+                .filter(|(k, col)| {
+                    let knob = &applied.knobs()[**k];
+                    !knob.tool
+                        && matches!(applied.groups[knob.group].kind, GroupKind::Mask(_))
+                        && !stage.hinted.contains(&knob.group)
+                        && still_asks(goals, knob.group, col, &r)
+                })
+                .map(|(&k, _)| k)
+                .collect();
             let at = x.clone();
             let round_bounds = |k: usize| -> (f32, f32) {
-                let (lo, hi) = bounds(k);
+                let (lo, hi) = applied.bounds(k);
                 if !applied.knobs()[k].tool {
-                    return (lo, hi);
+                    return if holds.contains(&k) { (lo.max(at[k].min(1.0)), hi) } else { (lo, hi) };
                 }
-                let up = if at[k] > 1e-6 {
-                    true
-                } else if at[k] < -1e-6 {
-                    false
-                } else {
-                    helps.iter().find(|(c, _)| *c == k).is_none_or(|(_, u)| *u)
-                };
-                if up { (lo.max(0.0), hi) } else { (lo, hi.min(0.0)) }
+                let up = helps.iter().find(|(c, _)| *c == k).is_none_or(|(_, u)| *u);
+                if up { (lo.max(at[k].min(0.0)), hi) } else { (lo, hi.min(at[k].max(0.0))) }
             };
             let prior = |k: usize, energy: f64| if applied.knobs()[k].tool { (TOOL_RIDGE, 0.0) } else { (MODEL_RIDGE * energy, 1.0) };
             let mut step = bounded_step(&jac, &r, &x, &cols, &round_bounds, &prior);
             // The trust region: no knob moves further in one round than
             // [`TRUST`] (the whole step is shortened, keeping its direction).
             let reach = (0..step.len()).map(|k| f64::from(step[k].abs()) / if applied.knobs()[k].tool { TRUST_TOOL } else { TRUST }).fold(0.0f64, f64::max);
-            let trusted = reach > 1.0;
-            if trusted {
+            if reach > 1.0 {
                 step.iter_mut().for_each(|s| *s = (f64::from(*s) / reach) as f32);
             }
-            let (mut accepted, mut enough, mut guarded) = (false, false, None::<&'static str>);
+            let (mut accepted, mut guarded) = (false, None::<&'static str>);
             for t in [1.0f32, 0.5, 0.25] {
                 let next: Vec<f32> = x.iter().zip(&step).enumerate().map(|(k, (a, s))| (a + t * s).clamp(round_bounds(k).0.min(*a), round_bounds(k).1.max(*a))).collect();
                 if next.iter().zip(&x).all(|(a, b)| (a - b).abs() <= 1e-4) {
@@ -729,30 +762,45 @@ pub fn dose(
                 renders += 1;
                 let clips = (0..n).any(|g| clip_growth(&e.lab, g) > allowance[g]);
                 if trace {
-                    // Each step tried: the miss, each goal's past share and
-                    // share closed before and after it, and the guards'
-                    // inputs, so a refused step can be read afterwards.
+                    // Each step tried: the miss, each goal's distance from
+                    // its look before and after it (and at the stage's
+                    // start, what the guard reads), its past share and share
+                    // closed, and the guards' inputs, so a refused step can
+                    // be read afterwards.
                     let spill_now = guards.ranged.iter().any(|(g, answered)| spill(answered, &(guards.select)(*g, &e.recipe)) > SPILL_MAX);
                     let goals_now: Vec<String> = goals
                         .iter()
                         .zip(e.now.iter().zip(cur.now.iter().zip(&before)))
                         .map(|(g, (a, (c, &b)))| {
                             format!(
-                                "{} past {:.2}->{:.2} closed {:.0}%->{:.0}% (stage start {:.0}%)",
+                                "{} left {:.1}->{:.1} (stage start {b:.1}) past {:.2}->{:.2} closed {:.0}%->{:.0}%",
                                 g.label,
+                                distance(c, &g.goal),
+                                distance(a, &g.goal),
                                 sides(&g.start, c, &g.goal).1,
                                 sides(&g.start, a, &g.goal).1,
                                 100.0 * progress(&g.start, c, &g.goal),
                                 100.0 * progress(&g.start, a, &g.goal),
-                                100.0 * b
                             )
                         })
                         .collect();
                     eprintln!("dose step t {t}: miss {:.2} -> {:.2}, clips {clips}, spills {spill_now}; {}", cur.err, e.err, goals_now.join("; "));
                 }
-                // THE progress guard ([`PROTECT_PROGRESS`]): no goal loses
-                // more than its small share below where the stage started.
-                let robbed = goals.iter().zip(e.now.iter().zip(&before)).any(|(g, (a, &b))| progress(&g.start, a, &g.goal) < b - PROTECT_PROGRESS);
+                // THE progress guard, in every stage (the reply's own dose,
+                // the engine's tools beside it): no step makes ANY goal
+                // visibly worse — farther from its look, by one visible step
+                // ([`GOAL_MIN_DISTANCE`]) or more, than it stood where the
+                // stage started — a goal the step's tools serve included. A
+                // stated look is where the reply wanted a region; no step
+                // buys one goal at another's expense, and one carried past
+                // its look is as far from it as any other miss. The road of
+                // 2026-11-22 had its subject area pushed back from 26 % to
+                // 11 % of its way so the ground and the grass could move
+                // further; the road of 2026-11-23 dosed its verge past its
+                // stated green (chroma 12 -> 47, neon). A change a goal does
+                // not show is not refused: the street's people stopped at
+                // 54 % where the shade beside them would have given up 1.2 ΔE.
+                let robbed = goals.iter().zip(e.now.iter().zip(&before)).any(|(g, (a, &b))| distance(a, &g.goal) > b + GOAL_MIN_DISTANCE);
                 if robbed {
                     guarded = guarded.or(Some("a goal losing ground"));
                     continue;
@@ -763,9 +811,6 @@ pub fn dose(
                     continue;
                 }
                 if e.err < cur.err {
-                    // A step the trust region shortened goes on whatever it
-                    // gained: the solve is not done, it was only held back.
-                    enough = trusted || cur.err - e.err >= resolve;
                     accepted = true;
                     x = next;
                     cur = e;
@@ -774,9 +819,6 @@ pub fn dose(
             }
             if accepted {
                 rounds += 1;
-                if !enough {
-                    break;
-                }
             } else if let Some(why) = guarded {
                 // The knob that moves the picture most in the refused step.
                 let size = |i: usize| f64::from(step[cols[i]].abs()) * jac[i].iter().map(|v| v * v).sum::<f64>().sqrt();
@@ -803,15 +845,7 @@ pub fn readings_of(goals: &[Goal], now: &[AreaLook]) -> Vec<Reading> {
     goals
         .iter()
         .zip(now)
-        .map(|(g, m)| {
-            let p = progress(&g.start, m, &g.goal);
-            Reading {
-                label: g.label.clone(),
-                source: g.source,
-                progress: p,
-                short: (p < SHORT_BELOW).then(|| lacking(m, &g.goal)).flatten(),
-            }
-        })
+        .map(|(g, m)| Reading { label: g.label.clone(), source: g.source, progress: progress(&g.start, m, &g.goal), misses: misses(&g.start, m, &g.goal) })
         .collect()
 }
 

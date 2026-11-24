@@ -215,8 +215,8 @@ impl<'a> EditSession<'a> {
 
     /// ONE round: ask for the edits (with the revision's material when
     /// given), lay them on the start, cut new selections, dose them — the
-    /// reply's own knobs first; then, for each goal they leave short
-    /// ([`dose::SHORT_BELOW`]), the engine's tools: inside a mask the reply
+    /// reply's own knobs first; then, for each goal they leave off target
+    /// (a number a visible step or more from its look), the engine's tools: inside a mask the reply
     /// added, or in a mask of the engine's own for a base area (its sky, its
     /// the global knobs cannot move apart from the land).
     pub fn round(&self, revision: Option<EditRevision<'_>>) -> Result<EditOutcome> {
@@ -342,7 +342,7 @@ impl<'a> EditSession<'a> {
                 .map(|g| coverage.iter().find(|(k, _)| *k == g).map_or_else(|| vec![1.0; pixels], |(_, c)| c.clone()))
                 .collect()
         };
-        let reading_of = |readings: &[dose::Reading]| readings.iter().map(dose::Reading::line).collect::<Vec<_>>().join("; ");
+        let reading_of = |readings: &[dose::Reading]| readings.iter().map(dose::Reading::line).collect::<Vec<_>>().join(" | ");
         let mut stages: Vec<(&'static str, String)> = Vec::new();
         if !goals.is_empty() {
             let now: Vec<_> = goals.iter().map(|g| crate::advisor::look::measure(&answered, &g.weight)).collect();
@@ -438,7 +438,7 @@ impl<'a> EditSession<'a> {
         if !reading.is_empty() {
             notes.push(Note::new(keys::EDIT_READING, vec![("reading", reading.clone())]));
         }
-        let short = shortfall(&applied, &dosed, &own);
+        let short = shortfall(&applied, &dosed);
         if !short.is_empty() {
             notes.push(Note::new(keys::EDIT_SHORT, vec![("short", short.clone())]));
         }
@@ -652,10 +652,12 @@ impl<'a> EditSession<'a> {
     fn bring_tools(&self, applied: &mut edit_apply::Applied, goals: &[dose::Goal], dosed: &dose::Dosed) -> bool {
         let before = applied.knobs().len();
         for (goal, reading) in goals.iter().zip(&dosed.readings) {
-            // Tools for a goal still under its mark: which of its numbers each
-            // may answer is `dose::tool_answers`' (never against the reply's
-            // own controls of that kind, a by-product of the other kind yes).
-            if reading.progress >= dose::SHORT_BELOW {
+            // Tools for a goal not on target (a number one visible step or
+            // more from its look, short, past or off): which of its numbers
+            // each may answer is `dose::tool_answers`' (never against the
+            // reply's own controls of that kind, a by-product of the other
+            // kind yes).
+            if reading.on_target() {
                 continue;
             }
             let lacks = lacking_hue(goal, &dosed.recipe, &self.small);
@@ -888,21 +890,19 @@ fn dose_line(applied: &edit_apply::Applied, dosed: &dose::Dosed, goals: &[dose::
         .join("; ")
 }
 
-/// What the dose could not reach, for the photographer and for the revision:
-/// each goal still under [`dose::SHORT_BELOW`] with what it lacks, how far
-/// the reply's own knobs had taken it, and the knobs at their end. A goal
-/// farther from its look than the start is said so in words, not as a
-/// negative share.
-fn shortfall(applied: &edit_apply::Applied, dosed: &dose::Dosed, own: &[dose::Reading]) -> String {
+/// What the dose left visibly SHORT, for the photographer and for the
+/// revision: each goal with a number still one visible step or more short of
+/// its look in the way asked (`dose::Reading::short`), those numbers in
+/// words, and the knobs at their end. What went past or off a look is in the
+/// reading, a different fault: the revision goes further only where a region
+/// is short.
+fn shortfall(applied: &edit_apply::Applied, dosed: &dose::Dosed) -> String {
     let mut parts: Vec<String> = dosed
         .readings
         .iter()
-        .zip(own)
-        .filter_map(|(r, o)| {
-            let lacks = r.short.as_ref()?;
-            let now = if r.progress < 0.0 { "farther from its look than before".to_string() } else { format!("{:.0}% of the way", r.progress * 100.0) };
-            let own = if o.progress < 0.0 { "moved it away from its look".to_string() } else { format!("reached {:.0}%", o.progress * 100.0) };
-            Some(format!("{} still needs {lacks} ({now}; the AI's own controls, dosed, {own})", r.label))
+        .filter_map(|r| {
+            let short = r.short();
+            (!short.is_empty()).then(|| format!("{} still needs {}", r.label, short.iter().map(|m| m.words()).collect::<Vec<_>>().join(", ")))
         })
         .collect();
     if parts.is_empty() {

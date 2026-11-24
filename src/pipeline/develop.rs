@@ -290,11 +290,13 @@ impl Checked<'_> {
         };
         (self.say)(&format!("instruction check {:.0}/100 — {}", j1.score, j1.critique));
         self.save_check(1, &j1);
-        // An accepted develop the dose left SHORT of a goal (a region its
-        // measured numbers say did not get there, the engine's tools
-        // included) is revised all the same: the revision is told what each
-        // region still lacks and which controls are at their end, so it can
-        // bring a control that moves it. The revision's check still decides.
+        // An accepted develop the dose left visibly SHORT of a goal (a
+        // number one visible step or more short of its look in the way
+        // asked, the engine's tools included) gets the revision round all the
+        // same: the revision is told what each region still lacks and which
+        // controls are at their end, so it can bring a control that moves it.
+        // The verdict stays the check's: the revision is kept only when the
+        // check that sees both develops judges it the better.
         if j1.decision == Decision::Accept && short.is_empty() {
             Self::note(&mut held, &mut held_notes, &j1);
             return (held, verdict_of(&j1), held_notes);

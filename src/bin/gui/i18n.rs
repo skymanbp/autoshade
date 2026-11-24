@@ -2624,7 +2624,7 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         " [AI 调整在{area}上没有按参考照片走：{why}]"),
     (" [Dose after measuring the result ({n} local renders): {doses}]",
         " [按结果测量后的力度（本机渲染 {n} 次）：{doses}]"),
-    (" [How far the result moved: {reading}]",
+    (" [Where the result stands: {reading}]",
         " [结果走到了哪里：{reading}]"),
     (" [Where the AI's controls fell short the engine added: {tools}]",
         " [AI 给的滑杆做不到的地方，本机补上了：{tools}]"),

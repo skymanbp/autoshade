@@ -224,11 +224,15 @@ that fights the photograph."
     }
     if let Some(m) = ask.reading.map(str::trim).filter(|s| !s.is_empty()) {
         extra.push_str(&format!(
-            "\n\nMEASURED - the engine's reading of IMAGE 2: how much of the distance between IMAGE 1 and its target \
-each area and mask closed (100% = on target; one carried past its target or off it reads lower; 'moved away' \
-= farther from it than IMAGE 1): {}. Score the instruction check with this reading: an area well short of \
-its target is under-done however good the picture looks, and the hint names it.",
-            BoundedUntrustedText::new(m, READING_MAX_BYTES, &[])
+            "\n\nMEASURED - the engine's reading of IMAGE 2, per area and mask: what is still short of its stated look \
+in the way asked, and what went past it or off it, in L* and a*/b* at its tone points and colour bands (a difference \
+under {step} is not visible: an area with nothing left beyond that is on target; the share of the distance closed, \
+in brackets, decides nothing): {}. The measurements are evidence you can check by eye; decide from the picture \
+against the instruction. An area still visibly short of its stated look in the way asked is under-done, and the \
+hint names it; an area within one visible step is on target; an area past or off its look is a different fault, \
+and is named as such.",
+            BoundedUntrustedText::new(m, READING_MAX_BYTES, &[]),
+            step = crate::pipeline::dose::GOAL_MIN_DISTANCE
         ));
     }
     format!(
