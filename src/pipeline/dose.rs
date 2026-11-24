@@ -236,7 +236,7 @@ impl Miss {
         let point = crate::advisor::HINT_POINTS[if k < 5 { k } else { 5 + (k - 5) / 2 }];
         let (unit, up, down, too_up, too_down) = match k {
             0..5 => ("L*", "brighter", "darker", "bright", "dark"),
-            _ if (k - 5) % 2 == 0 => ("a*", "toward magenta", "toward green", "magenta", "green"),
+            _ if (k - 5).is_multiple_of(2) => ("a*", "toward magenta", "toward green", "magenta", "green"),
             _ => ("b*", "toward yellow", "toward blue", "yellow", "blue"),
         };
         let amount = self.by.abs();
