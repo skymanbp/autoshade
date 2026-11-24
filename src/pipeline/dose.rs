@@ -323,78 +323,48 @@ pub const GOVERNED_SHARE: f32 = 0.5;
 /// of the sky took the clouds' mask from 109 % back to 64 %). The most
 /// specific look governs a region.
 ///
-/// An area the masks cover less than that is read over the REST of it — its
-/// weight without the masks' coverage, its start measured again there — so
-/// a mask's own change is not counted to the area it sits in (the road's
-/// adjust of 2026-11-23 read the ground at 208 % of a look stated as "left
-/// as it is": the darkened mountains inside it were the whole of the move).
+/// An area the masks cover less than that keeps the region and the start
+/// the model was SHOWN when it stated its look — the whole area, the masks
+/// inside it included: its look is over that region, and a mask's change
+/// inside it is part of what the model saw it would do. Read on the rest of
+/// it, its start measured again there while its stated look stayed the
+/// whole area's, it asked for a change nobody stated (round 20: a snowy
+/// subject asked +27 L* at its L75 where the model had stated +6, the snow
+/// mask's own lift; an aurora's sky held the aurora back for a look that was
+/// the aurora's own). Where an area's look and a mask's make demands on the
+/// same pixels that cannot both hold, the contradiction rule reads them
+/// (`edit::runs_against`, over the edits' measured change).
 ///
 /// Only a mask no wider than the area ([`WIDER_THAN_AREA`]) governs it: a
-/// wider one is the less specific region, and the area keeps its pixels
-/// from it ([`areas_govern`]).
+/// wider one is the less specific region.
 ///
 /// An area whose stated look IS a mask's (every number within half a unit)
 /// is that mask's statement repeated, and leaves: the city street's adjust
 /// stated one warm look for the subject and for the brick building inside
 /// it, the subject reached 108 % on the pixels around the building, and
 /// the overshoot guard held the building at 65 % (2026-11-23).
-pub fn masks_govern(areas: Vec<Goal>, masks: &[Goal], start_lab: &[[f32; 3]]) -> Vec<Goal> {
+pub fn masks_govern(areas: Vec<Goal>, masks: &[Goal]) -> Vec<Goal> {
     let repeated = |a: &Goal| masks.iter().any(|m| stated(&m.goal).iter().zip(stated(&a.goal)).all(|(x, y)| (x - y).abs() <= 0.5));
     areas
         .into_iter()
         .filter(|a| !repeated(a))
-        .filter_map(|mut a| {
-            let masks: Vec<&Goal> = masks.iter().filter(|m| !wider(m, &a)).collect();
-            let free: Vec<f32> = a.weight.iter().enumerate().map(|(i, w)| w * (1.0 - masks.iter().map(|m| m.weight[i]).fold(0.0f32, f32::max))).collect();
+        .filter(|a| {
+            let masks: Vec<&Goal> = masks.iter().filter(|m| !wider(m, a)).collect();
             let total: f32 = a.weight.iter().sum();
-            let rest: f32 = free.iter().sum();
-            if total <= 0.0 || rest / total <= 1.0 - GOVERNED_SHARE {
-                return None;
-            }
-            if !masks.is_empty() {
-                a.start = look::measure(start_lab, &free);
-                a.weight = free;
-            }
-            (distance(&a.start, &a.goal) >= GOAL_MIN_DISTANCE).then_some(a)
+            let covered: f32 = a.weight.iter().enumerate().map(|(i, w)| w * masks.iter().map(|m| m.weight[i]).fold(0.0f32, f32::max)).sum();
+            total > 0.0 && covered / total < GOVERNED_SHARE
         })
         .collect()
 }
 
-/// How much wider (in total weight) than an area a mask goal must be for
-/// the AREA to govern the pixels they share ([`areas_govern`]).
+/// How much wider (in total weight) than an area a mask goal must be to be
+/// the LESS specific region, which does not govern the area
+/// ([`masks_govern`]).
 pub const WIDER_THAN_AREA: f32 = 1.25;
 
 /// Is mask goal `m` wider than area goal `a` ([`WIDER_THAN_AREA`])?
 fn wider(m: &Goal, a: &Goal) -> bool {
     m.weight.iter().sum::<f32>() > WIDER_THAN_AREA * a.weight.iter().sum::<f32>()
-}
-
-/// The mask goals `masks`, each read without the pixels of every area goal
-/// (`areas`) it is wider than: the area is the more specific region, and
-/// its own stated look governs it. The road of 2026-11-23: a "golden grass"
-/// gradient over the whole lower frame took in the road the reply stated
-/// as near grey; half its coverage was road whose colour barely moves, and
-/// the dose drove the grass to b* 45 (the owner's finish 31) to bring the
-/// mean of grass and road to the grass's look, and warmed the road. A goal
-/// left with too little to read, or asking for nothing there, leaves.
-pub fn areas_govern(masks: Vec<Goal>, areas: &[Goal], start_lab: &[[f32; 3]]) -> Vec<Goal> {
-    masks
-        .into_iter()
-        .filter_map(|mut m| {
-            let over: Vec<&Goal> = areas.iter().filter(|a| wider(&m, a)).collect();
-            if over.is_empty() {
-                return Some(m);
-            }
-            let free: Vec<f32> = m.weight.iter().enumerate().map(|(i, w)| w * (1.0 - over.iter().map(|a| a.weight[i]).fold(0.0f32, f32::max))).collect();
-            let start = look::measure(start_lab, &free);
-            if start.share <= 0.0 || distance(&start, &m.goal) < GOAL_MIN_DISTANCE {
-                return None;
-            }
-            m.start = start;
-            m.weight = free;
-            Some(m)
-        })
-        .collect()
 }
 
 /// How far `now` got from `start` toward `goal`: the share of the distance

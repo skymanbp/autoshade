@@ -1945,15 +1945,19 @@ through `pipeline::edit::EditSession`:
    the goals the tools did not serve). An area whose weight the
    reply's stated masks cover by `GOVERNED_SHARE` (half) or more is governed
    by them (`dose::masks_govern`): its own goal leaves the dose, so a look
-   stated for the whole sky does not pull against the masks inside it; an
-   area they cover less is read on the REST of it, so a mask's own change is
-   not counted to the area it sits in. Only a mask no more than
-   `WIDER_THAN_AREA` (1.25) times the area's weight governs it: a wider mask
-   is the less specific region, and its goal is read without the area's
-   pixels (`dose::areas_govern`) — a grass gradient over a road stated grey
-   was half road, and the dose drove the grass far past its look to bring
-   the mean there. An area whose stated look repeats a mask's (every number
-   within half a unit) is that mask's statement and leaves. A MASK whose
+   stated for the whole sky does not pull against the masks inside it. Every
+   other look is read over the region the model was SHOWN when it stated it
+   — an area over its whole weight and from the start the request measured,
+   the masks inside it included; a mask over its whole coverage. None is
+   re-based onto a smaller region: read on the rest of it with its start
+   measured again there while its stated look stayed the whole area's, an
+   area asked for a change nobody stated (a snowy subject +27 L* at its L75
+   where the model had stated +6, the snow mask's own lift). Where two looks
+   make demands on the same pixels that cannot both hold, the contradiction
+   rule above reads them. Only a mask no more than `WIDER_THAN_AREA` (1.25)
+   times the area's weight governs it: a wider mask is the less specific
+   region. An area whose stated look repeats a mask's (every number within
+   half a unit) is that mask's statement and leaves. A MASK whose
    stated looks all stand BEHIND (under `SHORT_BELOW`, 80 %, the numbers they
    ask to move lacking more than they went past: `dose::behind`) where a
    stage starts keeps the reply's own knobs at least at 1 (the dose may add,

@@ -249,10 +249,11 @@ fn an_object_cut_keeps_the_body_under_every_point() {
 
 /// An area whose weight the stated masks cover by half or more is governed
 /// by them: its own goal leaves the dose; one they barely touch keeps it,
-/// read on the rest of it.
+/// over the whole region and the start the model was shown.
 ///
 /// MUTATION: keep every area goal — the covered sky stays in and the first
-/// assertion goes red; keep the area's whole weight — the last goes red.
+/// assertion goes red; read the ground on the rest of it (the re-base round
+/// 20 removed) — the last goes red.
 #[test]
 fn the_masks_inside_an_area_govern_it() {
     let n = 100;
@@ -264,10 +265,11 @@ fn the_masks_inside_an_area_govern_it() {
     // A look of its own, not the areas' repeated.
     clouds.goal.l[2] += 2.0;
     let lab = vec![[50.0f32, 0.0, 0.0]; n];
-    let kept = dose::masks_govern(vec![sky, ground], std::slice::from_ref(&clouds), &lab);
+    let _ = lab;
+    let kept = dose::masks_govern(vec![sky, ground], std::slice::from_ref(&clouds));
     assert!(!kept.iter().any(|g| g.label == "sky"), "the clouds mask governs the sky");
     let ground = kept.iter().find(|g| g.label == "ground").expect("the ground keeps its goal");
-    assert!(ground.weight[52] == 0.5 && ground.weight[60] == 1.0, "and is read on the rest of it");
+    assert!(ground.weight[52] == 1.0 && ground.weight[60] == 1.0, "over its whole region");
 }
 
 /// A goal the reply itself carried past its mark does not freeze the dose:
@@ -526,14 +528,13 @@ fn a_changed_mask_takes_the_tools_from_its_own_values() {
 }
 
 /// A mask wider than an area with its own stated look does not govern it:
-/// the area keeps its goal on its whole weight, and the mask's goal is read
-/// without the area's pixels (a grass gradient over a road the reply stated
-/// as grey).
+/// the area keeps its goal on its whole weight and its start, and the mask
+/// keeps its own coverage (a grass gradient over a road the reply stated as
+/// grey): every look is read over the region it was stated for.
 ///
-/// MUTATION: return the mask goals unchanged from `areas_govern` — the grass
-/// is still read on the road and the second assertion goes red; let every
-/// mask govern in `masks_govern` — the road's goal leaves and the first
-/// goes red.
+/// MUTATION: let every mask govern in `masks_govern` — the road's goal
+/// leaves and the first assertion goes red; measure the road's start again
+/// without the grass's pixels — the start moves and the second goes red.
 #[test]
 fn an_area_inside_a_wider_mask_keeps_its_own_look() {
     let n = 100;
@@ -544,12 +545,11 @@ fn an_area_inside_a_wider_mask_keeps_its_own_look() {
     };
     let road = goal("subject", (0..n).map(|i| if i < 30 { 1.0 } else { 0.0 }).collect(), 4.0);
     let grass = goal("golden grass", vec![1.0; n], 34.0);
-    let masks = dose::areas_govern(vec![grass], std::slice::from_ref(&road), &lab);
-    let kept = dose::masks_govern(vec![road], &masks, &lab);
+    let start = road.start;
+    let kept = dose::masks_govern(vec![road], std::slice::from_ref(&grass));
     let road = kept.iter().find(|g| g.label == "subject").expect("the road keeps its own goal");
-    assert_eq!(road.weight[10], 1.0, "on its whole weight");
-    assert_eq!(masks[0].weight[10], 0.0, "the grass is read without the road");
-    assert_eq!(masks[0].weight[60], 1.0);
+    assert_eq!((road.weight[10], road.start.l, road.start.ab), (1.0, start.l, start.ab), "on its whole weight, from the start it was stated over");
+    assert_eq!((grass.weight[10], grass.weight[60]), (1.0, 1.0), "the grass keeps its coverage");
 }
 
 /// A global the reply sets to a value that serializes as its default (the
@@ -581,7 +581,8 @@ fn an_area_stating_a_masks_look_again_leaves() {
     let goal = |label: &str, weight: Vec<f32>| dose::Goal { label: label.into(), source: dose::Source::Stated, group: 0, weight, start: look, goal: warm };
     let subject = goal("subject", vec![1.0; n]);
     let brick = goal("warm brick building", (0..n).map(|i| if i < 30 { 1.0 } else { 0.0 }).collect());
-    let kept = dose::masks_govern(vec![subject], std::slice::from_ref(&brick), &lab);
+    let _ = lab;
+    let kept = dose::masks_govern(vec![subject], std::slice::from_ref(&brick));
     assert!(kept.is_empty(), "{:?}", kept.iter().map(|g| &g.label).collect::<Vec<_>>());
 }
 
