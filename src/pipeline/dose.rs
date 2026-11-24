@@ -203,6 +203,25 @@ pub struct Goal {
     pub weight: Vec<f32>,
     pub start: AreaLook,
     pub goal: AreaStatement,
+    /// Per number (0..5 the L* anchors, 5..11 the bands' a* b*): it LEFT the
+    /// look — the stating group's own edits move it the other way
+    /// (`edit::against_own`) — and is neither dosed nor read ([`seen`]).
+    pub left: [bool; 11],
+}
+
+/// `a` as the goal reads it: each number that left the look ([`Goal::left`])
+/// set to the stated value, so it closes no distance, misses nothing and
+/// asks no knob to move.
+pub fn seen(g: &Goal, a: &AreaLook) -> AreaLook {
+    let mut out = *a;
+    for k in (0..11).filter(|&k| g.left[k]) {
+        if k < 5 {
+            out.l[k] = g.goal.l[k];
+        } else {
+            out.ab[(k - 5) / 2][(k - 5) % 2] = g.goal.ab[(k - 5) / 2][(k - 5) % 2];
+        }
+    }
+    out
 }
 
 /// Which side of its stated value a number a goal still visibly misses
@@ -382,7 +401,7 @@ pub const GOVERNED_SHARE: f32 = 0.5;
 /// mask's own lift; an aurora's sky held the aurora back for a look that was
 /// the aurora's own). Where an area's look and a mask's make demands on the
 /// same pixels that cannot both hold, the contradiction rule reads them
-/// (`edit::runs_against`, over the edits' measured change).
+/// (`edit::against_own`, over each group's own edits measured).
 ///
 /// Only a mask no wider than the area ([`WIDER_THAN_AREA`]) governs it: a
 /// wider one is the less specific region.
@@ -614,10 +633,10 @@ pub fn dose(
     let eval = |f: &[f32]| -> Result<Eval> {
         let recipe = applied.dosed(f)?;
         let lab = look::lab_of_image(&render(&recipe)?.to_rgb8());
-        let now: Vec<AreaLook> = goals.iter().map(|g| look::measure(&lab, &g.weight)).collect();
+        let now: Vec<AreaLook> = goals.iter().map(|g| seen(g, &look::measure(&lab, &g.weight))).collect();
         let err = now.iter().zip(goals).map(|(m, g)| distance(m, &g.goal)).sum::<f32>() / goals.len().max(1) as f32;
         if trace {
-            let p: Vec<String> = goals.iter().zip(&now).map(|(g, m)| format!("{} {:.0}%", g.label, 100.0 * progress(&g.start, m, &g.goal))).collect();
+            let p: Vec<String> = goals.iter().zip(&now).map(|(g, m)| format!("{} {:.0}%", g.label, 100.0 * progress(&seen(g, &g.start), m, &g.goal))).collect();
             eprintln!("dose {f:?}: mean miss {err:.2}, {}", p.join(", "));
         }
         Ok(Eval { recipe, lab, now, err })
@@ -638,7 +657,7 @@ pub fn dose(
     // progress guard keeps.
     let before: Vec<f32> = goals.iter().zip(&cur.now).map(|(g, m)| distance(m, &g.goal)).collect();
     // No gain worth one visible step is left once every goal is on target.
-    let on_target = |e: &Eval| goals.iter().zip(&e.now).all(|(g, m)| misses(&g.start, m, &g.goal).is_empty());
+    let on_target = |e: &Eval| goals.iter().zip(&e.now).all(|(g, m)| misses(&seen(g, &g.start), m, &g.goal).is_empty());
     let allowance = stage.allowance.unwrap_or_else(|| (0..n).map(|g| clip_growth(&cur.lab, g).max(0.0) + CLIP_GROWTH_MAX).collect());
     let mut held: Vec<(usize, &'static str)> = Vec::new();
     let mut renders = 1usize;
@@ -777,10 +796,10 @@ pub fn dose(
                                 g.label,
                                 distance(c, &g.goal),
                                 distance(a, &g.goal),
-                                sides(&g.start, c, &g.goal).1,
-                                sides(&g.start, a, &g.goal).1,
-                                100.0 * progress(&g.start, c, &g.goal),
-                                100.0 * progress(&g.start, a, &g.goal),
+                                sides(&seen(g, &g.start), c, &g.goal).1,
+                                sides(&seen(g, &g.start), a, &g.goal).1,
+                                100.0 * progress(&seen(g, &g.start), c, &g.goal),
+                                100.0 * progress(&seen(g, &g.start), a, &g.goal),
                             )
                         })
                         .collect();
@@ -834,7 +853,8 @@ pub fn dose(
     let readings = readings_of(goals, &cur.now);
     if trace {
         for (g, m) in goals.iter().zip(&cur.now) {
-            eprintln!("goal {}: start [{}] stated [{}] now [{}]", g.label, numbers(vector(&g.start)), numbers(stated(&g.goal)), numbers(vector(m)));
+            let left: Vec<String> = (0..11).filter(|&k| g.left[k]).map(|k| k.to_string()).collect();
+            eprintln!("goal {}: start [{}] stated [{}] now [{}] left [{}]", g.label, numbers(vector(&g.start)), numbers(stated(&g.goal)), numbers(vector(m)), left.join(" "));
         }
     }
     Ok(Dosed { recipe: cur.recipe, factors: x, readings, renders, held, allowance })
@@ -845,7 +865,10 @@ pub fn readings_of(goals: &[Goal], now: &[AreaLook]) -> Vec<Reading> {
     goals
         .iter()
         .zip(now)
-        .map(|(g, m)| Reading { label: g.label.clone(), source: g.source, progress: progress(&g.start, m, &g.goal), misses: misses(&g.start, m, &g.goal) })
+        .map(|(g, m)| {
+            let (s, m) = (seen(g, &g.start), seen(g, m));
+            Reading { label: g.label.clone(), source: g.source, progress: progress(&s, &m, &g.goal), misses: misses(&s, &m, &g.goal) }
+        })
         .collect()
 }
 

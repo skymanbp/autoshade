@@ -254,46 +254,67 @@ impl<'a> EditSession<'a> {
         let global = applied.groups.iter().position(|g| g.kind == GroupKind::Global).unwrap_or(usize::MAX);
         let (mask_goals, mut coverage) = super::mask_goals(&applied, &edited, small, &self.measured.lab, &reply);
         let areas = super::area_goals(&self.measured, &self.targets, &reply, global);
-        // The edits AS ANSWERED, measured over each region: the way they move
-        // it is what a stated look and a part of the check's hint are read
-        // against — the response itself, not the controls' kinds (the grass
-        // of 2026-11-24: a white balance and an orange swatch reddened it
-        // while its Tint, the one control its kind called green, greened it a
-        // little; the look stated greener stood against what the edits did).
+        // The edits AS ANSWERED, all of them: what the check's hint is read
+        // against, and the first stage's reading.
         let answered = crate::advisor::look::lab_of_image(&render(&edited)?.to_rgb8());
-        let moved = |g: &dose::Goal| super::measured_push(&g.start, &crate::advisor::look::measure(&answered, &g.weight));
-        // A stated look that runs against the way the edits move its region
-        // leaves: the controls stand there (a reference's target is not the
-        // model's statement and is not read so).
-        // The globals serve every area: an area stated against them on an
-        // axis is the model's contradiction only when no other area it
-        // states moves WITH its own region there (a frame darkened for its
-        // sky, the ground stated brighter, is a ground the engine's tools
-        // must carry, not a contradiction).
+        // Each stating group's OWN edits as answered, measured by themselves
+        // (every other group's knobs at 0): what its stated look is read
+        // against, number by number. Another group's edits landing on its
+        // pixels are spill, which its look's held numbers guard against —
+        // they are never read as the model's contradiction (the upper sky of
+        // 2026-11-24, darker and bluer: read on every edit at once its whole
+        // look left, and its darkening with it).
+        let mut own: Vec<(usize, Vec<[f32; 3]>)> = Vec::new();
+        for g in areas.iter().chain(&mask_goals).filter(|g| g.source == dose::Source::Stated).map(|g| g.group) {
+            if g == usize::MAX || own.iter().any(|(k, _)| *k == g) {
+                continue;
+            }
+            let alone: Vec<f32> = applied.initial().iter().zip(applied.knobs()).map(|(f, k)| if k.group == g { *f } else { 0.0 }).collect();
+            own.push((g, crate::advisor::look::lab_of_image(&render(&applied.dosed(&alone)?)?.to_rgb8())));
+        }
+        let own_of = |g: &dose::Goal| own.iter().find(|(k, _)| *k == g.group).map(|(_, lab)| crate::advisor::look::measure(lab, &g.weight));
+        // A stated NUMBER its group's own edits move away from it by a visible
+        // step leaves the dose: the controls stand there (a reference's target
+        // is not the model's statement and is not read so). Only that number
+        // leaves; the goal's others stay and are dosed, and a goal leaves only
+        // when none of its numbers is left. The globals serve every area: an
+        // area's number the globals move against it is the model's
+        // contradiction only when no other stated area moves WITH its own
+        // region there (a frame darkened for its sky, the ground stated
+        // brighter, is a ground the engine's tools must carry).
         let carried = |g: &dose::Goal, k: usize| {
-            g.group == global && areas.iter().any(|o| o.label != g.label && o.source == dose::Source::Stated && super::moves_with(&o.start, &o.goal, moved(o), k))
+            g.group == global && areas.iter().any(|o| o.label != g.label && o.source == dose::Source::Stated && own_of(o).is_some_and(|m| super::moves_with_own(&o.start, &o.goal, &m, k)))
         };
-        let against_of = |g: &dose::Goal| {
-            (g.source == dose::Source::Stated)
-                .then(|| super::runs_against(&g.start, &g.goal, moved(g)))
-                .flatten()
-                .filter(|(k, _)| !carried(g, *k))
-                .map(|(_, why)| why)
+        let against_of = |g: &dose::Goal| -> Vec<usize> {
+            if g.source != dose::Source::Stated {
+                return Vec::new();
+            }
+            own_of(g).map(|m| super::against_own(&g.start, &g.goal, &m).into_iter().filter(|&k| !carried(g, k)).collect()).unwrap_or_default()
         };
-        let against: Vec<(String, String)> = areas
-            .iter()
-            .chain(&mask_goals)
-            .filter_map(|g| against_of(g).map(|why| (format!("the expected look of \"{}\"", g.label), format!("{why}; the controls stand"))))
-            .collect();
-        let (keep_areas, keep_masks): (Vec<bool>, Vec<bool>) = (areas.iter().map(|g| against_of(g).is_none()).collect(), mask_goals.iter().map(|g| against_of(g).is_none()).collect());
-        let mut areas: Vec<dose::Goal> = areas.into_iter().zip(keep_areas).filter_map(|(g, k)| k.then_some(g)).collect();
-        let mut mask_goals: Vec<dose::Goal> = mask_goals.into_iter().zip(keep_masks).filter_map(|(g, k)| k.then_some(g)).collect();
+        let (left_areas, left_masks): (Vec<Vec<usize>>, Vec<Vec<usize>>) = (areas.iter().map(against_of).collect(), mask_goals.iter().map(against_of).collect());
+        let mut against: Vec<(String, String)> = Vec::new();
+        let mut leave = |goals: Vec<dose::Goal>, lefts: Vec<Vec<usize>>| -> Vec<dose::Goal> {
+            goals
+                .into_iter()
+                .zip(lefts)
+                .filter_map(|(mut g, ks)| {
+                    if !ks.is_empty() {
+                        against.push((format!("the expected look of \"{}\"", g.label), super::left_words(&ks)));
+                    }
+                    for k in ks {
+                        g.left[k] = true;
+                    }
+                    (!g.left.iter().all(|l| *l)).then_some(g)
+                })
+                .collect()
+        };
+        let mut areas: Vec<dose::Goal> = leave(areas, left_areas);
+        let mut mask_goals: Vec<dose::Goal> = leave(mask_goals, left_masks);
         // The check's hint binds the revision by the same rule
         // (`super::bound_by_hint`): where a part of it and a goal disagree by
         // `AGAINST_MIN`, the hint stands. A region it names that has no goal
         // left gets one where the edits as answered move a number it binds
         // against it: those edits' own result, that number held at the start.
-        let mut against = against;
         // The groups whose goals the hint binds: their reply knobs lose the
         // floor a mask behind its look keeps (`dose::Stage::hinted`) — the
         // judge saw what those values did.
@@ -855,7 +876,7 @@ fn selection(applied: &edit_apply::Applied, plate: &crate::render::Plate, g: usi
 /// no colour worth a tint (under 2 in a*b*).
 fn lacking_hue(goal: &dose::Goal, recipe: &EditRecipe, plate: &crate::render::Plate) -> Option<f32> {
     let lab = crate::advisor::look::lab_of_image(&crate::render::develop_preview(plate, &super::without_framing(recipe)).to_rgb8());
-    let now = crate::advisor::look::measure(&lab, &goal.weight);
+    let now = dose::seen(goal, &crate::advisor::look::measure(&lab, &goal.weight));
     let da = (0..3).map(|k| goal.goal.ab[k][0] - now.ab[k][0]).sum::<f32>() / 3.0;
     let db = (0..3).map(|k| goal.goal.ab[k][1] - now.ab[k][1]).sum::<f32>() / 3.0;
     // CIELAB's (a*, b*) and Oklab's (a, b) point the same hues to within the

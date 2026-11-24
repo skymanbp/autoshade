@@ -396,7 +396,7 @@ pub(crate) fn area_goals(
         if dose::distance(start, &goal) < dose::GOAL_MIN_DISTANCE {
             continue;
         }
-        out.push(Goal { label: name.as_str().to_string(), source, group, weight: area.weight.clone(), start: *start, goal });
+        out.push(Goal { left: [false; 11], label: name.as_str().to_string(), source, group, weight: area.weight.clone(), start: *start, goal });
     }
     out
 }
@@ -443,7 +443,7 @@ pub(crate) fn mask_goals(
             let start = look::measure(start_lab, &cov);
             let goal = if e.change { changed(&start, &e.look) } else { e.look };
             if start.share > 0.0 && dose::distance(&start, &goal) >= dose::GOAL_MIN_DISTANCE {
-                goals.push(Goal { label: name.clone(), source: Source::Stated, group: g, weight: cov.clone(), start, goal });
+                goals.push(Goal { left: [false; 11], label: name.clone(), source: Source::Stated, group: g, weight: cov.clone(), start, goal });
             }
         }
         coverage.push((g, cov));
@@ -464,48 +464,48 @@ pub(crate) fn changed(start: &look::AreaLook, d: &AreaStatement) -> AreaStatemen
     AreaStatement { l, ab }
 }
 
-/// How far (in L* or a*/b* of the midtones) a stated look must move AGAINST
-/// the way the region's own controls push it to run against them.
+/// How far a number a part of the check's hint binds must move against it
+/// to be bound ([`bound_by_hint`]).
 pub const AGAINST_MIN: f32 = 2.0;
 
-/// A stated look's change in the midtones from `start`, per axis (L*, a*, b*).
-fn midtone_change(start: &look::AreaLook, goal: &AreaStatement) -> [f32; 3] {
-    [goal.l[2] - start.l[2], goal.ab[1][0] - start.ab[1][0], goal.ab[1][1] - start.ab[1][1]]
+/// The numbers (0..5 the L* anchors, 5..11 the bands' a* b*) of a stated
+/// look that its group's OWN edits, as answered and measured by themselves
+/// (`own`, over the look's region), move AWAY from it by one visible step
+/// ([`dose::GOAL_MIN_DISTANCE`]) or more: the look moves the number by
+/// [`dose::OWN_MIN`] or more one way, the edits move it the other. Each of
+/// the eleven alike. A number the look leaves alone — a hold — is never one:
+/// it guards against another group's spill (a darkened sky's colour, stated
+/// unchanged, holds whatever its darkening does to it).
+pub(crate) fn against_own(start: &look::AreaLook, goal: &AreaStatement, own: &look::AreaLook) -> Vec<usize> {
+    (0..11)
+        .filter(|&k| {
+            let s = number(&start.l, &start.ab, k);
+            let (asked, moved) = (number(&goal.l, &goal.ab, k) - s, number(&own.l, &own.ab, k) - s);
+            asked.abs() >= dose::OWN_MIN && asked * moved < 0.0 && moved.abs() >= dose::GOAL_MIN_DISTANCE
+        })
+        .collect()
 }
 
-/// The way the edits AS ANSWERED moved a region from its `start`, per axis
-/// of its midtones (L*, a*, b*): +1 or -1, 0 where they moved it by less
-/// than [`dose::OWN_MIN`]. The measured response is the one direction the
-/// contradiction rule reads — a stated look against it, a part of the check's
-/// hint against it: the controls' kinds cannot say it (a white balance moves
-/// a* as well as b*, an orange swatch both; a mask's lift under a frame
-/// darkened a stop leaves its region darker).
-pub(crate) fn measured_push(start: &look::AreaLook, answered: &look::AreaLook) -> [f32; 3] {
-    let d = [answered.l[2] - start.l[2], answered.ab[1][0] - start.ab[1][0], answered.ab[1][1] - start.ab[1][1]];
-    d.map(|v| if v >= dose::OWN_MIN { 1.0 } else if v <= -dose::OWN_MIN { -1.0 } else { 0.0 })
+/// Does a stated look move number `k` WITH its group's own edits (`own`): the
+/// look moves it a visible step or more, the edits the same way?
+pub(crate) fn moves_with_own(start: &look::AreaLook, goal: &AreaStatement, own: &look::AreaLook, k: usize) -> bool {
+    let s = number(&start.l, &start.ab, k);
+    let (asked, moved) = (number(&goal.l, &goal.ab, k) - s, number(&own.l, &own.ab, k) - s);
+    asked * moved > 0.0 && asked.abs() >= dose::GOAL_MIN_DISTANCE && moved.abs() >= dose::OWN_MIN
 }
 
-/// Does a stated look move WITH `push` on axis `k` by at least [`AGAINST_MIN`]?
-pub(crate) fn moves_with(start: &look::AreaLook, goal: &AreaStatement, push: [f32; 3], k: usize) -> bool {
-    let d = midtone_change(start, goal);
-    push[k] != 0.0 && d[k] * push[k] > 0.0 && d[k].abs() >= AGAINST_MIN
-}
-
-/// The way a stated look runs against the edits, or `None`: `push` is the
-/// way the edits as answered moved its region, per axis (L*, a*, b*;
-/// [`measured_push`]), and the look's change in the midtones from `start`
-/// goes the other way on an axis they moved by at least [`AGAINST_MIN`] — a
-/// "warmer" grass stated cooler. The axis and the words for it. The controls
-/// then stand: the goal leaves the dose.
-pub(crate) fn runs_against(start: &look::AreaLook, goal: &AreaStatement, push: [f32; 3]) -> Option<(usize, &'static str)> {
-    let d = midtone_change(start, goal);
-    // Per axis: what the controls do and what the look does, pushed down and up.
-    const WAYS: [[&str; 2]; 3] = [
-        ["its edits darken it and its look is brighter", "its edits brighten it and its look is darker"],
-        ["its edits turn it green and its look is more magenta", "its edits turn it magenta and its look is greener"],
-        ["its edits cool it and its look is warmer", "its edits warm it and its look is cooler"],
-    ];
-    (0..3).find(|&k| push[k] != 0.0 && d[k] * push[k] < 0.0 && d[k].abs() >= AGAINST_MIN).map(|k| (k, WAYS[k][usize::from(push[k] > 0.0)]))
+/// "its midtone colour b* and its highlight colour b* left the look: its own
+/// edits move them the other way; the controls stand".
+pub(crate) fn left_words(numbers: &[usize]) -> String {
+    let name = |k: usize| {
+        if k < 5 {
+            format!("its {} L*", HINT_POINTS[k])
+        } else {
+            format!("its {} {}", HINT_POINTS[5 + (k - 5) / 2], if (k - 5).is_multiple_of(2) { "a*" } else { "b*" })
+        }
+    };
+    let names: Vec<String> = numbers.iter().map(|&k| name(k)).collect();
+    format!("{} left the look: its own edits move {} the other way; the controls stand", names.join(" and "), if numbers.len() == 1 { "it" } else { "them" })
 }
 
 /// Number `k` of a look's eleven: the five L* anchors, then a* and b* of the
@@ -544,7 +544,7 @@ fn colour_hold_conflicts(goal: &Goal, answered: Option<&look::AreaLook>, k: usiz
 /// number a part binds that the goal's stated look, or the edits as answered
 /// (`answered`, measured over the region), move against it ([`against_way`])
 /// is set back to the start — the hint stands, as a region's own controls
-/// stand over a stated look that runs against them ([`runs_against`]): one
+/// stand over a stated number they move the other way ([`against_own`]): one
 /// rule over the edits, the reply's stated look and the judge's hint, with
 /// one threshold. The bridge of 2026-11-24: the check asked the blacks kept
 /// black; the revision stated its black point 1 L* up and its controls
@@ -577,6 +577,9 @@ pub(crate) fn bound_by_hint(goal: &mut Goal, hint: &[HintPart], answered: Option
                 } else {
                     goal.goal.ab[(k - 5) / 2][(k - 5) % 2] = s;
                 }
+                // A hold, dosed: a number its own edits had taken out of
+                // the look is back in it, at the start.
+                goal.left[k] = false;
                 bound = true;
             }
         }
@@ -597,7 +600,7 @@ pub(crate) fn bound_by_hint(goal: &mut Goal, hint: &[HintPart], answered: Option
 /// a part binds that they move against it set back to the start. `None` when
 /// they move none so — nothing to bind.
 pub(crate) fn hint_goal(label: &str, start: look::AreaLook, weight: Vec<f32>, group: usize, answered: &look::AreaLook, hint: &[HintPart]) -> Option<Goal> {
-    let mut goal = Goal { label: label.to_string(), source: Source::Stated, group, weight, start, goal: AreaStatement { l: answered.l, ab: answered.ab } };
+    let mut goal = Goal { left: [false; 11], label: label.to_string(), source: Source::Stated, group, weight, start, goal: AreaStatement { l: answered.l, ab: answered.ab } };
     (!bound_by_hint(&mut goal, hint, None).0.is_empty()).then_some(goal)
 }
 

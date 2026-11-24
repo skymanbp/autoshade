@@ -25,48 +25,86 @@ fn whole_mask(name: &str, set: Vec<SetValue>) -> MaskEdit {
     }
 }
 
-/// The measured change of the edits as answered over the whole frame.
-fn moved(plate: &image::DynamicImage, reply: &EditReply) -> (look::AreaLook, look::AreaLook) {
+/// The start and the reply's OWN edits, as answered, over the whole frame
+/// (`group`'s knobs at their factors, every other group's at 0).
+fn own(plate: &image::DynamicImage, reply: &EditReply, group: fn(&edit_apply::GroupKind) -> bool) -> (look::AreaLook, look::AreaLook) {
     let render = |rc: &EditRecipe| crate::render::develop_preview(plate, rc);
     let start = EditRecipe::default();
     let applied = edit_apply::apply(&start, reply).unwrap();
+    let g = applied.groups.iter().position(|x| group(&x.kind)).unwrap();
+    let alone: Vec<f32> = applied.initial().iter().zip(applied.knobs()).map(|(f, k)| if k.group == g { *f } else { 0.0 }).collect();
     let w = vec![1.0f32; (plate.width() * plate.height()) as usize];
     let a = look::measure(&look::lab_of_image(&render(&start).to_rgb8()), &w);
-    let b = look::measure(&look::lab_of_image(&render(&applied.dosed(&applied.initial()).unwrap()).to_rgb8()), &w);
+    let b = look::measure(&look::lab_of_image(&render(&applied.dosed(&alone).unwrap()).to_rgb8()), &w);
     (a, b)
 }
 
-/// The contradiction rule reads the way the edits as answered MOVE a region,
-/// measured — not the controls' kinds. A grass warmed by Temp and an orange
-/// swatch, with a little green Tint, goes redder: a look stated greener runs
-/// against it (the grass of 2026-11-24, whose a* the old reading called
-/// "balanced" because the mask held a white balance). A glow lifted by its
-/// mask under a frame darkened more is darker, and a look stated darker
-/// runs with it.
+fn is_mask(k: &edit_apply::GroupKind) -> bool {
+    matches!(k, edit_apply::GroupKind::Mask(_))
+}
+
+/// The contradiction rule is read per NUMBER, on the stating group's OWN
+/// edits measured by themselves. A grass warmed by Temp and an orange
+/// swatch, with a little green Tint, goes redder: of a look stated greener
+/// AND warmer only the three a* numbers leave, and the b* it asks warmer,
+/// with the edits, stays (the grass of 2026-11-24 kept b* and L* and lost
+/// a*). A number the look holds never leaves, whatever the edits do to it:
+/// it is what guards against another group's spill. A glow lifted by its
+/// own mask under a frame darkened more is brighter BY ITS OWN EDITS, and a
+/// look stated darker runs against them — the frame's darkening is the
+/// globals', not the glow's.
 ///
-/// MUTATION: zero the a* axis of `measured_push` when the move is mostly b*
-/// (the white-balance rule this replaced) — the greener grass is not named
-/// and the first assertion goes red; read the mask's own exposure instead of
-/// the measured change — the glow is named against its lift and the last
-/// assertion goes red.
+/// MUTATION: return every number of a goal once one runs against the edits
+/// (the whole-goal drop this replaced) — the warm b* leaves and the second
+/// assertion goes red; drop the `asked` test from `against_own` — the held
+/// L* numbers leave and the third goes red; read the glow on every edit at
+/// once — it reads darker and the last goes red.
 #[test]
-fn the_contradiction_rule_reads_the_measured_change() {
+fn a_number_leaves_when_its_groups_own_edits_move_it_the_other_way() {
     let grassy = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(48, 32, |x, _| image::Rgb([(90 + x) as u8, (110 + x) as u8, 50])));
     let warm = EditReply {
         look: "x".into(),
         masks: vec![whole_mask("grass", vec![set("temperature", 28.0), set("tint", -4.0), set("toning_hue", 45.0), set("toning_amount", 14.0)])],
         ..Default::default()
     };
-    let (start, answered) = moved(&grassy, &warm);
-    let push = super::measured_push(&start, &answered);
-    assert_eq!(push[1], 1.0, "the premise: the warm edits redden the grass ({} -> {})", start.ab[1][0], answered.ab[1][0]);
+    let (start, moved) = own(&grassy, &warm, is_mask);
+    assert!(moved.ab[1][0] - start.ab[1][0] >= dose::GOAL_MIN_DISTANCE, "the premise: the warm edits redden the grass a visible step ({} -> {})", start.ab[1][0], moved.ab[1][0]);
     let greener = AreaStatement { l: start.l, ab: start.ab.map(|[a, b]| [a - 3.0, b + 12.0]) };
-    assert!(super::runs_against(&start, &greener, push).is_some_and(|(k, _)| k == 1), "a look stated greener runs against them");
+    let left = super::against_own(&start, &greener, &moved);
+    assert!(left.contains(&7), "the midtone a* stated greener leaves: {left:?}");
+    assert!(left.iter().all(|k| [5, 7, 9].contains(k)), "only a* numbers leave; the warmer b* stays: {left:?}");
+    assert!(left.iter().all(|&k| k >= 5), "the held L* never leaves: {left:?}");
     let grey = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(48, 32, |x, _| image::Rgb([(60 + 2 * x) as u8, (60 + 2 * x) as u8, (60 + 2 * x) as u8])));
     let glow = EditReply { look: "x".into(), global: vec![set("exposure_ev", -1.0)], masks: vec![whole_mask("glow", vec![set("exposure_ev", 0.3)])], ..Default::default() };
-    let (start, answered) = moved(&grey, &glow);
+    let (start, moved) = own(&grey, &glow, is_mask);
     let darker = AreaStatement { l: start.l.map(|v| v - 6.0), ab: start.ab };
-    assert!(super::runs_against(&start, &darker, super::measured_push(&start, &answered)).is_none(), "the glow is darker, as stated");
+    assert!(super::against_own(&start, &darker, &moved).contains(&2), "the glow's own lift runs against its darker midtones");
+}
+
+/// A number that left the look is read where it was stated: it closes no
+/// distance, misses nothing and asks no knob to move — the rest of the goal
+/// is read as before (the upper sky of 2026-11-24 kept its darkening when
+/// its colour left).
+///
+/// MUTATION: read the measured number in `dose::readings_of` instead of
+/// `dose::seen` — the left b* is read short and the first assertion goes
+/// red; set every number in `seen` — the darkening is not read and the last
+/// goes red.
+#[test]
+fn a_left_number_is_neither_read_nor_dosed() {
+    let lab = vec![[40.0f32, 0.0, -10.0]; 20];
+    let start = look::measure(&lab, &[1.0; 20]);
+    let goal = AreaStatement { l: start.l.map(|v| v - 8.0), ab: start.ab.map(|[a, b]| [a, b - 6.0]) };
+    let mut g = dose::Goal { left: [false; 11], label: "sky".into(), source: dose::Source::Stated, group: 0, weight: vec![1.0; 20], start, goal };
+    g.left[6] = true;
+    g.left[8] = true;
+    g.left[10] = true;
+    let mut now = start;
+    now.l = start.l.map(|v| v - 8.0);
+    let r = &dose::readings_of(std::slice::from_ref(&g), &[now])[0];
+    assert!(r.on_target(), "the darkening reached, the left b* not read: {}", r.line());
+    let r = &dose::readings_of(std::slice::from_ref(&g), &[start])[0];
+    assert!(r.misses.iter().any(|m| m.number < 5), "the darkening still read short: {}", r.line());
 }
 
 /// A grey ramp, the dose's render of it, and a whole-frame weight.
@@ -90,7 +128,7 @@ fn a_knob_is_held_while_it_moves_its_asked_numbers_nearer() {
     let lab = vec![[40.0f32, 0.0, -10.0]; 20];
     let start = look::measure(&lab, &[1.0; 20]);
     let goal = AreaStatement { l: start.l.map(|v| v + 10.0), ab: start.ab };
-    let goals = vec![dose::Goal { label: "m".into(), source: dose::Source::Stated, group: 1, weight: vec![1.0; 20], start, goal }];
+    let goals = vec![dose::Goal { left: [false; 11], label: "m".into(), source: dose::Source::Stated, group: 1, weight: vec![1.0; 20], start, goal }];
     let col: Vec<f64> = (0..11).map(|j| if j < 5 { 1.0 } else { -10.0 }).collect();
     let short: Vec<f64> = (0..11).map(|j| if j < 5 { 5.0 } else { 2.0 }).collect();
     let past: Vec<f64> = (0..11).map(|j| if j < 5 { -5.0 } else { 2.0 }).collect();
@@ -120,7 +158,7 @@ fn a_cut_knob_is_not_dragged_back_to_the_replys_value() {
     half[0] = 0.5;
     let there = look::measure(&look::lab_of_image(&render(&applied.dosed(&half).unwrap()).unwrap().to_rgb8()), &weight);
     let g = applied.groups.iter().position(|x| matches!(&x.kind, edit_apply::GroupKind::Mask(_))).unwrap();
-    let goals = vec![dose::Goal { label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal: AreaStatement { l: there.l, ab: there.ab } }];
+    let goals = vec![dose::Goal { left: [false; 11], label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal: AreaStatement { l: there.l, ab: there.ab } }];
     let mut from = applied.initial();
     from[0] = 0.3;
     let stage = dose::Stage { free: vec![true; from.len()], from, allowance: None, hinted: Vec::new() };
@@ -145,7 +183,7 @@ fn a_tool_crosses_zero_when_the_measurement_turns() {
     let g = applied.groups.iter().position(|x| matches!(&x.kind, edit_apply::GroupKind::Mask(_))).unwrap();
     let now = look::measure(&start_lab, &weight);
     let goal = AreaStatement { l: lifted.l, ab: now.ab.map(|[a, b]| [a - 6.0, b]) };
-    let goals = vec![dose::Goal { label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal }];
+    let goals = vec![dose::Goal { left: [false; 11], label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal }];
     applied.add_tools(g, None, "m");
     let tint = applied.knobs().iter().position(|k| k.tool && k.key == "tint").unwrap();
     let mut from = applied.initial();
@@ -170,7 +208,7 @@ fn the_reading_names_what_is_short_past_or_off_in_visible_steps() {
     let start = look::measure(&lab, &[1.0; 50]);
     let small = AreaStatement { l: start.l.map(|v| v + 3.0), ab: start.ab };
     let half = look::AreaLook { l: start.l.map(|v| v + 1.5), ..start };
-    let r = dose::readings_of(&[dose::Goal { label: "clouds".into(), source: dose::Source::Stated, group: 0, weight: vec![1.0; 50], start, goal: small }], &[half]);
+    let r = dose::readings_of(&[dose::Goal { left: [false; 11], label: "clouds".into(), source: dose::Source::Stated, group: 0, weight: vec![1.0; 50], start, goal: small }], &[half]);
     assert!(r[0].on_target() && r[0].progress < 0.6, "within a visible step it is on target: {}", r[0].line());
     let lift = AreaStatement { l: [start.l[0], start.l[1] + 12.0, start.l[2] + 12.0, start.l[3] + 9.0, start.l[4] + 4.0], ab: start.ab };
     let now = look::AreaLook { l: [start.l[0], start.l[1] + 9.0, start.l[2] + 8.0, start.l[3] + 12.0, start.l[4] + 13.0], ab: [start.ab[0], [start.ab[1][0] + 3.0, start.ab[1][1]], start.ab[2]], ..start };
@@ -200,7 +238,7 @@ fn a_colour_hold_the_asked_controls_cannot_keep_does_not_bind() {
     let warm = AreaStatement { l: start.l, ab: [[start.ab[0][0] + 5.0, start.ab[0][1] + 9.0], [start.ab[1][0] + 9.0, start.ab[1][1] + 16.0], [start.ab[2][0] + 7.0, start.ab[2][1] + 13.0]] };
     let answered = look::AreaLook { ab: [[0.0, 0.0], [0.0, 0.0], [start.ab[2][0] + 6.0, start.ab[2][1] + 11.0]], ..start };
     let part = |point: usize, way: HintWay| HintPart { area: "brick".into(), point, way };
-    let mut goal = dose::Goal { label: "brick".into(), source: dose::Source::Stated, group: 1, weight: vec![1.0; 50], start, goal: warm };
+    let mut goal = dose::Goal { left: [false; 11], label: "brick".into(), source: dose::Source::Stated, group: 1, weight: vec![1.0; 50], start, goal: warm };
     let (bound, unbound) = super::bound_by_hint(&mut goal, &[part(7, HintWay::Hold), part(4, HintWay::Hold)], Some(&answered));
     assert_eq!(goal.goal.ab[2], warm.ab[2], "the highlight colour stays the look's");
     assert!(unbound.len() == 1 && unbound[0].contains("outside its selection"), "{unbound:?}");

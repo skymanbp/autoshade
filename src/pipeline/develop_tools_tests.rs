@@ -492,14 +492,16 @@ fn the_haze_is_read_on_the_photograph_as_it_came() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A mask brightened by its own exposure under a frame darkened by the
-/// globals more may be stated darker than it starts: the edits as answered
-/// leave it darker, measured, and its goal stays; a mask whose look runs
-/// against what the edits measurably do to it leaves, and is named.
+/// A mask brightened by its own exposure and stated darker runs against its
+/// OWN edits, whatever the globals do to it: its L* numbers leave and are
+/// named, under a frame darkened more as under one left alone — the
+/// globals' darkening is another group's, not the glow's. Its colours, held,
+/// stay in the dose, and the goal with them.
 ///
-/// MUTATION: read a mask against its own exposure alone instead of the
-/// measured change (`edit::measured_push`) — the glow leaves the dose and
-/// its reading is missing.
+/// MUTATION: read the glow on every edit at once instead of its own — under
+/// the darkened frame it reads darker, nothing leaves and the first
+/// rationale assertion goes red; drop a goal with its first left number —
+/// its held colours are not read and the stage assertion goes red.
 #[test]
 fn a_masks_look_is_read_against_its_controls_with_the_globals() {
     let patch = |name: &str, ev: f32| MaskEdit {
@@ -520,9 +522,9 @@ fn a_masks_look_is_read_against_its_controls_with_the_globals() {
         expect: vec![Expect { area: "glow".into(), look: darker, change: true }],
         ..EditReply::default()
     };
-    let out = laid(reply(-0.8), None);
-    pct(&out, "as answered", "glow");
-    let out = laid(reply(0.0), None);
-    assert!(out.stages.iter().all(|(_, r)| !r.contains("glow")), "{:?}", out.stages);
-    assert!(out.recipe.rationale.contains("its edits brighten it and its look is darker"), "{}", out.recipe.rationale);
+    for global in [-0.8, 0.0] {
+        let out = laid(reply(global), None);
+        assert!(out.recipe.rationale.contains("its midtones L*") && out.recipe.rationale.contains("its own edits move them the other way"), "{global}: {}", out.recipe.rationale);
+        assert!(out.stages.iter().any(|(_, r)| r.contains("glow against ")), "{global}: {:?}", out.stages);
+    }
 }

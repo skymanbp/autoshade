@@ -15,7 +15,7 @@
 //! against the by-products the tools correct) and by the edit's laying
 //! (the global tone tools, the surface-colour test of
 //! `keep_shapes_off_cuts`). It never says which WAY a control moves a
-//! region: that is measured (`pipeline::edit::measured_push`).
+//! region: that is measured (`pipeline::edit::against_own`).
 
 /// What a control is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1907,14 +1907,21 @@ through `pipeline::edit::EditSession`:
    shows; a mask: its stated CHANGE — five dL*, three (da*, db*) — laid on
    its measured start over its coverage (`edit::changed`; `Expect::change`):
    the model never saw a mask's region measured, and its absolute guesses
-   ran against its own controls. A stated look whose midtones move AGAINST
-   the way the edits as answered MEASURABLY move its region, by
-   `AGAINST_MIN` (2) or more on an axis they move by `OWN_MIN` or more
-   (`edit::runs_against` over `edit::measured_push`: the response itself,
-   never the controls' kinds — a white balance and an orange swatch redden a
-   grass whose Tint greens it a little), leaves the dose and is named among
-   the edits not applied — the controls stand; an area under the globals is
-   read so only when no other stated area moves with its own region there)
+   ran against its own controls. A stated NUMBER — any of the eleven alike
+   — that the stating group's OWN edits, as answered and measured by
+   themselves (every other group's knobs at 0), move AWAY from it by one
+   visible step or more LEAVES the dose (`edit::against_own`;
+   `dose::Goal::left`, read through `dose::seen`) and is named among the
+   edits not applied — the controls stand there; the measured response
+   itself, never the controls' kinds (a white balance and an orange swatch
+   redden a grass whose Tint greens it a little). Only that number leaves:
+   the goal's others stay and are dosed, and a goal leaves only when none
+   is left (a darkened sky keeps its darkening when the colour its
+   darkening fades leaves). Another group's edits on the same pixels are
+   spill, and a number the look HOLDS (moves by less than `OWN_MIN`) never
+   leaves — it is what guards against spill. An area under the globals is
+   read so only when no other stated area moves with its own region there;
+   a check's hint that holds a left number brings it back, at the start)
    and doses every edited
    control — each one a KNOB with its own factor on its delta from the start
    (`edit_apply::Applied::knobs`) — by a bounded, damped Gauss-Newton solve:
