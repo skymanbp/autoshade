@@ -20,8 +20,18 @@ fn exposure(v: f32) -> String {
     edits(json!([{"control": "exposure_ev", "value": v}]), json!([]), json!([]))
 }
 
-/// One instruction judgement.
+/// One instruction judgement (a first check: no comparison).
 fn checked(decision: &str, carried_out: u32, technical_ok: bool, hint: Option<&str>) -> String {
+    judged(decision, carried_out, technical_ok, hint, None)
+}
+
+/// A revision's check: `better` is the judge's comparison with the first
+/// develop.
+pub(crate) fn rechecked(decision: &str, carried_out: u32, technical_ok: bool, better: bool) -> String {
+    judged(decision, carried_out, technical_ok, None, Some(better))
+}
+
+fn judged(decision: &str, carried_out: u32, technical_ok: bool, hint: Option<&str>, better: Option<bool>) -> String {
     propose_reply(json!({
         "carried_out": carried_out,
         "technical_ok": technical_ok,
@@ -31,6 +41,8 @@ fn checked(decision: &str, carried_out: u32, technical_ok: bool, hint: Option<&s
         "decision": decision,
         "critique": "the clouds are barely orange",
         "hint": hint,
+        "hint_points": [],
+        "better_than_first": better,
     }))
 }
 
@@ -99,6 +111,8 @@ struct Ask<'a> {
     base: Option<&'a EditRecipe>,
     pixels: Option<&'a std::path::Path>,
     no_judge: bool,
+    /// The diagnostic dump's folder (`AUTOSHADE_EDIT_DUMP`).
+    dump: Option<&'a std::path::Path>,
 }
 
 struct Ran {
@@ -113,7 +127,8 @@ fn run(script: Vec<String>, ask: Ask<'_>) -> Ran {
     let (dir, png) = fixture_png("edit-run");
     let guide = if ask.guidance.is_some() { Guide::Direction } else { Guide::Library };
     let req = GradeRequest { guide, style: ask.style, ..GradeRequest::default() };
-    let t = tools(&dir);
+    let mut t = tools(&dir);
+    t.dump = ask.dump.map(std::path::Path::to_path_buf);
     let (recipe, verdict, notes) =
         produce_develop_with(&png, ask.pixels, &stub_cfg(&url), false, ask.guidance, ask.base, req, !ask.no_judge, crate::diag::silent(), &t)
             .expect("the canned chain completes");
@@ -276,17 +291,20 @@ fn a_place_bound_clause_becomes_a_mask() {
 
 /// An under-done first develop buys ONE revision: the same call again with
 /// the hint, the edits as applied, the reading and the first result; the
-/// check of the revision decides — kept when better, the first kept on a
-/// tie. The direction rides every call. Never a third edit call.
+/// check of the revision sees the first develop beside it and decides —
+/// kept when it judges the revision the better of the two, the first kept
+/// otherwise, whatever the scores. The direction rides every call. Never a
+/// third edit call.
 ///
-/// MUTATION: adopt the revision on a tie, or loop again — the tie keeps 0.6,
-/// or the stub has no fifth reply.
+/// MUTATION: keep the revision on a higher score — the revision scored 80
+/// but judged no better is kept and the second run goes red; or loop again —
+/// the stub has no fifth reply.
 #[test]
 fn one_revision_at_most_and_the_better_develop_is_kept() {
     let words = "golden-hour light: warm orange clouds";
     let hint = "the clouds need far more orange in their highlights";
-    let script = |second: u32| vec![exposure(0.3), checked("revise", 60, true, Some(hint)), exposure(0.6), checked("revise", second, true, Some("more"))];
-    let better = run(script(80), Ask { guidance: Some(words), ..Ask::default() });
+    let script = |second: u32, better: bool| vec![exposure(0.3), checked("revise", 60, true, Some(hint)), exposure(0.6), rechecked("revise", second, true, better)];
+    let better = run(script(50, true), Ask { guidance: Some(words), ..Ask::default() });
     assert_eq!(better.bodies.len(), 4, "edits, check, revised edits, its check — and no more");
     assert_eq!(better.recipe.exposure_ev, 0.6);
     assert!(better.notes.iter().any(|n| n.key == keys::EDIT_REVISED), "{}", better.recipe.rationale);
@@ -296,9 +314,34 @@ fn one_revision_at_most_and_the_better_develop_is_kept() {
     let revision = text_of(&better.bodies[2]);
     assert!(revision.contains("REVISION.") && revision.contains(hint) && revision.contains("exposure_ev 0.30"), "{revision}");
     assert_eq!(images_of(&better.bodies[2]).len(), 2, "the start, then the first result");
-    let tie = run(script(60), Ask { guidance: Some(words), ..Ask::default() });
-    assert_eq!(tie.recipe.exposure_ev, 0.3, "a tie keeps the first develop");
-    assert!(tie.notes.iter().any(|n| n.key == keys::EDIT_REVISION_NOT_KEPT), "{}", tie.recipe.rationale);
+    assert_eq!(images_of(&better.bodies[3]).len(), 3, "the revision's check: the start, the revision, the first develop");
+    assert!(text_of(&better.bodies[3]).contains("IMAGE 3 is the FIRST develop"));
+    let worse = run(script(80, false), Ask { guidance: Some(words), ..Ask::default() });
+    assert_eq!(worse.recipe.exposure_ev, 0.3, "scored higher, judged no better: the first develop is delivered");
+    assert!(worse.notes.iter().any(|n| n.key == keys::EDIT_REVISION_NOT_KEPT), "{}", worse.recipe.rationale);
+}
+
+/// The dump keeps BOTH checks beside their rounds: the first's verdict and
+/// its hint in words and in parts, the revision's verdict with its
+/// comparison — so a kept or lost revision can be audited afterwards.
+///
+/// MUTATION: skip `save_check` for the first check — round 1's file is
+/// missing and the first assertion goes red.
+#[test]
+fn the_dump_keeps_both_checks_and_their_hints() {
+    let (dir, _) = fixture_png("edit-dump");
+    let dump = dir.join("dump");
+    let first = propose_reply(json!({
+        "carried_out": 40, "technical_ok": true, "defects": null, "score": 40, "decision": "revise", "critique": "milky",
+        "hint": "keep the blacks black", "hint_points": [{"area": "sky", "point": "black point", "way": "hold"}], "better_than_first": null
+    }));
+    let _ = run(vec![exposure(0.3), first, exposure(0.5), rechecked("revise", 55, true, false)], Ask { dump: Some(&dump), ..Ask::default() });
+    let read = |n: u32| -> Value { serde_json::from_str(&std::fs::read_to_string(dump.join(format!("round-{n}/edit-check.json"))).expect("the check is in the dump")).unwrap() };
+    let (one, two) = (read(1), read(2));
+    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(one["hint"], "keep the blacks black");
+    assert_eq!(one["hint_points"][0]["point"], "black point");
+    assert_eq!((one["better_than_first"].clone(), two["better_than_first"].clone()), (Value::Null, json!(false)));
 }
 
 /// A develop the check calls Revise is still DELIVERED (Revise still saves):
@@ -309,7 +352,7 @@ fn one_revision_at_most_and_the_better_develop_is_kept() {
 /// does not write — the first assertion goes red.
 #[test]
 fn a_revise_verdict_still_delivers_the_ai_edit() {
-    let r = run(vec![exposure(0.3), checked("revise", 55, false, Some("go further")), exposure(0.4), checked("revise", 50, false, None)], Ask::default());
+    let r = run(vec![exposure(0.3), checked("revise", 55, false, Some("go further")), exposure(0.4), rechecked("revise", 50, false, false)], Ask::default());
     assert_eq!(r.verdict.decision, Decision::Revise);
     assert!(lands_whatever_the_verdict(&r.notes), "{}", r.recipe.rationale);
     assert!(r.notes.iter().any(|n| n.key == keys::EDIT_DEFECT), "{}", r.recipe.rationale);
@@ -352,17 +395,16 @@ fn where_the_ai_edit_fails_or_cannot_run_the_controls_analysis_runs_with_a_note(
     assert_eq!(EDIT_MAX_CALLS, 4);
 }
 
-/// When the revision loses because a technical defect lowered its score
-/// (84 on the instruction, 64 after the defect, against a clean 72), the note
-/// says so and names the defect.
+/// When the revision is not judged better and has a technical defect the
+/// first develop had not, the note says so and names the defect.
 ///
 /// MUTATION: write `EDIT_REVISION_NOT_KEPT` whatever decided — this goes red.
 #[test]
 fn a_revision_lost_on_the_technical_gate_says_so_and_names_the_defect() {
-    let r = run(vec![exposure(0.3), checked("revise", 72, true, Some("go further")), exposure(0.5), checked("revise", 84, false, None)], Ask::default());
+    let r = run(vec![exposure(0.3), checked("revise", 72, true, Some("go further")), exposure(0.5), rechecked("revise", 84, false, false)], Ask::default());
     assert_eq!(r.recipe.exposure_ev, 0.3, "the first develop is kept");
     assert!(r.notes.iter().any(|n| n.key == keys::EDIT_REVISION_DEFECT), "{}", r.recipe.rationale);
-    assert!(r.recipe.rationale.contains("scored 64/100 against 72/100, lowered for a technical defect (the highlights are clipped)"), "{}", r.recipe.rationale);
+    assert!(r.recipe.rationale.contains("(72/100 → 64/100) and named a technical defect in it (the highlights are clipped)"), "{}", r.recipe.rationale);
 }
 
 /// A library that guided the develop and gave it no reference is disclosed

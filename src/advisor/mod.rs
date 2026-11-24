@@ -38,7 +38,7 @@ mod openai_verify;
 pub use claude::ClaudeProvider;
 pub use heuristic::HeuristicProposer;
 pub use judge::{
-    hint_action, judge_choice, judge_instruction, judge_pair, Choice, ChoiceImages, FitAction, InstructionAsk, InstructionJudgement,
+    hint_action, judge_choice, judge_instruction, judge_pair, Choice, ChoiceImages, FitAction, HintPart, HintWay, InstructionAsk, InstructionJudgement, HINT_POINTS,
     JudgeImages, JudgeTask, Judgement,
 };
 pub use openai::{describe_style, OpenAiProvider};

@@ -2029,11 +2029,23 @@ accepted — or accepted while the dose left a goal short — buys ONE revision
 round: the first result, the edits as applied, the reading and the hint with
 the measured shortfall go back to the same edit call
 (`advisor::edits::EditRevision`), which answers edits relative to the start
-again, dosed the same way, and `InstructionJudgement::bettered_by` keeps the
-revision only when the judge's SCORE (its instruction score, lowered for a
-named technical defect) is strictly higher (a tie keeps the first), so the
-numbers the rationale shows are the numbers that decided;
-`EDIT_REVISION_DEFECT` / `EDIT_REVISION_NOT_KEPT` say why the first stood. At most `EDIT_MAX_CALLS` (4) analysis-model calls; no
+again, dosed the same way. The judge returns its hint in words and in
+parts (`hint_points`: per area, which tone point or colour must hold as the
+start has it and which must move, and which way), and the parts bind the
+revision's goals by the rule that binds a stated look to its controls
+(`edit::bound_by_hint`, `AGAINST_MIN`): a number a part names that the
+revision's look, or its edits as answered, move against it goes back to the
+start, and the group of a goal so bound keeps no floor under the reply's
+own knobs (`dose::Stage::hinted`) — the judge has seen what those values
+did; a region the hint names with no look stated gets a goal where the
+edits as answered break it.
+The revision's check sees the FIRST develop beside it (IMAGE 3) and says
+whether the revision is the better of the two against the instruction
+(`better_than_first`); `InstructionJudgement::beats_first` delivers the
+revision only on that verdict — the scores are reported, not compared (the
+bridge's milky revision scored 55 against 42). `EDIT_REVISED` /
+`EDIT_REVISION_DEFECT` / `EDIT_REVISION_NOT_KEPT` say which stood, and
+`AUTOSHADE_EDIT_DUMP` saves both checks (`round-<n>/edit-check.json`). At most `EDIT_MAX_CALLS` (4) analysis-model calls; no
 reverse fit. The develop is delivered whatever the verdict
 (`pipeline::lands_whatever_the_verdict`). Generated pixels, an analysis model
 that is not set up, or a first round that fails run the controls chain with

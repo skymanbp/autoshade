@@ -28,6 +28,7 @@ use anyhow::{Context, Result};
 use super::dose::{self, Goal, Source};
 use super::edit_apply::{self, GroupKind};
 use crate::advisor::edits::{self, EditReply, ReferenceLine, ShownReference};
+use crate::advisor::{HintPart, HintWay, HINT_POINTS};
 use crate::advisor::look::{self, AreaLook, AreaName, AreaStatement};
 use crate::config::Config;
 use crate::rationale::Note;
@@ -492,6 +493,65 @@ pub(crate) fn runs_against(start: &look::AreaLook, goal: &AreaStatement, push: [
         ["its controls cool it and its look is warmer", "its controls warm it and its look is cooler"],
     ];
     (0..3).find(|&k| push[k] != 0.0 && d[k] * push[k] < 0.0 && d[k].abs() >= AGAINST_MIN).map(|k| (k, WAYS[k][usize::from(push[k] > 0.0)]))
+}
+
+/// Number `k` of a look's eleven: the five L* anchors, then a* and b* of the
+/// shadows, midtones and highlights.
+fn number(l: &[f32; 5], ab: &[[f32; 2]; 3], k: usize) -> f32 {
+    if k < 5 { l[k] } else { ab[(k - 5) / 2][(k - 5) % 2] }
+}
+
+/// Does a change `d` go against `way` (0 hold, 1 up, -1 down) by at least
+/// [`AGAINST_MIN`]: a held number moved that far, or one moved that far the
+/// other way?
+fn against_way(d: f32, way: i8) -> bool {
+    if way == 0 { d.abs() >= AGAINST_MIN } else { d * f32::from(way) <= -AGAINST_MIN }
+}
+
+/// `goal` bound by the parts of the check's hint that name its region: each
+/// number a part binds that the goal's stated look, or the edits as answered
+/// (`answered`, measured over the region), move against it ([`against_way`])
+/// is set back to the start — the hint stands, as a region's own controls
+/// stand over a stated look that runs against them ([`runs_against`]): one
+/// rule over the edits, the reply's stated look and the judge's hint, with
+/// one threshold. The bridge of 2026-11-24: the check asked the blacks kept
+/// black; the revision stated its black point 1 L* up and its controls
+/// raised it 2.6. What bound it, in words.
+pub(crate) fn bound_by_hint(goal: &mut Goal, hint: &[HintPart], answered: Option<&look::AreaLook>) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in hint.iter().filter(|p| p.area == goal.label) {
+        let mut bound = false;
+        for (k, way) in part.numbers() {
+            let s = number(&goal.start.l, &goal.start.ab, k);
+            let stated = against_way(number(&goal.goal.l, &goal.goal.ab, k) - s, way);
+            if stated || answered.is_some_and(|a| against_way(number(&a.l, &a.ab, k) - s, way)) {
+                if k < 5 {
+                    goal.goal.l[k] = s;
+                } else {
+                    goal.goal.ab[(k - 5) / 2][(k - 5) % 2] = s;
+                }
+                bound = true;
+            }
+        }
+        if bound {
+            let point = HINT_POINTS[part.point];
+            out.push(if part.way == HintWay::Hold {
+                format!("its {point} held as the check's hint says")
+            } else {
+                format!("its {point} not moved against the check's hint")
+            });
+        }
+    }
+    out
+}
+
+/// A goal for a region the hint names that the revision states no look for:
+/// the edits as answered (`answered`, measured over the region), each number
+/// a part binds that they move against it set back to the start. `None` when
+/// they move none so — nothing to bind.
+pub(crate) fn hint_goal(label: &str, start: look::AreaLook, weight: Vec<f32>, group: usize, answered: &look::AreaLook, hint: &[HintPart]) -> Option<Goal> {
+    let mut goal = Goal { label: label.to_string(), source: Source::Stated, group, weight, start, goal: AreaStatement { l: answered.l, ab: answered.ab } };
+    (!bound_by_hint(&mut goal, hint, None).is_empty()).then_some(goal)
 }
 
 /// The references as the edit request and the judge describe them.

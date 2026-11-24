@@ -1562,8 +1562,9 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   (clipping, halos, banding, broken colour). When the check finds it short,
   or the measurement says an area is still short, the model sees the result,
   the edits as applied, the check's hint and what each area still lacks, and
-  makes the edits once more, and the check keeps whichever of the two
-  develops carries out the instruction better (a tie keeps the first). So one
+  makes the edits once more; the check then looks at the second develop
+  beside the first and keeps the second only when it carries out the
+  instruction better (otherwise the first stays). So one
   analysis makes at most 4 analysis-model calls with pictures. The develop is
   written into the sliders and saved whatever the check says; the check's
   score and critique are in the rationale. The slider-value analysis

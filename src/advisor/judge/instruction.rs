@@ -49,9 +49,78 @@ pub struct InstructionAsk<'a> {
     /// The references' pictures, when the photographer opted into sending
     /// them: IMAGES 3.. of the check.
     pub reference_images: &'a [&'a [u8]],
-    /// The engine's own reading of IMAGE 2: how far each area and mask moved
-    /// toward its target (`pipeline::dose`), one line.
+    /// The engine's own reading of IMAGE 2: how much of its way to its
+    /// target each area and mask closed (`pipeline::dose`), one line.
     pub reading: Option<&'a str>,
+    /// IMAGE 3, when this check judges a REVISION: the first develop it
+    /// revises. The judge then also says whether IMAGE 2 is the better of
+    /// the two against the instruction ([`InstructionJudgement::better_than_first`]).
+    pub first: Option<&'a [u8]>,
+}
+
+/// The tone points and colours a part of the hint names
+/// ([`HintPart::point`]): the five L* anchors (`look::ANCHOR_QUANTILES`),
+/// then the (a*, b*) of the three tonal bands.
+pub const HINT_POINTS: [&str; 8] = ["black point", "shadows", "midtones", "highlights", "white point", "shadow colour", "midtone colour", "highlight colour"];
+
+/// Which way a part of the hint says a point must go — or that it must hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub enum HintWay {
+    #[serde(rename = "hold")]
+    Hold,
+    #[serde(rename = "raise")]
+    Raise,
+    #[serde(rename = "lower")]
+    Lower,
+    #[serde(rename = "warmer")]
+    Warmer,
+    #[serde(rename = "cooler")]
+    Cooler,
+    #[serde(rename = "greener")]
+    Greener,
+    #[serde(rename = "more magenta")]
+    Magenta,
+}
+
+/// One part of the check's hint in the engine's terms: in this area (or
+/// mask), this point must hold as IMAGE 1 has it, or move this way. The
+/// words of the hint stay for the photographer; the parts bind the revision
+/// (`pipeline::edit::bound_by_hint`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HintPart {
+    pub area: String,
+    /// An index into [`HINT_POINTS`].
+    pub point: usize,
+    pub way: HintWay,
+}
+
+impl HintPart {
+    /// A part from its wire form (`hint_points`): `None` for a point not in
+    /// [`HINT_POINTS`], an empty area, or a way its point cannot go.
+    pub fn from_wire(area: &str, point: &str, way: HintWay, secrets: &[&str]) -> Option<HintPart> {
+        let point = HINT_POINTS.iter().position(|n| *n == point)?;
+        let part = HintPart { area: BoundedUntrustedText::new(area.trim(), 128, secrets).into_string(), point, way };
+        (!part.numbers().is_empty() && !part.area.is_empty()).then_some(part)
+    }
+
+    /// The numbers the part binds, as indices of an area's eleven (five L*
+    /// anchors, then a* b* of the shadows, midtones and highlights), each
+    /// with the way it must go: 0 hold, 1 up, -1 down.
+    pub fn numbers(&self) -> Vec<(usize, i8)> {
+        let band = self.point.saturating_sub(5);
+        let (a, b) = (5 + 2 * band, 6 + 2 * band);
+        match (self.point < 5, self.way) {
+            (true, HintWay::Hold) => vec![(self.point, 0)],
+            (true, HintWay::Raise) => vec![(self.point, 1)],
+            (true, HintWay::Lower) => vec![(self.point, -1)],
+            (false, HintWay::Hold) => vec![(a, 0), (b, 0)],
+            (false, HintWay::Warmer) => vec![(b, 1)],
+            (false, HintWay::Cooler) => vec![(b, -1)],
+            (false, HintWay::Magenta) => vec![(a, 1)],
+            (false, HintWay::Greener) => vec![(a, -1)],
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// The judge's reply, bounded and clamped.
@@ -71,19 +140,24 @@ pub struct InstructionJudgement {
     pub critique: String,
     /// What is missing relative to the instruction, or the defect to repair.
     pub hint: Option<String>,
+    /// The hint in the engine's terms: per area, which points must hold and
+    /// which must move, and which way. A part naming no known point or a way
+    /// that point cannot go is dropped.
+    pub hint_parts: Vec<HintPart>,
+    /// On the check of a revision (IMAGE 3 given): is IMAGE 2 the better of
+    /// the two against the instruction? `None` on a first check.
+    pub better_than_first: Option<bool>,
 }
 
 impl InstructionJudgement {
-    /// Is `other` the BETTER develop? The one with the higher SCORE — the
-    /// judge's own instruction score, already lowered by any technical defect
-    /// it named — so the number that decides is the number the rationale
-    /// shows. A tie is not better, so it keeps `self` (the first develop).
-    /// The road of 2026-11-23 kept a revision at 64 over a first develop at
-    /// 66 (74 on the instruction, lowered for a halo) because a clean develop
-    /// always beat a flawed one, and the rationale then called 74 -> 64
-    /// "better".
-    pub fn bettered_by(&self, other: &InstructionJudgement) -> bool {
-        other.score > self.score
+    /// Is the revision this judges delivered over the first develop? Only
+    /// when the judge, seeing both beside the start, says it is the better
+    /// of the two against the instruction. Two scores made apart, each
+    /// against the start alone, do not decide: the bridge of 2026-11-24 kept
+    /// a revision scored 55 over a first develop scored 42 that the owner
+    /// saw was the better picture — the revision's lift had gone milky.
+    pub fn beats_first(&self) -> bool {
+        self.better_than_first == Some(true)
     }
 }
 
@@ -136,11 +210,12 @@ that fights the photograph."
             .to_string(),
     };
     let mut extra = String::new();
+    let shown = 2 + usize::from(ask.first.is_some());
     if let Some(r) = ask.references.map(str::trim).filter(|s| !s.is_empty()) {
         let pictures = if ask.reference_images.is_empty() {
             String::new()
         } else {
-            format!(", their pictures are IMAGES 3-{}", 2 + ask.reference_images.len())
+            format!(", their pictures are IMAGES {}-{}", shown + 1, shown + ask.reference_images.len())
         };
         extra.push_str(&format!(
             "\n\nTHE PHOTOGRAPHER'S REFERENCES - part of the instruction{pictures}: {}",
@@ -169,8 +244,20 @@ defect can be repaired; 'reject' when IMAGE 2 is a different look or broken. cri
 English sentences, the instruction check first. hint: when revising or rejecting, ONE short instruction \
 naming what is MISSING relative to the instruction - which area, which way, how much further (e.g. \
 'the clouds need far more orange in their highlights and the ground deeper, warmer shadows') - or the \
-named technical defect to repair; never a request to walk the instruction back. Else null.",
-        strength_line(ask.strength)
+named technical defect to repair; never a request to walk the instruction back. Else null. \
+hint_points: the same hint in parts, one per area and point it names - area: an area or mask the MEASURED \
+reading names, or sky, ground, subject, background or frame; point: a tone point (black point, shadows, \
+midtones, highlights, white point) or a colour (shadow colour, midtone colour, highlight colour); way: \
+hold where that point must stay as IMAGE 1 has it, else which way it must move from IMAGE 1 - raise or \
+lower for a tone point, warmer, cooler, greener or more magenta for a colour. Empty when the hint is null.{}",
+        strength_line(ask.strength),
+        if ask.first.is_some() {
+            "\n\nTHIRD - the comparison: IMAGE 3 is the FIRST develop, the one IMAGE 2 revises. better_than_first: \
+true only when IMAGE 2 carries out the instruction better than IMAGE 3, clause by clause, a technical defect \
+counted against the image that has it; false when it is worse or no better."
+        } else {
+            " better_than_first: null."
+        }
     )
 }
 
@@ -178,7 +265,7 @@ fn schema() -> Value {
     json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["carried_out", "technical_ok", "defects", "score", "decision", "critique", "hint"],
+        "required": ["carried_out", "technical_ok", "defects", "score", "decision", "critique", "hint", "hint_points", "better_than_first"],
         "properties": {
             "carried_out": {"type": "number"},
             "technical_ok": {"type": "boolean"},
@@ -186,16 +273,29 @@ fn schema() -> Value {
             "score": {"type": "number"},
             "decision": {"type": "string", "enum": ["accept", "revise", "reject"]},
             "critique": {"type": "string"},
-            "hint": {"type": ["string", "null"]}
+            "hint": {"type": ["string", "null"]},
+            "hint_points": {"type": "array", "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["area", "point", "way"],
+                "properties": {
+                    "area": {"type": "string"},
+                    "point": {"type": "string", "enum": HINT_POINTS},
+                    "way": {"type": "string", "enum": ["hold", "raise", "lower", "warmer", "cooler", "greener", "more magenta"]}
+                }
+            }},
+            "better_than_first": {"type": ["boolean", "null"]}
         }
     })
 }
 
 /// The request one instruction judgement sends: the rubric, then IMAGE 1
-/// (before) and IMAGE 2 (after).
+/// (before), IMAGE 2 (after), IMAGE 3 (the first develop, on a revision's
+/// check) and the references.
 pub(crate) fn instruction_request(ask: &InstructionAsk<'_>) -> VisionRequest {
     let enc = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
     let mut frames = vec![VisionFrame { b64: enc(ask.before), detail: "high" }, VisionFrame { b64: enc(ask.after), detail: "high" }];
+    frames.extend(ask.first.map(|f| VisionFrame { b64: enc(f), detail: "high" }));
     frames.extend(ask.reference_images.iter().map(|r| VisionFrame { b64: enc(r), detail: "high" }));
     VisionRequest { instruction: instruction_rubric(ask), frames, schema: Some(("instruction_judgement", schema())) }
 }
@@ -218,8 +318,23 @@ pub(crate) fn parse_instruction_judgement(text: &str, secrets: &[&str]) -> Resul
         critique: String,
         #[serde(default)]
         hint: Option<String>,
+        #[serde(default)]
+        hint_points: Vec<WirePart>,
+        #[serde(default)]
+        better_than_first: Option<bool>,
+    }
+    #[derive(serde::Deserialize)]
+    struct WirePart {
+        area: String,
+        point: String,
+        way: HintWay,
     }
     let w: Wire = serde_json::from_str(super::super::strip_code_fence(text))?;
+    let hint_parts = w
+        .hint_points
+        .into_iter()
+        .filter_map(|p| HintPart::from_wire(&p.area, &p.point, p.way, secrets))
+        .collect();
     if !w.carried_out.is_finite() || !w.score.is_finite() {
         return Err(AdvisorError::ModelFailure("the instruction judge's score is not a finite number".into()));
     }
@@ -231,6 +346,8 @@ pub(crate) fn parse_instruction_judgement(text: &str, secrets: &[&str]) -> Resul
         decision: w.decision,
         critique: BoundedUntrustedText::new(&w.critique, CRITIQUE_MAX_BYTES, secrets).into_string(),
         hint: bounded(w.hint.as_deref(), HINT_MAX_BYTES, secrets),
+        hint_parts,
+        better_than_first: w.better_than_first,
     })
 }
 
@@ -259,6 +376,7 @@ mod tests {
             references: None,
             reference_images: &[],
             reading: None,
+            first: None,
         }
     }
 
@@ -283,29 +401,58 @@ mod tests {
         assert_eq!(req.schema.as_ref().map(|s| s.0), Some("instruction_judgement"));
     }
 
-    /// The keep-better rule: the judge's score (the instruction score lowered
-    /// for a named defect) decides; a tie keeps the first develop.
+    /// The keep rule: the revision is delivered only when the judge, seeing
+    /// it beside the first develop, says it is the better of the two — a
+    /// higher score made apart does not decide (the bridge: 42 -> 55, and the
+    /// revision was the milky one). The revision's check carries IMAGE 3 and
+    /// the comparison; a first check carries neither.
     ///
-    /// MUTATION: compare `>=` instead of `>` — the tie case adopts the second
-    /// develop and this goes red; compare `carried_out` (or put the technical
-    /// gate first) — one of the defect cases goes red.
+    /// MUTATION: keep the revision on a higher score (`bettered_by` as it was)
+    /// — the milky revision scored 55 against 42 is kept and the first
+    /// assertion goes red; or send the revision's check without the first
+    /// develop — the frame count goes red.
     #[test]
-    fn the_better_develop_is_the_one_that_carries_out_the_instruction_better_and_a_tie_keeps_the_first() {
-        let j = |carried_out: f32, technical_ok: bool| InstructionJudgement {
-            carried_out,
-            technical_ok,
+    fn the_revision_is_kept_only_when_the_judge_says_it_beats_the_first() {
+        let j = |score: f32, better: Option<bool>| InstructionJudgement {
+            carried_out: score,
+            technical_ok: true,
             defects: None,
-            score: if technical_ok { carried_out } else { carried_out - 20.0 },
+            score,
             decision: Decision::Revise,
             critique: String::new(),
             hint: None,
+            hint_parts: Vec::new(),
+            better_than_first: better,
         };
-        assert!(j(60.0, true).bettered_by(&j(80.0, true)));
-        assert!(!j(80.0, true).bettered_by(&j(80.0, true)), "a tie keeps the first");
-        assert!(!j(80.0, true).bettered_by(&j(60.0, true)));
-        assert!(!j(66.0, true).bettered_by(&j(80.0, false)), "a defect's lowered score (60) loses to a clean 66");
-        assert!(j(60.0, true).bettered_by(&j(95.0, false)), "a defect lowered 95 to 75, still above a clean 60");
-        assert!(!j(74.0, false).bettered_by(&j(53.0, true)), "a lower score is never kept as better (54 vs 53)");
+        assert!(!j(55.0, Some(false)).beats_first(), "scored higher, judged worse: the first is delivered");
+        assert!(j(40.0, Some(true)).beats_first(), "scored lower, judged better: the revision is delivered");
+        assert!(!j(90.0, None).beats_first(), "no comparison, no revision");
+        let mut a = ask(Some("x"));
+        a.first = Some(b"first");
+        let req = instruction_request(&a);
+        assert_eq!(req.frames.len(), 3);
+        assert!(req.instruction.contains("THIRD - the comparison: IMAGE 3 is the FIRST develop"), "{}", req.instruction);
+        assert!(!instruction_rubric(&ask(Some("x"))).contains("THIRD"));
+    }
+
+    /// The hint comes in parts the engine can bind: a part's point and way
+    /// map to the numbers it holds or moves; one naming a way its point
+    /// cannot go is dropped.
+    ///
+    /// MUTATION: map a colour hold to the band's b* alone — the a* of the
+    /// shadows is not held and the second assertion goes red.
+    #[test]
+    fn the_hint_comes_in_parts_the_engine_binds() {
+        let j = parse_instruction_judgement(
+            r#"{"carried_out":50,"technical_ok":true,"defects":null,"score":50,"decision":"revise","critique":"c","hint":"keep the blacks black",
+               "hint_points":[{"area":"bridge","point":"black point","way":"hold"},{"area":"bridge","point":"shadow colour","way":"hold"},
+                              {"area":"sky","point":"midtones","way":"warmer"}],"better_than_first":null}"#,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(j.hint_parts.len(), 2, "a warmer tone point is dropped: {:?}", j.hint_parts);
+        assert_eq!((j.hint_parts[0].numbers(), j.hint_parts[1].numbers()), (vec![(0, 0)], vec![(5, 0), (6, 0)]));
+        assert_eq!(HintPart { area: "x".into(), point: 7, way: HintWay::Cooler }.numbers(), vec![(10, -1)]);
     }
 
     /// Scores clamp, non-finite refuses, empty texts are `None`.

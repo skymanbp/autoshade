@@ -183,6 +183,7 @@ fn the_revision_carries_the_applied_edits_the_reading_and_the_hint() {
         result_jpeg: b"result",
         critique: "the sky is not dark enough",
         hint: Some("much deeper blue in the sky"),
+        parts: &[],
     });
     let req = edit_request(&a);
     let t = &req.instruction;

@@ -56,7 +56,7 @@ fn guided(tags: &[&str], script: Vec<String>) -> Done {
 /// from the revision) — the containment or the image-count assertions go red.
 #[test]
 fn every_call_carries_the_references_words_numbers_and_pictures() {
-    let d = guided(&["bright"], vec![exposure(0.1), checked("revise", 50, true, Some("much brighter, like the reference")), exposure(0.3), checked("accept", 85, true, None)]);
+    let d = guided(&["bright"], vec![exposure(0.1), checked("revise", 50, true, Some("much brighter, like the reference")), exposure(0.3), super::rechecked("accept", 85, true, true)]);
     assert_eq!(d.bodies.len(), 4);
     for (i, b) in d.bodies.iter().enumerate() {
         let t = text_of(b);

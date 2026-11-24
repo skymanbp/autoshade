@@ -282,12 +282,16 @@ pub struct Stage {
     /// Per group: the clipped share allowed (a later stage keeps the first's
     /// allowance, so stages cannot compound it). `None`: read at `from`.
     pub allowance: Option<Vec<f32>>,
+    /// The groups whose goals the check's hint binds (`edit::bound_by_hint`):
+    /// their reply knobs keep no floor — the hint stands over the reply's own
+    /// values, as over its stated look.
+    pub hinted: Vec<usize>,
 }
 
 impl Stage {
     /// The reply's own knobs, from the edits as given.
     pub fn own(applied: &Applied) -> Self {
-        Stage { free: applied.knobs().iter().map(|k| !k.tool).collect(), from: applied.initial(), protect: false, allowance: None }
+        Stage { free: applied.knobs().iter().map(|k| !k.tool).collect(), from: applied.initial(), protect: false, allowance: None, hinted: Vec::new() }
     }
 }
 
@@ -651,8 +655,13 @@ pub fn dose(
     // reached at all). A mask carried past its mark is still pulled back.
     let short: Vec<bool> = (0..n)
         .map(|g| {
-            let mine: Vec<f32> = goals.iter().zip(&before).filter(|(goal, _)| goal.group == g).map(|(_, p)| *p).collect();
-            matches!(applied.groups[g].kind, GroupKind::Mask(_)) && !mine.is_empty() && mine.iter().all(|p| *p < SHORT_BELOW)
+            let mine: Vec<bool> = goals
+                .iter()
+                .zip(cur.now.iter().zip(&before))
+                .filter(|(goal, _)| goal.group == g)
+                .map(|(goal, (m, _))| behind(&goal.start, m, &goal.goal))
+                .collect();
+            matches!(applied.groups[g].kind, GroupKind::Mask(_)) && !mine.is_empty() && mine.iter().all(|s| *s) && !stage.hinted.contains(&g)
         })
         .collect();
     let bounds = |k: usize| {

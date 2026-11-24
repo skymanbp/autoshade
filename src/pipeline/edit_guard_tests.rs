@@ -173,7 +173,7 @@ fn the_engines_tools_never_reverse_the_replys_own_direction() {
     let before = applied.knobs().to_vec();
     applied.add_tools(g, None, "m");
     let from = applied.carry(&before, &own.factors);
-    let stage = dose::Stage { free: applied.knobs().iter().map(|k| k.tool).collect(), from, protect: true, allowance: None };
+    let stage = dose::Stage { free: applied.knobs().iter().map(|k| k.tool).collect(), from, protect: true, allowance: None, hinted: Vec::new() };
     let tools = dose::dose(&applied, &goals, &start_lab, &guards, &render, stage).unwrap();
     let l_tools = l_of(&tools.factors, &applied);
     assert!(l_own < now.l[2] - 1.0, "the reply darkened the mask: {l_own} from {}", now.l[2]);
@@ -771,3 +771,42 @@ fn the_dose_goes_on_while_the_miss_still_falls() {
     assert!(d.factors[0] > 1.0 + 4.0 * dose::TRUST as f32 + 0.1, "the knob stopped at x{}", d.factors[0]);
 }
 
+/// The check's hint binds the revision by the controls' rule: a number a
+/// part holds that the revision's look moves by `AGAINST_MIN` or more, or
+/// one it moves that far the other way, goes back to the start; a smaller
+/// change, another area's part and an unbound number stand. A region the
+/// hint names with no look stated gets a goal where the edits as answered
+/// break the hint: their own result, the bound number held.
+///
+/// MUTATION: return no binding from `bound_by_hint` — the raised black
+/// point stands and the first assertion goes red.
+#[test]
+fn the_checks_hint_binds_the_revision_by_the_controls_rule() {
+    use crate::advisor::{HintPart, HintWay};
+    let lab: Vec<[f32; 3]> = (0..50).map(|i| [10.0 + i as f32, 1.0, -2.0]).collect();
+    let start = look::measure(&lab, &[1.0; 50]);
+    let part = |area: &str, point: usize, way: HintWay| HintPart { area: area.into(), point, way };
+    let hint = vec![part("bridge", 0, HintWay::Hold), part("bridge", 2, HintWay::Raise), part("bridge", 5, HintWay::Hold), part("sky", 3, HintWay::Hold)];
+    let mut stated = AreaStatement { l: start.l, ab: start.ab };
+    stated.l[0] += 5.0; // the black point raised: against the hold
+    stated.l[2] -= 1.5; // the midtones lowered a little: under AGAINST_MIN
+    stated.l[3] += 6.0; // the highlights: bound only in the sky
+    stated.ab[0][1] -= 4.0; // the shadows bluer: against the colour hold
+    let mut goal = dose::Goal { label: "bridge".into(), source: dose::Source::Stated, group: 0, weight: vec![1.0; 50], start, goal: stated };
+    let why = super::bound_by_hint(&mut goal, &hint, None);
+    assert_eq!(goal.goal.l[0], start.l[0], "the black point is held");
+    assert_eq!(goal.goal.ab[0][1], start.ab[0][1], "and the shadows' colour");
+    assert_eq!((goal.goal.l[2], goal.goal.l[3]), (stated.l[2], stated.l[3]), "a small change and another area's part stand");
+    assert_eq!(why.len(), 2, "{why:?}");
+    // The edits as answered raise the black point by 3 where the look stated
+    // it 1 up: the hint binds it all the same.
+    let mut small = dose::Goal { goal: AreaStatement { l: start.l.map(|v| v + 1.0), ab: start.ab }, ..goal.clone() };
+    let raised = AreaLook { l: start.l.map(|v| v + 3.0), ..start };
+    assert!(super::bound_by_hint(&mut small.clone(), &hint, None).is_empty());
+    assert_eq!(super::bound_by_hint(&mut small, &hint, Some(&raised)).len(), 1);
+    assert_eq!(small.goal.l[0], start.l[0]);
+    let answered = AreaLook { l: start.l.map(|v| v + 3.0), ..start };
+    let held = super::hint_goal("bridge", start, vec![1.0; 50], 0, &answered, &hint).expect("the answered black point breaks the hold");
+    assert_eq!((held.goal.l[0], held.goal.l[1]), (start.l[0], answered.l[1]));
+    assert!(super::hint_goal("bridge", start, vec![1.0; 50], 0, &start, &hint).is_none(), "nothing broken, nothing bound");
+}

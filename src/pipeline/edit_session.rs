@@ -222,12 +222,20 @@ impl<'a> EditSession<'a> {
     pub fn round(&self, revision: Option<EditRevision<'_>>) -> Result<EditOutcome> {
         let references = super::reference_lines(&self.references);
         let shown = super::shown_references(&self.references);
+        let parts = revision.as_ref().map(|r| r.parts.to_vec()).unwrap_or_default();
         let reply = edits::ask_edits(self.cfg, &self.ask(&references, &shown, revision)).context("the control edits call")?;
-        self.lay(reply)
+        self.lay_bound(reply, &parts)
     }
 
-    /// A reply laid on the start and dosed (the second half of a round).
+    /// A reply laid on the start and dosed, unbound (the tests' first rounds).
+    #[cfg(test)]
     pub(crate) fn lay(&self, reply: edits::EditReply) -> Result<EditOutcome> {
+        self.lay_bound(reply, &[])
+    }
+
+    /// A reply laid on the start and dosed, its goals bound by the parts of
+    /// the check's hint (`hint`; none on a first round).
+    pub(crate) fn lay_bound(&self, reply: edits::EditReply, hint: &[crate::advisor::HintPart]) -> Result<EditOutcome> {
         let reply = self.carry_earlier(reply);
         let _ = self.earlier.set((
             reply.masks.iter().filter(|m| m.op == edits::MaskOp::Add).cloned().collect(),
@@ -279,8 +287,55 @@ impl<'a> EditSession<'a> {
             .filter_map(|g| against_of(g).map(|why| (format!("the expected look of \"{}\"", g.label), format!("{why}; the controls stand"))))
             .collect();
         let (keep_areas, keep_masks): (Vec<bool>, Vec<bool>) = (areas.iter().map(|g| against_of(g).is_none()).collect(), mask_goals.iter().map(|g| against_of(g).is_none()).collect());
-        let areas: Vec<dose::Goal> = areas.into_iter().zip(keep_areas).filter_map(|(g, k)| k.then_some(g)).collect();
-        let mask_goals: Vec<dose::Goal> = mask_goals.into_iter().zip(keep_masks).filter_map(|(g, k)| k.then_some(g)).collect();
+        let mut areas: Vec<dose::Goal> = areas.into_iter().zip(keep_areas).filter_map(|(g, k)| k.then_some(g)).collect();
+        let mut mask_goals: Vec<dose::Goal> = mask_goals.into_iter().zip(keep_masks).filter_map(|(g, k)| k.then_some(g)).collect();
+        // The check's hint binds the revision by the same rule
+        // (`super::bound_by_hint`): where a part of it and a goal disagree by
+        // `AGAINST_MIN`, the hint stands. A region it names that has no goal
+        // left gets one where the edits as answered move a number it binds
+        // against it: those edits' own result, that number held at the start.
+        let mut against = against;
+        // The groups whose goals the hint binds: their reply knobs lose the
+        // floor a mask behind its look keeps (`dose::Stage::hinted`) — the
+        // judge saw what those values did.
+        let mut hinted: Vec<usize> = Vec::new();
+        if !hint.is_empty() {
+            let answered = crate::advisor::look::lab_of_image(&render(&edited)?.to_rgb8());
+            for g in areas.iter_mut().chain(mask_goals.iter_mut()) {
+                let now = crate::advisor::look::measure(&answered, &g.weight);
+                let why = super::bound_by_hint(g, hint, Some(&now));
+                if !why.is_empty() {
+                    hinted.push(g.group);
+                }
+                for why in why {
+                    against.push((format!("the expected look of \"{}\"", g.label), why));
+                }
+            }
+            let mut named: Vec<&str> = Vec::new();
+            for p in hint {
+                if !named.contains(&p.area.as_str()) {
+                    named.push(&p.area);
+                }
+            }
+            named.retain(|l| !areas.iter().chain(&mask_goals).any(|g| g.label == *l));
+            for label in named {
+                let base = self.measured.areas.iter().zip(&self.measured.looks).find(|(_, (n, _))| n.as_str() == label);
+                if let Some((area, (_, start))) = base {
+                    let now = crate::advisor::look::measure(&answered, &area.weight);
+                    let goal = super::hint_goal(label, *start, area.weight.clone(), global, &now, hint);
+                    hinted.extend(goal.as_ref().map(|g| g.group));
+                    areas.extend(goal);
+                    continue;
+                }
+                let group = applied.groups.iter().position(|g| matches!(&g.kind, GroupKind::Mask(n) if n == label));
+                if let Some((g, cov)) = group.and_then(|g| coverage.iter().find(|(k, _)| *k == g)) {
+                    let (start, now) = (crate::advisor::look::measure(&self.measured.lab, cov), crate::advisor::look::measure(&answered, cov));
+                    let goal = super::hint_goal(label, start, cov.clone(), *g, &now, hint);
+                    hinted.extend(goal.as_ref().map(|g| g.group));
+                    mask_goals.extend(goal);
+                }
+            }
+        }
         let mask_goals = dose::areas_govern(mask_goals, &areas, &self.measured.lab);
         let mut goals = dose::masks_govern(areas, &mask_goals, &self.measured.lab);
         goals.extend(mask_goals);
@@ -308,7 +363,7 @@ impl<'a> EditSession<'a> {
         let weights = weights_of(&applied, &coverage);
         let select = |g: usize, r: &EditRecipe| selection(&applied, small, g, r);
         let guards = dose::Guards { weights: &weights, ranged: &ranged, select: &select };
-        let mut dosed = dose::dose(&applied, &goals, &self.measured.lab, &guards, &render, dose::Stage::own(&applied))?;
+        let mut dosed = dose::dose(&applied, &goals, &self.measured.lab, &guards, &render, dose::Stage { hinted, ..dose::Stage::own(&applied) })?;
         let own = dosed.readings.clone();
         stages.push(("its own controls dosed", reading_of(&own)));
         let mut uncut2 = None;
@@ -333,6 +388,7 @@ impl<'a> EditSession<'a> {
                 // The engine's masks are allowed what any region is beyond
                 // the reply's own clipping.
                 allowance: Some((0..applied.groups.len()).map(|g| dosed.allowance.get(g).copied().unwrap_or(dose::CLIP_GROWTH_MAX)).collect()),
+                hinted: Vec::new(),
             };
             let (renders, held) = (dosed.renders, applied.carry_held(&knobs_before, &dosed.held));
             let weights = weights_of(&applied, &coverage);

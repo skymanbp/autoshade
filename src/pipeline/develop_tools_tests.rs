@@ -135,7 +135,8 @@ fn areas_the_global_controls_move_together_get_a_mask_of_the_engines_own() {
 
 /// A develop the check ACCEPTED while the measurement says a region is still
 /// short is revised once all the same, and the revision is told what the
-/// region lacks; keep-better still decides, and there is no third edit call.
+/// region lacks; the revision's check still decides, and there is no third
+/// edit call.
 ///
 /// MUTATION: return on an accept regardless of the shortfall — the stub's
 /// third and fourth replies are never asked for and `join_stub` goes red.
@@ -147,13 +148,13 @@ fn an_accepted_develop_left_short_is_revised_once_with_the_measured_shortfall() 
     let second = edits(json!([{"control": "exposure_ev", "value": 0.4}]), json!([]), impossible);
     assert!(sky.l[2] < 99.0);
     let r = run(
-        vec![first, checked("accept", 80, true, None), second, checked("accept", 85, true, None)],
+        vec![first, checked("accept", 80, true, None), second, super::rechecked("accept", 85, true, true)],
         Ask { guidance: Some("a violet sky"), ..Ask::default() },
     );
     assert_eq!(r.bodies.len(), 4, "edits, check, revised edits, its check");
     let revision = text_of(&r.bodies[2]);
     assert!(revision.contains("REVISION.") && revision.contains("Measured after the dose: sky still needs"), "{revision}");
-    assert!(r.notes.iter().any(|n| n.key == keys::EDIT_REVISED), "the better-scored revision is kept: {}", r.recipe.rationale);
+    assert!(r.notes.iter().any(|n| n.key == keys::EDIT_REVISED), "the revision judged better is kept: {}", r.recipe.rationale);
 }
 
 /// The detail controls (clarity, texture, dehaze ...) are never dosed: the

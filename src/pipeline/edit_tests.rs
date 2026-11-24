@@ -436,7 +436,20 @@ fn edit_probe_on_a_dump() {
     let mut r = crate::advisor::edits::parse_edits(&text, &names, &mask_names, &editable, 0, &[]).expect("the canned reply parses");
     as_dumped(&text, &mut r);
     println!("edit probe dropped: {:?}", r.dropped);
-    let out = session.lay(r).expect("the reply is laid and dosed");
+    // `AUTOSHADE_EDIT_PROBE_HINT`: a check's JSON (`edit-check.json` of the
+    // round before) whose `hint_points` bind this round as a revision.
+    let hint: Vec<crate::advisor::HintPart> = std::env::var_os("AUTOSHADE_EDIT_PROBE_HINT")
+        .map(|p| serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(p).unwrap()).unwrap())
+        .and_then(|v| v["hint_points"].as_array().cloned())
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let way = serde_json::from_value(p["way"].clone()).ok()?;
+            crate::advisor::HintPart::from_wire(p["area"].as_str()?, p["point"].as_str()?, way, &[])
+        })
+        .collect();
+    println!("edit probe hint: {hint:?}");
+    let out = session.lay_bound(r, &hint).expect("the reply is laid and dosed");
     for (stage, reading) in &out.stages {
         println!("edit probe {stage}: {reading}");
     }

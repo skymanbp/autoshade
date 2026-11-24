@@ -11,9 +11,10 @@
 //! request, the references in words, numbers and (opted in) pictures — with
 //! the engine's own reading of how far each area moved toward its target,
 //! and separately for technical defects. At most ONE revision round: the
-//! hint, the result and the dosed edits go back to the same call; the judge
-//! keeps whichever develop carries the instruction out better (a tie keeps
-//! the first). The develop is delivered whatever the verdict
+//! hint, the result and the dosed edits go back to the same call, the hint's
+//! parts bind the revision's goals, and the revision is kept only when its
+//! check — the first develop shown beside it — judges it the better of the
+//! two. The develop is delivered whatever the verdict
 //! ([`lands_whatever_the_verdict`]). At most [`EDIT_MAX_CALLS`]
 //! analysis-model calls; no reverse fit.
 //!
@@ -206,8 +207,9 @@ impl Checked<'_> {
     }
 
     /// The instruction check of `after` (rendered, `after_jpeg`) against
-    /// IMAGE 1 `before`, with the whole instruction and the engine's reading.
-    fn check(&self, session: &EditSession<'_>, before: &[u8], after_jpeg: &[u8], reading: &str) -> Result<InstructionJudgement> {
+    /// IMAGE 1 `before`, with the whole instruction and the engine's reading;
+    /// on a revision's check, `first` (the first develop) beside them.
+    fn check(&self, session: &EditSession<'_>, before: &[u8], after_jpeg: &[u8], reading: &str, first: Option<&[u8]>) -> Result<InstructionJudgement> {
         let instruction = instruction_words(self.direction, self.style_look);
         let (references, pictures) = session.judge_references();
         Ok(crate::advisor::judge_instruction(
@@ -221,8 +223,33 @@ impl Checked<'_> {
                 references: references.as_deref(),
                 reference_images: &pictures,
                 reading: Some(reading).filter(|r| !r.is_empty()),
+                first,
             },
         )?)
+    }
+
+    /// The check of round `round` in the diagnostic dump, beside that
+    /// round's edits (`round-N/edit-check.json`): the verdict, the hint in
+    /// words and in parts, and on a revision the comparison — so both rounds'
+    /// verdicts and hints can be read afterwards.
+    fn save_check(&self, round: usize, j: &InstructionJudgement) {
+        let Some(dir) = &self.tools.dump else { return };
+        let json = serde_json::json!({
+            "carried_out": j.carried_out,
+            "technical_ok": j.technical_ok,
+            "defects": j.defects,
+            "score": j.score,
+            "decision": format!("{:?}", j.decision).to_lowercase(),
+            "critique": j.critique,
+            "hint": j.hint,
+            "hint_points": j.hint_parts.iter().map(|p| serde_json::json!({"area": p.area, "point": crate::advisor::HINT_POINTS[p.point], "way": p.way})).collect::<Vec<_>>(),
+            "better_than_first": j.better_than_first,
+        });
+        let dir = dir.join(format!("round-{round}"));
+        let written = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join("edit-check.json"), serde_json::to_string_pretty(&json).unwrap_or_default()));
+        if let Err(e) = written {
+            crate::diag::Diag::about(crate::diag::stderr(), self.raw).warn(format!("the AI edit check could not be written to the dump ({e})"));
+        }
     }
 
     fn note(recipe: &mut EditRecipe, notes: &mut Vec<Note>, j: &InstructionJudgement) {
@@ -233,7 +260,9 @@ impl Checked<'_> {
     }
 
     /// The instruction check of the first round's develop and, when it is not
-    /// accepted, the ONE revision round and the keep-better choice. Never
+    /// accepted, the ONE revision round and the keep choice: the revision is
+    /// delivered only when its check, seeing the first develop beside it,
+    /// judges it the better of the two (the scores are only reported). Never
     /// fails: a check or a revision that cannot be made leaves the develop it
     /// has, and a note says so.
     fn judged(&self, session: &EditSession<'_>, first: EditOutcome) -> (EditRecipe, Verdict, Vec<Note>) {
@@ -243,7 +272,7 @@ impl Checked<'_> {
         let checked = (|| -> Result<(Vec<u8>, Vec<u8>, InstructionJudgement)> {
             let before = self.render(session.start())?;
             let after = self.render(&held)?;
-            let j = self.check(session, &before, &after, &reading)?;
+            let j = self.check(session, &before, &after, &reading, None)?;
             Ok((before, after, j))
         })();
         let (before, after, j1) = match checked {
@@ -260,11 +289,12 @@ impl Checked<'_> {
             }
         };
         (self.say)(&format!("instruction check {:.0}/100 — {}", j1.score, j1.critique));
+        self.save_check(1, &j1);
         // An accepted develop the dose left SHORT of a goal (a region its
         // measured numbers say did not get there, the engine's tools
         // included) is revised all the same: the revision is told what each
         // region still lacks and which controls are at their end, so it can
-        // bring a control that moves it. Keep-better still decides.
+        // bring a control that moves it. The revision's check still decides.
         if j1.decision == Decision::Accept && short.is_empty() {
             Self::note(&mut held, &mut held_notes, &j1);
             return (held, verdict_of(&j1), held_notes);
@@ -273,7 +303,8 @@ impl Checked<'_> {
         // result and the dosed edits go back to the same call, which answers
         // the edits again.
         (self.say)("one revision round: the control edits again with the check's hint and the measured shortfall");
-        let from_check = (j1.decision != Decision::Accept).then(|| j1.hint.clone().or_else(|| j1.defects.clone())).flatten();
+        let revising = j1.decision != Decision::Accept;
+        let from_check = revising.then(|| j1.hint.clone().or_else(|| j1.defects.clone())).flatten();
         let measured = (!short.is_empty()).then(|| format!("Measured after the dose: {short}."));
         let hint = [from_check, measured].into_iter().flatten().collect::<Vec<_>>().join(" ");
         let second = (|| -> Result<(EditOutcome, InstructionJudgement)> {
@@ -283,36 +314,39 @@ impl Checked<'_> {
                 result_jpeg: &after,
                 critique: &j1.critique,
                 hint: Some(hint.as_str()).filter(|h| !h.is_empty()),
+                parts: if revising { &j1.hint_parts } else { &[] },
             };
             let out = session.round(Some(rev))?;
             let after2 = self.render(&out.recipe)?;
-            let j2 = self.check(session, &before, &after2, &out.reading)?;
+            // The revision's check sees the first develop beside it, and
+            // says which of the two carries the instruction out better.
+            let j2 = self.check(session, &before, &after2, &out.reading, Some(&after))?;
+            self.save_check(2, &j2);
             Ok((out, j2))
         })();
         let scores = |a: &InstructionJudgement, b: &InstructionJudgement| {
             vec![("score1", format!("{:.0}", a.score)), ("score2", format!("{:.0}", b.score))]
         };
         match second {
-            Ok((out, j2)) if j1.bettered_by(&j2) => {
-                (self.say)(&format!("the revision scored higher ({:.0} -> {:.0}) and is kept", j1.score, j2.score));
+            Ok((out, j2)) if j2.beats_first() => {
+                (self.say)(&format!("the check judged the revision better than the first develop ({:.0} -> {:.0}); it is kept", j1.score, j2.score));
                 let (mut recipe, mut notes) = (out.recipe, out.notes);
                 Self::note(&mut recipe, &mut notes, &j2);
                 push(&mut recipe, &mut notes, Note::new(keys::EDIT_REVISED, scores(&j1, &j2)));
                 (recipe, verdict_of(&j2), notes)
             }
             Ok((_, j2)) => {
-                // WHY it lost: its score was not higher — lowered by a
-                // technical defect the first develop did not have (named), or
-                // not higher on the instruction.
+                // Not judged the better of the two; named with the technical
+                // defect the revision has and the first develop had not.
                 let failed_gate = j1.technical_ok && !j2.technical_ok;
                 let defect = j2.defects.clone().unwrap_or_else(|| "a technical defect the check did not name".into());
                 (self.say)(&if failed_gate {
                     format!(
-                        "the revision scored {:.0} (the first {:.0}), lowered for a technical defect ({defect}); the first develop is kept",
-                        j2.score, j1.score
+                        "the check did not judge the revision better ({:.0} -> {:.0}) and named a technical defect in it ({defect}); the first develop is kept",
+                        j1.score, j2.score
                     )
                 } else {
-                    format!("the revision's score was not higher ({:.0} -> {:.0}); the first develop is kept", j1.score, j2.score)
+                    format!("the check did not judge the revision better ({:.0} -> {:.0}); the first develop is kept", j1.score, j2.score)
                 });
                 Self::note(&mut held, &mut held_notes, &j1);
                 let note = if failed_gate {

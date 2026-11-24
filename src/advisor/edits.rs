@@ -180,6 +180,9 @@ pub struct EditRevision<'a> {
     pub result_jpeg: &'a [u8],
     pub critique: &'a str,
     pub hint: Option<&'a str>,
+    /// The hint in parts (`InstructionJudgement::hint_parts`): not sent, it
+    /// binds the revision's goals in the engine.
+    pub parts: &'a [super::HintPart],
 }
 
 /// One control set to a value.
