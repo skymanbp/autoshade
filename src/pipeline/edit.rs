@@ -297,8 +297,9 @@ pub struct EditOutcome {
     /// How far the result moved toward each goal, one line (the judge and
     /// the revision read it).
     pub reading: String,
-    /// What the dose could not reach, one line (empty when every goal came
-    /// within [`dose::SHORT_BELOW`]): the revision is asked for it.
+    /// What the dose could not reach, one line (empty when every goal closed
+    /// at least [`dose::SHORT_BELOW`] of its way): the revision is asked for
+    /// it.
     pub short: String,
     /// The edits as applied, compact (the revision reads it).
     pub applied: String,

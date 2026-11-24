@@ -188,9 +188,7 @@ fn frame() -> image::DynamicImage {
 /// moves a control the edits did not name.
 ///
 /// MUTATION: skip the loop (keep factor 1) — the factor assertion goes red;
-/// drop the trust region — the edit can be sent past what four rounds of
-/// [`dose::TRUST`] reach, and the reach assertion goes red; scale every
-/// control by the factor — `touches_only_its_groups` goes red.
+/// scale every control by the factor — `touches_only_its_groups` goes red.
 #[test]
 fn the_dose_raises_an_under_done_edit_and_never_moves_an_untouched_control() {
     let plate = crate::render::Plate::baked(frame());
@@ -207,8 +205,6 @@ fn the_dose_raises_an_under_done_edit_and_never_moves_an_untouched_control() {
     let at_one = dose::progress(&now, &first, &brighter);
     let d = dose::dose(&applied, &goal(brighter), &start_lab, &dose::Guards::plain(std::slice::from_ref(&weight)), &render, dose::Stage::own(&applied)).unwrap();
     assert!(d.factors[0] > 1.5, "an under-done edit is raised: {:?} (progress at 1: {at_one:.2})", d.factors);
-    let reach = 1.0 + dose::DOSE_ROUNDS as f32 * dose::TRUST as f32;
-    assert!(d.factors[0] <= reach + 1e-3, "no further than the trust region lets it in {} rounds: {:?}", dose::DOSE_ROUNDS, d.factors);
     assert!((d.readings[0].progress - 1.0).abs() < (at_one - 1.0).abs(), "{:?} vs {at_one}", d.readings);
     assert!(applied.touches_only_its_groups(&d.recipe));
     assert_eq!(d.recipe.contrast, 7.0);

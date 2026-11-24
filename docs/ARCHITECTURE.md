@@ -1924,12 +1924,23 @@ through `pipeline::edit::EditSession`:
    bounds (`KNOB_MIN`..`KNOB_MAX`, 0.25..4, and each control's legal range),
    damped (`DAMPING`), each knob pulled toward the reply's own value at
    `MODEL_RIDGE` of its response's energy and moved at most `TRUST` (0.5)
-   per round, a step that reads worse is halved, at most `DOSE_ROUNDS` (4)
-   rounds — the dose finishes the reply's mix rather than replacing it. No
-   step carries a goal that stood within its mark past `OVERSHOOT_MAX` (110 %)
-   of its way: a stated look is a mark, not a direction (a goal the reply
-   itself carried past it is a miss the solve pulls back, not a guard — held,
-   it froze every knob that moved it a hair). An area whose weight the
+   per round, a step that reads worse is halved — the dose finishes the
+   reply's mix rather than replacing it. The solve goes on while a round
+   still lowers the mean miss by `READING_RESOLUTION` (1 %) of the goals'
+   mean way — the finest step the whole-percent readings show — within a
+   safety bound of `DOSE_ROUNDS` (16: the rounds `TRUST` needs to carry a
+   knob across 0.25..4 and back); a fixed four rounds stopped the fogged lake
+   with its miss still falling. A goal's READING (`dose::progress`) is the
+   share of its start-to-goal distance closed, over the eleven numbers the
+   solve minimises: an overshoot or a drift off the way reads below 100 %,
+   and a result farther than the start reads below 0 and is said in words
+   ("moved away from its stated look"); the projection on the way it
+   replaced let an overshoot in one number and a drift in another cancel (the
+   bridge's revision read 96 % farther from its look than the start). No
+   step carries a goal across its MARK — `PAST_MARK` (a tenth of its way)
+   beyond the stated numbers it asks to move (`dose::sides`): a stated look
+   is a mark, not a direction; a goal already past it is simply far from its
+   look and the solve's own miss pulls it in. An area whose weight the
    reply's stated masks cover by `GOVERNED_SHARE` (half) or more is governed
    by them (`dose::masks_govern`): its own goal leaves the dose, so a look
    stated for the whole sky does not pull against the masks inside it; an
@@ -1941,8 +1952,10 @@ through `pipeline::edit::EditSession`:
    was half road, and the dose drove the grass far past its look to bring
    the mean there. An area whose stated look repeats a mask's (every number
    within half a unit) is that mask's statement and leaves. A MASK whose
-   stated looks all stand short (under `SHORT_BELOW`, 80 %) where a stage starts keeps
-   the reply's own knobs at least at 1 (the dose may add, not cut): the
+   stated looks all stand BEHIND (under `SHORT_BELOW`, 80 %, the numbers they
+   ask to move lacking more than they went past: `dose::behind`) where a
+   stage starts keeps the reply's own knobs at least at 1 (the dose may add,
+   not cut): the
    model states a region's look without having measured it, and trading the
    brief's visible change against a number it cannot reach left the wider
    check's adjusts timid; a mask past its mark is still pulled back. A revision is laid on the start
@@ -1956,8 +1969,8 @@ through `pipeline::edit::EditSession`:
    apart, and a knob held at its range's end stops responding while the
    others take over. A step a guard refuses at every length holds the knob
    that moved the picture most and solves the rest again;
-7. a goal the reply's own knobs leave under `dose::SHORT_BELOW` (80 %) of
-   its way gets the engine's TOOLS (`edit_apply::MASK_TOOLS`: exposure,
+7. a goal the reply's own knobs leave behind its look (`dose::behind`)
+   gets the engine's TOOLS (`edit_apply::MASK_TOOLS`: exposure,
    contrast, saturation, Temp, Tint and the Color swatch, its hue set toward
    the colour the region lacks — the one control that turns a near-neutral
    surface toward a colour, at the reply's own swatch hue when it set one):
@@ -1970,9 +1983,8 @@ through `pipeline::edit::EditSession`:
    the reply's knobs held, each against the goal it was brought for alone,
    each costing `TOOL_RIDGE` per unit squared so the engine adds the least
    change that gets a region there, and no other goal may lose more than
-   `PROTECT_PROGRESS` (5 %) of its way to them — past its mark a goal stands
-   as the mark less the overshoot (`dose::standing`), so pulling an overshot
-   look back is a gain. A tool adds where the reply's own controls fell
+   `PROTECT_PROGRESS` (5 %) of its way to them — the reading counts an
+   overshoot as a miss, so pulling an overshot look back is a gain. A tool adds where the reply's own controls fell
    short: a number the goal's own group of controls (the stage against the
    same with that group at its start) moved by `OWN_MIN` (0.5) or more one way
    that the goal asks the other way is left out of the tool's solve (the

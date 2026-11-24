@@ -596,7 +596,9 @@ impl<'a> EditSession<'a> {
     fn bring_tools(&self, applied: &mut edit_apply::Applied, goals: &[dose::Goal], dosed: &dose::Dosed) -> bool {
         let before = applied.knobs().len();
         for (goal, reading) in goals.iter().zip(&dosed.readings) {
-            if reading.progress >= dose::SHORT_BELOW {
+            // Tools add what a region still lacks (`dose::behind`): one past
+            // its look has too much, and its own knobs' dose pulls it in.
+            if !reading.behind {
                 continue;
             }
             let lacks = lacking_hue(goal, &dosed.recipe, &self.small);
@@ -825,8 +827,10 @@ fn dose_line(applied: &edit_apply::Applied, dosed: &dose::Dosed, goals: &[dose::
 }
 
 /// What the dose could not reach, for the photographer and for the revision:
-/// each goal still short of [`dose::SHORT_BELOW`] with what it lacks, how
-/// far the reply's own knobs had taken it, and the knobs at their end.
+/// each goal still under [`dose::SHORT_BELOW`] with what it lacks, how far
+/// the reply's own knobs had taken it, and the knobs at their end. A goal
+/// farther from its look than the start is said so in words, not as a
+/// negative share.
 fn shortfall(applied: &edit_apply::Applied, dosed: &dose::Dosed, own: &[dose::Reading]) -> String {
     let mut parts: Vec<String> = dosed
         .readings
@@ -834,7 +838,9 @@ fn shortfall(applied: &edit_apply::Applied, dosed: &dose::Dosed, own: &[dose::Re
         .zip(own)
         .filter_map(|(r, o)| {
             let lacks = r.short.as_ref()?;
-            Some(format!("{} still needs {lacks} ({:.0}% of the way; the AI's own controls, dosed, reached {:.0}%)", r.label, r.progress * 100.0, o.progress * 100.0))
+            let now = if r.progress < 0.0 { "farther from its look than before".to_string() } else { format!("{:.0}% of the way", r.progress * 100.0) };
+            let own = if o.progress < 0.0 { "moved it away from its look".to_string() } else { format!("reached {:.0}%", o.progress * 100.0) };
+            Some(format!("{} still needs {lacks} ({now}; the AI's own controls, dosed, {own})", r.label))
         })
         .collect();
     if parts.is_empty() {

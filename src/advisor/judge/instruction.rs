@@ -149,9 +149,10 @@ that fights the photograph."
     }
     if let Some(m) = ask.reading.map(str::trim).filter(|s| !s.is_empty()) {
         extra.push_str(&format!(
-            "\n\nMEASURED - the engine's reading of IMAGE 2, how far each area and mask moved toward its target \
-(100% = on target): {}. Score the instruction check with this reading: an area well short of its target \
-is under-done however good the picture looks, and the hint names it.",
+            "\n\nMEASURED - the engine's reading of IMAGE 2: how much of the distance between IMAGE 1 and its target \
+each area and mask closed (100% = on target; one carried past its target or off it reads lower; 'moved away' \
+= farther from it than IMAGE 1): {}. Score the instruction check with this reading: an area well short of \
+its target is under-done however good the picture looks, and the hint names it.",
             BoundedUntrustedText::new(m, READING_MAX_BYTES, &[])
         ));
     }
