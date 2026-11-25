@@ -296,6 +296,10 @@ pub struct EditOutcome {
     pub recipe: EditRecipe,
     /// The model's sentence naming the look.
     pub look: String,
+    /// The edits as answered, before the dose, in a few words
+    /// (`advisor::edits::reply_words`): told to the next round when this one
+    /// is thrown away.
+    pub answered: String,
     /// Where the result stands against each goal, one line: what is still
     /// short, past or off by one visible step or more, or on target (the
     /// judge and the revision read it).

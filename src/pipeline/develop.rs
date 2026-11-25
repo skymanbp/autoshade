@@ -12,8 +12,9 @@
 //! the engine's own reading of how far each area moved toward its target,
 //! and separately for technical defects. At most [`EDIT_REVISION_ROUNDS`]
 //! revision rounds, each the same edit started from the best develop so far
-//! with the check of that develop (stopping when a check accepts or a round
-//! is judged no better); the hint's
+//! with the check of that develop (a round judged no better is thrown away
+//! and the next starts again from the best; the rounds stop when a check
+//! accepts or a round cannot be made); the hint's
 //! parts bind the revision's goals, and a revision is kept only when its
 //! check — the best develop so far shown beside it — judges it the better
 //! of the two; the develop delivered is the best, with the verdict of the
@@ -40,8 +41,9 @@ use crate::recipe::EditRecipe;
 
 /// The most revision rounds one AI edit makes, analysis and adjust alike
 /// (the owner's ruling, 2026-11-25): each starts from the best develop so
-/// far and is given the check of that develop; the rounds stop early when a
-/// check accepts or a revision is judged no better than the best.
+/// far and is given the check of that develop (and, after a round judged no
+/// better, what that attempt did and why); the rounds stop early when a
+/// check accepts or a round cannot be made.
 pub const EDIT_REVISION_ROUNDS: usize = 3;
 
 /// The most analysis-model calls one AI edit makes: the edits and their
@@ -276,12 +278,14 @@ impl Checked<'_> {
     /// far (`EditSession::continued`), given the check of THAT develop, and
     /// itself checked beside it. A revision becomes the best only when its
     /// check judges it the better of the two (the scores are only reported);
-    /// the rounds stop when a check accepts the best, when a revision is
-    /// judged no better than the best, or when one cannot be made. The best
-    /// is delivered with the verdict of the check that saw it — one that
-    /// accepts a revision no better than the best accepts the best. Never
-    /// fails: a check or a revision that cannot be made leaves the develop it
-    /// has, and a note says so.
+    /// one judged no better is thrown away, and the next round starts again
+    /// from the best, told what that attempt changed and why it was no
+    /// better. The rounds stop when a check accepts, when a round cannot be
+    /// made, or when they are used up. The best is delivered with the
+    /// verdict of the check that saw it — one that accepts a revision no
+    /// better than the best accepts the best. Never fails: a check or a
+    /// revision that cannot be made leaves the develop it has, and a note
+    /// says so.
     fn judged(&self, session: &EditSession<'_>, first: EditOutcome) -> (EditRecipe, Verdict, Vec<Note>) {
         let EditOutcome { recipe: mut held, notes: mut held_notes, reading, short, .. } = first;
         // IMAGE 1 of every check: the start — the photograph's initial
@@ -314,6 +318,11 @@ impl Checked<'_> {
         let mut verdict = None;
         // The session the next round continues (its dump rounds go on).
         let mut last: Option<EditSession<'_>> = None;
+        // The last attempt, when it was judged no better and thrown away: its
+        // edits as answered and the reviewer's reason. A round that stopped
+        // the loop here left rounds unused (a city night stopped at round 2
+        // with a timid teal and lost its blind comparison, round 24).
+        let mut discarded: Option<(String, String)> = None;
         for round in 1..=EDIT_REVISION_ROUNDS {
             // The check is the one authority for the verdict: an accepted
             // develop is delivered as it is, whatever the dose's reading
@@ -331,6 +340,7 @@ impl Checked<'_> {
             let base = last.as_ref().unwrap_or(session);
             let tried = (|| -> Result<(EditSession<'_>, EditOutcome, Vec<u8>, InstructionJudgement)> {
                 let rev = crate::advisor::edits::EditRevision {
+                    discarded: discarded.as_ref().map(|(edits, why)| crate::advisor::edits::Discarded { edits, why }),
                     progress: &best.reading,
                     critique: &best.check.critique,
                     hint: Some(hint.as_str()).filter(|h| !h.is_empty()),
@@ -357,9 +367,10 @@ impl Checked<'_> {
                     ));
                     outcomes.push(Note::new(keys::EDIT_REVISED, scores(&j)));
                     best = Best { recipe: out.recipe, notes: out.notes, reading: out.reading, short: out.short, jpeg, check: j };
+                    discarded = None;
                     last = Some(next);
                 }
-                Ok((_, _, _, j)) => {
+                Ok((next, out, _, j)) => {
                     // Not judged the better of the two; named with the
                     // technical defect the revision has and the best had
                     // not. The best is delivered with the verdict of the
@@ -387,7 +398,13 @@ impl Checked<'_> {
                     } else {
                         Note::new(keys::EDIT_REVISION_NOT_KEPT, scores(&j))
                     });
-                    break;
+                    if verdict.is_some() {
+                        break;
+                    }
+                    // Thrown away; the next round starts again from the best,
+                    // told what this attempt did and why it was no better.
+                    discarded = Some((out.answered, j.critique));
+                    last = Some(next);
                 }
                 Err(e) => {
                     outcomes.push(Note::new(keys::EDIT_REVISION_FAILED, vec![("round", round.to_string()), ("e", crate::rationale::error_line(&e))]));

@@ -293,19 +293,23 @@ fn a_place_bound_clause_becomes_a_mask() {
 /// each the same edit started from the BEST develop so far (IMAGE 1, its
 /// controls the controls now) with that develop's check and reading; each
 /// revision's check sees the best so far beside it and decides — kept when
-/// it judges the revision the better of the two, whatever the scores. The
-/// rounds stop when a check accepts, when a revision is judged no better
-/// (the best is delivered), or after the third. The direction rides every
-/// call.
+/// it judges the revision the better of the two, whatever the scores. A
+/// revision judged no better is thrown away and the next round starts
+/// again from the best, told what that attempt changed and why it was no
+/// better. The rounds stop when a check accepts, or after the third. The
+/// direction rides every call.
 ///
 /// MUTATION: start a later round from the request's own start
 /// (`continued(session.start())`) instead of the kept develop — round 3's
-/// controls do not read 0.90 and the first run goes red; keep a revision on a higher score — the
-/// revision scored 80 but judged no better is kept and the "worse" run goes
-/// red; go on after a round judged no better, or after an accept — the stub
-/// has no further reply and the call counts go red.
+/// controls do not read 0.90 and the first run goes red; keep a revision on
+/// a higher score — the revision scored 80 but judged no better is kept and
+/// the "worse" run goes red; end the loop on a round judged no better
+/// (round 24's `break`) — the "again" run makes four calls and goes red;
+/// drop the thrown-away attempt from the next request — its assertion goes
+/// red; go on after an accept — the stub has no further reply and the call
+/// count goes red.
 #[test]
-fn the_revisions_go_on_from_the_kept_develop_and_stop_on_accept_or_no_better() {
+fn the_revisions_go_on_from_the_kept_develop_and_stop_on_accept() {
     assert_eq!(EDIT_REVISION_ROUNDS, 3, "the owner's ruling of 2026-11-25");
     assert_eq!(EDIT_MAX_CALLS, 8);
     let words = "golden-hour light: warm orange clouds";
@@ -332,20 +336,25 @@ fn the_revisions_go_on_from_the_kept_develop_and_stop_on_accept_or_no_better() {
     assert_eq!(images_of(&three.bodies[7]).len(), 3, "a revision's check: the start, the revision, the best so far");
     assert!(text_of(&three.bodies[7]).contains("IMAGE 3 is the develop IMAGE 2 revises"));
     assert_eq!(three.verdict.decision, Decision::Revise, "the last check that saw the best did not accept it");
-    // A round judged no better ends the loop: the kept develop of round 1
-    // is delivered, not round 2's.
+    // A round judged no better is thrown away and does not end the loop:
+    // round 3 starts again from round 1's kept develop, told what round 2
+    // changed and why it was no better.
     let mut s = first();
-    s.extend([exposure(0.6), rechecked("revise", 66, true, true), exposure(0.9), rechecked("revise", 80, true, false)]);
-    let stopped = run(s, Ask { guidance: Some(words), ..Ask::default() });
-    assert_eq!(stopped.bodies.len(), 6, "the round judged no better is the last");
-    assert_eq!(stopped.recipe.exposure_ev, 0.6, "round 1's kept develop is delivered");
-    assert!(text_of(&stopped.bodies[4]).contains("exposure_ev 0.60"), "round 2 started from the kept develop");
-    assert!(stopped.notes.iter().any(|n| n.key == keys::EDIT_REVISION_NOT_KEPT), "{}", stopped.recipe.rationale);
+    s.extend([exposure(0.6), rechecked("revise", 66, true, true), exposure(0.9), rechecked("revise", 80, true, false), exposure(0.7), rechecked("accept", 82, true, true)]);
+    let again = run(s, Ask { guidance: Some(words), ..Ask::default() });
+    assert_eq!(again.bodies.len(), 8, "a round judged no better does not end the loop");
+    assert_eq!(again.recipe.exposure_ev, 0.7, "round 3, judged better than the best, is delivered");
+    assert!(!text_of(&again.bodies[4]).contains("judged no better"), "round 2 follows a kept round");
+    let r3 = text_of(&again.bodies[6]);
+    assert!(r3.contains("exposure_ev 0.60"), "round 3 starts again from the best: {r3}");
+    assert!(r3.contains("That attempt changed: the globals exposure_ev 0.9. Why it was no better: \"the clouds are barely orange\""), "{r3}");
+    assert!(again.notes.iter().any(|n| n.key == keys::EDIT_REVISION_NOT_KEPT), "{}", again.recipe.rationale);
     let mut s = first();
-    s.extend([exposure(0.6), rechecked("revise", 80, true, false)]);
+    s.extend([exposure(0.6), rechecked("revise", 80, true, false), exposure(0.5), rechecked("revise", 81, true, false), exposure(0.4), rechecked("revise", 82, true, false)]);
     let worse = run(s, Ask { guidance: Some(words), ..Ask::default() });
-    assert_eq!(worse.bodies.len(), 4);
-    assert_eq!(worse.recipe.exposure_ev, 0.3, "scored higher, judged no better: the first develop is delivered");
+    assert_eq!(worse.bodies.len(), 8, "every round is used");
+    assert_eq!(worse.recipe.exposure_ev, 0.3, "scored higher, judged no better each time: the first develop is delivered");
+    assert_eq!(worse.notes.iter().filter(|n| n.key == keys::EDIT_REVISION_NOT_KEPT).count(), 3, "{}", worse.recipe.rationale);
     // An accept ends the loop.
     let mut s = first();
     s.extend([exposure(0.6), rechecked("accept", 85, true, true)]);

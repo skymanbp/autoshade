@@ -200,6 +200,7 @@ fn the_revision_continues_from_the_first_result_with_the_reading_and_the_hint() 
     a.continued = true;
     let held = [crate::advisor::HintPart { area: "brick".into(), point: 7, way: crate::advisor::HintWay::Hold }];
     a.revision = Some(EditRevision {
+        discarded: None,
         progress: "frame: 45% of the way to its stated look",
         critique: "the sky is not dark enough",
         hint: Some("much deeper blue in the sky"),
@@ -376,6 +377,40 @@ fn the_colour_mixer_line_says_it_moves_that_colour_everywhere() {
         s.contains("one colour band's hue, saturation or lightness, everywhere that colour is in the frame, the rest of the colours untouched - a clause bound to a place takes a mask."),
         "{s}"
     );
+}
+
+/// A round after one judged no better is told what that attempt changed
+/// and the reviewer's reason, so it tries another way; a reply's edits read
+/// in a few words.
+///
+/// MUTATION: leave the thrown-away attempt out of the request — this goes
+/// red.
+#[test]
+fn a_thrown_away_attempt_is_told_to_the_next_round() {
+    let (controls, masks) = crate::advisor::controls_text::describe(&EditRecipe::default());
+    let areas = [(AreaName::Frame, look(50.0))];
+    let mut a = ask(&controls, &masks, &areas);
+    a.continued = true;
+    let r = parse_edits(
+        r#"{"look":"x","global":[{"control":"saturation","value":30}],"masks":[{"op":"add","name":"sea","mask":{"kind":"ai","what":"sky"},"set":[{"control":"tint","value":-20}]}]}"#,
+        &[],
+        &[],
+        0,
+        &[],
+    )
+    .unwrap();
+    let words = reply_words(&r);
+    assert_eq!(words, "the globals saturation 30; mask \"sea\" added: tint -20");
+    a.revision = Some(EditRevision {
+        discarded: Some(Discarded { edits: &words, why: "the sea went greener, not more turquoise" }),
+        progress: "frame: on target",
+        critique: "c",
+        hint: None,
+        parts: &[],
+    });
+    let t = edit_request(&a).instruction;
+    assert!(t.contains("
+- Your last attempt was judged no better than this develop and was thrown away; IMAGE 1 is still the best develop so far. That attempt changed: the globals saturation 30; mask \"sea\" added: tint -20. Why it was no better: \"the sea went greener, not more turquoise\""), "{t}");
 }
 
 /// The editor is told the reviewer's rule in the same words: a clause's

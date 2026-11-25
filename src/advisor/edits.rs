@@ -181,10 +181,24 @@ pub struct EditAsk<'a> {
     pub revision: Option<EditRevision<'a>>,
 }
 
+/// An attempt a round made that the reviewer judged no better than the
+/// best develop so far: thrown away, and told to the next round.
+#[derive(Debug, Clone, Copy)]
+pub struct Discarded<'a> {
+    /// Its edits as answered, briefly ([`reply_words`]).
+    pub edits: &'a str,
+    /// The reviewer's reason it was no better (that check's critique).
+    pub why: &'a str,
+}
+
 /// What a revision request carries besides the state it starts from (the
-/// first result is its IMAGE 1, its controls and masks THE CONTROLS NOW).
+/// best develop so far is its IMAGE 1, its controls and masks THE CONTROLS
+/// NOW).
 #[derive(Debug, Clone, Copy)]
 pub struct EditRevision<'a> {
+    /// The last attempt, when the reviewer judged it no better and it was
+    /// thrown away.
+    pub discarded: Option<Discarded<'a>>,
     /// Where the first result stands against each look, one line: what is
     /// still short, past or off by a visible step or more.
     pub progress: &'a str,
@@ -530,6 +544,15 @@ brief.\n- What the reviewer found: \"{}\"",
             "\n- Where each look you stated stands (short, past or off by a visible step or more): {}.",
             BoundedUntrustedText::new(rev.progress, 1024, &[])
         ));
+        if let Some(d) = &rev.discarded {
+            text.push_str(&format!(
+                "\n- Your last attempt was judged no better than this develop and was thrown away; IMAGE 1 is still the \
+best develop so far. That attempt changed: {}. Why it was no better: \"{}\". Do not repeat it: carry out what is \
+missing a different way.",
+                BoundedUntrustedText::new(d.edits, 2048, &[]),
+                BoundedUntrustedText::new(d.why, DIRECTION_MAX_BYTES * 2, &[])
+            ));
+        }
         // A colour the reviewer asked kept in ONE band of a region: a mask's
         // colour controls move every band of its region together, so the
         // engine cannot hold it while it colours the rest - a selection
@@ -747,6 +770,39 @@ fn bounded(s: &str, max: usize) -> String {
 /// that is not a number, a change to a mask that does not exist, an added
 /// mask without a selection, an expected look for an area nobody touched —
 /// is dropped with its reason, and the rest stands.
+/// A reply's edits in a few words, as answered (before the dose): each
+/// global it set, each curve it replaced, each mask it added, changed or
+/// removed with the controls it set.
+pub fn reply_words(r: &EditReply) -> String {
+    let set = |s: &[SetValue]| s.iter().map(|v| format!("{} {}", v.control, v.value)).collect::<Vec<_>>().join(", ");
+    let mut parts: Vec<String> = Vec::new();
+    if !r.global.is_empty() {
+        parts.push(format!("the globals {}", set(&r.global)));
+    }
+    for c in &r.curves {
+        parts.push(format!("the {} curve replaced", c.curve));
+    }
+    for m in &r.masks {
+        let op = match m.op {
+            MaskOp::Add => "added",
+            MaskOp::Change => "changed",
+            MaskOp::Remove => "removed",
+        };
+        let mut what: Vec<String> = Vec::new();
+        if m.op == MaskOp::Change && (m.mask.is_some() || m.range.is_some() || m.exclude.is_some()) {
+            what.push("a new selection".into());
+        }
+        if !m.set.is_empty() {
+            what.push(set(&m.set));
+        }
+        if m.curve.is_some() {
+            what.push("its curve".into());
+        }
+        parts.push(format!("mask \"{}\" {op}{}", m.name, if what.is_empty() { String::new() } else { format!(": {}", what.join(", ")) }));
+    }
+    if parts.is_empty() { "no edits".into() } else { parts.join("; ") }
+}
+
 pub fn parse_edits(
     text: &str,
     areas: &[AreaName],

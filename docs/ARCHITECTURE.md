@@ -2200,9 +2200,13 @@ A revision's check sees the develop it revises — the best so far — beside
 it (IMAGE 3) and says whether the revision is the better of the two against
 the instruction (`better_than_first`); `InstructionJudgement::beats_first`
 makes the revision the best only on that verdict — the scores are reported,
-not compared (the bridge's milky revision scored 55 against 42). The rounds
-stop when a check accepts the best, when a revision is judged no better than
-the best, or when one cannot be made. The develop delivered is the best,
+not compared (the bridge's milky revision scored 55 against 42). A
+revision judged no better is thrown away and the next round starts again
+from the best, told what that attempt changed (`edits::reply_words`, its
+edits as answered) and the reviewer's reason (`edits::Discarded`), so it
+tries another way. The rounds stop when a check accepts, when one cannot be
+made, or when they are used up (a round that ended the loop left a city
+night at round 2 with a timid teal, round 24). The develop delivered is the best,
 with the verdict of the check that saw it: one that accepts a revision and
 finds it no better than the best delivers the best as accepted.
 `EDIT_REVISED` / `EDIT_REVISION_DEFECT` / `EDIT_REVISION_NOT_KEPT` /

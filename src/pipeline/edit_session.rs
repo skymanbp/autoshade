@@ -540,7 +540,8 @@ impl<'a> EditSession<'a> {
         for note in notes {
             push(&mut recipe, &mut all, note);
         }
-        Ok(EditOutcome { recipe, look: reply.look, reading, short, stages, notes: all })
+        let answered = edits::reply_words(&reply);
+        Ok(EditOutcome { recipe, look: reply.look, answered, reading, short, stages, notes: all })
     }
 
     /// A cut selection made what the reply means: an `ai object` keeps the

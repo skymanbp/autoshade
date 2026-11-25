@@ -1444,10 +1444,10 @@ pub mod keys {
     pub const EDIT_DEFECT: &str = " [Technical check of the AI edit: {defects}]";
     /// Revision `round`'s check judged it better than the develop it revised (seen beside it): it was kept.
     pub const EDIT_REVISED: &str = " [Revision {round} of the AI edit, made with the check's findings: the check judged it better than the develop it revised ({score1}/100 → {score2}/100), and it was kept]";
-    /// Revision `round`'s check did not judge it better than the develop it revised: that develop was kept and the rounds stopped.
-    pub const EDIT_REVISION_NOT_KEPT: &str = " [Revision {round} of the AI edit, made with the check's findings: the check did not judge it better than the develop it revised ({score1}/100 → {score2}/100) — that develop was kept, and the revisions stopped]";
+    /// Revision `round`'s check did not judge it better than the develop it revised: that develop was kept.
+    pub const EDIT_REVISION_NOT_KEPT: &str = " [Revision {round} of the AI edit, made with the check's findings: the check did not judge it better than the develop it revised ({score1}/100 → {score2}/100) — that develop was kept]";
     /// Revision `round` was not judged better and failed the technical check the develop it revised passed: that develop was kept, the defect named.
-    pub const EDIT_REVISION_DEFECT: &str = " [Revision {round} of the AI edit, made with the check's findings: the check did not judge it better than the develop it revised ({score1}/100 → {score2}/100) and named a technical defect in it ({defects}) — that develop was kept, and the revisions stopped]";
+    pub const EDIT_REVISION_DEFECT: &str = " [Revision {round} of the AI edit, made with the check's findings: the check did not judge it better than the develop it revised ({score1}/100 → {score2}/100) and named a technical defect in it ({defects}) — that develop was kept]";
     /// Revision round `round` failed: the best develop so far was kept.
     pub const EDIT_REVISION_FAILED: &str = " [Revision {round} of the AI edit failed ({e}) — the best develop so far was kept]";
     /// The develop was not checked against the instruction (the check switched off).

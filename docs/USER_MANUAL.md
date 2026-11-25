@@ -1571,8 +1571,9 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   new develop beside the one it
   revised and keeps the new one only when it carries out the instruction
   better. This repeats, each time from the best develop so far, up to 3
-  times; it stops as soon as the check accepts or a revision is no better,
-  and the best develop is the one delivered. So one analysis makes at most 8
+  times: a revision that is no better is thrown away and the next one tries
+  a different way from the best; it stops as soon as the check accepts, and
+  the best develop is the one delivered. So one analysis makes at most 8
   analysis-model calls with pictures. The develop is
   written into the sliders and saved whatever the check says; the check's
   score and critique are in the rationale. The slider-value analysis
