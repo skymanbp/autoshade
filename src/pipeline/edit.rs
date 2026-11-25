@@ -323,7 +323,8 @@ pub(crate) mod card;
 /// in its own folder (`round-1`, `round-2`): the start render that was
 /// measured, its sky and subject masks, the dosed result at the dose's size,
 /// and the parsed reply — in the answer's own shape, so the edit probe
-/// replays it (`AUTOSHADE_EDIT_PROBE_REPLY`) — with the dose (factors,
+/// replays it (`AUTOSHADE_EDIT_PROBE_REPLY`) — with the dose (each knob —
+/// its group, its control, a tool or the reply's own — and its factor, the
 /// readings, the reading at each stage). No file name, no key, no request
 /// text.
 #[allow(clippy::too_many_arguments)]
@@ -335,6 +336,7 @@ pub(crate) fn dump(
     reply: &EditReply,
     dosed: &dose::Dosed,
     labels: &[String],
+    knobs: &[edit_apply::Knob],
     stages: &[(&'static str, String)],
 ) -> Result<()> {
     std::fs::create_dir_all(dir)?;
@@ -363,6 +365,7 @@ pub(crate) fn dump(
         "dropped": reply.dropped,
         "dose": {
             "groups": labels,
+            "knobs": knobs.iter().map(|k| serde_json::json!({"group": k.group, "control": k.key, "tool": k.tool})).collect::<Vec<_>>(),
             "factors": dosed.factors,
             "renders": dosed.renders,
             "held": dosed.held.iter().map(|(k, why)| serde_json::json!({"knob": k, "why": why})).collect::<Vec<_>>(),

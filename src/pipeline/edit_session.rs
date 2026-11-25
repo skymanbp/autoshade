@@ -453,7 +453,7 @@ impl<'a> EditSession<'a> {
         self.rounds.set(round);
         if let Some(dir) = &self.tools.dump {
             let result = render(&dosed.recipe)?;
-            if let Err(e) = super::dump(&dir.join(format!("round-{round}")), &self.frame, [self.sky.as_ref(), self.subject.as_ref()], &result, &reply, &dosed, &labels, &stages) {
+            if let Err(e) = super::dump(&dir.join(format!("round-{round}")), &self.frame, [self.sky.as_ref(), self.subject.as_ref()], &result, &reply, &dosed, &labels, applied.knobs(), &stages) {
                 crate::diag::Diag::about(crate::diag::stderr(), self.raw).warn(format!("the AI edit dump could not be written ({e:#})"));
             }
         }
