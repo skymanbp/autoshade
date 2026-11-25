@@ -135,27 +135,27 @@ fn areas_the_global_controls_move_together_get_a_mask_of_the_engines_own() {
     assert!(quiet.recipe.masks.is_empty(), "no goal short, no engine mask: {:?}", quiet.recipe.masks);
 }
 
-/// A develop the check ACCEPTED while the measurement says a region is still
-/// short is revised once all the same, and the revision is told what the
-/// region lacks; the revision's check still decides, and there is no third
-/// edit call.
+/// A develop the check SENDS BACK while the measurement says a region is
+/// still short is revised once, and the revision is told what the region
+/// lacks beside the check's own hint; the revision's check decides, and
+/// there is no third edit call.
 ///
-/// MUTATION: return on an accept regardless of the shortfall — the stub's
-/// third and fourth replies are never asked for and `join_stub` goes red.
+/// MUTATION: drop the measured shortfall from the revision's hint — the
+/// "Measured after the dose" assertion goes red.
 #[test]
-fn an_accepted_develop_left_short_is_revised_once_with_the_measured_shortfall() {
+fn a_revision_is_told_the_measured_shortfall() {
     let sky = area(AreaName::Sky);
     let impossible = json!([{"area": "sky", "L": [99, 99, 99, 99, 99], "ab_shadows": [90, -90], "ab_mids": [90, -90], "ab_highlights": [90, -90]}]);
     let first = edits(json!([{"control": "exposure_ev", "value": 0.2}]), json!([]), impossible.clone());
     let second = edits(json!([{"control": "exposure_ev", "value": 0.4}]), json!([]), impossible);
     assert!(sky.l[2] < 99.0);
     let r = run(
-        vec![first, checked("accept", 80, true, None), second, super::rechecked("accept", 85, true, true)],
+        vec![first, checked("revise", 60, true, Some("a far more violet sky")), second, super::rechecked("accept", 85, true, true)],
         Ask { guidance: Some("a violet sky"), ..Ask::default() },
     );
     assert_eq!(r.bodies.len(), 4, "edits, check, revised edits, its check");
     let revision = text_of(&r.bodies[2]);
-    assert!(revision.contains("REVISION.") && revision.contains("Measured after the dose: sky still needs"), "{revision}");
+    assert!(revision.contains("REVISION.") && revision.contains("a far more violet sky") && revision.contains("Measured after the dose: sky still needs"), "{revision}");
     assert!(r.notes.iter().any(|n| n.key == keys::EDIT_REVISED), "the revision judged better is kept: {}", r.recipe.rationale);
 }
 

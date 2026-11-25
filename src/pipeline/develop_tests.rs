@@ -336,6 +336,35 @@ fn an_accepted_revision_no_better_than_the_first_delivers_the_first_accepted() {
     assert!(r.notes.iter().any(|n| n.key == keys::EDIT_REVISION_NOT_KEPT), "{}", r.recipe.rationale);
 }
 
+/// An ACCEPTED develop is delivered as it is, even when the dose left a
+/// goal visibly short: the check is the one authority for the verdict, and
+/// no revision round follows (one forced on an accept replaced an 86 with an
+/// 84 the check had sent back).
+///
+/// MUTATION: send an accepted develop that is still short to the revision
+/// round — a third call is made (the script has none; the round fails and
+/// says so) and the call-count assertion goes red.
+#[test]
+fn an_accepted_develop_gets_no_revision_round() {
+    let plate = crate::render::Plate::baked(frame_image());
+    let start = crate::render::develop_preview(&plate, &EditRecipe::default());
+    let sky = image::GrayImage::from_fn(96, 64, |_, y| image::Luma([if y < 32 { 255 } else { 0 }]));
+    let m = super::super::edit::measure_areas(&start, Some(&sky), None);
+    let ground = m.looks.iter().find(|(n, _)| *n == crate::advisor::look::AreaName::Ground).unwrap().1;
+    // Far more than four times the reply's exposure can give: left short.
+    let want: Vec<f32> = ground.l.iter().map(|v| (v + 60.0).min(99.0)).collect();
+    let reply = edits(
+        json!([{"control": "exposure_ev", "value": 0.02}]),
+        json!([]),
+        json!([{"area": "ground", "L": want, "ab_shadows": ground.ab[0], "ab_mids": ground.ab[1], "ab_highlights": ground.ab[2]}]),
+    );
+    let r = run(vec![reply, checked("accept", 90, true, None)], Ask { guidance: Some("brighten the ground"), ..Ask::default() });
+    assert!(r.recipe.rationale.contains("still short"), "the premise: the dose left the ground short: {}", r.recipe.rationale);
+    assert_eq!(r.bodies.len(), 2, "the edits and their check, nothing more");
+    assert_eq!(r.verdict.decision, Decision::Accept);
+    assert!(!r.notes.iter().any(|n| [keys::EDIT_REVISED, keys::EDIT_REVISION_FAILED, keys::EDIT_REVISION_NOT_KEPT].contains(&n.key)), "{}", r.recipe.rationale);
+}
+
 /// The dump keeps BOTH checks beside their rounds: the first's verdict and
 /// its hint in words and in parts, the revision's verdict with its
 /// comparison — so a kept or lost revision can be audited afterwards.

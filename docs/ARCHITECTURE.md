@@ -2050,9 +2050,10 @@ through `pipeline::edit::EditSession`:
    reading as evidence it can check by eye: an area still visibly short in
    the way asked is under-done and its hint names it, one within a visible
    step is on target, one past or off its look is a different fault named as
-   such; it decides from the picture against the instruction. An accepted
-   develop the dose left visibly short still gets the one revision round;
-   the check that sees both develops decides which is delivered.
+   such; it decides from the picture against the instruction. The check is
+   the one authority for the verdict: an accepted develop is delivered as it
+   is, whatever the reading; only one it sends back gets the revision round,
+   and the check that sees both develops decides which is delivered.
 
 The INSTRUCTION is the brief (`advisor::edits::brief_paragraph`): the typed
 direction or the adjust request, else the library's look, else "commit to a

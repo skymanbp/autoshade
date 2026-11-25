@@ -292,14 +292,11 @@ impl Checked<'_> {
         };
         (self.say)(&format!("instruction check {:.0}/100 — {}", j1.score, j1.critique));
         self.save_check(1, &j1);
-        // An accepted develop the dose left visibly SHORT of a goal (a
-        // number one visible step or more short of its look in the way
-        // asked, the engine's tools included) gets the revision round all the
-        // same: the revision is told what each region still lacks and which
-        // controls are at their end, so it can bring a control that moves it.
-        // The verdict stays the check's: the revision is kept only when the
-        // check that sees both develops judges it the better.
-        if j1.decision == Decision::Accept && short.is_empty() {
+        // The check is the one authority for the verdict: an accepted
+        // develop is delivered as it is, whatever the dose's reading says (a
+        // revision forced on an accepted develop replaced an 86 with an 84 the
+        // check had sent back, and cost a round on an 82 — 2026-11-24).
+        if j1.decision == Decision::Accept {
             Self::note(&mut held, &mut held_notes, &j1);
             return (held, verdict_of(&j1), held_notes);
         }
@@ -307,8 +304,7 @@ impl Checked<'_> {
         // result and the dosed edits go back to the same call, which answers
         // the edits again.
         (self.say)("one revision round: the control edits again with the check's hint and the measured shortfall");
-        let revising = j1.decision != Decision::Accept;
-        let from_check = revising.then(|| j1.hint.clone().or_else(|| j1.defects.clone())).flatten();
+        let from_check = j1.hint.clone().or_else(|| j1.defects.clone());
         let measured = (!short.is_empty()).then(|| format!("Measured after the dose: {short}."));
         let hint = [from_check, measured].into_iter().flatten().collect::<Vec<_>>().join(" ");
         let second = (|| -> Result<(EditOutcome, InstructionJudgement)> {
@@ -318,7 +314,7 @@ impl Checked<'_> {
                 result_jpeg: &after,
                 critique: &j1.critique,
                 hint: Some(hint.as_str()).filter(|h| !h.is_empty()),
-                parts: if revising { &j1.hint_parts } else { &[] },
+                parts: &j1.hint_parts,
             };
             let out = session.round(Some(rev))?;
             let after2 = self.render(&out.recipe)?;
