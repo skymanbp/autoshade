@@ -298,9 +298,9 @@ fn a_place_bound_clause_becomes_a_mask() {
 /// (the best is delivered), or after the third. The direction rides every
 /// call.
 ///
-/// MUTATION: start a later round from the first develop (continue from
-/// `session` instead of the kept develop) — round 3's controls read 0.30
-/// and the first run goes red; keep a revision on a higher score — the
+/// MUTATION: start a later round from the request's own start
+/// (`continued(session.start())`) instead of the kept develop — round 3's
+/// controls do not read 0.90 and the first run goes red; keep a revision on a higher score — the
 /// revision scored 80 but judged no better is kept and the "worse" run goes
 /// red; go on after a round judged no better, or after an accept — the stub
 /// has no further reply and the call counts go red.
