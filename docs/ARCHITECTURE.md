@@ -1878,13 +1878,16 @@ through `pipeline::edit::EditSession`:
    the replies, not the dose rule). It says how the engine uses the answer,
    as it does: it keeps or raises the controls the model set
    (`KNOB_MIN`..`KNOB_MAX` of the change, never down to meet a number; a
-   number carried past its look is the check's to name and the revision's
-   to pull back; only a technical-damage guard holds a control back); the
+   number carried past its look is the check's to name where the picture
+   shows the brief over-done or a defect, and then the revision's to pull
+   back; only a technical-damage guard holds a control back); the
    tools it may bring where the model left a control unset (a mask it adds
    or changes, the globals' tone-region controls where the start leaves
    them neutral, its own sky mask), as one neutral clause; and that a
    stated number its own edits push the other way leaves, that number
-   alone.
+   alone — and so does a number stated as it is now that they move by one
+   visible step or more (`edit::against_own`); otherwise the engine holds it
+   there.
    The request gives each
    area's span in the frame and the scale of the numbers
    (`advisor::edits_words::scale`: the chroma a grey, a tint, a named colour

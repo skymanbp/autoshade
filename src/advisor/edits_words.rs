@@ -56,7 +56,8 @@ curves, and as many masks as the brief has places. The engine only strengthens w
 the edit for you.\n\
 - It doses each control you set: your change from the start is kept as you gave it or scaled up, from 1 to {} times, \
 where a region is still short of the numbers you stated - never scaled down to meet a number. Where your edits carry a \
-number past what you stated, they stand: the check names it, and pulling it back is yours to do in the revision. Only a \
+number past what you stated, they stand: the check names it where the picture shows the brief over-done or a defect, \
+and pulling it back is then yours to do in the revision. Only a \
 guard against technical damage (clipping, a halo, a seam) holds a control back. State the look you really want, \
 plainly.\n\
 - Where a region is still short, the engine may also bring in a control you did not set: in a mask you add or change, \
@@ -65,7 +66,9 @@ own.\n\
 - A number you state that your own edits for its region (an area's: the globals; a mask's: that mask's) push the other \
 way by one visible step or more is dropped - that number alone; the rest of the look is still dosed, and your controls \
 stand there. So give each number you change a control of yours that moves it that way: the request's RESPONSE CARD \
-shows what each control moves on this photograph. A number you state as it is now is held against drift.\n\n\
+shows what each control moves on this photograph. A number you state as it is now counts too: where your own edits for \
+its region move it by one visible step or more it is dropped and your controls stand; otherwise the engine holds it there \
+against what it adds.\n\n\
 THE CONTROLS - name (range, neutral): what it is for. A control you leave unset keeps its value, except the ones \
 the engine may bring in as said above.\n\
 - global:\n{}\n\

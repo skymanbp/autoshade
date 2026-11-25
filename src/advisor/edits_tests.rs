@@ -330,13 +330,31 @@ fn the_system_text_says_how_the_reply_is_used() {
     // engine again, or drop the "past it" case's owner — these go red.
     assert!(!s.contains("leave the rest free") && !s.contains("leaves the engine nothing"), "{s}");
     assert!(s.contains("Set every control your intent needs, at the strength you mean") && s.contains("it does not make the edit for you"), "{s}");
-    assert!(s.contains("the check names it, and pulling it back is yours to do in the revision"), "{s}");
+    assert!(s.contains("the check names it where the picture shows the brief over-done or a defect, and pulling it back is then yours to do in the revision"), "{s}");
     assert!(s.contains("any of exposure_ev, contrast, highlights, shadows, whites, blacks, saturation, temperature, tint and the Color swatch you did not set"), "{s}");
     assert!(s.contains("on the globals, contrast, highlights, shadows, whites and blacks where the start leaves them"), "{s}");
     assert!(s.contains("that number alone") && s.contains("RESPONSE CARD"), "{s}");
     // MUTATION: say a control left unset is untouched again (against the
     // paragraph above it) — this goes red.
     assert!(!s.contains("left unset is untouched") && s.contains("A control you leave unset keeps its value, except the ones the engine may bring in as said above."), "{s}");
+}
+
+/// The system text says what the engine does with a number stated as it is
+/// now (round 22, rule 3, `edit::against_own`): the editor's own edits for its
+/// region moving it a visible step drop it, the controls standing; otherwise
+/// the engine holds it against what it adds. "Held against drift" alone said
+/// the engine held it whatever the editor's own edits did.
+///
+/// MUTATION: restore "A number you state as it is now is held against
+/// drift." — this goes red.
+#[test]
+fn a_number_stated_as_it_is_now_is_dropped_when_its_own_edits_move_it() {
+    let s = words::system_text();
+    assert!(!s.contains("is held against drift"), "{s}");
+    assert!(
+        s.contains("A number you state as it is now counts too: where your own edits for its region move it by one visible step or more it is dropped and your controls stand; otherwise the engine holds it there against what it adds."),
+        "{s}"
+    );
 }
 
 /// An `ai object` with `also` points goes to the segmenter as one prompt:
