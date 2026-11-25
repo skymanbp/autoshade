@@ -1969,7 +1969,10 @@ through `pipeline::edit::EditSession`:
    (`edit_apply::Applied::knobs`) — by a bounded, damped Gauss-Newton solve:
    each knob's response is measured by rendering it a step further, the
    least-squares step toward all the goals is taken within the knobs'
-   bounds (`KNOB_MIN`..`KNOB_MAX`, 0.25..4, and each control's legal range),
+   bounds (`KNOB_MIN`..`KNOB_MAX`, 1..4, and each control's legal range: a
+   control the reply set is never scaled below what it answered for a stated
+   number — the model edits the controls, the engine adds force, the judge
+   checks; only a technical-damage guard takes one lower, below),
    damped (`DAMPING`), each knob pulled toward the reply's own value at
    `MODEL_RIDGE` of its response's energy and moved at most `TRUST` (0.5)
    per round, a step that reads worse is halved — the dose finishes the
@@ -1986,8 +1989,8 @@ through `pipeline::edit::EditSession`:
    relative to the asked distance, it read a small ask a step from its look
    as 60 % and the check took it for under-done. The solve goes on while a
    goal is not on target and a round still lowers the mean miss, within a
-   safety bound of `DOSE_ROUNDS` (16: the rounds `TRUST` needs to carry a
-   knob across 0.25..4 and back); a fixed four rounds stopped the fogged lake
+   safety bound of `DOSE_ROUNDS` (14: the rounds `TRUST` needs to carry a
+   knob across 1..4 and back); a fixed four rounds stopped the fogged lake
    with its miss still falling. In every stage ONE progress guard holds: a
    step may not leave any goal farther from its look by a visible step or
    more than it stood where the stage started, a goal the step's tools serve
@@ -2011,16 +2014,14 @@ through `pipeline::edit::EditSession`:
    model had stated +6, the snow mask's own lift). The request says so: an
    area's look speaks only for the part of it outside the masks, measured
    from the start numbers shown. An area whose stated look repeats a mask's
-   (every number within half a unit) is that mask's statement and leaves. A MASK's reply
-   knob is not cut below the reply's value — nor below where it stands, when
-   an earlier stage cut it — while its measured response still brings its
-   own goals' ASKED numbers nearer their looks (`dose::still_asks`; a
-   by-product number does not count): trading the brief's visible change
-   against the by-products left the wider check's adjusts timid, and a knob
-   that carries its asked numbers past them is pulled back. The test is read
-   every round from the measurement, never latched where a stage starts (a
-   side test at a stage's start dragged the bridge's lift from x0.25 back to
-   x1 and the veil returned). A revision is laid on the start
+   (every number within half a unit) is that mask's statement and leaves.
+   Round 22 restored the floor at what the reply answered for every knob,
+   global and mask alike: from round 18 the floor was a quarter, and on
+   eight analyses of round 21 the dose cut 64 % of the reply's knobs below
+   x1, 42 % to x0.25, for numbers the model had anchored on the start it was
+   shown (the overcast photograph: contrast, highlights, shadows, blacks and
+   saturation set for "faded blacks, rolled-off highlights", nine knobs cut
+   to a quarter, the picture "barely changed"). A revision is laid on the start
    again: a change it makes to a mask the first round ADDED is carried as
    that mask added anew, the change's values over its own
    (`EditSession::carry_earlier`). The
@@ -2116,9 +2117,9 @@ start has it and which must move, and which way), and the parts bind the
 revision's goals by the rule that binds a stated look to its controls
 (`edit::bound_by_hint`, `AGAINST_MIN`): a number a part names that the
 revision's look, or its edits as answered, move against it goes back to the
-start, and the group of a goal so bound keeps no floor under the reply's
-own knobs (`dose::Stage::hinted`) — the judge has seen what those values
-did; a region the hint names with no look stated gets a goal where the
+start — the revision's reply knobs keep their floor like any other:
+pulling a control back is the revision's act, never the dose's; a region
+the hint names with no look stated gets a goal where the
 edits as answered break it. A part goes through the same contradiction rule
 as a stated look: a colour HOLD on one band of a region whose look moves the
 colour of its other bands the way the edits move this one does not bind

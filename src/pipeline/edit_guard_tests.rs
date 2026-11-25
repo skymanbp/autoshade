@@ -111,34 +111,6 @@ fn a_cut_is_feathered_only_where_the_picture_has_no_edge() {
     assert!(super::super::edit_feather::feather_smooth(&edged, &cut).is_none(), "a real edge keeps the cut");
 }
 
-/// A look the reply carried past its mark is pulled back under the
-/// progress guard: its distance from the look counts the overshoot as a
-/// miss, so coming back is a gain, not a loss, and it comes back on target
-/// (within one visible step).
-///
-/// MUTATION: read the guard on the projection along the start-to-goal line
-/// (the reading `progress` replaced) — the step back from 200 % reads as the
-/// goal losing ground, is refused, and the goal stays far past its look.
-#[test]
-fn the_protection_lets_an_overshot_look_come_back_to_its_mark() {
-    let plate = crate::render::Plate::baked(image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 48, image::Rgb([90, 90, 90]))));
-    let render = |r: &EditRecipe| -> Result<image::DynamicImage> { Ok(crate::render::develop_preview(&plate, r)) };
-    let start = EditRecipe::default();
-    let start_lab = look::lab_of_image(&render(&start).unwrap().to_rgb8());
-    let weight = vec![1.0f32; start_lab.len()];
-    let now = look::measure(&start_lab, &weight);
-    let lifted = look::measure(&look::lab_of_image(&render(&EditRecipe { exposure_ev: 1.0, ..Default::default() }).unwrap().to_rgb8()), &weight);
-    // The mark: half of what Exposure +1 does.
-    let goal = AreaStatement { l: std::array::from_fn(|k| (now.l[k] + lifted.l[k]) / 2.0), ab: now.ab };
-    let goals = vec![dose::Goal { left: [false; 11], label: "lift".into(), source: dose::Source::Stated, group: 0, weight: weight.clone(), start: now, goal }];
-    let r = EditReply { look: "x".into(), global: vec![set("exposure_ev", 1.0)], ..Default::default() };
-    let applied = edit_apply::apply(&start, &r).unwrap();
-    let stage = dose::Stage::own(&applied);
-    let d = dose::dose(&applied, &goals, &start_lab, &dose::Guards::plain(std::slice::from_ref(&weight)), &render, stage).unwrap();
-    assert!(dose::distance(&now, &goals[0].goal) >= 3.0 * dose::GOAL_MIN_DISTANCE, "the premise: the mark is visibly far from both ends");
-    assert!(d.readings[0].on_target(), "the overshot look comes back on target: {}", d.readings[0].line());
-}
-
 /// What belongs to the reply is read per CONTROL: a control the reply set
 /// on a mask is never one of the engine's tools there (it is dosed through
 /// its own factor), and every tone-region and colour control it left unset
@@ -597,47 +569,6 @@ fn an_area_stating_a_masks_look_again_leaves() {
     assert!(kept.is_empty(), "{:?}", kept.iter().map(|g| &g.label).collect::<Vec<_>>());
 }
 
-/// A mask whose stated look the reply's knob carries PAST in the numbers it
-/// asks (a little brighter, the lift much more), and short in one no knob of
-/// the reply moves (far bluer), has the knob cut: rising does not bring its
-/// asked numbers nearer, so nothing holds it (the floor is read from the
-/// measured response each round, not from the look being short as a whole).
-///
-/// MUTATION: hold a mask's reply knob whenever its look is short as a whole
-/// (the side test this replaced) — the exposure stays at x1 and this goes
-/// red.
-#[test]
-fn a_masks_knob_that_carries_its_look_past_is_cut() {
-    let (w, h) = (48u32, 32u32);
-    let plate = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(w, h, image::Rgb([120, 120, 120])));
-    let start = EditRecipe::default();
-    let mask = crate::advisor::edits::MaskEdit {
-        op: crate::advisor::edits::MaskOp::Add,
-        name: "m".into(),
-        mask: Some(serde_json::json!({"kind": "linear", "zero_x": 0.5, "zero_y": 1.2, "full_x": 0.5, "full_y": 1.1})),
-        range: None,
-        inverted: None,
-        set: vec![set("exposure_ev", 1.0)],
-        curve: None,
-        exclude: None,
-    };
-    let r = EditReply { look: "x".into(), masks: vec![mask], ..Default::default() };
-    let applied = edit_apply::apply(&start, &r).unwrap();
-    let render = |rc: &EditRecipe| -> anyhow::Result<image::DynamicImage> { Ok(crate::render::develop_preview(&plate, rc)) };
-    let start_lab = look::lab_of_image(&render(&start).unwrap().to_rgb8());
-    let weight = vec![1.0f32; (w * h) as usize];
-    let now = look::measure(&start_lab, &weight);
-    // A look a little brighter (the knob overshoots it) and far bluer (no
-    // knob of the reply reaches it): short as a whole.
-    let goal = AreaStatement { l: now.l.map(|v| v + 3.0), ab: [[now.ab[0][0], now.ab[0][1] - 40.0]; 3] };
-    let g = applied.groups.iter().position(|x| matches!(&x.kind, edit_apply::GroupKind::Mask(_))).unwrap();
-    let goals = vec![dose::Goal { left: [false; 11], label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal }];
-    let guards = dose::Guards::plain(std::slice::from_ref(&weight));
-    let d = dose::dose(&applied, &goals, &start_lab, &guards, &render, dose::Stage::own(&applied)).unwrap();
-    let k = applied.knobs().iter().position(|k| k.key == "exposure_ev").unwrap();
-    assert!(d.factors[k] < 0.9, "the reply's exposure is cut: x{}", d.factors[k]);
-}
-
 /// A look stated as a change is laid on the region's measured start: L*
 /// within 0..100 and non-decreasing, a* b* added.
 ///
@@ -852,7 +783,7 @@ fn a_by_product_drift_does_not_cut_the_lift_and_the_tools_take_it_back() {
     let before = applied.knobs().to_vec();
     applied.add_tools(g, None, "m");
     let from = applied.carry(&before, &own.factors);
-    let stage = dose::Stage { free: vec![true; applied.knobs().len()], from, allowance: None, hinted: Vec::new() };
+    let stage = dose::Stage { free: vec![true; applied.knobs().len()], from, allowance: None };
     let tools = dose::dose(&applied, &goals, &start_lab, &guards, &render, stage).unwrap();
     let k = applied.knobs().iter().position(|k| k.key == "exposure_ev" && !k.tool).unwrap();
     assert!(tools.factors[k] >= 0.9, "the lift is kept: x{} (its own dose x{})", tools.factors[k], own.factors[k]);
@@ -903,7 +834,7 @@ fn the_tone_tools_hold_one_part_of_the_scale_while_the_lift_carries_another() {
     let before = applied.knobs().to_vec();
     applied.add_tools(g, None, "people");
     let from = applied.carry(&before, &own.factors);
-    let stage = dose::Stage { free: vec![true; applied.knobs().len()], from, allowance: None, hinted: Vec::new() };
+    let stage = dose::Stage { free: vec![true; applied.knobs().len()], from, allowance: None };
     let joint = dose::dose(&applied, &goals, &start_lab, &guards, &render, stage).unwrap();
     let (p_own, p_joint) = (own.readings[0].progress, joint.readings[0].progress);
     assert!(p_joint >= p_own + 0.3, "the tools separate the scale: {p_own} -> {p_joint}");

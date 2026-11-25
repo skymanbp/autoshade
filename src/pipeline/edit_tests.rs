@@ -212,9 +212,9 @@ fn frame() -> image::DynamicImage {
     }))
 }
 
-/// The dose loop RAISES an edit that falls short of its stated look, cuts
-/// one that moves its goal the wrong way to the least of itself, and never
-/// moves a control the edits did not name.
+/// The dose loop RAISES an edit that falls short of its stated look, keeps
+/// one that moves its goal the wrong way at what the reply answered (the
+/// controls stand), and never moves a control the edits did not name.
 ///
 /// MUTATION: skip the loop (keep factor 1) — the factor assertion goes red;
 /// scale every control by the factor — `touches_only_its_groups` goes red.
@@ -239,7 +239,7 @@ fn the_dose_raises_an_under_done_edit_and_never_moves_an_untouched_control() {
     assert_eq!(d.recipe.contrast, 7.0);
     let darker = AreaStatement { l: now.l.map(|v| (v - 15.0).max(0.0)), ab: now.ab };
     let d = dose::dose(&applied, &goal(darker), &start_lab, &dose::Guards::plain(std::slice::from_ref(&weight)), &render, dose::Stage::own(&applied)).unwrap();
-    assert_eq!(d.factors, vec![edit_apply::KNOB_MIN], "an edit the wrong way is cut to the least of itself");
+    assert_eq!(d.factors, vec![1.0], "an edit the wrong way stands as answered");
 }
 
 /// A reply mask confined by a luminance RANGE reads the developed pixels:

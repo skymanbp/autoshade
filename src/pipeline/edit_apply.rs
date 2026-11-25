@@ -136,10 +136,17 @@ pub fn is_global_tool(key: &str) -> bool {
     key != "exposure_ev" && kind_of(key) == Some(Kind::Tone) && MASK_TOOLS.iter().any(|t| t.0 == key)
 }
 
-/// The bounds on a reply's own knob: never cut below a quarter of itself
-/// (the model asked for it; a knob that moves its regions the wrong way is
-/// the judge's to name) nor pushed past four times.
-pub const KNOB_MIN: f32 = 0.25;
+/// The floor of a reply's own knob: what the reply answered (factor 1). The
+/// model edits the controls, the engine measures and ADDS force, the judge
+/// checks (owner's ruling): a stated number the reply's own controls carry
+/// past, or move the other way, is the judge's to name and the revision's to
+/// pull back, never the dose's. On eight analyses of round 21 the dose cut
+/// 64 % of the reply's knobs below what it answered, 42 % to a quarter, for
+/// numbers the model had anchored on the start it was shown, and the
+/// pictures ended "barely changed" (2026-11-25). Only a technical-damage
+/// guard takes a knob below it (`dose::hold_haloes`), and names it in the
+/// held list.
+pub const KNOB_MIN: f32 = 1.0;
 
 /// The way a mask pushes colour, in a* b* (unit-free): its Temp toward +b*,
 /// its Tint toward +a*, and its Color swatch toward its hue, each at its

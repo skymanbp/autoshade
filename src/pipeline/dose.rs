@@ -23,8 +23,9 @@
 //! misses balance, and a second knob that moves them differently (the
 //! highlights against the shadows, a warm temperature against a cool grade)
 //! carries the rest — one factor for a whole group could only scale the
-//! model's mix, never change it. A knob the response says moves its goals the
-//! wrong way falls to its lower bound; one held by its control's range (a
+//! model's mix, never change it. A reply's knob never falls below what the
+//! reply answered (`edit_apply::KNOB_MIN`): one the response says moves its
+//! goals the wrong way stays there; one held by its control's range (a
 //! saturation slider at 100) stops responding and the others take over.
 //! Untouched controls never move: only the knobs' own deltas scale
 //! (`edit_apply::Applied::dosed`).
@@ -343,16 +344,12 @@ pub struct Stage {
     /// Per group: the clipped share allowed (a later stage keeps the first's
     /// allowance, so stages cannot compound it). `None`: read at `from`.
     pub allowance: Option<Vec<f32>>,
-    /// The groups whose goals the check's hint binds (`edit::bound_by_hint`):
-    /// their reply knobs keep no floor — the hint stands over the reply's own
-    /// values, as over its stated look.
-    pub hinted: Vec<usize>,
 }
 
 impl Stage {
     /// The reply's own knobs, from the edits as given.
     pub fn own(applied: &Applied) -> Self {
-        Stage { free: applied.knobs().iter().map(|k| !k.tool).collect(), from: applied.initial(), allowance: None, hinted: Vec::new() }
+        Stage { free: applied.knobs().iter().map(|k| !k.tool).collect(), from: applied.initial(), allowance: None }
     }
 }
 
@@ -517,23 +514,6 @@ pub fn sides(start: &AreaLook, now: &AreaLook, goal: &AreaStatement) -> (f32, f3
         if (n[k] - g[k]) * (g[k] - s[k]) > 0.0 { past += miss } else { behind += miss }
     }
     (behind.sqrt() / way, past.sqrt() / way)
-}
-
-/// Does a knob still move group `group`'s goals' ASKED numbers (those a goal
-/// moves by [`OWN_MIN`] or more from its start) toward their looks: its
-/// measured response `col` (per unit, every goal's eleven numbers in order)
-/// along their miss `r` (stated minus now) is positive, so rising brings them
-/// nearer. A number the goal leaves alone is a by-product and does not count:
-/// the tools take a drift back, the reply's knob is not cut for it.
-pub fn still_asks(goals: &[Goal], group: usize, col: &[f64], r: &[f64]) -> bool {
-    let mut along = 0.0f64;
-    for (gi, g) in goals.iter().enumerate().filter(|(_, g)| g.group == group) {
-        let (s, t) = (vector(&g.start), stated(&g.goal));
-        for j in (0..11).filter(|&j| (t[j] - s[j]).abs() >= OWN_MIN) {
-            along += col[gi * 11 + j] * r[gi * 11 + j];
-        }
-    }
-    along > 0.0
 }
 
 /// The distance from a start to its goal (does the goal ask for anything?).
@@ -775,35 +755,14 @@ pub fn dose(
                 .zip(&jac)
                 .map(|(&k, col)| (k, col.iter().zip(&r).map(|(u, v)| u * v).sum::<f64>() >= 0.0))
                 .collect();
-            // A reply knob of a MASK is not cut below what the reply asked —
-            // nor below where it stands, when an earlier stage cut it — while
-            // it still moves its own goals' ASKED numbers toward their looks
-            // (`still_asks`): cutting it would trade the visible change the
-            // brief asked for against the by-products and the other regions
-            // (the wider check of 2026-11-23: the adjusts' masks read 13 to
-            // 65 % with their knobs cut to as little as a quarter). Read each
-            // round from the measured response, never latched where a stage
-            // started: the bridge of 2026-11-24 had its lift cut to x0.25 in
-            // its own dose (its highlights far past their look), then a side
-            // test at the next stage's start dragged it back to x1 and the
-            // veil returned. A hinted group keeps no floor: the hint stands.
-            let holds: Vec<usize> = cols
-                .iter()
-                .zip(&jac)
-                .filter(|(k, col)| {
-                    let knob = &applied.knobs()[**k];
-                    !knob.tool
-                        && matches!(applied.groups[knob.group].kind, GroupKind::Mask(_))
-                        && !stage.hinted.contains(&knob.group)
-                        && still_asks(goals, knob.group, col, &r)
-                })
-                .map(|(&k, _)| k)
-                .collect();
+            // A reply's knob moves within its own bounds: never below what
+            // the reply answered (`edit_apply::KNOB_MIN`), whatever a stated
+            // number asks.
             let at = x.clone();
             let round_bounds = |k: usize| -> (f32, f32) {
                 let (lo, hi) = applied.bounds(k);
                 if !applied.knobs()[k].tool {
-                    return if holds.contains(&k) { (lo.max(at[k].min(1.0)), hi) } else { (lo, hi) };
+                    return (lo, hi);
                 }
                 let up = helps.iter().find(|(c, _)| *c == k).is_none_or(|(_, u)| *u);
                 if up { (lo.max(at[k].min(0.0)), hi) } else { (lo, hi.min(at[k].max(0.0))) }

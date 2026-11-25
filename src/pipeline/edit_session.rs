@@ -345,17 +345,10 @@ impl<'a> EditSession<'a> {
         // `AGAINST_MIN`, the hint stands. A region it names that has no goal
         // left gets one where the edits as answered move a number it binds
         // against it: those edits' own result, that number held at the start.
-        // The groups whose goals the hint binds: their reply knobs lose the
-        // floor a mask behind its look keeps (`dose::Stage::hinted`) — the
-        // judge saw what those values did.
-        let mut hinted: Vec<usize> = Vec::new();
         if !hint.is_empty() {
             for g in areas.iter_mut().chain(mask_goals.iter_mut()) {
                 let now = crate::advisor::look::measure(&answered, &g.weight);
                 let (why, unbound) = super::bound_by_hint(g, hint, Some(&now));
-                if !why.is_empty() {
-                    hinted.push(g.group);
-                }
                 for why in why.into_iter().chain(unbound) {
                     against.push((format!("the expected look of \"{}\"", g.label), why));
                 }
@@ -372,7 +365,6 @@ impl<'a> EditSession<'a> {
                 if let Some((area, (_, start))) = base {
                     let now = crate::advisor::look::measure(&answered, &area.weight);
                     let goal = super::hint_goal(label, *start, area.weight.clone(), global, &now, hint);
-                    hinted.extend(goal.as_ref().map(|g| g.group));
                     areas.extend(goal);
                     continue;
                 }
@@ -380,7 +372,6 @@ impl<'a> EditSession<'a> {
                 if let Some((g, cov)) = group.and_then(|g| coverage.iter().find(|(k, _)| *k == g)) {
                     let (start, now) = (crate::advisor::look::measure(&self.measured.lab, cov), crate::advisor::look::measure(&answered, cov));
                     let goal = super::hint_goal(label, start, cov.clone(), *g, &now, hint);
-                    hinted.extend(goal.as_ref().map(|g| g.group));
                     mask_goals.extend(goal);
                 }
             }
@@ -411,7 +402,7 @@ impl<'a> EditSession<'a> {
         let weights = weights_of(&applied, &coverage);
         let select = |g: usize, r: &EditRecipe| selection(&applied, small, g, r);
         let guards = dose::Guards { weights: &weights, ranged: &ranged, select: &select };
-        let mut dosed = dose::dose(&applied, &goals, &self.measured.lab, &guards, &render, dose::Stage { hinted: hinted.clone(), ..dose::Stage::own(&applied) })?;
+        let mut dosed = dose::dose(&applied, &goals, &self.measured.lab, &guards, &render, dose::Stage::own(&applied))?;
         let own = dosed.readings.clone();
         stages.push(("its own controls dosed", reading_of(&own)));
         let mut uncut2 = None;
@@ -439,7 +430,6 @@ impl<'a> EditSession<'a> {
                 // The engine's masks are allowed what any region is beyond
                 // the reply's own clipping.
                 allowance: Some((0..applied.groups.len()).map(|g| dosed.allowance.get(g).copied().unwrap_or(dose::CLIP_GROWTH_MAX)).collect()),
-                hinted,
             };
             let weights = weights_of(&applied, &coverage);
             let select = |g: usize, r: &EditRecipe| selection(&applied, small, g, r);

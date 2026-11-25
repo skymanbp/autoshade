@@ -116,54 +116,42 @@ fn ramp() -> (crate::render::Plate, Vec<f32>) {
     (plate, vec![1.0f32; 64 * 32])
 }
 
-/// A reply knob is held only while its measured response brings its own
-/// goals' ASKED numbers nearer: a lift toward a brighter look holds; the
-/// same lift past it does not; a by-product number (the blue a lift
-/// deepens, asked unchanged) does not count either way.
+/// Rule 1 (round 22): a control the reply set is never scaled below what
+/// the reply answered for a stated number. A mask's lift twice what its
+/// stated look needs stays at x1, and the reading still says the look is
+/// past (for the judge and the revision); a lift short of its look is still
+/// raised.
 ///
-/// MUTATION: sum the response along every number in `still_asks`, asked or
-/// not — the by-product outweighs the lift and the first assertion goes red.
+/// MUTATION: put the floor of a reply's knob back at a quarter
+/// (`edit_apply::KNOB_MIN` 0.25) — the over-done lift is cut toward half
+/// and the first assertion goes red.
 #[test]
-fn a_knob_is_held_while_it_moves_its_asked_numbers_nearer() {
-    let lab = vec![[40.0f32, 0.0, -10.0]; 20];
-    let start = look::measure(&lab, &[1.0; 20]);
-    let goal = AreaStatement { l: start.l.map(|v| v + 10.0), ab: start.ab };
-    let goals = vec![dose::Goal { left: [false; 11], label: "m".into(), source: dose::Source::Stated, group: 1, weight: vec![1.0; 20], start, goal }];
-    let col: Vec<f64> = (0..11).map(|j| if j < 5 { 1.0 } else { -10.0 }).collect();
-    let short: Vec<f64> = (0..11).map(|j| if j < 5 { 5.0 } else { 2.0 }).collect();
-    let past: Vec<f64> = (0..11).map(|j| if j < 5 { -5.0 } else { 2.0 }).collect();
-    assert!(dose::still_asks(&goals, 1, &col, &short), "the lift still brings the brighter look nearer");
-    assert!(!dose::still_asks(&goals, 1, &col, &past), "past its look it does not");
-    assert!(!dose::still_asks(&goals, 0, &col, &short), "another group's goals are not its own");
-}
-
-/// A knob an earlier stage cut is not dragged back to the reply's value by
-/// the floor: held while it helps, it is held where it stands, and the
-/// solve takes it where the look is (the bridge of 2026-11-24, cut to x0.25,
-/// then raised to x1 at the next stage's start and veiled again).
-///
-/// MUTATION: floor a held knob at the reply's value (x1) instead of
-/// `min(x1, where it stands)` — the lift is dragged to x1, past a look that
-/// wants about half of it, and this goes red.
-#[test]
-fn a_cut_knob_is_not_dragged_back_to_the_replys_value() {
-    let (plate, weight) = ramp();
+fn a_replys_control_is_never_cut_below_what_it_answered() {
+    // A dark ramp: the raised lift stays clear of clipping.
+    let plate = crate::render::Plate::baked(image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(64, 32, |x, _| {
+        let v = (20 + x) as u8;
+        image::Rgb([v, v, v])
+    })));
+    let weight = vec![1.0f32; 64 * 32];
     let render = |rc: &EditRecipe| -> anyhow::Result<image::DynamicImage> { Ok(crate::render::develop_preview(&plate, rc)) };
     let start = EditRecipe::default();
-    let r = EditReply { look: "x".into(), masks: vec![whole_mask("m", vec![set("exposure_ev", 1.0)])], ..Default::default() };
+    let r = EditReply { look: "x".into(), masks: vec![whole_mask("m", vec![set("exposure_ev", 0.5)])], ..Default::default() };
     let applied = edit_apply::apply(&start, &r).unwrap();
     let start_lab = look::lab_of_image(&render(&start).unwrap().to_rgb8());
     let now = look::measure(&start_lab, &weight);
-    let mut half = applied.initial();
-    half[0] = 0.5;
-    let there = look::measure(&look::lab_of_image(&render(&applied.dosed(&half).unwrap()).unwrap().to_rgb8()), &weight);
+    let at = |f: f32| {
+        let mut x = applied.initial();
+        x[0] = f;
+        look::measure(&look::lab_of_image(&render(&applied.dosed(&x).unwrap()).unwrap().to_rgb8()), &weight)
+    };
     let g = applied.groups.iter().position(|x| matches!(&x.kind, edit_apply::GroupKind::Mask(_))).unwrap();
-    let goals = vec![dose::Goal { left: [false; 11], label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal: AreaStatement { l: there.l, ab: there.ab } }];
-    let mut from = applied.initial();
-    from[0] = 0.3;
-    let stage = dose::Stage { free: vec![true; from.len()], from, allowance: None, hinted: Vec::new() };
-    let d = dose::dose(&applied, &goals, &start_lab, &dose::Guards::plain(std::slice::from_ref(&weight)), &render, stage).unwrap();
-    assert!(d.factors[0] > 0.35 && d.factors[0] < 0.8, "the lift goes to its look, not back to x1: x{}", d.factors[0]);
+    let goal_at = |l: look::AreaLook| vec![dose::Goal { left: [false; 11], label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal: AreaStatement { l: l.l, ab: l.ab } }];
+    let guards = dose::Guards::plain(std::slice::from_ref(&weight));
+    let d = dose::dose(&applied, &goal_at(at(0.5)), &start_lab, &guards, &render, dose::Stage::own(&applied)).unwrap();
+    assert_eq!(d.factors[0], 1.0, "an over-done lift stands as answered");
+    assert!(d.readings[0].misses.iter().any(|m| m.side == dose::Side::Past), "the reading still says past: {}", d.readings[0].line());
+    let d = dose::dose(&applied, &goal_at(at(1.6)), &start_lab, &guards, &render, dose::Stage::own(&applied)).unwrap();
+    assert!(d.factors[0] > 1.2, "an under-done lift is raised: x{}", d.factors[0]);
 }
 
 /// A tool may cross 0 when the measurement says its other side helps: Tint
@@ -188,7 +176,7 @@ fn a_tool_crosses_zero_when_the_measurement_turns() {
     let tint = applied.knobs().iter().position(|k| k.tool && k.key == "tint").unwrap();
     let mut from = applied.initial();
     from[tint] = 1.0;
-    let stage = dose::Stage { free: vec![true; from.len()], from, allowance: None, hinted: Vec::new() };
+    let stage = dose::Stage { free: vec![true; from.len()], from, allowance: None };
     let d = dose::dose(&applied, &goals, &start_lab, &dose::Guards::plain(std::slice::from_ref(&weight)), &render, stage).unwrap();
     assert!(d.factors[tint] < -0.1, "Tint goes green: {}", d.factors[tint]);
 }
