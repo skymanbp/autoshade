@@ -200,6 +200,7 @@ stays within what light could do to that surface beside what surrounds it: a loc
 neighbourhood's reads as a cut-out, and the engine holds a mask whose edit leaves a step where the picture has \
 no edge. A brief that asks for a change \"a little\", \"slightly\" or \"a touch\" still asks for one a viewer \
 SEES at a glance beside the picture before: a change of 6 or more in L*, or 8 or more in a* or b*, where it is \
-asked - under 3 reads as no change at all."
+asked - under 3 reads as no change at all - and still a small one: carried far past that, it is no longer what was \
+asked."
     )
 }

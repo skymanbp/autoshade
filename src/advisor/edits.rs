@@ -341,9 +341,23 @@ Work out which part of the picture each clause concerns and which controls carry
 decisively: far enough that anyone comparing IMAGE 1 with the result, told the brief, would say at once \
 that it was carried out. A mood or an atmosphere is carried by colour AND light together: the hue of the light in the highlights, the hue of the shade in the shadows, \
 the depth and contrast of the tones. Do not water it down toward a neutral or generic finish and do not \
-trade it for your own taste. {tier}"
+trade it for your own taste.{SIZE_WORDS}{scope} {tier}",
+        scope = if adjusting { SCOPE_WORDS } else { "" }
     )
 }
+
+/// The size rule, for the editor, in the reviewer's words
+/// (`advisor::judge::instruction::SIZE_RULE`): a clause's own size words set
+/// how far it goes, the strength scales within them.
+pub(crate) const SIZE_WORDS: &str = " Where the brief's own words give a clause a size (a little, a bit, slightly, \
+a touch, much, far more), those words set how far that clause goes; the strength scales within what they mean and \
+does not override them: carried visibly further than its words ask, the clause is over-done.";
+
+/// The scope rule, for the editor of an ADJUST, in the reviewer's words
+/// (`advisor::judge::instruction::SCOPE_RULE`).
+pub(crate) const SCOPE_WORDS: &str = " What the request says to keep, and everything it does not name, stays as \
+IMAGE 1 has it: a visible change outside what the request names (a mask taking in its neighbours, a whole-frame \
+control moving the rest) is a spill.";
 
 fn untold_paragraph(library: bool) -> &'static str {
     if library {
@@ -543,9 +557,12 @@ the mask's Color swatch (toning_hue and toning_amount) for a colour a near-neutr
 surface lacks, which saturation and hue cannot give it, a curve or the highlights and shadows for one band of tones.",
         );
         text.push_str(
-            "\nAnswer ONLY the edits that change the picture as it is NOW, relative to THE CONTROLS NOW: go further where \
-the reviewer says it is under-done, pull back or repair where the reviewer names over-doing or a defect, and leave \
-alone what the reviewer did not name - a control you do not set keeps its value now.",
+            "\nAnswer ONLY the edits that change the picture as it is NOW, relative to THE CONTROLS NOW, by what the \
+reviewer found: where a clause is UNDER-DONE, take it further; where a clause is OVER-DONE, bring that point back \
+toward the photograph before your edits by about what the reviewer says; where an edit SPILLS onto something the \
+request does not name, tighten that mask's selection - its footprint shows what it takes in - or move a whole-frame \
+change onto a mask of what the request names, rather than weaken the edit; repair a named defect; and leave alone \
+what the reviewer did not name - a control you do not set keeps its value now.",
         );
     }
     text.push_str("\n\n");

@@ -1564,7 +1564,11 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   from that result — its sliders and masks as they now stand — with the
   check's findings, its hint and what each area still lacks, and changes only
   what the check named: further where it is short, back where it is overdone
-  or flawed; the check then looks at the new develop beside the one it
+  or flawed. Size words count both ways: "a little", "a bit" or "slightly"
+  ask for a change you can see that is still small, and the check sends
+  back one carried well past that; on an adjust, a change that spills onto
+  something you did not name is sent back too. The check then looks at the
+  new develop beside the one it
   revised and keeps the new one only when it carries out the instruction
   better. This repeats, each time from the best develop so far, up to 3
   times; it stops as soon as the check accepts or a revision is no better,

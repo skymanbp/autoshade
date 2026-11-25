@@ -179,6 +179,25 @@ which asks for {how}. The strength says how far the instruction goes, never whet
     )
 }
 
+/// The size rule, for the reviewer: a clause's own size words set how far
+/// it goes. Over-done is judged from the picture; the MEASURED paragraph
+/// keeps its own rule for numbers past the editor's look. The adjusts of
+/// round 24 were accepted at 82-88 with "a bit warmer" carried to a flat
+/// saturated orange, and the blind comparison named each one "well past 'a
+/// bit'".
+pub(crate) const SIZE_RULE: &str = "\n\nSIZE: where the instruction's own words give a clause a size (a little, a \
+bit, slightly, a touch, much, far more), those words set how far that clause goes; the strength below scales within \
+what they mean and does not override them. A clause carried visibly further than its words ask is OVER-DONE - judged \
+from the picture, never from the MEASURED numbers alone - and lowers carried_out as an under-done clause does.";
+
+/// The scope rule, for the reviewer of an ADJUST: what the request keeps,
+/// and what it does not name, stays as IMAGE 1. The adjusts of round 24
+/// spilled "a bit warmer" onto a grey slate roof and a shadow lift into the
+/// water; nothing in the rubric asked.
+pub(crate) const SCOPE_RULE: &str = "\n\nSCOPE: this is an adjust - what the request says to keep, and everything it \
+does not name, stays as IMAGE 1 has it. A visible change outside what the request names (a mask taking in its \
+neighbours, a whole-frame control moving the rest) is a SPILL, and lowers carried_out as an under-done clause does.";
+
 /// The rubric, instruction check first. Public in the crate so the tests and
 /// the report can read the exact text.
 pub(crate) fn instruction_rubric(ask: &InstructionAsk<'_>) -> String {
@@ -198,8 +217,10 @@ by colour AND light together. carried_out 0-100: 90+ every clause unmistakable a
 carried out, but at least one clause short of how far it should go; 40-69 only partly or too timidly \
 carried out; below 40 not carried out, or a different look from the one asked for. Following the \
 instruction is never a defect: a strong cast, deep or lifted blacks and heavy colour are what was \
-asked when the instruction asks for them.",
-            BoundedUntrustedText::new(i, INSTRUCTION_MAX_BYTES, &[])
+asked when the instruction asks for them.{}{}",
+            BoundedUntrustedText::new(i, INSTRUCTION_MAX_BYTES, &[]),
+            SIZE_RULE,
+            if ask.adjusting { SCOPE_RULE } else { "" }
         ),
         None => "No instruction was given.\n\n\
 FIRST - the commitment check, scored before anything else: is IMAGE 2 a COMMITTED, GOOD finished look \
@@ -245,21 +266,26 @@ detail is lost, halos, banding or posterisation, broken or cartoonish colour, a 
 result. technical_ok is false only for such a defect you can point to in IMAGE 2; defects names it, \
 else null. Strength alone is never a defect.\n\n\
 score: the carried_out score, lowered only for a technical defect. decision: 'accept' when the \
-instruction is carried out far enough and technical_ok is true; 'revise' when it is under-done or a \
-defect can be repaired; 'reject' when IMAGE 2 is a different look or broken. critique: 1-3 short \
-English sentences, the instruction check first. hint: when revising or rejecting, ONE short instruction \
-naming what is MISSING relative to the instruction - which area, which tone point or colour band, which way and how \
-much further - or the named technical defect to repair; never a request to walk the instruction back. Else null. \
+instruction is carried out far enough, no clause over-done and nothing spilled, and technical_ok is true; 'revise' \
+when it is under-done, over-done or spilling, or a defect can be repaired; 'reject' when IMAGE 2 is a different look \
+or broken. critique: 1-3 short English sentences, the instruction check first, then - when IMAGE 3 is shown - why \
+IMAGE 2 is or is not the better of the two. hint: when revising or rejecting, ONE short instruction naming what is \
+MISSING relative to the instruction - which area, which tone point or colour band, which way and how much further - \
+or the clause that is OVER-DONE (its area and point, and about how far back toward IMAGE 1), or the area a SPILL \
+landed on, or the named technical defect to repair; never a request to walk back a clause carried out at the size \
+its words ask. Else null. \
 hint_points: the same hint in parts, one per area and point it names - area: an area or mask the MEASURED \
 reading names, or sky, ground, subject, background or frame; point: a tone point (black point, shadows, \
 midtones, highlights, white point) or a colour (shadow colour, midtone colour, highlight colour); way: \
-hold where that point must stay as IMAGE 1 has it, else which way it must move from IMAGE 1 - raise or \
-lower for a tone point, warmer, cooler, greener or more magenta for a colour. Empty when the hint is null.{}",
+hold where that point must stay as IMAGE 1 has it (an area a spill landed on is held), else which way it must move \
+from IMAGE 1 - raise or lower for a tone point, warmer, cooler, greener or more magenta for a colour. Empty when the \
+hint is null.{}",
         strength_line(ask.strength),
         if ask.first.is_some() {
             "\n\nTHIRD - the comparison: IMAGE 3 is the develop IMAGE 2 revises (the first develop, or the best so far). better_than_first: \
-true only when IMAGE 2 carries out the instruction better than IMAGE 3, clause by clause, a technical defect \
-counted against the image that has it; false when it is worse or no better."
+true only when IMAGE 2 carries out the instruction better than IMAGE 3, clause by clause - at the size its \
+words ask, and when adjusting without spilling - a technical defect counted against the image that has it; false when \
+it is worse or no better."
         } else {
             " better_than_first: null."
         }
@@ -397,7 +423,7 @@ mod tests {
         let first = r.find("FIRST - the instruction check").expect("the instruction check");
         let second = r.find("SECOND - the technical gate").expect("the technical gate");
         assert!(instr < first && first < second, "{r}");
-        assert!(r.contains("never a request to walk the instruction back"), "{r}");
+        assert!(r.contains("never a request to walk back a clause carried out at the size its words ask"), "{r}");
         assert!(r.contains("naming what is MISSING relative to the instruction"), "{r}");
         let none = instruction_rubric(&ask(None));
         assert!(none.contains("FIRST - the commitment check") && none.contains("COMMITTED, GOOD finished look"), "{none}");
@@ -458,6 +484,44 @@ mod tests {
         assert!(r.contains("otherwise it is not named"), "{r}");
         assert!(!r.contains("an area past or off its look is a different fault"), "{r}");
         assert!(r.contains("An area still visibly short of its stated look in the way asked is under-done, and the hint names it"), "{r}");
+    }
+
+    /// The reviewer judges SIZE both ways: a clause's own size words set how
+    /// far it goes, and one carried visibly further is over-done - from the
+    /// picture, never from the numbers alone - revised and named with the
+    /// way back. SCOPE is an adjust's alone: a change outside what the
+    /// request names is a spill, its area held. An analysis gets the size
+    /// rule and not the scope rule; with no instruction neither rides, and
+    /// the bold default reads as it did.
+    ///
+    /// MUTATION: drop the size rule — the first assertion goes red; give an
+    /// analysis the scope rule — the analysis assertion goes red; drop the
+    /// over-done case from 'revise' — the decision assertion goes red.
+    #[test]
+    fn the_reviewer_judges_size_both_ways_and_scope_on_an_adjust() {
+        let analysis = instruction_rubric(&ask(Some("make the sea a bit more turquoise")));
+        assert!(analysis.contains(SIZE_RULE) && analysis.contains("is OVER-DONE - judged from the picture, never from the MEASURED numbers alone"), "{analysis}");
+        assert!(!analysis.contains("SCOPE:"), "a develop may move the whole frame: {analysis}");
+        assert!(analysis.contains("'revise' when it is under-done, over-done or spilling"), "{analysis}");
+        assert!(analysis.contains("or the clause that is OVER-DONE (its area and point, and about how far back toward IMAGE 1), or the area a SPILL landed on"), "{analysis}");
+        let mut a = ask(Some("warm the brick a bit"));
+        a.adjusting = true;
+        let adjust = instruction_rubric(&a);
+        assert!(adjust.contains(SIZE_RULE) && adjust.contains(SCOPE_RULE), "{adjust}");
+        assert!(adjust.contains("is a SPILL") && adjust.contains("(an area a spill landed on is held)"), "{adjust}");
+        // The bold default is untouched.
+        for r in [&analysis, &adjust] {
+            assert!(r.contains("did IMAGE 2 carry out the instruction, visibly, and far enough for the strength below?"), "{r}");
+            assert!(r.contains("Following the instruction is never a defect"), "{r}");
+            assert!(r.contains("Strength alone is never a defect."), "{r}");
+        }
+        let none = instruction_rubric(&ask(None));
+        assert!(!none.contains("SIZE:") && !none.contains("SCOPE:"), "{none}");
+        // The editor hears the same rule in the same words.
+        let same = "those words set how far that clause goes; the strength";
+        assert!(SIZE_RULE.contains(same) && crate::advisor::edits::SIZE_WORDS.contains(same));
+        assert!(SCOPE_RULE.contains("what the request says to keep, and everything it does not name, stays as IMAGE 1 has it"));
+        assert!(crate::advisor::edits::SCOPE_WORDS.contains("What the request says to keep, and everything it does not name, stays as IMAGE 1 has it"));
     }
 
     /// The hint comes in parts the engine can bind: a part's point and way

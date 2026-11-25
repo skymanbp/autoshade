@@ -214,7 +214,11 @@ fn the_revision_continues_from_the_first_result_with_the_reading_and_the_hint() 
     }
     assert!(!t.contains("The edits as applied") && !t.contains("Answer the edits again"), "{t}");
     assert!(t.contains("Answer ONLY the edits that change the picture as it is NOW") && t.contains("leave alone what the reviewer did not name"), "{t}");
-    assert!(t.contains("pull back or repair where the reviewer names over-doing or a defect"), "{t}");
+    // MUTATION (round 25): drop a kind of finding from the closing line —
+    // its assertion goes red.
+    assert!(t.contains("where a clause is UNDER-DONE, take it further"), "{t}");
+    assert!(t.contains("where a clause is OVER-DONE, bring that point back toward the photograph before your edits by about what the reviewer says"), "{t}");
+    assert!(t.contains("where an edit SPILLS onto something the request does not name, tighten that mask's selection"), "{t}");
     assert!(t.contains("\"brick\" kept as it was. Why: "), "{t}");
     assert!(t.contains("much deeper blue in the sky") && t.contains("darken the sky, make the sign stand out"), "{t}");
     assert_eq!(req.frames.len(), 1, "IMAGE 1 is the first result; no other image");
@@ -372,6 +376,32 @@ fn the_colour_mixer_line_says_it_moves_that_colour_everywhere() {
         s.contains("one colour band's hue, saturation or lightness, everywhere that colour is in the frame, the rest of the colours untouched - a clause bound to a place takes a mask."),
         "{s}"
     );
+}
+
+/// The editor is told the reviewer's rule in the same words: a clause's
+/// own size words set how far it goes (both ways), the small-size floor
+/// stands and going far past it is not what was asked; an adjust also
+/// keeps what the request does not name. The bold default stays: an
+/// instruction is still to be carried out decisively.
+///
+/// MUTATION: drop the size sentence from the brief — the first assertion
+/// goes red; give an analysis the scope sentence — the analysis assertion
+/// goes red; drop the ceiling from the scale — the scale assertion goes red.
+#[test]
+fn the_editor_hears_the_size_and_scope_rule_in_the_reviewers_words() {
+    let adherence = DirectionAdherence::new(DirectionAdherence::DEFAULT);
+    let analysis = brief_paragraph("warm the brick a bit", adherence, false);
+    let adjust = brief_paragraph("warm the brick a bit", adherence, true);
+    assert!(analysis.contains(SIZE_WORDS) && adjust.contains(SIZE_WORDS), "{analysis}");
+    assert!(!analysis.contains(SCOPE_WORDS), "a develop may move the whole frame: {analysis}");
+    assert!(adjust.contains(SCOPE_WORDS), "{adjust}");
+    for b in [&analysis, &adjust] {
+        assert!(b.contains("move them decisively"), "the bold default stays: {b}");
+        assert!(b.contains("Do not water it down toward a neutral or generic finish"), "{b}");
+    }
+    let s = words::scale(GradeStrength::new(0.8));
+    assert!(s.contains("a change of 6 or more in L*, or 8 or more in a* or b*"), "the floor stands: {s}");
+    assert!(s.contains("and still a small one: carried far past that, it is no longer what was asked"), "{s}");
 }
 
 /// An `ai object` with `also` points goes to the segmenter as one prompt:

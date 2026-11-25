@@ -2000,7 +2000,23 @@ through `pipeline::edit::EditSession`:
    value and says "past it" for the judge and the revision; the judge names
    a number past the editor's own stated look as a fault only where the
    picture itself shows the instruction over-done or a technical defect
-   (past the editor's estimate is not past the brief). ONE VISIBLE STEP
+   (past the editor's estimate is not past the brief). The judge's SIZE and
+   SCOPE rules (`judge::instruction::SIZE_RULE`, `SCOPE_RULE`), told to the
+   editor in the same words (`edits::SIZE_WORDS`, `SCOPE_WORDS`): where the
+   instruction's own words give a clause a size (a little, a bit, much, far
+   more), those words set how far it goes and the strength scales within
+   them; a clause carried visibly further is OVER-DONE — judged from the
+   picture, never from the numbers alone. On an adjust, what the request
+   keeps or does not name stays as IMAGE 1, and a visible change outside what
+   it names is a SPILL, its area held in `hint_points`. Both lower
+   `carried_out` as an under-done clause does and make the decision
+   'revise'; an analysis gets the size rule and not the scope rule. The
+   revision is told what to do with each finding: under-done, further;
+   over-done, back toward the start by about what the reviewer says; a
+   spill, the mask's selection tightened (its footprint shows it) rather
+   than the edit weakened. Instructions without size words keep the bold
+   default (round 24's adjusts were accepted at 82-88 with "a bit warmer"
+   carried to a flat orange that spilled onto a grey roof). ONE VISIBLE STEP
    (`dose::GOAL_MIN_DISTANCE`, 2 in L* or a*/b*) is the one unit every
    decision reads. A goal's READING (`dose::misses`, `dose::Reading::line`)
    is what it still visibly misses: each of its eleven numbers a step or more
