@@ -206,7 +206,7 @@ fn the_revision_continues_from_the_first_result_with_the_reading_and_the_hint() 
     });
     let req = edit_request(&a);
     let t = &req.instruction;
-    assert!(t.starts_with("THE START - IMAGE 1 is the photograph AS YOUR FIRST EDITS LEFT IT"), "{t}");
+    assert!(t.starts_with("THE START - IMAGE 1 is the photograph AS YOUR EDITS LEFT IT"), "{t}");
     assert!(t.contains("REVISION.") && t.contains("exposure_ev -0.40") && t.contains("45% of the way"), "{t}");
     for label in ["\n- What the reviewer found: \"the sky", "\n- What is missing: \"much deeper", "\n- Where each look you stated stands", "\n- What the engine could not keep: the reviewer asked the "] {
         assert!(t.contains(label), "{label:?} on a line of its own: {t}");

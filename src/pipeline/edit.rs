@@ -15,7 +15,7 @@
 //! selection locally, then DOSES each edited control until the measured
 //! result reaches the stated look ([`super::dose`]) — bringing the engine's
 //! own tools where the reply's controls fall short. The instruction check
-//! and the one revision round are `super::develop`'s.
+//! and the revision rounds are `super::develop`'s.
 //!
 //! Everything that touches the outside — the source develop, the segmenter,
 //! the reference pictures, the mask cutter and the judge's renders — goes

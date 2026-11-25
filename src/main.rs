@@ -113,7 +113,7 @@ enum Command {
         /// the AI edit cannot run: at worst 11 API calls (6 with images, 9
         /// high-detail); with --deep at a committed strength at worst 17 calls
         /// (10 with images, 17 high-detail), plus ~10-20% more output tokens
-        /// per proposal. The AI edit makes at most 4 analysis-model calls
+        /// per proposal. The AI edit makes at most 8 analysis-model calls
         /// whatever this says. `batch` never does this.
         #[arg(long)]
         deep: bool,

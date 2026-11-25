@@ -419,16 +419,17 @@ impl AutoShadeApp {
                 }
             };
             if why(primary_row(ui, ready, tr(lang, "AI Analyze"))
-                .on_hover_text(tr(lang,
+                .on_hover_text(trf(lang,
                     "The AI finishes the photo as you ask: the reference library or the Direction above (the switch \
                      picks one) is the brief, and Strength says how far to go. The analysis model edits the develop \
                      CONTROLS - sliders, colour tools, curves and masks - starting from the photo's initial develop; \
                      this computer renders the result, measures each area against the look the model stated (and the \
                      references' numbers), and scales each group of edits until it gets there. The result is checked \
-                     against your brief; when it falls short the edits are made again once and the better of the two \
-                     is kept. Written into the sliders and saved whatever the check says (its verdict is in the \
-                     rationale) - undoable, and every value can be tweaked by hand. COST: at most 4 analysis-model \
-                     calls with images; no reverse fit.",
+                     against your brief; while it falls short the edits are revised, up to {rounds} times, each time \
+                     from the best result so far, and the best is kept. Written into the sliders and saved whatever \
+                     the check says (its verdict is in the rationale) - undoable, and every value can be tweaked by \
+                     hand. COST: at most {n} analysis-model calls with images; no reverse fit.",
+                    &[("rounds", &autoshade::pipeline::EDIT_REVISION_ROUNDS.to_string()), ("n", &autoshade::pipeline::EDIT_MAX_CALLS.to_string())],
                 )))
                 .clicked()
             {
@@ -560,15 +561,16 @@ impl AutoShadeApp {
                 let ready = self.src_path.is_some() && !self.busy && !self.analyze_inflight;
                 let asked = ready && !self.adjust_edit_prompt.trim().is_empty();
                 let resp = primary_row(ui, asked, tr(lang, "🤖 AI adjust"))
-                    .on_hover_text(tr(lang,
+                    .on_hover_text(trf(lang,
                         "Adjust the SELECTED card's develop as you ask: the analysis model sees the card as it looks now \
                          with its controls and changes those controls toward your request - sliders, colour tools, \
                          curves, and masks for a part of the picture - keeping every other control as it is; this \
                          computer measures the result and scales the edits until they get there, and the result is \
-                         checked against the request, revised once when it falls short. The card's crop, lens \
-                         corrections, your own masks and a reverse fit's work are kept. Written into the sliders - \
-                         undoable. COST: at most 4 analysis-model calls with images. Enabled once the request box has \
-                         text.",
+                         checked against the request and, while it falls short, revised up to {rounds} times from the \
+                         best result so far. The card's crop, lens corrections, your own masks and a reverse fit's \
+                         work are kept. Written into the sliders - undoable. COST: at most {n} analysis-model calls \
+                         with images. Enabled once the request box has text.",
+                        &[("rounds", &autoshade::pipeline::EDIT_REVISION_ROUNDS.to_string()), ("n", &autoshade::pipeline::EDIT_MAX_CALLS.to_string())],
                     ));
                 #[cfg(test)]
                 {

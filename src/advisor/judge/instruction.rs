@@ -52,8 +52,8 @@ pub struct InstructionAsk<'a> {
     /// The engine's own reading of IMAGE 2: how much of its way to its
     /// target each area and mask closed (`pipeline::dose`), one line.
     pub reading: Option<&'a str>,
-    /// IMAGE 3, when this check judges a REVISION: the first develop it
-    /// revises. The judge then also says whether IMAGE 2 is the better of
+    /// IMAGE 3, when this check judges a REVISION: the develop it revises
+    /// (the first, or the best so far). The judge then also says whether IMAGE 2 is the better of
     /// the two against the instruction ([`InstructionJudgement::better_than_first`]).
     pub first: Option<&'a [u8]>,
 }
@@ -257,7 +257,7 @@ hold where that point must stay as IMAGE 1 has it, else which way it must move f
 lower for a tone point, warmer, cooler, greener or more magenta for a colour. Empty when the hint is null.{}",
         strength_line(ask.strength),
         if ask.first.is_some() {
-            "\n\nTHIRD - the comparison: IMAGE 3 is the FIRST develop, the one IMAGE 2 revises. better_than_first: \
+            "\n\nTHIRD - the comparison: IMAGE 3 is the develop IMAGE 2 revises (the first develop, or the best so far). better_than_first: \
 true only when IMAGE 2 carries out the instruction better than IMAGE 3, clause by clause, a technical defect \
 counted against the image that has it; false when it is worse or no better."
         } else {
@@ -295,8 +295,8 @@ fn schema() -> Value {
 }
 
 /// The request one instruction judgement sends: the rubric, then IMAGE 1
-/// (before), IMAGE 2 (after), IMAGE 3 (the first develop, on a revision's
-/// check) and the references.
+/// (before), IMAGE 2 (after), IMAGE 3 (the develop a revision revises, on
+/// its check) and the references.
 pub(crate) fn instruction_request(ask: &InstructionAsk<'_>) -> VisionRequest {
     let enc = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
     let mut frames = vec![VisionFrame { b64: enc(ask.before), detail: "high" }, VisionFrame { b64: enc(ask.after), detail: "high" }];
@@ -436,7 +436,7 @@ mod tests {
         a.first = Some(b"first");
         let req = instruction_request(&a);
         assert_eq!(req.frames.len(), 3);
-        assert!(req.instruction.contains("THIRD - the comparison: IMAGE 3 is the FIRST develop"), "{}", req.instruction);
+        assert!(req.instruction.contains("THIRD - the comparison: IMAGE 3 is the develop IMAGE 2 revises"), "{}", req.instruction);
         assert!(!instruction_rubric(&ask(Some("x"))).contains("THIRD"));
     }
 

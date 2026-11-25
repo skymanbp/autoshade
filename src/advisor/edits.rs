@@ -138,7 +138,7 @@ pub struct EditAsk<'a> {
     pub frame_jpeg: &'a [u8],
     /// `true` for an adjust (the start is the photographer's current edit).
     pub adjusting: bool,
-    /// `true` for a revision: the start is the first round's result, dosed
+    /// `true` for a revision: the start is the best develop so far, dosed
     /// (`pipeline::edit::EditSession::continued`).
     pub continued: bool,
     /// The start's areas and what each measures, in order.
@@ -172,7 +172,7 @@ pub struct EditAsk<'a> {
     /// The references' measured areas mixed with the start by the strength:
     /// the target each area should reach (empty without numbers).
     pub targets: &'a [(AreaName, AreaStatement)],
-    /// The one revision round.
+    /// A revision round's material (`pipeline::EDIT_REVISION_ROUNDS`).
     pub revision: Option<EditRevision<'a>>,
 }
 
@@ -406,8 +406,8 @@ fn b64(bytes: &[u8]) -> String {
 pub(crate) fn edit_request(ask: &EditAsk<'_>) -> VisionRequest {
     let direction = ask.direction.map(str::trim).filter(|d| !d.is_empty());
     let mut text = String::from(if ask.continued {
-        "THE START - IMAGE 1 is the photograph AS YOUR FIRST EDITS LEFT IT, after the engine dosed them; its controls and \
-masks, the engine's own among them, are listed below as they stand now."
+        "THE START - IMAGE 1 is the photograph AS YOUR EDITS LEFT IT, after the engine dosed them - the best develop so far; \
+its controls and masks, the engine's own among them, are listed below as they stand now."
     } else if ask.adjusting {
         "THE START - IMAGE 1 is the photograph AS IT LOOKS NOW, with the photographer's current edit, whose controls are \
 listed below. Change those controls as the brief asks, and keep everything else as it is."
@@ -487,7 +487,7 @@ hue or brightness.",
     }
     if let Some(rev) = &ask.revision {
         text.push_str(&format!(
-            "\n\nREVISION. IMAGE 1, THE CONTROLS NOW, the areas and the masks above are your first edits as the engine \
+            "\n\nREVISION. IMAGE 1, THE CONTROLS NOW, the areas and the masks above are your edits so far as the engine \
 dosed them, measured as they stand. A reviewer compared that result with the photograph before your edits and with the \
 brief.\n- What the reviewer found: \"{}\"",
             BoundedUntrustedText::new(rev.critique, DIRECTION_MAX_BYTES * 2, &[])

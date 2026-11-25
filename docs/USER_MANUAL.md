@@ -1564,10 +1564,12 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   from that result — its sliders and masks as they now stand — with the
   check's findings, its hint and what each area still lacks, and changes only
   what the check named: further where it is short, back where it is overdone
-  or flawed; the check then looks at the second develop
-  beside the first and keeps the second only when it carries out the
-  instruction better (otherwise the first stays). So one
-  analysis makes at most 4 analysis-model calls with pictures. The develop is
+  or flawed; the check then looks at the new develop beside the one it
+  revised and keeps the new one only when it carries out the instruction
+  better. This repeats, each time from the best develop so far, up to 3
+  times; it stops as soon as the check accepts or a revision is no better,
+  and the best develop is the one delivered. So one analysis makes at most 8
+  analysis-model calls with pictures. The develop is
   written into the sliders and saved whatever the check says; the check's
   score and critique are in the rationale. The slider-value analysis
   described above runs instead only on a card on AI-generated pixels and when
@@ -1581,8 +1583,8 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   Analyze, started from this card's current develop — hand-edited,
   reverse-fitted or AI-analysed alike: the model changes the card's controls
   toward your request and keeps every other control as it is, your computer
-  measures and scales the change, and the check and its one revision work as
-  for Analyze, at most 4 analysis-model calls. The card's crop and
+  measures and scales the change, and the check and its revisions (up to 3)
+  work as for Analyze, at most 8 analysis-model calls. The card's crop and
   straighten, its lens corrections, your own masks, the post-crop vignette,
   retouching, lens blur and a reverse fit's colour field and zones are kept
   as they are. It lands like an analysis: into the sliders, undoable, and as a

@@ -1442,14 +1442,14 @@ pub mod keys {
     pub const EDIT_JUDGE: &str = " [Instruction check of the AI edit: {score}/100 — {critique}]";
     /// The judge's separate technical gate failed: the defect it named.
     pub const EDIT_DEFECT: &str = " [Technical check of the AI edit: {defects}]";
-    /// The revision's check judged it better than the first develop (seen beside it): it was kept.
-    pub const EDIT_REVISED: &str = " [The AI edit was revised once with the check's hint: the check judged the revision better than the first develop ({score1}/100 → {score2}/100) and it was kept]";
-    /// The revision's check did not judge it better than the first develop: the first was kept.
-    pub const EDIT_REVISION_NOT_KEPT: &str = " [The AI edit was revised once with the check's hint, but the check did not judge the revision better than the first develop ({score1}/100 → {score2}/100) — the first develop was kept]";
-    /// The revision was not judged better and failed the technical check the first develop passed: the first was kept, the defect named.
-    pub const EDIT_REVISION_DEFECT: &str = " [The AI edit was revised once with the check's hint; the check did not judge the revision better than the first develop ({score1}/100 → {score2}/100) and named a technical defect in it ({defects}) — the first develop was kept]";
-    /// The revision round failed: the first develop was kept.
-    pub const EDIT_REVISION_FAILED: &str = " [The revision of the AI edit failed ({e}) — the first develop was kept]";
+    /// Revision `round`'s check judged it better than the develop it revised (seen beside it): it was kept.
+    pub const EDIT_REVISED: &str = " [Revision {round} of the AI edit, made with the check's findings: the check judged it better than the develop it revised ({score1}/100 → {score2}/100), and it was kept]";
+    /// Revision `round`'s check did not judge it better than the develop it revised: that develop was kept and the rounds stopped.
+    pub const EDIT_REVISION_NOT_KEPT: &str = " [Revision {round} of the AI edit, made with the check's findings: the check did not judge it better than the develop it revised ({score1}/100 → {score2}/100) — that develop was kept, and the revisions stopped]";
+    /// Revision `round` was not judged better and failed the technical check the develop it revised passed: that develop was kept, the defect named.
+    pub const EDIT_REVISION_DEFECT: &str = " [Revision {round} of the AI edit, made with the check's findings: the check did not judge it better than the develop it revised ({score1}/100 → {score2}/100) and named a technical defect in it ({defects}) — that develop was kept, and the revisions stopped]";
+    /// Revision round `round` failed: the best develop so far was kept.
+    pub const EDIT_REVISION_FAILED: &str = " [Revision {round} of the AI edit failed ({e}) — the best develop so far was kept]";
     /// The develop was not checked against the instruction (the check switched off).
     pub const EDIT_NOT_CHECKED: &str = " [The AI edit was not checked against the instruction — it is delivered as made]";
     /// The AI edit failed; the controls analysis ran instead.

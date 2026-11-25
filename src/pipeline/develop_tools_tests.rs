@@ -2,7 +2,7 @@
 //! brings the right tool (owner via the coordinator, 2026-11-22: changes
 //! must LAND): a colour tint inside a mask the reply added, a mask of its
 //! own for an area the global controls move together with another — and a
-//! develop still short after that is revised once with the measured
+//! develop still short after that is revised with the measured
 //! shortfall, even when the check accepted it.
 
 use super::super::{EditOutcome, EditSession};
@@ -136,7 +136,7 @@ fn areas_the_global_controls_move_together_get_a_mask_of_the_engines_own() {
 }
 
 /// A develop the check SENDS BACK while the measurement says a region is
-/// still short is revised once, and the revision is told what the region
+/// still short is revised, and the revision is told what the region
 /// lacks beside the check's own hint; the revision's check decides, and
 /// there is no third edit call.
 ///

@@ -2145,12 +2145,15 @@ carries the WHOLE instruction — the words, the references' words, numbers
 and targets, their pictures with the opt-in — and the engine's reading:
 FIRST whether the develop carried out the instruction, visibly and far
 enough for the strength, SECOND a separate technical gate. A develop not
-accepted buys ONE revision round: the same edit started from the first
-result (`EditSession::continued`) — IMAGE 1 is that result, THE CONTROLS NOW
+accepted buys up to `EDIT_REVISION_ROUNDS` (3, the owner's ruling of
+2026-11-25) revision rounds, each the same edit started from the BEST develop
+so far (`EditSession::continued`; the first round from the first result) —
+IMAGE 1 is that result, THE CONTROLS NOW
 its controls and masks (the engine's own among them), its areas and masks
 measured as they stand — with, one labelled line each, what the reviewer
 found, what is missing (the hint with the measured shortfall), where each
-stated look stands and any hint part the engine could not keep with why
+stated look stands and any hint part the engine could not keep with why — all
+from the check of THAT develop
 (`advisor::edits::EditRevision`). It answers only the edits that change that
 state — further where the reviewer says under-done, back or repaired where it
 names over-doing or a defect, nothing it did not name — and is dosed the same
@@ -2175,16 +2178,20 @@ revision is told, in words, that what inside the mask should keep its colour
 belongs outside its selection (a brick building's "keep the roof and the
 trims neutral" had cut every warm control of the brick to hold its
 highlight colour).
-The revision's check sees the FIRST develop beside it (IMAGE 3) and says
-whether the revision is the better of the two against the instruction
-(`better_than_first`); `InstructionJudgement::beats_first` delivers the
-revision only on that verdict — the scores are reported, not compared (the
-bridge's milky revision scored 55 against 42). The develop delivered carries
-the verdict of that check, which saw both: one that accepts the revision and
-finds it no better than the first delivers the first as accepted. `EDIT_REVISED` /
-`EDIT_REVISION_DEFECT` / `EDIT_REVISION_NOT_KEPT` say which stood, and
-`AUTOSHADE_EDIT_DUMP` saves both checks (`round-<n>/edit-check.json`). At most `EDIT_MAX_CALLS` (4) analysis-model calls; no
-reverse fit. The develop is delivered whatever the verdict
+A revision's check sees the develop it revises — the best so far — beside
+it (IMAGE 3) and says whether the revision is the better of the two against
+the instruction (`better_than_first`); `InstructionJudgement::beats_first`
+makes the revision the best only on that verdict — the scores are reported,
+not compared (the bridge's milky revision scored 55 against 42). The rounds
+stop when a check accepts the best, when a revision is judged no better than
+the best, or when one cannot be made. The develop delivered is the best,
+with the verdict of the check that saw it: one that accepts a revision and
+finds it no better than the best delivers the best as accepted.
+`EDIT_REVISED` / `EDIT_REVISION_DEFECT` / `EDIT_REVISION_NOT_KEPT` /
+`EDIT_REVISION_FAILED` say, round by round, which stood, and
+`AUTOSHADE_EDIT_DUMP` saves every check (`round-<n>/edit-check.json`). At most
+`EDIT_MAX_CALLS` (8: the edits and their check, and two calls per revision
+round) analysis-model calls; no reverse fit. The develop is delivered whatever the verdict
 (`pipeline::lands_whatever_the_verdict`). Generated pixels, an analysis model
 that is not set up, or a first round that fails run the controls chain with
 an `EDIT_UNAVAILABLE` / `EDIT_FAILED` note. `AUTOSHADE_EDIT_DUMP` writes each

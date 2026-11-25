@@ -1756,10 +1756,11 @@ dosed. With the library guiding, the
 references' measured areas, mixed with the start by the strength, are the
 goals. An instruction judge then scores first whether the develop carried
 out the instruction far enough for the strength (with the engine's own
-reading) and separately for technical defects; one revision round at most
-answers the edits again with its hint, bound by the hint's parts, and the
-revision is kept only when its check, seeing the first develop beside it,
-judges it the better of the two. The area measurement was specified by a NumPy
+reading) and separately for technical defects; up to three revision
+rounds, each the same edit started from the best develop so far with that
+develop's check, bound by the hint's parts, and a revision is kept only when
+its check, seeing the develop it revises beside it, judges it the better of
+the two. The area measurement was specified by a NumPy
 prototype first; its closed-form 96x64 golden file
 (`src/fixtures/stmt-golden.json`) is reproduced by the Rust tests.
 

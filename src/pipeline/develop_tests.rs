@@ -1,5 +1,5 @@
 //! The AI edit end to end — the edit call, the dose, the instruction check,
-//! the one revision round and the delivery — over canned replies on a
+//! the revision rounds and the delivery — over canned replies on a
 //! loopback stub and fakes for the segmenter, the mask cutter and the
 //! renders.
 
@@ -289,38 +289,69 @@ fn a_place_bound_clause_becomes_a_mask() {
     assert!(r.recipe.rationale.contains("mask \"the sign\": saturation x"), "the mask's dose is reported: {}", r.recipe.rationale);
 }
 
-/// An under-done first develop buys ONE revision: the same edit started
-/// from the first result (IMAGE 1, its controls the controls now) with the
-/// hint and the reading; the check of the revision sees the first develop
-/// beside it and decides —
-/// kept when it judges the revision the better of the two, the first kept
-/// otherwise, whatever the scores. The direction rides every call. Never a
-/// third edit call.
+/// An under-done develop buys up to `EDIT_REVISION_ROUNDS` (3) revisions:
+/// each the same edit started from the BEST develop so far (IMAGE 1, its
+/// controls the controls now) with that develop's check and reading; each
+/// revision's check sees the best so far beside it and decides — kept when
+/// it judges the revision the better of the two, whatever the scores. The
+/// rounds stop when a check accepts, when a revision is judged no better
+/// (the best is delivered), or after the third. The direction rides every
+/// call.
 ///
-/// MUTATION: keep the revision on a higher score — the revision scored 80
-/// but judged no better is kept and the second run goes red; or loop again —
-/// the stub has no fifth reply.
+/// MUTATION: start a later round from the first develop (continue from
+/// `session` instead of the kept develop) — round 3's controls read 0.30
+/// and the first run goes red; keep a revision on a higher score — the
+/// revision scored 80 but judged no better is kept and the "worse" run goes
+/// red; go on after a round judged no better, or after an accept — the stub
+/// has no further reply and the call counts go red.
 #[test]
-fn one_revision_at_most_and_the_better_develop_is_kept() {
+fn the_revisions_go_on_from_the_kept_develop_and_stop_on_accept_or_no_better() {
+    assert_eq!(EDIT_REVISION_ROUNDS, 3, "the owner's ruling of 2026-11-25");
+    assert_eq!(EDIT_MAX_CALLS, 8);
     let words = "golden-hour light: warm orange clouds";
     let hint = "the clouds need far more orange in their highlights";
-    let script = |second: u32, better: bool| vec![exposure(0.3), checked("revise", 60, true, Some(hint)), exposure(0.6), rechecked("revise", second, true, better)];
-    let better = run(script(50, true), Ask { guidance: Some(words), ..Ask::default() });
-    assert_eq!(better.bodies.len(), 4, "edits, check, revised edits, its check — and no more");
-    assert_eq!(better.recipe.exposure_ev, 0.6);
-    assert!(better.notes.iter().any(|n| n.key == keys::EDIT_REVISED), "{}", better.recipe.rationale);
-    for (i, b) in better.bodies.iter().enumerate() {
+    let first = || vec![exposure(0.3), checked("revise", 60, true, Some(hint))];
+    // Three rounds, each kept, none accepted: the third starts from the
+    // second's develop, and no fourth is asked.
+    let mut s = first();
+    s.extend([exposure(0.6), rechecked("revise", 66, true, true), exposure(0.9), rechecked("revise", 70, true, true), exposure(1.2), rechecked("revise", 74, true, true)]);
+    let three = run(s, Ask { guidance: Some(words), ..Ask::default() });
+    assert_eq!(three.bodies.len(), 8, "edits, check, and three revisions with their checks — and no more");
+    assert_eq!(three.recipe.exposure_ev, 1.2, "the best so far is delivered");
+    assert_eq!(three.notes.iter().filter(|n| n.key == keys::EDIT_REVISED).count(), 3, "{}", three.recipe.rationale);
+    for (i, b) in three.bodies.iter().enumerate() {
         assert!(text_of(b).contains(words), "call {i} carries the direction");
     }
-    let revision = text_of(&better.bodies[2]);
-    assert!(revision.contains("REVISION.") && revision.contains(hint) && revision.contains("exposure_ev 0.30"), "{revision}");
-    assert_eq!(images_of(&better.bodies[2]).len(), 1, "IMAGE 1 is the first result");
-    assert!(revision.contains("AS YOUR FIRST EDITS LEFT IT"), "{revision}");
-    assert_eq!(images_of(&better.bodies[3]).len(), 3, "the revision's check: the start, the revision, the first develop");
-    assert!(text_of(&better.bodies[3]).contains("IMAGE 3 is the FIRST develop"));
-    let worse = run(script(80, false), Ask { guidance: Some(words), ..Ask::default() });
+    let r1 = text_of(&three.bodies[2]);
+    assert!(r1.contains("REVISION.") && r1.contains(hint) && r1.contains("exposure_ev 0.30"), "{r1}");
+    assert!(r1.contains("AS YOUR EDITS LEFT IT"), "{r1}");
+    assert_eq!(images_of(&three.bodies[2]).len(), 1, "IMAGE 1 is the best develop so far");
+    assert!(text_of(&three.bodies[4]).contains("exposure_ev 0.60"), "round 2 starts from round 1's kept develop");
+    let r3 = text_of(&three.bodies[6]);
+    assert!(r3.contains("exposure_ev 0.90") && !r3.contains("exposure_ev 0.30"), "round 3 starts from round 2's kept develop: {r3}");
+    assert_eq!(images_of(&three.bodies[7]).len(), 3, "a revision's check: the start, the revision, the best so far");
+    assert!(text_of(&three.bodies[7]).contains("IMAGE 3 is the develop IMAGE 2 revises"));
+    assert_eq!(three.verdict.decision, Decision::Revise, "the last check that saw the best did not accept it");
+    // A round judged no better ends the loop: the kept develop of round 1
+    // is delivered, not round 2's.
+    let mut s = first();
+    s.extend([exposure(0.6), rechecked("revise", 66, true, true), exposure(0.9), rechecked("revise", 80, true, false)]);
+    let stopped = run(s, Ask { guidance: Some(words), ..Ask::default() });
+    assert_eq!(stopped.bodies.len(), 6, "the round judged no better is the last");
+    assert_eq!(stopped.recipe.exposure_ev, 0.6, "round 1's kept develop is delivered");
+    assert!(text_of(&stopped.bodies[4]).contains("exposure_ev 0.60"), "round 2 started from the kept develop");
+    assert!(stopped.notes.iter().any(|n| n.key == keys::EDIT_REVISION_NOT_KEPT), "{}", stopped.recipe.rationale);
+    let mut s = first();
+    s.extend([exposure(0.6), rechecked("revise", 80, true, false)]);
+    let worse = run(s, Ask { guidance: Some(words), ..Ask::default() });
+    assert_eq!(worse.bodies.len(), 4);
     assert_eq!(worse.recipe.exposure_ev, 0.3, "scored higher, judged no better: the first develop is delivered");
-    assert!(worse.notes.iter().any(|n| n.key == keys::EDIT_REVISION_NOT_KEPT), "{}", worse.recipe.rationale);
+    // An accept ends the loop.
+    let mut s = first();
+    s.extend([exposure(0.6), rechecked("accept", 85, true, true)]);
+    let accepted = run(s, Ask { guidance: Some(words), ..Ask::default() });
+    assert_eq!(accepted.bodies.len(), 4, "an accepted revision is the last");
+    assert_eq!((accepted.recipe.exposure_ev, accepted.verdict.decision), (0.6, Decision::Accept));
 }
 
 /// The delivered develop carries the verdict of the check that saw both
@@ -438,7 +469,6 @@ fn where_the_ai_edit_fails_or_cannot_run_the_controls_analysis_runs_with_a_note(
     let _ = std::fs::remove_dir_all(dir);
     assert!(r.recipe.rationale.contains("the develop is on generated pixels"), "{}", r.recipe.rationale);
     assert!(r.notes.iter().any(|n| n.key == keys::EDIT_UNAVAILABLE));
-    assert_eq!(EDIT_MAX_CALLS, 4);
 }
 
 /// When the revision is not judged better and has a technical defect the

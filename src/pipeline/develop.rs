@@ -10,12 +10,15 @@
 //! carried the whole instruction out — the typed words or the adjust
 //! request, the references in words, numbers and (opted in) pictures — with
 //! the engine's own reading of how far each area moved toward its target,
-//! and separately for technical defects. At most ONE revision round: the
-//! hint, the result and the dosed edits go back to the same call, the hint's
-//! parts bind the revision's goals, and the revision is kept only when its
-//! check — the first develop shown beside it — judges it the better of the
-//! two; the develop delivered carries that check's verdict (one that accepts
-//! a revision no better than the first accepts the first). The develop is
+//! and separately for technical defects. At most [`EDIT_REVISION_ROUNDS`]
+//! revision rounds, each the same edit started from the best develop so far
+//! with the check of that develop (stopping when a check accepts or a round
+//! is judged no better); the hint's
+//! parts bind the revision's goals, and a revision is kept only when its
+//! check — the best develop so far shown beside it — judges it the better
+//! of the two; the develop delivered is the best, with the verdict of the
+//! check that saw it (one that accepts a revision no better than the best
+//! accepts the best). The develop is
 //! delivered whatever the verdict
 //! ([`lands_whatever_the_verdict`]). At most [`EDIT_MAX_CALLS`]
 //! analysis-model calls; no reverse fit.
@@ -35,9 +38,15 @@ use crate::config::Config;
 use crate::rationale::{Note, keys};
 use crate::recipe::EditRecipe;
 
+/// The most revision rounds one AI edit makes, analysis and adjust alike
+/// (the owner's ruling, 2026-11-25): each starts from the best develop so
+/// far and is given the check of that develop; the rounds stop early when a
+/// check accepts or a revision is judged no better than the best.
+pub const EDIT_REVISION_ROUNDS: usize = 3;
+
 /// The most analysis-model calls one AI edit makes: the edits and their
-/// check, and once more each for the one revision round.
-pub const EDIT_MAX_CALLS: usize = 4;
+/// check, and once more each for every revision round.
+pub const EDIT_MAX_CALLS: usize = 2 * (1 + EDIT_REVISION_ROUNDS);
 
 /// Why the edit path cannot run on this develop, or `None` when it can.
 ///
@@ -261,10 +270,16 @@ impl Checked<'_> {
         }
     }
 
-    /// The instruction check of the first round's develop and, when it is not
-    /// accepted, the ONE revision round and the keep choice: the revision is
-    /// delivered only when its check, seeing the first develop beside it,
-    /// judges it the better of the two (the scores are only reported). Never
+    /// The instruction check of the first round's develop and, while the
+    /// best develop so far is not accepted, up to [`EDIT_REVISION_ROUNDS`]
+    /// revision rounds: each the same edit started from the BEST develop so
+    /// far (`EditSession::continued`), given the check of THAT develop, and
+    /// itself checked beside it. A revision becomes the best only when its
+    /// check judges it the better of the two (the scores are only reported);
+    /// the rounds stop when a check accepts the best, when a revision is
+    /// judged no better than the best, or when one cannot be made. The best
+    /// is delivered with the verdict of the check that saw it — one that
+    /// accepts a revision no better than the best accepts the best. Never
     /// fails: a check or a revision that cannot be made leaves the develop it
     /// has, and a note says so.
     fn judged(&self, session: &EditSession<'_>, first: EditOutcome) -> (EditRecipe, Verdict, Vec<Note>) {
@@ -292,89 +307,113 @@ impl Checked<'_> {
         };
         (self.say)(&format!("instruction check {:.0}/100 — {}", j1.score, j1.critique));
         self.save_check(1, &j1);
-        // The check is the one authority for the verdict: an accepted
-        // develop is delivered as it is, whatever the dose's reading says (a
-        // revision forced on an accepted develop replaced an 86 with an 84 the
-        // check had sent back, and cost a round on an 82 — 2026-11-24).
-        if j1.decision == Decision::Accept {
-            Self::note(&mut held, &mut held_notes, &j1);
-            return (held, verdict_of(&j1), held_notes);
-        }
-        // The ONE revision round: the same edit started from the first
-        // result (`EditSession::continued`), with the check's critique, its
-        // hint and the measured shortfall; it answers only what changes that
-        // state.
-        (self.say)("one revision round: the control edits from the first result, with the check's hint and the measured shortfall");
-        let from_check = j1.hint.clone().or_else(|| j1.defects.clone());
-        let measured = (!short.is_empty()).then(|| format!("Measured after the dose: {short}."));
-        let hint = [from_check, measured].into_iter().flatten().collect::<Vec<_>>().join(" ");
-        let second = (|| -> Result<(EditOutcome, InstructionJudgement)> {
-            let rev = crate::advisor::edits::EditRevision {
-                progress: &reading,
-                critique: &j1.critique,
-                hint: Some(hint.as_str()).filter(|h| !h.is_empty()),
-                parts: &j1.hint_parts,
+        let mut best = Best { recipe: held, notes: held_notes, reading, short, jpeg: after, check: j1 };
+        // What each round came to, in order, for the rationale.
+        let mut outcomes: Vec<Note> = Vec::new();
+        // The verdict delivered when it is not the best's own check's.
+        let mut verdict = None;
+        // The session the next round continues (its dump rounds go on).
+        let mut last: Option<EditSession<'_>> = None;
+        for round in 1..=EDIT_REVISION_ROUNDS {
+            // The check is the one authority for the verdict: an accepted
+            // develop is delivered as it is, whatever the dose's reading
+            // says (a revision forced on an accepted develop replaced an 86
+            // with an 84 the check had sent back — 2026-11-24).
+            if best.check.decision == Decision::Accept {
+                break;
+            }
+            (self.say)(&format!(
+                "revision round {round} of at most {EDIT_REVISION_ROUNDS}: the control edits from the best develop so far, with its check's findings and the measured shortfall"
+            ));
+            let from_check = best.check.hint.clone().or_else(|| best.check.defects.clone());
+            let measured = (!best.short.is_empty()).then(|| format!("Measured after the dose: {}.", best.short));
+            let hint = [from_check, measured].into_iter().flatten().collect::<Vec<_>>().join(" ");
+            let base = last.as_ref().unwrap_or(session);
+            let tried = (|| -> Result<(EditSession<'_>, EditOutcome, Vec<u8>, InstructionJudgement)> {
+                let rev = crate::advisor::edits::EditRevision {
+                    progress: &best.reading,
+                    critique: &best.check.critique,
+                    hint: Some(hint.as_str()).filter(|h| !h.is_empty()),
+                    parts: &best.check.hint_parts,
+                };
+                let next = base.continued(&best.recipe)?;
+                let out = next.round(Some(rev))?;
+                let jpeg = self.render(&out.recipe)?;
+                // The revision's check sees the best develop so far beside
+                // it, and says which of the two carries the instruction out
+                // better.
+                let j = self.check(session, &before, &jpeg, &out.reading, Some(&best.jpeg))?;
+                self.save_check(round + 1, &j);
+                Ok((next, out, jpeg, j))
+            })();
+            let scores = |j: &InstructionJudgement| {
+                vec![("round", round.to_string()), ("score1", format!("{:.0}", best.check.score)), ("score2", format!("{:.0}", j.score))]
             };
-            let out = session.continued(&held)?.round(Some(rev))?;
-            let after2 = self.render(&out.recipe)?;
-            // The revision's check sees the first develop beside it, and
-            // says which of the two carries the instruction out better.
-            let j2 = self.check(session, &before, &after2, &out.reading, Some(&after))?;
-            self.save_check(2, &j2);
-            Ok((out, j2))
-        })();
-        let scores = |a: &InstructionJudgement, b: &InstructionJudgement| {
-            vec![("score1", format!("{:.0}", a.score)), ("score2", format!("{:.0}", b.score))]
-        };
-        match second {
-            Ok((out, j2)) if j2.beats_first() => {
-                (self.say)(&format!("the check judged the revision better than the first develop ({:.0} -> {:.0}); it is kept", j1.score, j2.score));
-                let (mut recipe, mut notes) = (out.recipe, out.notes);
-                Self::note(&mut recipe, &mut notes, &j2);
-                push(&mut recipe, &mut notes, Note::new(keys::EDIT_REVISED, scores(&j1, &j2)));
-                (recipe, verdict_of(&j2), notes)
-            }
-            Ok((_, j2)) => {
-                // Not judged the better of the two; named with the technical
-                // defect the revision has and the first develop had not. The
-                // first develop is delivered with the verdict of the check
-                // that saw BOTH: one that accepts the revision and finds it no
-                // better than the first accepts the first as well (the aurora
-                // of 2026-11-24: revise at the first look, accept at the
-                // second, "no better" — the first was delivered as revise).
-                let verdict = if j2.decision == Decision::Accept {
-                    Verdict { decision: Decision::Accept, reasons: vec![j2.critique.clone()], revised_hint: None }
-                } else {
-                    verdict_of(&j1)
-                };
-                let failed_gate = j1.technical_ok && !j2.technical_ok;
-                let defect = j2.defects.clone().unwrap_or_else(|| "a technical defect the check did not name".into());
-                (self.say)(&if failed_gate {
-                    format!(
-                        "the check did not judge the revision better ({:.0} -> {:.0}) and named a technical defect in it ({defect}); the first develop is kept",
-                        j1.score, j2.score
-                    )
-                } else {
-                    format!("the check did not judge the revision better ({:.0} -> {:.0}); the first develop is kept", j1.score, j2.score)
-                });
-                Self::note(&mut held, &mut held_notes, &j1);
-                let note = if failed_gate {
-                    let mut args = scores(&j1, &j2);
-                    args.push(("defects", defect));
-                    Note::new(keys::EDIT_REVISION_DEFECT, args)
-                } else {
-                    Note::new(keys::EDIT_REVISION_NOT_KEPT, scores(&j1, &j2))
-                };
-                push(&mut held, &mut held_notes, note);
-                (held, verdict, held_notes)
-            }
-            Err(e) => {
-                Self::note(&mut held, &mut held_notes, &j1);
-                push(&mut held, &mut held_notes, Note::new(keys::EDIT_REVISION_FAILED, vec![("e", crate::rationale::error_line(&e))]));
-                (held, verdict_of(&j1), held_notes)
+            match tried {
+                Ok((next, out, jpeg, j)) if j.beats_first() => {
+                    (self.say)(&format!(
+                        "the check judged revision {round} better than the best develop so far ({:.0} -> {:.0}); it is kept",
+                        best.check.score, j.score
+                    ));
+                    outcomes.push(Note::new(keys::EDIT_REVISED, scores(&j)));
+                    best = Best { recipe: out.recipe, notes: out.notes, reading: out.reading, short: out.short, jpeg, check: j };
+                    last = Some(next);
+                }
+                Ok((_, _, _, j)) => {
+                    // Not judged the better of the two; named with the
+                    // technical defect the revision has and the best had
+                    // not. The best is delivered with the verdict of the
+                    // check that saw BOTH: one that accepts the revision and
+                    // finds it no better accepts the best as well (the
+                    // aurora of 2026-11-24: revise at the first look, accept
+                    // at the second, "no better").
+                    if j.decision == Decision::Accept {
+                        verdict = Some(Verdict { decision: Decision::Accept, reasons: vec![j.critique.clone()], revised_hint: None });
+                    }
+                    let failed_gate = best.check.technical_ok && !j.technical_ok;
+                    let defect = j.defects.clone().unwrap_or_else(|| "a technical defect the check did not name".into());
+                    (self.say)(&if failed_gate {
+                        format!(
+                            "the check did not judge revision {round} better ({:.0} -> {:.0}) and named a technical defect in it ({defect}); the best develop so far is kept",
+                            best.check.score, j.score
+                        )
+                    } else {
+                        format!("the check did not judge revision {round} better ({:.0} -> {:.0}); the best develop so far is kept", best.check.score, j.score)
+                    });
+                    outcomes.push(if failed_gate {
+                        let mut args = scores(&j);
+                        args.push(("defects", defect));
+                        Note::new(keys::EDIT_REVISION_DEFECT, args)
+                    } else {
+                        Note::new(keys::EDIT_REVISION_NOT_KEPT, scores(&j))
+                    });
+                    break;
+                }
+                Err(e) => {
+                    outcomes.push(Note::new(keys::EDIT_REVISION_FAILED, vec![("round", round.to_string()), ("e", crate::rationale::error_line(&e))]));
+                    break;
+                }
             }
         }
+        let Best { mut recipe, mut notes, check, .. } = best;
+        Self::note(&mut recipe, &mut notes, &check);
+        for n in outcomes {
+            push(&mut recipe, &mut notes, n);
+        }
+        (recipe, verdict.unwrap_or_else(|| verdict_of(&check)), notes)
     }
+}
+
+/// The best develop so far in the revision rounds: its recipe and notes,
+/// its reading and shortfall (what the next round is told), its render (the
+/// next check's IMAGE 3) and the check that saw it.
+struct Best {
+    recipe: EditRecipe,
+    notes: Vec<Note>,
+    reading: String,
+    short: String,
+    jpeg: Vec<u8>,
+    check: InstructionJudgement,
 }
 
 #[cfg(test)]
