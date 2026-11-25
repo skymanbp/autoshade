@@ -24,7 +24,6 @@ use crate::advisor::control_kind::{KINDS, Kind};
 use crate::advisor::look::{self, AreaLook};
 use crate::recipe::{EditRecipe, LocalAdjustment, MaskGeometry};
 
-use super::super::dose::GOAL_MIN_DISTANCE;
 use super::super::edit_apply::MASK_TOOLS;
 
 /// The tone and colour controls a step cannot be given to, and why: the
@@ -56,6 +55,32 @@ pub(crate) struct Region {
     pub(crate) label: String,
     pub(crate) weight: Vec<f32>,
     pub(crate) mask: Option<usize>,
+    /// An area of the request (alone, or sharing its line with a mask whose
+    /// coverage reads as the area's): the global controls are listed over
+    /// these.
+    pub(crate) area: bool,
+}
+
+/// The card's regions: each area, and each mask the start has (its index,
+/// its label, its coverage) — a mask whose coverage reads as an area's in
+/// the request (its share and eleven numbers the same as the request prints
+/// them) shares the area's line, named for both, and is measured as the
+/// mask (stepped from its own values), so no region is measured twice.
+pub(crate) fn regions(areas: Vec<(String, Vec<f32>)>, masks: Vec<(usize, String, Vec<f32>)>, start_lab: &[[f32; 3]]) -> Vec<Region> {
+    let words = |w: &[f32]| crate::advisor::edits::measured_words(&look::measure(start_lab, w), "the frame");
+    let mut out: Vec<Region> = areas.into_iter().map(|(label, weight)| Region { label, weight, mask: None, area: true }).collect();
+    for (i, label, weight) in masks {
+        let same = words(&weight);
+        match out.iter_mut().find(|r| r.area && r.mask.is_none() && words(&r.weight) == same) {
+            Some(r) => {
+                r.label = format!("{} = {label}", r.label);
+                r.weight = weight;
+                r.mask = Some(i);
+            }
+            None => out.push(Region { label, weight, mask: Some(i), area: false }),
+        }
+    }
+    out
 }
 
 /// One control's measured move over one region: the step it was given (in
@@ -135,7 +160,7 @@ pub(crate) fn measure(plate: &crate::render::Plate, start: &EditRecipe, start_la
         let mut v = base.clone();
         v[key] = serde_json::json!(now + step);
         let lab = render(&parse(v)?);
-        for (r, b) in regions.iter().zip(&before) {
+        for (r, b) in regions.iter().zip(&before).filter(|(r, _)| r.area) {
             card.global.push(Move { control: key, step: step as f32, region: r.label.clone(), by: diff(&look::measure(&lab, &r.weight), b) });
         }
     }
@@ -177,54 +202,44 @@ pub(crate) fn renders(regions: usize) -> usize {
     card_controls(true).len() + regions * card_controls(false).len()
 }
 
-/// Number `k` of a region's eleven, in the reading's words.
-fn number_name(k: usize) -> String {
-    const L: [&str; 5] = ["black point", "shadows", "midtones", "highlights", "white point"];
-    const BAND: [&str; 3] = ["shadow", "midtone", "highlight"];
-    if k < 5 { format!("{} L*", L[k]) } else { format!("{} {}", BAND[(k - 5) / 2], if (k - 5).is_multiple_of(2) { "a*" } else { "b*" }) }
+/// One number of a move at the card's display precision (one decimal); a
+/// move that rounds to nothing is printed 0 — the control does not move it.
+fn figure(v: f32) -> String {
+    let r = (v * 10.0).round() / 10.0;
+    if r == 0.0 { "0".to_string() } else { format!("{r:+.1}") }
 }
 
-/// The visible moves of one measurement, or `None` when none reaches one
-/// visible step.
+/// All eleven numbers of one move, in the order "expect" answers them, or
+/// `None` when every one rounds to 0.0. Display precision only: nothing
+/// decides on it.
 fn moves(by: &[f32; 11]) -> Option<String> {
-    let parts: Vec<String> = (0..11).filter(|&k| by[k].abs() >= GOAL_MIN_DISTANCE).map(|k| format!("{} {:+.1}", number_name(k), by[k])).collect();
-    (!parts.is_empty()).then(|| parts.join(", "))
+    let f: Vec<String> = by.iter().map(|&v| figure(v)).collect();
+    (!f.iter().all(|s| s == "0")).then(|| {
+        format!("L [{}] ab_shadows [{} {}] ab_mids [{} {}] ab_highlights [{} {}]", f[..5].join(" "), f[5], f[6], f[7], f[8], f[9], f[10])
+    })
 }
 
 fn step_words(control: &str, step: f32) -> String {
     if control == "exposure_ev" { format!("{control} {step:+.2} EV") } else { format!("{control} {step:+.0}") }
 }
 
-/// The card as the request states it: one line per global control (every
-/// region it moves), then one line per mask control per region; a move under
-/// one visible step is left out, and a line with none is not written.
+/// The card as the request states it: one line per control per region,
+/// each with all eleven numbers in the order "expect" answers them (L at the
+/// five anchors, then (a, b) of the shadows, midtones and highlights); a line
+/// goes only when all eleven round to 0.0.
 pub(crate) fn card_text(card: &Card) -> String {
-    let mut out = format!(
-        "RESPONSE CARD - measured on this photograph from its state now: what ONE STEP of each control moves, in the \
-numbers you state. A larger move grows roughly in proportion until something clips; a step the other way moves them the \
-other way. A move under one visible step ({GOAL_MIN_DISTANCE}) is left out, and a control that moves nothing that far in \
-a region is not listed for it."
+    let mut out = String::from(
+        "RESPONSE CARD - measured on this photograph from its state now: how ONE STEP of each control (the step given on \
+its line) moves each number you state, in the order \"expect\" answers them. A larger move grows roughly in proportion \
+until something clips; a step the other way moves them the other way. 0: the control does not move that number.",
     );
-    let mut controls: Vec<&'static str> = Vec::new();
-    for m in &card.global {
-        if !controls.contains(&m.control) {
-            controls.push(m.control);
-        }
-    }
-    let global: Vec<String> = controls
-        .iter()
-        .filter_map(|c| {
-            let ms: Vec<&Move> = card.global.iter().filter(|m| m.control == *c).collect();
-            let regions: Vec<String> = ms.iter().filter_map(|m| moves(&m.by).map(|t| format!("{} {t}", m.region))).collect();
-            (!regions.is_empty()).then(|| format!("- {}: {}", step_words(c, ms[0].step), regions.join("; ")))
-        })
-        .collect();
+    let line = |m: &Move| moves(&m.by).map(|t| format!("- {} on {}: {t}", step_words(m.control, m.step), m.region));
+    let global: Vec<String> = card.global.iter().filter_map(line).collect();
     if !global.is_empty() {
-        out.push_str("\nGlobal controls (every region at once):\n");
+        out.push_str("\nGlobal controls, over each area:\n");
         out.push_str(&global.join("\n"));
     }
-    let local: Vec<String> =
-        card.local.iter().filter_map(|m| moves(&m.by).map(|t| format!("- {}, {}: {t}", m.region, step_words(m.control, m.step)))).collect();
+    let local: Vec<String> = card.local.iter().filter_map(line).collect();
     if !local.is_empty() {
         out.push_str(
             "\nA mask's controls, in a mask's own units - on a mask covering each area (a new mask inside an area responds \

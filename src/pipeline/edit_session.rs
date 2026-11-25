@@ -139,12 +139,14 @@ impl<'a> EditSession<'a> {
         // Every region the request lists - each area, each mask the start
         // has - and what one step of each tone and colour control moves in
         // it, measured on this photograph.
-        let mut regions: Vec<super::card::Region> =
-            measured.areas.iter().map(|a| super::card::Region { label: format!("\"{}\"", a.name.as_str()), weight: a.weight.clone(), mask: None }).collect();
-        for (i, _) in crate::advisor::controls_text::describe_masks(&start) {
-            let weight = super::coverage_of(&start.masks[i], i, &small, &start);
-            regions.push(super::card::Region { label: format!("mask \"{}\"", start.masks[i].name), weight, mask: Some(i) });
-        }
+        let regions = super::card::regions(
+            measured.areas.iter().map(|a| (format!("\"{}\"", a.name.as_str()), a.weight.clone())).collect(),
+            crate::advisor::controls_text::describe_masks(&start)
+                .into_iter()
+                .map(|(i, _)| (i, format!("mask \"{}\"", start.masks[i].name), super::coverage_of(&start.masks[i], i, &small, &start)))
+                .collect(),
+            &measured.lab,
+        );
         let scratch = std::env::temp_dir().join(format!("autoshade-card-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
         let card = match super::card::measure(&small, &start, &measured.lab, &regions, &scratch) {
             Ok(c) => Some(super::card::card_text(&c)),

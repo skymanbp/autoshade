@@ -1853,16 +1853,23 @@ through `pipeline::edit::EditSession`:
    span and its eleven numbers (`edit::session::mask_lines`) — like an area.
    A RESPONSE CARD (`pipeline::edit::card`) shows what ONE STEP of each tone
    and colour control moves in those numbers, measured on this photograph
-   from its start: each global control over every region, each mask control
+   from its start: each global control over each area, each mask control
    over a probe mask covering each area (a bitmap of the area's weight) and
-   over each mask the start has, in that scope's own units. The controls are
+   over each mask the start has, in that scope's own units. A mask whose
+   coverage reads as an area's in the request (its share and eleven numbers
+   the same at the printed precision — an adjust's mask made for that area)
+   shares the area's line, named for both and stepped as the mask
+   (`card::regions`). The controls are
    the tone and colour kinds of `control_kind::KINDS` that have a probe step
    — the unit the dose moves an engine tool by (`edit_apply::MASK_TOOLS`),
    stepped down at the end of a control's band; the others are named with
    their reason (`card::NOT_MEASURED`: curves, Kelvin, vibrance, the HSL and
-   colour-grade fields, the swatch, which has no move without its hue). A
-   move under one visible step is left out; one render per global control
-   and one per mask control per region. The system text says how the
+   colour-grade fields, the swatch, which has no move without its hue). Each
+   line is one control on one region with all eleven numbers in the order
+   "expect" answers them, one decimal, a number that rounds away printed 0;
+   a line goes only when all eleven round to 0.0 (a display precision,
+   nothing decides on it); one render per global control and one per mask
+   control per region. The system text says how the
    engine uses the answer, as it does: it doses the controls the model set
    (`KNOB_MIN`..`KNOB_MAX` of the change); the tools it brings where the
    model left a control unset (a mask it adds or changes, the globals'
