@@ -123,6 +123,33 @@ fn the_footprints_are_one_sheet_a_panel_per_mask() {
     assert!(super::footprints::footprints(&EditRecipe::default(), &plate, &picture).is_none(), "no mask, no sheet");
 }
 
+/// Round 25: the engine's own mask is reused, not added again. A start
+/// that already has the engine's "AI dose: sky" gets that mask's tools —
+/// one mask of the name, its group pointing at it, its selection kept.
+///
+/// MUTATION: always push a new mask in `add_engine_mask` — the start's
+/// mask and a second one of the same name, and this goes red; leave out a
+/// reused engine mask whose tools sit at 0 (the idle rule for an added one)
+/// — the start's mask is gone and this goes red.
+#[test]
+fn the_engines_own_mask_is_reused_not_added_again() {
+    let sky = crate::recipe::LocalAdjustment {
+        name: "AI dose: sky".into(),
+        mask: serde_json::from_value(serde_json::json!({"kind": "linear", "zero_x": 0.5, "zero_y": 0.6, "full_x": 0.5, "full_y": 0.1})).unwrap(),
+        exposure_ev: -0.2,
+        ..Default::default()
+    };
+    let start = EditRecipe { masks: vec![sky], ..Default::default() };
+    let r = EditReply { look: "x".into(), global: vec![set("exposure_ev", 0.1)], ..Default::default() };
+    let mut applied = edit_apply::apply(&start, &r).unwrap();
+    let g = applied.add_engine_mask("AI dose: sky", "sky", false, "sky").expect("the engine's mask");
+    let edited = applied.dosed(&applied.initial()).unwrap();
+    assert_eq!(edited.masks.iter().filter(|m| m.name == "AI dose: sky").count(), 1, "one mask of the name");
+    assert_eq!(applied.groups[g].mask_index(), Some(0), "the group is the start's mask");
+    assert!(matches!(edited.masks[0].mask, crate::recipe::MaskGeometry::Linear { .. }), "its selection kept");
+    assert!(applied.knobs().iter().any(|k| k.group == g && k.tool), "its tools are free");
+}
+
 /// (c) The held list names the guard that REDUCED a knob: a knob a step
 /// guard held before and the seam guard then halves is listed first for the
 /// seam (the dose line reads the first), the earlier hold after it.

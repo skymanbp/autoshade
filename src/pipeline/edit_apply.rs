@@ -535,21 +535,30 @@ impl Applied {
 
     /// The engine's own mask for an area: an `ai` selection (`what` = sky or
     /// subject, `inverted` for the ground or the background), appended after
-    /// every other mask, with its tools at 0. Its group, or why not.
+    /// every other mask, with its tools at 0 — or, when the start already
+    /// has the engine's mask of that name (a revision continued from a
+    /// develop the engine dosed, an adjust from one), that mask, its tools
+    /// moved from the values it has: one mask of a name, never a second
+    /// (round 24: each round added another "AI dose: sky", and the third
+    /// round's start listed two). Its group, or why not.
     pub fn add_engine_mask(&mut self, name: &str, what: &str, inverted: bool, serves: &str) -> Result<usize, String> {
-        let m = new_mask(name, &json!({"kind": "ai", "what": what}), None, Some(inverted))?;
-        let base = m.clone();
         let masks = obj(&mut self.edited).entry("masks").or_insert_with(|| json!([]));
         let list = masks.as_array_mut().ok_or("the masks are not a list")?;
-        list.push(m);
-        let index = list.len() - 1;
+        let (index, base, added) = match list.iter().position(|m| m["name"] == json!(name)) {
+            Some(i) => (i, list[i].clone(), false),
+            None => {
+                let m = new_mask(name, &json!({"kind": "ai", "what": what}), None, Some(inverted))?;
+                list.push(m.clone());
+                (list.len() - 1, m, true)
+            }
+        };
         self.groups.push(Group {
             kind: GroupKind::Mask(name.to_string()),
             keys: Vec::new(),
             mask_index: Some(index),
             mask_start: Some(base),
-            added: true,
-            new_selection: true,
+            added,
+            new_selection: added,
             resolved: false,
             tools: Vec::new(),
             engine: true,
@@ -816,8 +825,10 @@ impl Applied {
             }
         }
         // The engine's masks come last, so leaving one out shifts no other.
+        // Only a mask the engine ADDED this round is left out when idle: one
+        // the start already had (reused) is the start's, and stays.
         let mut idle: Vec<usize> = (0..self.groups.len())
-            .filter(|&g| self.groups[g].engine)
+            .filter(|&g| self.groups[g].engine && self.groups[g].added)
             .filter(|&g| self.knobs.iter().zip(factors).filter(|(k, _)| k.group == g).all(|(_, f)| f.abs() < 1e-6))
             .filter_map(|g| self.groups[g].mask_index)
             .collect();

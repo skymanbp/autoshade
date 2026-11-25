@@ -2048,7 +2048,9 @@ through `pipeline::edit::EditSession`:
    to a quarter, the picture "barely changed"). A revision starts from the
    first round's dosed develop (`EditSession::continued`): the masks that
    round made, the engine's own among them, are in its start, and its dose
-   measures from that state. The
+   measures from that state; the engine's own mask of an area is reused
+   there, its tools moved from its values, never added a second time
+   (`Applied::add_engine_mask`). The
    DETAIL controls (clarity, texture, dehaze, sharpening, noise reduction)
    are never dosed: area tone numbers see their edge contrast only as a side
    effect, and dosing them by those numbers left clouds rimmed. So
