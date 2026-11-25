@@ -213,6 +213,7 @@ fn every_moved_caller_reports_the_analysis_role_missing_with_only_an_image_key()
             haze: None,
             earlier: &[],
             controls: "",
+            mask_lines: &[],
             masks: &[],
             direction: None,
             adherence: crate::recipe::DirectionAdherence::new(crate::recipe::DirectionAdherence::DEFAULT),

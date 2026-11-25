@@ -96,7 +96,8 @@ and highlights.\n\
 - For an AREA give ABSOLUTE numbers: its line in the request's AREAS is what it measures NOW - start from it and move the \
 numbers you mean to change. An area's look speaks only for the part of the area outside your masks, measured from the \
 start numbers shown: if that part should stay as it is, the look repeats the start.\n\
-- For a MASK, whose pixels nobody has measured yet, give the CHANGE from what it measures now: \"L\" five changes in L* \
+- For a MASK give the CHANGE from what it measures now - a mask the photograph already has is measured under the request's \
+MASKS; a new one is measured once it is cut: \"L\" five changes in L* \
 (+8 clearly brighter, -8 clearly darker, 0 as it is) and each (a*, b*) pair the change in a* and in b* (b* +10 clearly \
 warmer, -10 clearly cooler; a* -10 clearly greener, +10 clearly more magenta).\n\
 - The engine renders your edits, MEASURES each area and mask, lays your change on a mask's measured start, and doses each \

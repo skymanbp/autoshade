@@ -50,6 +50,9 @@ pub struct EditSession<'a> {
     earlier: std::cell::OnceCell<(Vec<edits::MaskEdit>, Vec<String>)>,
     controls: String,
     masks: Vec<String>,
+    /// The start's own masks for the request: each one's line and what it
+    /// measures over its coverage ([`mask_lines`]).
+    mask_lines: Vec<String>,
     frame_jpeg: Vec<u8>,
     notes: Vec<Note>,
     rounds: Cell<usize>,
@@ -129,6 +132,7 @@ impl<'a> EditSession<'a> {
             references.iter().filter_map(|r| r.areas.as_deref().map(|a| (r.weight, a))).collect();
         let targets = super::reference_targets(&measured.looks, &weighed, req.strength.get());
         let (controls, masks) = crate::advisor::controls_text::describe(&start);
+        let mask_lines = mask_lines(&start, &small, &measured.lab, start_small.width() as usize);
         let spans = measured.areas.iter().map(|a| span_of(&a.weight, start_small.width() as usize)).collect();
         let edge = super::super::ADVISOR_PREVIEW_EDGE;
         let frame_jpeg = super::jpeg_of(&crate::render::thumbnail(&frame, edge, edge))?;
@@ -151,6 +155,7 @@ impl<'a> EditSession<'a> {
             targets,
             controls,
             masks,
+            mask_lines,
             spans,
             haze,
             earlier: std::cell::OnceCell::new(),
@@ -198,6 +203,7 @@ impl<'a> EditSession<'a> {
             spans: &self.spans,
             haze: self.haze.as_ref().map(|(_, s)| *s),
             controls: &self.controls,
+            mask_lines: &self.mask_lines,
             masks: &self.masks,
             earlier: match (&revision, self.earlier.get()) {
                 (Some(_), Some((_, names))) => names,
@@ -851,6 +857,22 @@ fn body_at(inside: &[bool], outside: &[bool], w: usize, h: usize, px: usize, py:
 
 /// Where a weight is at least a half, as `[left, top, right, bottom]` in
 /// 0..1 of the frame (`None` when nowhere).
+/// The start's own masks as the request lists them: each one's line
+/// (`controls_text::describe_masks`) and what it measures over its coverage
+/// as the render applies it, its share and its span - measured like an
+/// area, so the model states a mask's change from numbers it has seen.
+pub(crate) fn mask_lines(start: &EditRecipe, plate: &crate::render::Plate, start_lab: &[[f32; 3]], width: usize) -> Vec<String> {
+    crate::advisor::controls_text::describe_masks(start)
+        .into_iter()
+        .map(|(i, line)| {
+            let cov = super::coverage_of(&start.masks[i], i, plate, start);
+            let look = crate::advisor::look::measure(start_lab, &cov);
+            let span = span_of(&cov, width).map_or_else(String::new, |s| format!("; it spans x {:.2}-{:.2}, y {:.2}-{:.2} of the frame", s[0], s[2], s[1], s[3]));
+            format!("- {line}; it measures {}{span}", edits::measured_words(&look, "the frame"))
+        })
+        .collect()
+}
+
 fn span_of(weight: &[f32], width: usize) -> Option<[f32; 4]> {
     let height = weight.len() / width.max(1);
     let (mut l, mut t, mut r, mut b) = (usize::MAX, usize::MAX, 0usize, 0usize);

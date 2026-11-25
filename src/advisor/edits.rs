@@ -146,8 +146,12 @@ pub struct EditAsk<'a> {
     /// The haze's span: featureless air between the sky's selection and the
     /// land below it, which a mask may leave out (`pipeline::edit_haze`).
     pub haze: Option<[f32; 4]>,
-    /// The start's controls, compact (`controls_text::describe`).
+    /// The start's global controls, compact (`controls_text::describe`).
     pub controls: &'a str,
+    /// The start's own masks, one line each: its selection, its adjustments
+    /// and what it measures (`controls_text::describe_masks` and the
+    /// session's measurement).
+    pub mask_lines: &'a [String],
     /// The start's masks an edit may change or remove, by name.
     pub masks: &'a [String],
     /// On a revision, the masks the first round added: the revision may add
@@ -270,8 +274,14 @@ fn one_decimal(v: &[f32]) -> String {
 
 /// One area's numbers as a request states them.
 pub(crate) fn area_line(name: &str, a: &AreaLook, of: &str) -> String {
+    format!("\"{name}\" {}", measured_words(a, of))
+}
+
+/// What a region measures, as a request states it: its share, L* at the
+/// five anchors and the mean (a*, b*) of its three bands.
+pub(crate) fn measured_words(a: &AreaLook, of: &str) -> String {
     format!(
-        "\"{name}\" ({:.0}% of {of}): L* at the 2/25/50/75/98% tonal anchors {}; mean (a*, b*) of its shadows {}, midtones {}, highlights {}",
+        "({:.0}% of {of}): L* at the 2/25/50/75/98% tonal anchors {}; mean (a*, b*) of its shadows {}, midtones {}, highlights {}",
         a.share * 100.0,
         one_decimal(&a.l),
         one_decimal(&a.ab[0]),
@@ -435,6 +445,10 @@ it is kept out of it, so light or colour meant for the land lands on it, not on 
 (\"exclude\": \"haze\" leaves out the sky and the haze together, for a mask you mean to keep off both.)",
             s[0], s[2], s[1], s[3]
         ));
+    }
+    if !ask.mask_lines.is_empty() {
+        text.push_str("\n\nMASKS the photograph already has, each with its selection, its adjustments and what it measures NOW in IMAGE 1:\n");
+        text.push_str(&ask.mask_lines.join("\n"));
     }
     let mut frames = vec![VisionFrame { b64: b64(ask.frame_jpeg), detail: "high" }];
     if !ask.shown.is_empty() {

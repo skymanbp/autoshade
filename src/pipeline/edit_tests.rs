@@ -18,6 +18,35 @@ fn as_dumped(text: &str, r: &mut EditReply) {
     }
 }
 
+/// The start's own mask is listed with what it measures over its coverage
+/// as the render applies it - its share, its span and its eleven numbers -
+/// like an area.
+///
+/// MUTATION: measure the mask over the whole frame — the share reads 100 %
+/// and the share assertion goes red.
+#[test]
+fn an_existing_mask_is_listed_with_what_it_measures() {
+    let (w, h) = (64u32, 48u32);
+    let plate = crate::render::Plate::baked(image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, _| {
+        let v = (40 + x * 2) as u8;
+        image::Rgb([v, v, v])
+    })));
+    let mask = LocalAdjustment {
+        name: "left".into(),
+        exposure_ev: -0.5,
+        mask: MaskGeometry::Radial { top: 0.0, left: 0.0, bottom: 1.0, right: 0.5, feather: 0.0, roundness: 0.0, flipped: false, angle: 0.0, midpoint: 0.5, mask_version: 2 },
+        ..LocalAdjustment::default()
+    };
+    let start = EditRecipe { masks: vec![mask.clone()], ..EditRecipe::default() };
+    let lab = crate::advisor::look::lab_of_image(&crate::render::develop_preview(&plate, &start).to_rgb8());
+    let lines = session::mask_lines(&start, &plate, &lab, w as usize);
+    let look = crate::advisor::look::measure(&lab, &coverage_of(&mask, 0, &plate, &start));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("- mask \"left\" (radial") && lines[0].contains("exposure_ev -0.50"), "{}", lines[0]);
+    assert!(look.share < 0.6 && lines[0].contains(&format!("it measures ({:.0}% of the frame)", look.share * 100.0)), "{}", lines[0]);
+    assert!(lines[0].contains(&format!("{:.1}", look.l[2])) && lines[0].contains("it spans x 0.00-0.5"), "{}", lines[0]);
+}
+
 fn set(control: &str, value: f32) -> SetValue {
     SetValue { control: control.into(), value }
 }

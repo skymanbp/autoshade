@@ -28,6 +28,7 @@ fn whole(req: &VisionRequest) -> String {
 
 fn ask<'a>(controls: &'a str, masks: &'a [String], areas: &'a [(AreaName, AreaLook)]) -> EditAsk<'a> {
     EditAsk {
+        mask_lines: &[],
         frame_jpeg: b"jpeg",
         adjusting: true,
         areas,
@@ -56,8 +57,11 @@ fn ask<'a>(controls: &'a str, masks: &'a [String], areas: &'a [(AreaName, AreaLo
 fn the_request_carries_the_brief_and_the_controls_and_no_recipe_json() {
     let start = worked_start();
     let (controls, masks) = crate::advisor::controls_text::describe(&start);
+    let mask_lines: Vec<String> = crate::advisor::controls_text::describe_masks(&start).into_iter().map(|(_, l)| format!("- {l}")).collect();
     let areas = [(AreaName::Sky, look(70.0)), (AreaName::Ground, look(40.0))];
-    let req = edit_request(&ask(&controls, &masks, &areas));
+    let mut a = ask(&controls, &masks, &areas);
+    a.mask_lines = &mask_lines;
+    let req = edit_request(&a);
     let t = &req.instruction;
     assert!(t.contains("THE BRIEF - the photographer's request for this picture: \"darken the sky, make the sign stand out\""), "{t}");
     assert!(t.contains("- exposure_ev 0.35") && t.contains("- contrast 12") && t.contains("- hsl.saturation.blue -20"), "{t}");

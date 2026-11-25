@@ -125,9 +125,18 @@ fn mask_line(m: &LocalAdjustment) -> String {
     format!("mask \"{}\" ({}): {adj}", m.name, selection(m))
 }
 
-/// The start's controls for the edit request, and the names of the masks an
-/// edit may change or remove (every mask but a reverse fit's zones, by its
-/// first occurrence). Kept-as-is state is named, never spelled out.
+/// Each mask an edit may change or remove (every mask but a reverse fit's
+/// zones), with its index among the recipe's masks: `mask "name" (its
+/// selection): its adjustments`. The request lists them under MASKS, each
+/// with what it measures.
+pub fn describe_masks(r: &EditRecipe) -> Vec<(usize, String)> {
+    r.masks.iter().enumerate().filter(|(_, m)| !is_fit_zone(m)).map(|(i, m)| (i, mask_line(m))).collect()
+}
+
+/// The start's global controls for the edit request (its masks are
+/// [`describe_masks`]), and the names of the masks an edit may change or
+/// remove (every mask but a reverse fit's zones, by its first occurrence).
+/// Kept-as-is state is named, never spelled out.
 pub fn describe(r: &EditRecipe) -> (String, Vec<String>) {
     let mut lines: Vec<String> = Vec::new();
     globals(r, &mut lines);
@@ -138,7 +147,6 @@ pub fn describe(r: &EditRecipe) -> (String, Vec<String>) {
             zones += 1;
             continue;
         }
-        lines.push(mask_line(m));
         if !m.name.is_empty() && !names.contains(&m.name) {
             names.push(m.name.clone());
         }

@@ -1846,7 +1846,10 @@ through `pipeline::edit::EditSession`:
    rationale only for an area that had a target). Each control the model may
    set goes with its catalogue purpose (`catalogue::Control::purpose`; the
    vignette and grain, the calibration and the black-and-white mix one
-   grouped line each). The request gives each
+   grouped line each). Each mask the start already has is listed with what
+   it measures over its coverage as the render applies it — its share, its
+   span and its eleven numbers (`edit::session::mask_lines`) — like an area.
+   The request gives each
    area's span in the frame and the scale of the numbers
    (`advisor::edits_words::scale`: the chroma a grey, a tint, a named colour
    and paint read at, and the chroma a named colour needs at the strength). A clause bound to a place or an object
@@ -1916,8 +1919,9 @@ through `pipeline::edit::EditSession`:
    look, in absolute numbers beside the area's measured start the request
    shows; a mask: its stated CHANGE — five dL*, three (da*, db*) — laid on
    its measured start over its coverage (`edit::changed`; `Expect::change`):
-   the model never saw a mask's region measured, and its absolute guesses
-   ran against its own controls. A stated NUMBER — any of the eleven alike
+   a new mask's region is measured only once it is cut, and absolute
+   guesses ran against the model's own controls; an existing mask's numbers
+   are in the request. A stated NUMBER — any of the eleven alike
    — that the stating group's OWN edits, as answered and measured by
    themselves (every other group's knobs at 0), move AWAY from it by one
    visible step or more LEAVES the dose (`edit::against_own`;
