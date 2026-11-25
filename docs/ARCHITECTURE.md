@@ -2081,7 +2081,10 @@ through `pipeline::edit::EditSession`:
    refused, so is one that lets a reply mask's luminance or colour range
    take in more than `SPILL_MAX` (10 %) beyond what it selected as answered
    (the range reads the developed pixels, so darkening the globals moves
-   it), and `dose::hold_haloes` halves a mask's knobs while its edits
+   it), and `dose::hold_haloes` halves a mask's knobs — the one way a
+   reply's knob ends below what it answered, named in the held list; the
+   clipping, spill and progress guards only hold a knob where it stands —
+   while its edits
    change the ring just outside it by more than `HALO_RING_DE_MAX` (1.0 ΔE)
    or leave a SEAM (`dose::seam_step`: its edit differing by more than
    `SEAM_MAX` (6 ΔE), averaged over its whole contour, between the two sides

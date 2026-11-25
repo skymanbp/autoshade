@@ -141,3 +141,35 @@ fn a_held_number_its_own_edits_move_leaves_the_look() {
     assert_eq!(bound.len(), 1, "the hint binds the midtones");
     assert!(super::against_own(&start, &g.goal, &own).contains(&2), "the bound hold its own edits move leaves too");
 }
+
+/// Rule 4: a technical-damage guard keeps its power to reduce a reply's
+/// control, and names it. A mask cut hard across a featureless frame and
+/// lifted a stop and a half leaves a seam where the picture has no edge:
+/// `dose::hold_haloes` halves its knob below what the reply answered and
+/// says so in the held list — the one way a knob ends below x1.
+///
+/// MUTATION: drop the halving from `dose::hold_haloes` — the knob stays at
+/// x1 and the first assertion goes red; halve without naming the guard —
+/// the second goes red.
+#[test]
+fn a_damage_guard_still_holds_a_control_back_and_names_it() {
+    let (w, h) = (96u32, 64u32);
+    let plate = crate::render::Plate::baked(image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(w, h, image::Rgb([110, 110, 110]))));
+    let render = |rc: &EditRecipe| -> anyhow::Result<image::DynamicImage> { Ok(crate::render::develop_preview(&plate, rc)) };
+    let start = EditRecipe::default();
+    let hard = MaskEdit { mask: Some(serde_json::json!({"kind": "linear", "zero_x": 0.5, "zero_y": 0.5, "full_x": 0.5, "full_y": 0.49})), ..whole_mask("top", vec![set("exposure_ev", 1.5)]) };
+    let r = EditReply { look: "x".into(), masks: vec![hard], ..Default::default() };
+    let applied = edit_apply::apply(&start, &r).unwrap();
+    let g = applied.groups.iter().position(|x| matches!(&x.kind, edit_apply::GroupKind::Mask(_))).unwrap();
+    let edited = applied.dosed(&applied.initial()).unwrap();
+    let i = applied.groups[g].mask_index().unwrap();
+    let cov = super::coverage_of(&edited.masks[i], i, &plate, &edited);
+    assert!(cov.iter().any(|&c| c >= 0.5) && cov.iter().any(|&c| c < 0.5), "the premise: the cut crosses the frame");
+    let start_lab = look::lab_of_image(&render(&start).unwrap().to_rgb8());
+    let weights = vec![cov.clone()];
+    let mut d = dose::dose(&applied, &[], &start_lab, &dose::Guards::plain(&weights), &render, dose::Stage::own(&applied)).unwrap();
+    dose::hold_haloes(&applied, &[], &mut d, &[(g, cov)], (w as usize, h as usize), &render).unwrap();
+    let k = applied.knobs().iter().position(|k| k.key == "exposure_ev").unwrap();
+    assert!(d.factors[k] < 1.0, "the seam guard holds the lift back: x{}", d.factors[k]);
+    assert!(d.held.iter().any(|(h, why)| *h == k && why.contains("seam")), "and names it: {:?}", d.held);
+}
