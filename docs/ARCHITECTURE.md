@@ -1849,6 +1849,18 @@ through `pipeline::edit::EditSession`:
    grouped line each). Each mask the start already has is listed with what
    it measures over its coverage as the render applies it — its share, its
    span and its eleven numbers (`edit::session::mask_lines`) — like an area.
+   A RESPONSE CARD (`pipeline::edit::card`) shows what ONE STEP of each tone
+   and colour control moves in those numbers, measured on this photograph
+   from its start: each global control over every region, each mask control
+   over a probe mask covering each area (a bitmap of the area's weight) and
+   over each mask the start has, in that scope's own units. The controls are
+   the tone and colour kinds of `control_kind::KINDS` that have a probe step
+   — the unit the dose moves an engine tool by (`edit_apply::MASK_TOOLS`),
+   stepped down at the end of a control's band; the others are named with
+   their reason (`card::NOT_MEASURED`: curves, Kelvin, vibrance, the HSL and
+   colour-grade fields, the swatch, which has no move without its hue). A
+   move under one visible step is left out; one render per global control
+   and one per mask control per region.
    The request gives each
    area's span in the frame and the scale of the numbers
    (`advisor::edits_words::scale`: the chroma a grey, a tint, a named colour

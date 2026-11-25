@@ -53,6 +53,9 @@ pub struct EditSession<'a> {
     /// The start's own masks for the request: each one's line and what it
     /// measures over its coverage ([`mask_lines`]).
     mask_lines: Vec<String>,
+    /// The RESPONSE CARD measured on the start ([`super::card`]), as the
+    /// request states it; `None` when it could not be measured.
+    card: Option<String>,
     frame_jpeg: Vec<u8>,
     notes: Vec<Note>,
     rounds: Cell<usize>,
@@ -133,6 +136,23 @@ impl<'a> EditSession<'a> {
         let targets = super::reference_targets(&measured.looks, &weighed, req.strength.get());
         let (controls, masks) = crate::advisor::controls_text::describe(&start);
         let mask_lines = mask_lines(&start, &small, &measured.lab, start_small.width() as usize);
+        // Every region the request lists - each area, each mask the start
+        // has - and what one step of each tone and colour control moves in
+        // it, measured on this photograph.
+        let mut regions: Vec<super::card::Region> =
+            measured.areas.iter().map(|a| super::card::Region { label: format!("\"{}\"", a.name.as_str()), weight: a.weight.clone(), mask: None }).collect();
+        for (i, _) in crate::advisor::controls_text::describe_masks(&start) {
+            let weight = super::coverage_of(&start.masks[i], i, &small, &start);
+            regions.push(super::card::Region { label: format!("mask \"{}\"", start.masks[i].name), weight, mask: Some(i) });
+        }
+        let scratch = std::env::temp_dir().join(format!("autoshade-card-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
+        let card = match super::card::measure(&small, &start, &measured.lab, &regions, &scratch) {
+            Ok(c) => Some(super::card::card_text(&c)),
+            Err(e) => {
+                crate::diag::Diag::about(crate::diag::stderr(), raw).warn(format!("the response card could not be measured ({e:#})"));
+                None
+            }
+        };
         let spans = measured.areas.iter().map(|a| span_of(&a.weight, start_small.width() as usize)).collect();
         let edge = super::super::ADVISOR_PREVIEW_EDGE;
         let frame_jpeg = super::jpeg_of(&crate::render::thumbnail(&frame, edge, edge))?;
@@ -156,6 +176,7 @@ impl<'a> EditSession<'a> {
             controls,
             masks,
             mask_lines,
+            card,
             spans,
             haze,
             earlier: std::cell::OnceCell::new(),
@@ -204,6 +225,7 @@ impl<'a> EditSession<'a> {
             haze: self.haze.as_ref().map(|(_, s)| *s),
             controls: &self.controls,
             mask_lines: &self.mask_lines,
+            card: self.card.as_deref(),
             masks: &self.masks,
             earlier: match (&revision, self.earlier.get()) {
                 (Some(_), Some((_, names))) => names,

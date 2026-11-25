@@ -29,6 +29,7 @@ fn whole(req: &VisionRequest) -> String {
 fn ask<'a>(controls: &'a str, masks: &'a [String], areas: &'a [(AreaName, AreaLook)]) -> EditAsk<'a> {
     EditAsk {
         mask_lines: &[],
+        card: None,
         frame_jpeg: b"jpeg",
         adjusting: true,
         areas,

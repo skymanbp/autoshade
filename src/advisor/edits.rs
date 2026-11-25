@@ -152,6 +152,9 @@ pub struct EditAsk<'a> {
     /// and what it measures (`controls_text::describe_masks` and the
     /// session's measurement).
     pub mask_lines: &'a [String],
+    /// The RESPONSE CARD measured on the start (`pipeline::edit::card`):
+    /// what one step of each tone and colour control moves, per region.
+    pub card: Option<&'a str>,
     /// The start's masks an edit may change or remove, by name.
     pub masks: &'a [String],
     /// On a revision, the masks the first round added: the revision may add
@@ -477,6 +480,10 @@ hue or brightness.",
     if let Some(t) = targets_paragraph(ask.targets, ask.strength) {
         text.push_str("\n\n");
         text.push_str(&t);
+    }
+    if let Some(card) = ask.card {
+        text.push_str("\n\n");
+        text.push_str(card);
     }
     if let Some(rev) = &ask.revision {
         let image = frames.len() + 1;
