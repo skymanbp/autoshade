@@ -2054,8 +2054,12 @@ through `pipeline::edit::EditSession`:
    effect, and dosing them by those numbers left clouds rimmed. So
    two global knobs that move the sky and the ground differently are set
    apart, and a knob held at its range's end stops responding while the
-   others take over. A step a guard refuses at every length holds the knob
-   that moved the picture most and solves the rest again;
+   others take over. A step a guard refuses at every length holds a knob
+   and solves the rest again: the clipping and the range guards hold the
+   knob whose own measured response (its probe that round, along its part
+   of the step) does most of what the guard refused — none doing any of it,
+   the solve ends — and the progress guard the knob that moved the picture
+   most;
 7. a goal the reply's own knobs leave with a number still a visible step
    or more from where the dose aims it (`Dosed::open`; a number that stands
    past its look does not count) gets the engine's TOOLS, brought only
@@ -2092,13 +2096,18 @@ through `pipeline::edit::EditSession`:
    a* b*: `dose::tool_answers`). No mask carries a curve the dose could solve
    point by point, so no curve is a tool; an engine mask
    whose tools all stay at 0 is not written, and no control the start had or
-   a mask the reply only changed ever gains a tool. A step that clips more
-   than `CLIP_GROWTH_MAX` of a region beyond the model's own edit is
-   refused, so is one that lets a reply mask's luminance or colour range
+   a mask the reply only changed ever gains a tool. A step that loses more
+   than `CLIP_GROWTH_MAX` of a region's detail to clipping beyond the
+   model's own edit is refused — a pixel already at that end in the start of
+   this edit, or inside a region whose look asks for that end (its black or
+   white point within one visible step of `CLIP_BLACK` / `CLIP_WHITE`), loses
+   nothing (`dose::clip_exempt`; the aurora of round 23 read the trees going
+   black, as asked, as damage) — so is one that lets a reply mask's luminance or colour range
    take in more than `SPILL_MAX` (10 %) beyond what it selected as answered
    (the range reads the developed pixels, so darkening the globals moves
    it), and `dose::hold_haloes` halves a mask's knobs — the one way a
-   reply's knob ends below what it answered, named in the held list; the
+   reply's knob ends below what it answered, named first for that knob in
+   the held list, before any hold a step guard made earlier; the
    clipping, spill and progress guards only hold a knob where it stands —
    while its edits
    change the ring just outside it by more than `HALO_RING_DE_MAX` (1.0 ΔE)

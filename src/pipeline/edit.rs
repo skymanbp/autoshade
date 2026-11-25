@@ -635,3 +635,7 @@ mod round20_tests;
 #[cfg(test)]
 #[path = "edit_round22_tests.rs"]
 mod round22_tests;
+
+#[cfg(test)]
+#[path = "edit_round24_tests.rs"]
+mod round24_tests;

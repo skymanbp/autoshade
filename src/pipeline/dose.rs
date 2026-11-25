@@ -94,10 +94,18 @@ pub const MODEL_RIDGE: f64 = 0.25;
 pub const TOOL_RIDGE: f64 = 4.0;
 
 /// The clipping guard: a dose may not leave more than this share of a
-/// region's pixels newly clipped (L* ≥ 99 or ≤ 1) beyond what the model's own
-/// edits clipped there. One percent of a region at 640 px is a few specular
-/// points; a blown slab is many times that.
+/// region's detail lost to clipping ([`CLIP_BLACK`], [`CLIP_WHITE`]) beyond
+/// what the model's own edits lost there. One percent of a region at 640 px
+/// is a few specular points; a blown slab is many times that. A pixel already
+/// at that end in the start of this edit, or inside a region whose look asks
+/// for that end, loses nothing ([`clip_exempt`]).
 pub const CLIP_GROWTH_MAX: f32 = 0.01;
+
+/// L* at or under this is clipped black: no detail is left there.
+pub const CLIP_BLACK: f32 = 1.0;
+
+/// L* at or over this is clipped white.
+pub const CLIP_WHITE: f32 = 99.0;
 
 /// The halo guard: the mean CIE76 change a mask's edits make in the ring
 /// just outside it (2-6 % of the frame width beyond its half-coverage
@@ -405,7 +413,7 @@ pub struct Dosed {
     /// Per goal: a number still one visible step or more from where the
     /// dose aims it ([`aim`]) — the goals the engine's tools are brought for.
     pub open: Vec<bool>,
-    /// Per group: the clipped share allowed.
+    /// Per group: the share of its detail the clipping may take ([`lost_share`]).
     pub allowance: Vec<f32>,
 }
 
@@ -563,15 +571,55 @@ pub fn distance(start: &AreaLook, goal: &AreaStatement) -> f32 {
     s.iter().zip(&g).map(|(a, b)| (a - b) * (a - b)).sum::<f32>().sqrt()
 }
 
-fn clipped_share(lab: &[[f32; 3]], weight: &[f32]) -> f32 {
+/// Per end (0 black, 1 white) and pixel, how far a clip there is NOT detail
+/// lost, 0..1: the pixel was at that end in the start of this edit (`start_lab`),
+/// or it lies in a goal whose look asks for that end — its black point (its
+/// white point) within one visible step ([`GOAL_MIN_DISTANCE`]) of the clip,
+/// a number that has not left the look — by that goal's weight. The aurora of
+/// round 23: half the trees were black in the start and their look asked for
+/// black, and the guard read the rest going black as damage.
+pub(crate) fn clip_exempt(start_lab: &[[f32; 3]], goals: &[Goal]) -> [Vec<f32>; 2] {
+    let asks = |g: &Goal, end: usize| {
+        let s = stated(&g.goal);
+        if end == 0 { !g.left[0] && s[0] - CLIP_BLACK < GOAL_MIN_DISTANCE } else { !g.left[4] && CLIP_WHITE - s[4] < GOAL_MIN_DISTANCE }
+    };
+    std::array::from_fn(|end| {
+        let asking: Vec<&Goal> = goals.iter().filter(|g| asks(g, end)).collect();
+        start_lab
+            .iter()
+            .enumerate()
+            .map(|(p, px)| {
+                let at = if end == 0 { px[0] <= CLIP_BLACK } else { px[0] >= CLIP_WHITE };
+                if at { 1.0 } else { asking.iter().map(|g| g.weight.get(p).copied().unwrap_or(0.0)).fold(0.0f32, f32::max).clamp(0.0, 1.0) }
+            })
+            .collect()
+    })
+}
+
+/// The share of a region (`weight`) whose detail `lab` loses to clipping:
+/// each clipped pixel counted by how far it is not exempt ([`clip_exempt`]).
+pub(crate) fn lost_share(lab: &[[f32; 3]], weight: &[f32], exempt: &[Vec<f32>; 2]) -> f32 {
     let (mut c, mut t) = (0.0f64, 0.0f64);
-    for (p, &w) in lab.iter().zip(weight) {
+    for (p, (px, &w)) in lab.iter().zip(weight).enumerate() {
         t += f64::from(w);
-        if p[0] >= 99.0 || p[0] <= 1.0 {
-            c += f64::from(w);
-        }
+        let end = if px[0] <= CLIP_BLACK {
+            0
+        } else if px[0] >= CLIP_WHITE {
+            1
+        } else {
+            continue;
+        };
+        c += f64::from(w * (1.0 - exempt[end].get(p).copied().unwrap_or(0.0)));
     }
     if t > 0.0 { (c / t) as f32 } else { 0.0 }
+}
+
+/// What a step refused by the clipping or the range guard broke.
+enum Broke {
+    /// The groups whose lost detail passed their allowance.
+    Clip(Vec<usize>),
+    /// The ranged masks (indices into [`Guards::ranged`]) that spread.
+    Range(Vec<usize>),
 }
 
 /// One evaluated dose.
@@ -707,10 +755,8 @@ pub fn dose(
         }
         Ok(Eval { recipe, lab, now, err })
     };
-    let clip_growth = |lab: &[[f32; 3]], g: usize| {
-        let w = &guards.weights[g];
-        clipped_share(lab, w) - clipped_share(start_lab, w)
-    };
+    let exempt = clip_exempt(start_lab, goals);
+    let lost = |lab: &[[f32; 3]], g: usize| lost_share(lab, &guards.weights[g], &exempt);
     let mut x = stage.from.clone();
     let mut cur = eval(&x)?;
     let numbers = |v: [f32; 11]| v.iter().map(|x| format!("{x:.1}")).collect::<Vec<_>>().join(" ");
@@ -726,7 +772,7 @@ pub fn dose(
     // dose aims it.
     let open = |e: &Eval| goals.iter().zip(&e.now).map(|(g, m)| !misses(&seen(g, &g.start), m, &aim(g)).is_empty()).collect::<Vec<bool>>();
     let on_target = |e: &Eval| !open(e).contains(&true);
-    let allowance = stage.allowance.unwrap_or_else(|| (0..n).map(|g| clip_growth(&cur.lab, g).max(0.0) + CLIP_GROWTH_MAX).collect());
+    let allowance = stage.allowance.unwrap_or_else(|| (0..n).map(|g| lost(&cur.lab, g) + CLIP_GROWTH_MAX).collect());
     let mut held: Vec<(usize, &'static str)> = Vec::new();
     let mut renders = 1usize;
     let free: Vec<usize> = (0..x.len()).filter(|&k| stage.free.get(k).copied().unwrap_or(false)).collect();
@@ -746,7 +792,11 @@ pub fn dose(
             let target: Vec<f32> = goals.iter().flat_map(|g| stated(&aim(g))).collect();
             let r: Vec<f64> = target.iter().zip(&base).map(|(t, b)| f64::from(t - b)).collect();
             // Each free knob's response, a step further (back, at its end).
+            // Each kept knob's probe, for the guards: its unit, the detail
+            // it loses per group and its recipe (what a ranged mask selects
+            // under it).
             let (mut jac, mut cols) = (Vec::new(), Vec::new());
+            let mut probes: Vec<(f32, Vec<f32>, EditRecipe)> = Vec::new();
             for &k in &free {
                 let (lo, hi) = applied.bounds(k);
                 let unit = if applied.knobs()[k].tool { 1.0 } else { 0.5 };
@@ -777,6 +827,7 @@ pub fn dose(
                 if col.iter().any(|v| v.abs() > 1e-4) {
                     jac.push(col);
                     cols.push(k);
+                    probes.push((h, (0..n).map(|g| lost(&e.lab, g)).collect(), e.recipe));
                 }
             }
             if cols.is_empty() {
@@ -819,6 +870,7 @@ pub fn dose(
                 step.iter_mut().for_each(|s| *s = (f64::from(*s) / reach) as f32);
             }
             let (mut accepted, mut guarded) = (false, None::<&'static str>);
+            let mut broke: Option<Broke> = None;
             for t in [1.0f32, 0.5, 0.25] {
                 let next: Vec<f32> = x.iter().zip(&step).enumerate().map(|(k, (a, s))| (a + t * s).clamp(round_bounds(k).0.min(*a), round_bounds(k).1.max(*a))).collect();
                 if next.iter().zip(&x).all(|(a, b)| (a - b).abs() <= 1e-4) {
@@ -826,7 +878,8 @@ pub fn dose(
                 }
                 let e = eval(&next)?;
                 renders += 1;
-                let clips = (0..n).any(|g| clip_growth(&e.lab, g) > allowance[g]);
+                let clipped: Vec<usize> = (0..n).filter(|&g| lost(&e.lab, g) > allowance[g]).collect();
+                let clips = !clipped.is_empty();
                 if trace {
                     // Each step tried: the miss, each goal's distance from
                     // its look before and after it (and at the stage's
@@ -871,9 +924,15 @@ pub fn dose(
                     guarded = guarded.or(Some("a goal losing ground"));
                     continue;
                 }
-                let spills = guards.ranged.iter().any(|(g, answered)| spill(answered, &(guards.select)(*g, &e.recipe)) > SPILL_MAX);
-                if clips || spills {
+                let spread: Vec<usize> = (0..guards.ranged.len())
+                    .filter(|&m| {
+                        let (g, answered) = &guards.ranged[m];
+                        spill(answered, &(guards.select)(*g, &e.recipe)) > SPILL_MAX
+                    })
+                    .collect();
+                if clips || !spread.is_empty() {
                     guarded = Some(if clips { "clipping" } else { "a mask's range taking in more of the picture" });
+                    broke = Some(if clips { Broke::Clip(clipped) } else { Broke::Range(spread) });
                     continue;
                 }
                 if e.err < cur.err {
@@ -886,9 +945,47 @@ pub fn dose(
             if accepted {
                 rounds += 1;
             } else if let Some(why) = guarded {
-                // The knob that moves the picture most in the refused step.
-                let size = |i: usize| f64::from(step[cols[i]].abs()) * jac[i].iter().map(|v| v * v).sum::<f64>().sqrt();
-                let Some(worst) = (0..cols.len()).max_by(|&a, &b| size(a).total_cmp(&size(b))) else { break };
+                let worst = match &broke {
+                    // The clipping and the range guards hold the knob whose
+                    // own measured response (its probe this round, along its
+                    // part of the step) does most of what the guard refused;
+                    // a knob whose response does none of it is not held for
+                    // it, and with none to hold the solve ends. Holding the
+                    // largest mover held the aurora's own green for the
+                    // trees' blacks (round 23).
+                    Some(b) => {
+                        let cur_lost: Vec<f32> = (0..n).map(|g| lost(&cur.lab, g)).collect();
+                        let cur_spill: Vec<f32> = guards.ranged.iter().map(|(g, answered)| spill(answered, &(guards.select)(*g, &cur.recipe))).collect();
+                        let caused = |i: usize| -> f64 {
+                            let (h, lost_at, recipe) = &probes[i];
+                            let rate: f64 = match b {
+                                Broke::Clip(gs) => gs.iter().map(|&g| f64::from(lost_at[g] - cur_lost[g])).sum(),
+                                Broke::Range(ms) => ms
+                                    .iter()
+                                    .map(|&m| {
+                                        let (g, answered) = &guards.ranged[m];
+                                        f64::from(spill(answered, &(guards.select)(*g, recipe)) - cur_spill[m])
+                                    })
+                                    .sum(),
+                            };
+                            rate / f64::from(*h) * f64::from(step[cols[i]])
+                        };
+                        let causes: Vec<(usize, f64)> = (0..cols.len()).map(|i| (i, caused(i))).collect();
+                        if trace {
+                            let named: Vec<String> = causes.iter().map(|&(i, c)| format!("{} {c:.4}", applied.knobs()[cols[i]].key)).collect();
+                            eprintln!("dose refused by {why}: each knob's part, by its own response: {}", named.join(", "));
+                        }
+                        let Some(i) = causes.iter().filter(|(_, c)| *c > 0.0).max_by(|a, b| a.1.total_cmp(&b.1)).map(|&(i, _)| i) else { break };
+                        i
+                    }
+                    // The progress guard: the knob that moves the picture
+                    // most in the refused step.
+                    None => {
+                        let size = |i: usize| f64::from(step[cols[i]].abs()) * jac[i].iter().map(|v| v * v).sum::<f64>().sqrt();
+                        let Some(i) = (0..cols.len()).max_by(|&a, &b| size(a).total_cmp(&size(b))) else { break };
+                        i
+                    }
+                };
                 let k = cols[worst];
                 free.retain(|&f| f != k);
                 held.push((k, why));
@@ -1183,10 +1280,15 @@ pub fn hold_haloes(
                 dosed.factors[k] *= 0.5;
             }
             changed = true;
+            // The guard that REDUCED the knob is named first for it; a hold
+            // a step guard made before (it only kept the knob from rising)
+            // stays after it. The aurora of round 23 read "held by clipping"
+            // for knobs the seam guard had halved.
             for &k in &mine {
-                if !dosed.held.iter().any(|(h, _)| *h == k) {
-                    dosed.held.push((k, why));
-                }
+                let before: Vec<(usize, &'static str)> = dosed.held.iter().filter(|(h, w)| *h == k && *w != why).copied().collect();
+                dosed.held.retain(|(h, _)| *h != k);
+                dosed.held.push((k, why));
+                dosed.held.extend(before);
             }
         }
     }
