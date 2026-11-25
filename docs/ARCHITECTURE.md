@@ -1860,7 +1860,14 @@ through `pipeline::edit::EditSession`:
    their reason (`card::NOT_MEASURED`: curves, Kelvin, vibrance, the HSL and
    colour-grade fields, the swatch, which has no move without its hue). A
    move under one visible step is left out; one render per global control
-   and one per mask control per region.
+   and one per mask control per region. The system text says how the
+   engine uses the answer, as it does: it doses the controls the model set
+   (`KNOB_MIN`..`KNOB_MAX` of the change); the tools it brings where the
+   model left a control unset (a mask it adds or changes, the globals'
+   tone-region controls where the start leaves them neutral, its own sky
+   mask), so the model sets what carries its intent and leaves the rest
+   free; and that a stated number its own edits push the other way leaves,
+   that number alone.
    The request gives each
    area's span in the frame and the scale of the numbers
    (`advisor::edits_words::scale`: the chroma a grey, a tint, a named colour

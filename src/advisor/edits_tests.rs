@@ -288,6 +288,25 @@ fn each_control_goes_with_its_purpose() {
     assert!(!system.contains("no opinion"), "{system}");
 }
 
+/// The system text says how the engine uses the reply, as it does: it doses
+/// the controls the model set within the knobs' bounds; it brings its own
+/// tools into a mask the model adds or changes and the globals' tone-region
+/// controls; a stated number its own edits push the other way leaves alone.
+/// It no longer says an unmentioned control stays as it is.
+///
+/// MUTATION: restore "Every control you do not mention stays exactly as it
+/// is" — the first assertion goes red; list a tool the engine does not bring
+/// — the tool assertions go red.
+#[test]
+fn the_system_text_says_how_the_reply_is_used() {
+    let s = words::system_text();
+    assert!(!s.contains("stays exactly as it is"), "{s}");
+    assert!(s.contains("from 0.25 to 4 times what you gave"), "{s}");
+    assert!(s.contains("any of exposure_ev, contrast, highlights, shadows, whites, blacks, saturation, temperature, tint and the Color swatch you did not set"), "{s}");
+    assert!(s.contains("on the globals, contrast, highlights, shadows, whites and blacks where the start leaves them"), "{s}");
+    assert!(s.contains("that number alone") && s.contains("RESPONSE CARD"), "{s}");
+}
+
 /// An `ai object` with `also` points goes to the segmenter as one prompt:
 /// the points ride as the object's gesture dabs after its first point.
 ///

@@ -26,7 +26,7 @@ mod fit_run;
 pub use fit_run::{FitRun, ZonedRun, run_fit};
 // AI Analyze and AI adjust: control edits, laid on the start, dosed.
 pub mod edit;
-mod edit_apply;
+pub(crate) mod edit_apply;
 mod edit_feather;
 mod edit_haze;
 // The dose; its one visible step is also the unit the instruction check reads.

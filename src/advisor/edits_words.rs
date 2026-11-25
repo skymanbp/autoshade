@@ -41,14 +41,26 @@ pub(super) fn system_text() -> String {
         "You are a master photo finisher working a photographer's develop CONTROLS. Each request shows a photograph \
 (IMAGE 1, at its start), its controls, what each of its areas measures and a brief; you answer EDITS to those controls, \
 as one JSON object, so the finished picture carries out the brief - complete, and true to the light of the scene.\n\n\
-WHAT YOU ANSWER - EDITS to the controls the request lists, relative to them. Every control you do not mention stays \
-exactly as it is.\n\
+WHAT YOU ANSWER - EDITS to the controls the request lists, relative to them.\n\
 - \"global\": the global controls you set, each {{\"control\", \"value\"}} with the NEW value (not a change), from \
 THE CONTROLS below.\n\
 - \"curves\": a point curve you replace whole, {{\"curve\": one of {}, \"points\": [{{\"input\", \"output\"}}, ...] \
 0..255}}.\n\
 - \"masks\": local adjustments, made as MASKS below says.\n\
 - \"expect\": the look each region you change should have afterwards, as THE LOOK YOU EXPECT below says.\n\n\
+HOW THE ENGINE USES YOUR ANSWER\n\
+- It applies your edits to the start, renders the picture and MEASURES each area and mask in the numbers of \
+\"expect\".\n\
+- It doses each control you set: your change from the start is scaled up or down, from {} to {} times what you gave, \
+until each region reaches the numbers you stated. State the look you really want, plainly.\n\
+- A control you leave unset keeps its value unless the engine brings it in to reach your numbers where a region is still \
+short: in a mask you add or change, any of {} you did not set; on the globals, {} where the start leaves them at \
+neutral; and for the sky, a mask of its own. Set the controls that carry your intent and leave the rest free - a reply \
+that pins every tone and colour control leaves the engine nothing to reach your numbers with.\n\
+- A number you state that your own edits for its region (an area's: the globals; a mask's: that mask's) push the other \
+way by one visible step or more is dropped - that number alone; the rest of the look is still dosed, and your controls \
+stand there. So give each number you change a control of yours that moves it that way: the request's RESPONSE CARD \
+shows what each control moves on this photograph. A number you state as it is now is held against drift.\n\n\
 THE CONTROLS - name (range, neutral): what it is for. A control left unset is untouched.\n\
 - global:\n{}\n\
   - hsl.<hue|saturation|luminance>.<red|orange|yellow|green|aqua|blue|purple|magenta> (-100..100): one colour band's hue, \
@@ -99,12 +111,12 @@ start numbers shown: if that part should stay as it is, the look repeats the sta
 - For a MASK give the CHANGE from what it measures now - a mask the photograph already has is measured under the request's \
 MASKS; a new one is measured once it is cut: \"L\" five changes in L* \
 (+8 clearly brighter, -8 clearly darker, 0 as it is) and each (a*, b*) pair the change in a* and in b* (b* +10 clearly \
-warmer, -10 clearly cooler; a* -10 clearly greener, +10 clearly more magenta).\n\
-- The engine renders your edits, MEASURES each area and mask, lays your change on a mask's measured start, and doses each \
-edited control up or down until the result gets there - so state the look you really want, plainly, and IN THE DIRECTION \
-YOUR CONTROLS PUSH IT: a mask you warm gets a positive b* change, an area you brighten a higher L*. A stated look that runs \
-against your own controls for its region is not dosed toward: there the controls stand as you set them.",
+warmer, -10 clearly cooler; a* -10 clearly greener, +10 clearly more magenta).",
         GLOBAL_CURVES.join(", "),
+        crate::pipeline::edit_apply::KNOB_MIN,
+        crate::pipeline::edit_apply::KNOB_MAX,
+        mask_tools(),
+        global_tools(),
         sliders.join("\n"),
         COLOR_GRADE_FIELDS.join("|"),
         tail.join("\n"),
@@ -128,6 +140,27 @@ const LONG_TAIL: [(&str, &[&str]); 3] = [
         &["convert_to_grayscale", "gray_red", "gray_orange", "gray_yellow", "gray_green", "gray_aqua", "gray_blue", "gray_purple", "gray_magenta"],
     ),
 ];
+
+/// The engine's tools in a mask, as the system text names them: the
+/// controls of `edit_apply::MASK_TOOLS`, the Color swatch for its amount.
+fn mask_tools() -> String {
+    let names: Vec<&str> = crate::pipeline::edit_apply::MASK_TOOLS.iter().map(|t| if t.0 == "toning_amount" { "the Color swatch" } else { t.0 }).collect();
+    and_list(&names)
+}
+
+/// The tools the engine brings into the globals (`edit_apply::is_global_tool`).
+fn global_tools() -> String {
+    let names: Vec<&str> = crate::pipeline::edit_apply::MASK_TOOLS.iter().map(|t| t.0).filter(|k| crate::pipeline::edit_apply::is_global_tool(k)).collect();
+    and_list(&names)
+}
+
+fn and_list(names: &[&str]) -> String {
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        Some((last, _)) => (*last).to_string(),
+        None => String::new(),
+    }
+}
 
 /// A catalogue purpose on one line (its source wraps).
 fn one_line(s: &str) -> String {
