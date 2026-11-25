@@ -387,31 +387,34 @@ fn b64(bytes: &[u8]) -> String {
     base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
 }
 
-/// The instruction text and the frames of one edit request, in order:
-/// IMAGE 1 (the start), each shown reference, then — on a revision — the
-/// first result.
+/// The texts and the frames of one edit request: the standing SYSTEM text
+/// (`words::system_text`) and the request's own, in short titled sections
+/// ordered so what the model must decide comes after what it needs to know -
+/// THE START, THE BRIEF, STRENGTH, THE STATE NOW (controls, areas, the
+/// references), a REVISION's material, THE SCALE, WHAT TO ANSWER - and the
+/// frames in order: IMAGE 1 (the start), each shown reference, then - on a
+/// revision - the first result.
 pub(crate) fn edit_request(ask: &EditAsk<'_>) -> VisionRequest {
     let direction = ask.direction.map(str::trim).filter(|d| !d.is_empty());
     let mut text = String::from(if ask.adjusting {
-        "You are a master photo finisher working a photographer's develop CONTROLS. IMAGE 1 is a photograph AS \
-IT LOOKS NOW, with the photographer's current edit, whose controls are listed below. Change those controls \
-as the brief below asks, and keep everything else as it is.\n\n"
+        "THE START - IMAGE 1 is the photograph AS IT LOOKS NOW, with the photographer's current edit, whose controls are \
+listed below. Change those controls as the brief asks, and keep everything else as it is."
     } else {
-        "You are a master photo finisher working a photographer's develop CONTROLS. IMAGE 1 is a photograph \
-developed NEUTRALLY from its raw file: flat and unfinished, its controls listed below. Edit the controls \
-so the finished picture carries out the brief below - complete, and true to the light of the scene.\n\n"
+        "THE START - IMAGE 1 is the photograph developed NEUTRALLY from its raw file: flat and unfinished, its controls \
+listed below."
     });
+    text.push_str("\n\n");
     match direction {
         Some(d) => text.push_str(&brief_paragraph(d, ask.adherence, ask.adjusting)),
         None => text.push_str(untold_paragraph(!ask.references.is_empty())),
     }
     text.push_str("\n\n");
     text.push_str(&strength_line(ask.strength));
-    text.push_str("\n\nTHE CONTROLS NOW (only values away from their defaults; everything not listed is at its default):\n");
+    text.push_str("\n\nTHE STATE NOW\nCONTROLS (only values away from their defaults; everything not listed is at its default):\n");
     text.push_str(ask.controls);
     text.push_str(
-        "\n\nTHE AREAS, and what each measures NOW in IMAGE 1, in CIELAB (L* 0 = black, 100 = white; a* negative \
-= green, positive = magenta-red; b* negative = blue, positive = yellow):\n",
+        "\n\nAREAS, and what each measures NOW in IMAGE 1, in CIELAB (L* 0 = black, 100 = white; a* negative = green, \
+positive = magenta-red; b* negative = blue, positive = yellow):\n",
     );
     let measured: Vec<String> = ask
         .areas
@@ -462,10 +465,6 @@ colour, how much contrast - not to hue or brightness.",
         text.push_str("\n\n");
         text.push_str(&t);
     }
-    text.push_str("\n\n");
-    text.push_str(&words::vocabulary());
-    text.push_str("\n\n");
-    text.push_str(&words::scale(ask.strength));
     if let Some(rev) = &ask.revision {
         let image = frames.len() + 1;
         text.push_str(&format!(
@@ -481,7 +480,7 @@ visible step or more): {}. A reviewer compared it with the brief and found: \"{}
         }
         // A colour the reviewer asked kept in ONE band of a region: a mask's
         // colour controls move every band of its region together, so the
-        // engine cannot hold it while it colours the rest — a selection
+        // engine cannot hold it while it colours the rest - a selection
         // problem the revision can solve, not a number the dose can keep.
         let held: Vec<String> = rev
             .parts
@@ -499,8 +498,10 @@ tighten the mask, exclude it, or confine the mask by a colour range.",
             ));
         }
         text.push_str(
-            "
-Where a region is still short and the controls that carried it are at the end of their range, or cannot move what it lacks, bring a DIFFERENT control that can: a mask for one region the global controls move together with another (the sky darker than the ground), the mask's Color swatch (toning_hue and toning_amount) for a colour a near-neutral surface lacks, which saturation and hue cannot give it, a curve or the highlights and shadows for one band of tones.",
+            "\nWhere a region is still short and the controls that carried it are at the end of their range, or cannot move \
+what it lacks, bring a DIFFERENT control that can: a mask for one region the global controls move together with another \
+(the sky darker than the ground), the mask's Color swatch (toning_hue and toning_amount) for a colour a near-neutral \
+surface lacks, which saturation and hue cannot give it, a curve or the highlights and shadows for one band of tones.",
         );
         text.push_str(
             "\nAnswer the edits again, RELATIVE TO THE CONTROLS NOW listed above (not to the first result), so the \
@@ -509,6 +510,8 @@ reviewer named a technical defect (clipping, halos, banding, broken colour).",
         );
         frames.push(VisionFrame { b64: b64(rev.result_jpeg), detail: "high" });
     }
+    text.push_str("\n\n");
+    text.push_str(&words::scale(ask.strength));
     let departures = if ask.targets.is_empty() {
         "an empty list: there are no references' targets to depart from"
     } else {
@@ -520,7 +523,7 @@ reviewer named a technical defect (clipping, halos, banding, broken colour).",
         "the numbers of the finished photographs you used as direct guides, or an empty list"
     };
     text.push_str(&format!(
-        "\n\nAnswer ONLY one JSON object, no prose around it: {{\"look\": \"<one sentence naming the finished look>\", \
+        "\n\nWHAT TO ANSWER - ONLY one JSON object, no prose around it: {{\"look\": \"<one sentence naming the finished look>\", \
 \"guides\": [{guides}], \"global\": [...], \"curves\": [...], \"masks\": [...], \"expect\": [{{\"area\", \"L\": [five], \
 \"ab_shadows\": [a, b], \"ab_mids\": [a, b], \"ab_highlights\": [a, b]}}] (an area's numbers absolute, a mask's \
 the change from what it measures now), \"departures\": [{departures}]}}. Rules: an area's L list is \
@@ -532,7 +535,7 @@ non-decreasing; keep a believable tonal range; highlights stay below 98 unless t
         text.push_str(super::FENCE_STYLE_REFERENCE);
         text.push_str(&block.to_string());
     }
-    VisionRequest { instruction: text, frames, schema: Some(("control_edits", edit_schema())) }
+    VisionRequest { system: Some(words::system_text()), instruction: text, frames, schema: Some(("control_edits", edit_schema())) }
 }
 
 /// The strict reply schema.

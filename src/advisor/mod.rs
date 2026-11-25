@@ -1088,9 +1088,12 @@ pub(crate) struct VisionFrame {
 }
 
 /// What a vision call of the analysis role sends, independent of the
-/// provider and the family: the instruction, the frames in order, and the
-/// JSON schema the answer must take (its name and the schema), if the call
-/// has one. The MODEL is not here: the role supplies it
+/// provider and the family: the standing SYSTEM text (the role and the rules
+/// that hold for every request of its kind; `None` for a call that has
+/// none), the instruction, the frames in order, and the JSON schema the
+/// answer must take (its name and the schema), if the call has one. Every
+/// provider sends the same two texts: the Responses `instructions`, a Chat
+/// system message, the claude CLI's `--system-prompt`. The MODEL is not here: the role supplies it
 /// (`analysis::AnalysisRole`), so no caller can pick one.
 ///
 /// The callers (the proposer, the style description, the visual judge and its
@@ -1099,6 +1102,7 @@ pub(crate) struct VisionFrame {
 /// spell it for either family, and the subscription path send it as
 /// stream-json, without any of them knowing which one answered.
 pub(crate) struct VisionRequest {
+    pub(crate) system: Option<String>,
     pub(crate) instruction: String,
     pub(crate) frames: Vec<VisionFrame>,
     pub(crate) schema: Option<(&'static str, serde_json::Value)>,
@@ -1134,6 +1138,9 @@ pub(crate) fn vision_body(family: SseFamily, model: &str, req: &VisionRequest) -
                 "store": false,
                 "input": [{ "role": "user", "content": content }]
             });
+            if let Some(system) = &req.system {
+                body["instructions"] = json!(system);
+            }
             if let Some((name, schema)) = &req.schema {
                 body["text"] = json!({ "format": {
                     "type": "json_schema",
@@ -1152,10 +1159,12 @@ pub(crate) fn vision_body(family: SseFamily, model: &str, req: &VisionRequest) -
                                          "url": format!("data:image/jpeg;base64,{}", f.b64),
                                          "detail": f.detail } }));
             }
-            let mut body = json!({
-                "model": model,
-                "messages": [{ "role": "user", "content": content }]
-            });
+            let mut messages = Vec::new();
+            if let Some(system) = &req.system {
+                messages.push(json!({ "role": "system", "content": system }));
+            }
+            messages.push(json!({ "role": "user", "content": content }));
+            let mut body = json!({ "model": model, "messages": messages });
             if let Some((name, schema)) = &req.schema {
                 body["response_format"] = json!({
                     "type": "json_schema",

@@ -21,6 +21,11 @@ fn worked_start() -> EditRecipe {
     r
 }
 
+/// The system text and the request's own text, as the model reads them.
+fn whole(req: &VisionRequest) -> String {
+    format!("{}\n\n{}", req.system.as_deref().unwrap_or_default(), req.instruction)
+}
+
 fn ask<'a>(controls: &'a str, masks: &'a [String], areas: &'a [(AreaName, AreaLook)]) -> EditAsk<'a> {
     EditAsk {
         frame_jpeg: b"jpeg",
@@ -63,7 +68,7 @@ fn the_request_carries_the_brief_and_the_controls_and_no_recipe_json() {
         assert!(!t.contains(json), "recipe data leaked ({json}): {t}");
     }
     assert!(t.contains("\"sky\" (50% of the frame)"), "{t}");
-    assert!(t.contains("never on the globals"), "place-bound clauses go on masks: {t}");
+    assert!(whole(&req).contains("never on the globals"), "place-bound clauses go on masks: {t}");
     assert!(t.len() < 16 * 1024, "compact: {} bytes", t.len());
     assert_eq!(req.frames.len(), 1);
     assert_eq!(req.schema.as_ref().map(|s| s.0), Some("control_edits"));
@@ -207,7 +212,7 @@ fn the_request_tells_the_scale_the_spans_and_how_selections_behave() {
     let spans = [Some([0.0, 0.0, 1.0, 0.4]), Some([0.52, 0.05, 0.83, 1.0])];
     let mut a = ask(&controls, &masks, &areas);
     a.spans = &spans;
-    let t = edit_request(&a).instruction;
+    let t = whole(&edit_request(&a));
     assert!(t.contains("it spans x 0.52-0.83, y 0.05-1.00 of the frame"), "{t}");
     assert!(t.contains("keeps the body under the first point") && t.contains("more points across it in \"also\"") && t.contains("clouds ARE its highlights") && t.contains("EXACTLY the area \"subject\""), "{t}");
     assert!(t.contains("exclude the sky") && t.contains("AS YOUR OTHER EDITS LEAVE IT"), "{t}");
@@ -216,6 +221,45 @@ fn the_request_tells_the_scale_the_spans_and_how_selections_behave() {
     assert!(t.contains("there are no references' targets to depart from"), "{t}");
     let schema = edit_schema().to_string();
     assert!(schema.contains("\"exclude\""), "{schema}");
+}
+
+/// The role and the standing rules are the request's SYSTEM text, the same
+/// for every edit request; the request's own text is laid out in titled
+/// sections, the state before what to answer. Every provider sends the same
+/// two texts: the Responses `instructions`, a Chat system message, the claude
+/// CLI's `--system-prompt` (and the edit call's argv still fits a Windows
+/// command line).
+///
+/// MUTATION: drop the system text from the Chat body (or from the CLI's
+/// argv) — the provider assertions go red; put the answer line before the
+/// state — the order assertion goes red.
+#[test]
+fn every_provider_sends_the_same_system_and_request_text() {
+    let (controls, masks) = crate::advisor::controls_text::describe(&worked_start());
+    let areas = [(AreaName::Sky, look(70.0)), (AreaName::Ground, look(40.0))];
+    let req = edit_request(&ask(&controls, &masks, &areas));
+    let mut other = ask(&controls, &masks, &areas);
+    other.direction = None;
+    other.adjusting = false;
+    let system = req.system.clone().expect("an edit request has a system text");
+    assert_eq!(edit_request(&other).system.as_deref(), Some(system.as_str()), "the same for every edit request");
+    assert!(system.starts_with("You are a master photo finisher") && system.contains("MASKS\n") && !system.contains("darken the sky"), "{system}");
+    let t = &req.instruction;
+    let at = |s: &str| t.find(s).unwrap_or_else(|| panic!("{s} missing: {t}"));
+    assert!(at("THE START") < at("THE BRIEF") && at("THE BRIEF") < at("THE STATE NOW") && at("THE STATE NOW") < at("THE SCALE") && at("THE SCALE") < at("WHAT TO ANSWER"), "{t}");
+    let responses = crate::advisor::vision_body(crate::advisor::SseFamily::Responses, "m", &req);
+    assert_eq!(responses["instructions"].as_str(), Some(system.as_str()));
+    assert_eq!(responses["input"][0]["content"][0]["text"].as_str(), Some(t.as_str()));
+    let chat = crate::advisor::vision_body(crate::advisor::SseFamily::Chat, "m", &req);
+    assert_eq!((chat["messages"][0]["role"].as_str(), chat["messages"][0]["content"].as_str()), (Some("system"), Some(system.as_str())));
+    assert_eq!(chat["messages"][1]["content"][0]["text"].as_str(), Some(t.as_str()));
+    let cli = crate::advisor::claude::ClaudeProvider::new(&crate::pipeline::advise_test_cfg("http://127.0.0.1:1"));
+    let cmd = cli.vision_command(&req, Some("medium"));
+    let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    let i = args.iter().position(|a| a == "--system-prompt").expect("the CLI is given the system text");
+    assert_eq!(args[i + 1], system);
+    let argv: usize = args.iter().map(|a| a.len() + 3).sum();
+    assert!(argv < 30_000, "the edit call's argv ({argv} bytes) leaves no room on a Windows command line");
 }
 
 /// An `ai object` with `also` points goes to the segmenter as one prompt:

@@ -880,6 +880,7 @@ If the photo is clean, return an empty list.";
     // the analysis role's — the same request every vision call of that role
     // sends.
     let req = crate::advisor::VisionRequest {
+        system: None,
         instruction: instruction.to_string(),
         frames: vec![crate::advisor::VisionFrame { b64, detail: "high" }],
         schema: Some(("retouch_plan", plan_schema())),

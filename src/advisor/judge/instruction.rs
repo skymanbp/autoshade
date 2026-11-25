@@ -301,7 +301,7 @@ pub(crate) fn instruction_request(ask: &InstructionAsk<'_>) -> VisionRequest {
     let mut frames = vec![VisionFrame { b64: enc(ask.before), detail: "high" }, VisionFrame { b64: enc(ask.after), detail: "high" }];
     frames.extend(ask.first.map(|f| VisionFrame { b64: enc(f), detail: "high" }));
     frames.extend(ask.reference_images.iter().map(|r| VisionFrame { b64: enc(r), detail: "high" }));
-    VisionRequest { instruction: instruction_rubric(ask), frames, schema: Some(("instruction_judgement", schema())) }
+    VisionRequest { system: None, instruction: instruction_rubric(ask), frames, schema: Some(("instruction_judgement", schema())) }
 }
 
 fn bounded(s: Option<&str>, max: usize, secrets: &[&str]) -> Option<String> {

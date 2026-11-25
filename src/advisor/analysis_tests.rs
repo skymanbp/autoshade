@@ -68,6 +68,7 @@ fn refused<T, E>(r: Result<T, E>, what: &str) -> E {
 
 fn one_frame_request() -> VisionRequest {
     VisionRequest {
+        system: None,
         instruction: "IMAGE 1 is the photo.".into(),
         frames: vec![VisionFrame { b64: "/9j/4AAQ".into(), detail: "high" }],
         schema: Some(("probe", serde_json::json!({ "type": "object" }))),

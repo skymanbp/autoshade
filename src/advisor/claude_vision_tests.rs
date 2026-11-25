@@ -24,6 +24,7 @@ fn provider(bin: &str, effort: Option<&str>) -> ClaudeProvider {
 
 fn two_frames(schema: bool) -> VisionRequest {
     VisionRequest {
+        system: None,
         instruction: "IMAGE 1 then IMAGE 2".into(),
         frames: vec![
             VisionFrame { b64: jpeg_b64(), detail: "high" },

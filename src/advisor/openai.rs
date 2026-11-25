@@ -659,7 +659,7 @@ impl OpenAiProvider {
         } else {
             ("edit_recipe", edit_recipe_schema())
         };
-        Ok(VisionRequest { instruction, frames, schema: Some(schema) })
+        Ok(VisionRequest { system: None, instruction, frames, schema: Some(schema) })
     }
 
     /// `propose`, plus the structured WORKING when the caller asked for it
@@ -1111,6 +1111,7 @@ softness, mood). Describe the GRADE, not the scene: never name the subjects, loc
 so the same prompt can restyle ANY other photograph. Output ONLY the prompt text, no preamble.";
 
     let req = VisionRequest {
+        system: None,
         instruction: instruction.to_string(),
         frames: vec![
             VisionFrame { b64: b_before, detail: "low" },

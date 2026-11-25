@@ -114,6 +114,7 @@ pub fn judge_choice(
         }
     }
     let req = VisionRequest {
+        system: None,
         instruction,
         frames: vec![
             VisionFrame { b64: enc(images.reference), detail: "high" },

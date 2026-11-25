@@ -466,6 +466,7 @@ pub fn judge_pair(
     }
 
     let req = VisionRequest {
+        system: None,
         instruction,
         frames: vec![
             VisionFrame { b64: b_ref, detail: "high" },

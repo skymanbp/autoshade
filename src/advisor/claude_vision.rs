@@ -102,8 +102,10 @@ fn failed_result(stdout: &[u8]) -> Option<String> {
 }
 
 impl ClaudeProvider {
-    /// The argv tail of a vision call (after `--model <m>`, before the tier).
-    fn vision_io(schema: Option<&str>) -> Vec<&str> {
+    /// The argv tail of a vision call (after `--model <m>`, before the tier):
+    /// the stream-json pair, the request's standing system text in place of
+    /// the CLI's own, and its schema.
+    fn vision_io<'s>(system: Option<&'s str>, schema: Option<&'s str>) -> Vec<&'s str> {
         let mut io = vec![
             "--input-format",
             "stream-json",
@@ -111,6 +113,9 @@ impl ClaudeProvider {
             "stream-json",
             "--verbose",
         ];
+        if let Some(s) = system {
+            io.extend(["--system-prompt", s]);
+        }
         if let Some(s) = schema {
             io.extend(["--json-schema", s]);
         }
@@ -125,7 +130,7 @@ impl ClaudeProvider {
         effort: Option<&str>,
     ) -> std::process::Command {
         let schema = req.schema.as_ref().map(|(_, s)| s.to_string());
-        self.command_with(effort, &Self::vision_io(schema.as_deref()))
+        self.command_with(effort, &Self::vision_io(req.system.as_deref(), schema.as_deref()))
     }
 
     /// ONE vision call of the analysis role on the subscription: the answer's

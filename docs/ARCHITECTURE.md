@@ -1776,7 +1776,14 @@ runs the `claude` CLI with `--input-format stream-json --output-format
 stream-json --verbose` and the pictures as base64 image blocks on stdin, a
 strict schema as `--json-schema`, the answer read from the final `result`
 event's `structured_output` (else `result`) — `advisor/claude_vision.rs`,
-with the verifier's isolation flags and run mechanics.
+with the verifier's isolation flags and run mechanics. A call with a standing
+SYSTEM text (`VisionRequest::system`: the AI edit's role and rules,
+`advisor::edits_words::system_text`) sends it on every path as the same text
+— the Responses `instructions`, a Chat system message, the CLI's
+`--system-prompt` (which replaces the CLI's own) — and its request text
+beside it; the edit request's own text is short titled sections: THE START,
+THE BRIEF, STRENGTH, THE STATE NOW (controls, areas, masks, the references,
+the response card), a REVISION's material, THE SCALE, WHAT TO ANSWER.
 
 | Step (all on the analysis role unless marked) | Provider options | Sees pixels? | Job |
 |------|------------------|--------------|-----|
