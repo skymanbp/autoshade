@@ -2105,9 +2105,10 @@ carries the WHOLE instruction — the words, the references' words, numbers
 and targets, their pictures with the opt-in — and the engine's reading:
 FIRST whether the develop carried out the instruction, visibly and far
 enough for the strength, SECOND a separate technical gate. A develop not
-accepted — or accepted while the dose left a goal short — buys ONE revision
-round: the first result, the edits as applied, the reading and the hint with
-the measured shortfall go back to the same edit call
+accepted buys ONE revision round: the first result and, one labelled line
+each, the edits as applied, where each stated look stands, what the reviewer
+found, what is missing (the hint with the measured shortfall) and any hint
+part the engine could not keep with why go back to the same edit call
 (`advisor::edits::EditRevision`), which answers edits relative to the start
 again, dosed the same way. The judge returns its hint in words and in
 parts (`hint_points`: per area, which tone point or colour must hold as the

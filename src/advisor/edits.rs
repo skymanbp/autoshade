@@ -489,14 +489,14 @@ hue or brightness.",
         let image = frames.len() + 1;
         text.push_str(&format!(
             "\n\nREVISION. Your first edits were applied, dosed by the engine and rendered: IMAGE {image} is that \
-result. The edits as applied: {}. Where it stands against each look you stated (short, past or off by a \
-visible step or more): {}. A reviewer compared it with the brief and found: \"{}\"",
+result.\n- The edits as applied: {}.\n- Where each look you stated stands (short, past or off by a visible step or \
+more): {}.\n- What a reviewer comparing it with the brief found: \"{}\"",
             BoundedUntrustedText::new(rev.previous, 4096, &[]),
             BoundedUntrustedText::new(rev.progress, 1024, &[]),
             BoundedUntrustedText::new(rev.critique, DIRECTION_MAX_BYTES * 2, &[])
         ));
         if let Some(h) = rev.hint.map(str::trim).filter(|h| !h.is_empty()) {
-            text.push_str(&format!(" What is missing: \"{}\"", BoundedUntrustedText::new(h, DIRECTION_MAX_BYTES * 4, &[])));
+            text.push_str(&format!("\n- What is missing: \"{}\"", BoundedUntrustedText::new(h, DIRECTION_MAX_BYTES * 4, &[])));
         }
         // A colour the reviewer asked kept in ONE band of a region: a mask's
         // colour controls move every band of its region together, so the
@@ -510,8 +510,9 @@ visible step or more): {}. A reviewer compared it with the brief and found: \"{}
             .collect();
         if !held.is_empty() {
             text.push_str(&format!(
-                " The reviewer asked {} kept as it was. A region's colour controls move the colour of all its tones together: \
-the engine cannot keep one band of a region as it was while it colours the rest, and the brief comes first. If part of \
+                "\n- What the engine could not keep: the reviewer asked {} kept as it was. Why: a region's colour controls \
+move the colour of all its tones together, so the engine cannot keep one band of a region as it was while it colours the \
+rest, and the brief comes first. If part of \
 that mask's region should keep its colour, take it out of the mask's selection - tighten the mask, exclude it, or \
 confine the mask by a colour range.",
                 held.join(" and ")

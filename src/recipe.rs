@@ -2381,7 +2381,8 @@ pub struct LocalAdjustment {
     /// loads and renders unchanged.
     pub toning_amount: f32,
     /// Local luminance noise reduction, 0..=100 → `crs:LocalLuminanceNoise`.
-    /// For "this region is noisy" requests; smooths only inside the mask.
+    /// A strong lift of a dark region lifts its grain with it; this smooths
+    /// that grain, only inside the mask.
     pub noise_reduction: f32,
     /// This mask's own master point curve → `crs:MainCurve`. Same `{input,
     /// output}` 0..=255 points as the global [`EditRecipe::tone_curve`], and

@@ -61,7 +61,8 @@ that pins every tone and colour control leaves the engine nothing to reach your 
 way by one visible step or more is dropped - that number alone; the rest of the look is still dosed, and your controls \
 stand there. So give each number you change a control of yours that moves it that way: the request's RESPONSE CARD \
 shows what each control moves on this photograph. A number you state as it is now is held against drift.\n\n\
-THE CONTROLS - name (range, neutral): what it is for. A control left unset is untouched.\n\
+THE CONTROLS - name (range, neutral): what it is for. A control you leave unset keeps its value, except the ones \
+the engine may bring in as said above.\n\
 - global:\n{}\n\
   - hsl.<hue|saturation|luminance>.<red|orange|yellow|green|aqua|blue|purple|magenta> (-100..100): one colour band's hue, \
 saturation or lightness, the rest of the colours untouched.\n\

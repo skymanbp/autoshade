@@ -2114,7 +2114,7 @@ pub const LOCAL_CONTROLS: [Control; 30] = [
         engine_only: false,
         crs: CrsKey::Family("LocalLuminanceNoise"),
         tier: Some(Tier::Rendered),
-        purpose: "local luminance noise reduction — for a \"this region is noisy\" request",
+        purpose: "local luminance noise reduction — a strong lift of a dark region lifts its grain with it, and this smooths that grain",
     },
     // The four LOCAL point curves (R25 P6). Lightroom spells them
     // `crs:MainCurve` / `RedCurve` / `GreenCurve` / `BlueCurve` — BARE names,

@@ -181,23 +181,33 @@ fn the_references_ride_as_words_numbers_and_targets() {
 /// far they went, the critique and the hint, and the first result as its last
 /// image.
 ///
-/// MUTATION: drop the reading from the revision — this goes red.
+/// Each part stands on a labelled line of its own: the edits as applied,
+/// where each look stands, what the reviewer found, what is missing, and the
+/// hint part the engine could not keep with why.
+///
+/// MUTATION: drop the reading from the revision — this goes red; run the
+/// parts back into one paragraph — the labelled-line assertions go red.
 #[test]
 fn the_revision_carries_the_applied_edits_the_reading_and_the_hint() {
     let (controls, masks) = crate::advisor::controls_text::describe(&EditRecipe::default());
     let areas = [(AreaName::Frame, look(50.0))];
     let mut a = ask(&controls, &masks, &areas);
+    let held = [crate::advisor::HintPart { area: "brick".into(), point: 7, way: crate::advisor::HintWay::Hold }];
     a.revision = Some(EditRevision {
         previous: "exposure_ev -0.40",
         progress: "frame: 45% of the way to its stated look",
         result_jpeg: b"result",
         critique: "the sky is not dark enough",
         hint: Some("much deeper blue in the sky"),
-        parts: &[],
+        parts: &held,
     });
     let req = edit_request(&a);
     let t = &req.instruction;
     assert!(t.contains("REVISION.") && t.contains("exposure_ev -0.40") && t.contains("45% of the way"), "{t}");
+    for label in ["\n- The edits as applied: exposure_ev -0.40.", "\n- Where each look you stated stands", "\n- What a reviewer comparing it with the brief found: \"the sky", "\n- What is missing: \"much deeper", "\n- What the engine could not keep: the reviewer asked the "] {
+        assert!(t.contains(label), "{label:?} on a line of its own: {t}");
+    }
+    assert!(t.contains("\"brick\" kept as it was. Why: "), "{t}");
     assert!(t.contains("much deeper blue in the sky") && t.contains("darken the sky, make the sign stand out"), "{t}");
     assert_eq!(req.frames.len(), 2);
 }
@@ -289,6 +299,9 @@ fn each_control_goes_with_its_purpose() {
     let temperature = crate::advisor::catalogue::LOCAL_CONTROLS.iter().find(|c| c.name == "temperature").unwrap();
     assert!(system.contains(temperature.purpose), "{system}");
     assert!(!system.contains("no opinion"), "{system}");
+    // MUTATION: state noise_reduction for a "this region is noisy" request
+    // only — the general fact it exists for is lost and this goes red.
+    assert!(system.contains("noise_reduction (0..100, neutral 0): local luminance noise reduction — a strong lift of a dark region lifts its grain with it, and this smooths that grain"), "{system}");
 }
 
 /// The system text says how the engine uses the reply, as it does: it doses
@@ -308,6 +321,9 @@ fn the_system_text_says_how_the_reply_is_used() {
     assert!(s.contains("any of exposure_ev, contrast, highlights, shadows, whites, blacks, saturation, temperature, tint and the Color swatch you did not set"), "{s}");
     assert!(s.contains("on the globals, contrast, highlights, shadows, whites and blacks where the start leaves them"), "{s}");
     assert!(s.contains("that number alone") && s.contains("RESPONSE CARD"), "{s}");
+    // MUTATION: say a control left unset is untouched again (against the
+    // paragraph above it) — this goes red.
+    assert!(!s.contains("left unset is untouched") && s.contains("A control you leave unset keeps its value, except the ones the engine may bring in as said above."), "{s}");
 }
 
 /// An `ai object` with `also` points goes to the segmenter as one prompt:
