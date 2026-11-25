@@ -23,19 +23,19 @@ use crate::recipe::{GradeStrength, StrengthTier};
 /// stay off the sky takes the sky in once the sky is darkened — `exclude`
 /// leaves the sky out by the sky's own selection.
 pub(super) fn system_text() -> String {
+    let line = |c: Option<&crate::advisor::catalogue::Control>, n: &str| match c {
+        Some(c) => format!("  - {n} ({}): {}", c.spec(), one_line(c.purpose)),
+        None => format!("  - {n}"),
+    };
     let sliders: Vec<String> = GLOBAL_SLIDERS
         .iter()
-        .map(|n| match crate::advisor::catalogue::global_control(n) {
-            Some(c) => format!("{n} ({})", c.spec()),
-            None => n.to_string(),
-        })
+        .filter(|n| !LONG_TAIL.iter().any(|(_, names)| names.contains(n)))
+        .map(|n| line(crate::advisor::catalogue::global_control(n), n))
         .collect();
+    let tail: Vec<String> = LONG_TAIL.iter().map(|(what, names)| format!("  - {what}: {}", names.join(", "))).collect();
     let mask_sliders: Vec<String> = MASK_SLIDERS
         .iter()
-        .map(|n| match crate::advisor::catalogue::LOCAL_CONTROLS.iter().find(|c| c.name == *n) {
-            Some(c) => format!("{n} ({})", c.spec()),
-            None => n.to_string(),
-        })
+        .map(|n| line(crate::advisor::catalogue::LOCAL_CONTROLS.iter().find(|c| c.name == *n), n))
         .collect();
     format!(
         "You are a master photo finisher working a photographer's develop CONTROLS. Each request shows a photograph \
@@ -49,10 +49,14 @@ THE CONTROLS below.\n\
 0..255}}.\n\
 - \"masks\": local adjustments, made as MASKS below says.\n\
 - \"expect\": the look each region you change should have afterwards, as THE LOOK YOU EXPECT below says.\n\n\
-THE CONTROLS\n\
-- global: {}; hsl.<hue|saturation|luminance>.<red|orange|yellow|green|aqua|blue|purple|magenta> (-100..100); \
-color_grade.<{}> (hues 0..360, the rest -100..100).\n\
-- a mask's \"set\": {}.\n\n\
+THE CONTROLS - name (range, neutral): what it is for. A control left unset is untouched.\n\
+- global:\n{}\n\
+  - hsl.<hue|saturation|luminance>.<red|orange|yellow|green|aqua|blue|purple|magenta> (-100..100): one colour band's hue, \
+saturation or lightness, the rest of the colours untouched.\n\
+  - color_grade.<{}> (hues 0..360, the rest -100..100): a colour pushed into the shadows, the midtones, the highlights or \
+all of them, at a saturation and a lightness; blending and balance set how the three overlap and where they meet.\n\
+{}\n\
+- a mask's \"set\":\n{}\n\n\
 MASKS\n\
 - op \"add\" makes a new one: \"name\" (short, unique) and \"mask\", its selection.\n\
 - kind \"ai\" with what = sky (the area \"sky\"), subject (EXACTLY the area \"subject\", where one is listed - mind \
@@ -100,10 +104,33 @@ edited control up or down until the result gets there - so state the look you re
 YOUR CONTROLS PUSH IT: a mask you warm gets a positive b* change, an area you brighten a higher L*. A stated look that runs \
 against your own controls for its region is not dosed toward: there the controls stand as you set them.",
         GLOBAL_CURVES.join(", "),
-        sliders.join(", "),
+        sliders.join("\n"),
         COLOR_GRADE_FIELDS.join("|"),
-        mask_sliders.join(", "),
+        tail.join("\n"),
+        mask_sliders.join("\n"),
     )
+}
+
+/// The global controls a finish almost never needs, grouped: one compact
+/// line per group, each control still named (and still in the schema).
+const LONG_TAIL: [(&str, &[&str]); 3] = [
+    (
+        "the frame's edges and grain (post_crop_vignette -100..100 darkens the corners after the crop; its mid and feather, 0..100, set how far in it reaches and how soft its edge; grain 0..100)",
+        &["post_crop_vignette", "post_crop_vignette_mid", "post_crop_vignette_feather", "grain"],
+    ),
+    (
+        "camera calibration (-100..100 each: the darkest tones toward green or magenta, and each camera primary's hue and saturation, which turns every colour built from it)",
+        &["cal_shadow_tint", "cal_red_hue", "cal_red_sat", "cal_green_hue", "cal_green_sat", "cal_blue_hue", "cal_blue_sat"],
+    ),
+    (
+        "black and white (convert_to_grayscale 1 = on; then each colour's gray_ value, -100..100, sets how light or dark it turns in the grey)",
+        &["convert_to_grayscale", "gray_red", "gray_orange", "gray_yellow", "gray_green", "gray_aqua", "gray_blue", "gray_purple", "gray_magenta"],
+    ),
+];
+
+/// A catalogue purpose on one line (its source wraps).
+fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The scale of the (a*, b*) numbers, and what the strength asks of them.

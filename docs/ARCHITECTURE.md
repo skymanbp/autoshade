@@ -1843,7 +1843,10 @@ through `pipeline::edit::EditSession`:
    keeps a land mask off a sky that a luminance range would take in once it
    is darkened) — the look each touched area or mask should have, and any
    departure from a reference target with its reason (written to the
-   rationale only for an area that had a target). The request gives each
+   rationale only for an area that had a target). Each control the model may
+   set goes with its catalogue purpose (`catalogue::Control::purpose`; the
+   vignette and grain, the calibration and the black-and-white mix one
+   grouped line each). The request gives each
    area's span in the frame and the scale of the numbers
    (`advisor::edits_words::scale`: the chroma a grey, a tint, a named colour
    and paint read at, and the chroma a named colour needs at the strength). A clause bound to a place or an object

@@ -262,6 +262,27 @@ fn every_provider_sends_the_same_system_and_request_text() {
     assert!(argv < 30_000, "the edit call's argv ({argv} bytes) leaves no room on a Windows command line");
 }
 
+/// Each control the model may set goes with its one-line purpose from the
+/// catalogue; the long tail (vignette and grain, calibration, the black and
+/// white mix) is grouped, each control still named, without the repeated
+/// "neutral null = no opinion" wording.
+///
+/// MUTATION: send name and range only — the purpose assertions go red; drop
+/// a long-tail group — its controls go unnamed and the naming assertion goes
+/// red.
+#[test]
+fn each_control_goes_with_its_purpose() {
+    let system = words::system_text();
+    for n in GLOBAL_SLIDERS.iter().chain(MASK_SLIDERS) {
+        assert!(system.contains(n), "{n} is not named: {system}");
+    }
+    let exposure = crate::advisor::catalogue::global_control("exposure_ev").unwrap();
+    assert!(system.contains(&format!("exposure_ev ({}): {}", exposure.spec(), exposure.purpose)), "{system}");
+    let temperature = crate::advisor::catalogue::LOCAL_CONTROLS.iter().find(|c| c.name == "temperature").unwrap();
+    assert!(system.contains(temperature.purpose), "{system}");
+    assert!(!system.contains("no opinion"), "{system}");
+}
+
 /// An `ai object` with `also` points goes to the segmenter as one prompt:
 /// the points ride as the object's gesture dabs after its first point.
 ///
