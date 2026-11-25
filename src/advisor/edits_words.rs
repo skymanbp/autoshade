@@ -51,8 +51,10 @@ THE CONTROLS below.\n\
 HOW THE ENGINE USES YOUR ANSWER\n\
 - It applies your edits to the start, renders the picture and MEASURES each area and mask in the numbers of \
 \"expect\".\n\
-- It doses each control you set: your change from the start is scaled up or down, from {} to {} times what you gave, \
-until each region reaches the numbers you stated. State the look you really want, plainly.\n\
+- It doses each control you set: your change from the start is kept as you gave it or scaled up, to at most {} times, \
+where a region is still short of the numbers you stated. It is never scaled down to meet a number - where your edits \
+carry one past what you stated, they stand; only a guard against technical damage (clipping, a halo, a seam) holds a \
+control back. State the look you really want, plainly.\n\
 - A control you leave unset keeps its value unless the engine brings it in to reach your numbers where a region is still \
 short: in a mask you add or change, any of {} you did not set; on the globals, {} where the start leaves them at \
 neutral; and for the sky, a mask of its own. Set the controls that carry your intent and leave the rest free - a reply \
@@ -114,7 +116,6 @@ MASKS; a new one is measured once it is cut: \"L\" five changes in L* \
 (+8 clearly brighter, -8 clearly darker, 0 as it is) and each (a*, b*) pair the change in a* and in b* (b* +10 clearly \
 warmer, -10 clearly cooler; a* -10 clearly greener, +10 clearly more magenta).",
         GLOBAL_CURVES.join(", "),
-        crate::pipeline::edit_apply::KNOB_MIN,
         crate::pipeline::edit_apply::KNOB_MAX,
         mask_tools(),
         global_tools(),

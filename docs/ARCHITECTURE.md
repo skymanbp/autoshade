@@ -1870,8 +1870,9 @@ through `pipeline::edit::EditSession`:
    a line goes only when all eleven round to 0.0 (a display precision,
    nothing decides on it); one render per global control and one per mask
    control per region. The system text says how the
-   engine uses the answer, as it does: it doses the controls the model set
-   (`KNOB_MIN`..`KNOB_MAX` of the change); the tools it brings where the
+   engine uses the answer, as it does: it keeps or raises the controls the
+   model set (`KNOB_MIN`..`KNOB_MAX` of the change, never down to meet a
+   number; only a technical-damage guard holds one back); the tools it brings where the
    model left a control unset (a mask it adds or changes, the globals'
    tone-region controls where the start leaves them neutral, its own sky
    mask), so the model sets what carries its intent and leaves the rest
