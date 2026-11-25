@@ -232,11 +232,11 @@ fn the_request_tells_the_scale_the_spans_and_how_selections_behave() {
 /// for every edit request; the request's own text is laid out in titled
 /// sections, the state before what to answer. Every provider sends the same
 /// two texts: the Responses `instructions`, a Chat system message, the claude
-/// CLI's `--system-prompt` (and the edit call's argv still fits a Windows
-/// command line).
+/// CLI's `--system-prompt-file` (the edit call's argv still fits cmd.exe's
+/// 8191-character line, which a `claude.cmd` shim runs through).
 ///
-/// MUTATION: drop the system text from the Chat body (or from the CLI's
-/// argv) — the provider assertions go red; put the answer line before the
+/// MUTATION: drop the system text from the Chat body (or pass it on the
+/// CLI's argv) — the provider assertions go red; put the answer line before the
 /// state — the order assertion goes red.
 #[test]
 fn every_provider_sends_the_same_system_and_request_text() {
@@ -259,12 +259,15 @@ fn every_provider_sends_the_same_system_and_request_text() {
     assert_eq!((chat["messages"][0]["role"].as_str(), chat["messages"][0]["content"].as_str()), (Some("system"), Some(system.as_str())));
     assert_eq!(chat["messages"][1]["content"][0]["text"].as_str(), Some(t.as_str()));
     let cli = crate::advisor::claude::ClaudeProvider::new(&crate::pipeline::advise_test_cfg("http://127.0.0.1:1"));
-    let cmd = cli.vision_command(&req, Some("medium"));
+    let file = crate::advisor::claude::ClaudeProvider::system_file(&req).unwrap().expect("a file for the system text");
+    let cmd = cli.vision_command(&req, Some("medium"), Some(&file));
     let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-    let i = args.iter().position(|a| a == "--system-prompt").expect("the CLI is given the system text");
-    assert_eq!(args[i + 1], system);
+    let i = args.iter().position(|a| a == "--system-prompt-file").expect("the CLI is given the system text");
+    assert_eq!(std::fs::read_to_string(&args[i + 1]).unwrap(), system);
+    let _ = std::fs::remove_file(&file);
+    assert!(!args.iter().any(|a| a == &system), "the system text is not on argv");
     let argv: usize = args.iter().map(|a| a.len() + 3).sum();
-    assert!(argv < 30_000, "the edit call's argv ({argv} bytes) leaves no room on a Windows command line");
+    assert!(argv < 8_191, "the edit call's argv ({argv} bytes) must fit cmd.exe's line, for a claude.cmd shim");
 }
 
 /// Each control the model may set goes with its one-line purpose from the

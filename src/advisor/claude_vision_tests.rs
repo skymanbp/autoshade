@@ -104,7 +104,7 @@ fn the_stdin_line_carries_the_frames_in_order_then_the_instruction() {
 fn the_vision_child_is_the_isolated_verifier_child_with_stream_json_io() {
     let p = provider("claude-test", Some("high"));
     let req = two_frames(true);
-    let cmd = p.vision_command(&req, Some("high"));
+    let cmd = p.vision_command(&req, Some("high"), None);
     let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
     let schema = req.schema.as_ref().unwrap().1.to_string();
     let expected = [
@@ -120,7 +120,7 @@ fn the_vision_child_is_the_isolated_verifier_child_with_stream_json_io() {
     assert_eq!(cmd.get_current_dir(), Some(std::env::temp_dir().as_path()));
     // No schema ⇒ no schema flag.
     let plain: Vec<String> = p
-        .vision_command(&two_frames(false), None)
+        .vision_command(&two_frames(false), None, None)
         .get_args()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();

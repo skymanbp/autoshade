@@ -1780,7 +1780,9 @@ with the verifier's isolation flags and run mechanics. A call with a standing
 SYSTEM text (`VisionRequest::system`: the AI edit's role and rules,
 `advisor::edits_words::system_text`) sends it on every path as the same text
 — the Responses `instructions`, a Chat system message, the CLI's
-`--system-prompt` (which replaces the CLI's own) — and its request text
+`--system-prompt-file` (which replaces the CLI's own; a file, not argv,
+because a `claude.cmd` shim runs through cmd.exe and its 8191-character
+line) — and its request text
 beside it; the edit request's own text is short titled sections: THE START,
 THE BRIEF, STRENGTH, THE STATE NOW (controls, areas, masks, the references,
 the response card), a REVISION's material, THE SCALE, WHAT TO ANSWER.

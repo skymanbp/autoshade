@@ -103,9 +103,9 @@ fn failed_result(stdout: &[u8]) -> Option<String> {
 
 impl ClaudeProvider {
     /// The argv tail of a vision call (after `--model <m>`, before the tier):
-    /// the stream-json pair, the request's standing system text in place of
-    /// the CLI's own, and its schema.
-    fn vision_io<'s>(system: Option<&'s str>, schema: Option<&'s str>) -> Vec<&'s str> {
+    /// the stream-json pair, the file holding the request's standing system
+    /// text (in place of the CLI's own), and its schema.
+    fn vision_io<'s>(system_file: Option<&'s str>, schema: Option<&'s str>) -> Vec<&'s str> {
         let mut io = vec![
             "--input-format",
             "stream-json",
@@ -113,8 +113,8 @@ impl ClaudeProvider {
             "stream-json",
             "--verbose",
         ];
-        if let Some(s) = system {
-            io.extend(["--system-prompt", s]);
+        if let Some(f) = system_file {
+            io.extend(["--system-prompt-file", f]);
         }
         if let Some(s) = schema {
             io.extend(["--json-schema", s]);
@@ -128,9 +128,26 @@ impl ClaudeProvider {
         &self,
         req: &VisionRequest,
         effort: Option<&str>,
+        system_file: Option<&std::path::Path>,
     ) -> std::process::Command {
         let schema = req.schema.as_ref().map(|(_, s)| s.to_string());
-        self.command_with(effort, &Self::vision_io(req.system.as_deref(), schema.as_deref()))
+        let file = system_file.map(|p| p.to_string_lossy().into_owned());
+        self.command_with(effort, &Self::vision_io(file.as_deref(), schema.as_deref()))
+    }
+
+    /// The request's system text written to a file of its own for the CLI
+    /// (`--system-prompt-file`), or `None` when the request has none. Not on
+    /// argv: a `claude.cmd` shim runs through cmd.exe, whose command line
+    /// stops at 8191 characters, and the system text with the schema passes
+    /// that. The text is the standing role and rules, no photograph's data;
+    /// the caller removes the file after the call.
+    pub(super) fn system_file(req: &VisionRequest) -> Result<Option<std::path::PathBuf>, AdvisorError> {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let Some(text) = req.system.as_deref() else { return Ok(None) };
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("autoshade-system-{}-{n}.txt", std::process::id()));
+        std::fs::write(&path, text).map_err(|e| AdvisorError::ClaudeError(format!("the system text could not be written for the CLI: {e}")))?;
+        Ok(Some(path))
     }
 
     /// ONE vision call of the analysis role on the subscription: the answer's
@@ -148,13 +165,14 @@ impl ClaudeProvider {
         effort: Option<&str>,
     ) -> Result<String, AdvisorError> {
         let line = stream_json_line(req)?;
+        let system = Self::system_file(req)?;
         let budget = crate::config::env_or_dotenv("AUTOSHADE_HTTP_TIMEOUT_SECS")
             .and_then(|s| s.parse().ok())
             .filter(|s: &u64| *s > 0)
             .unwrap_or_else(|| budget_secs.max(super::STREAM_STALL_FLOOR_SECS));
-        self.negotiate_effort(effort, |e| {
+        let answer = self.negotiate_effort(effort, |e| {
             let output =
-                self.run_child(self.vision_command(req, e), line.clone().into_bytes(), "claude analysis", budget)?;
+                self.run_child(self.vision_command(req, e, system.as_deref()), line.clone().into_bytes(), "claude analysis", budget)?;
             if !output.status.success() {
                 // The reason of a failed headless run rides the result event
                 // on stdout ("Not logged in", a usage limit), not stderr.
@@ -164,7 +182,11 @@ impl ClaudeProvider {
                 });
             }
             read_result(&output.stdout)
-        })
+        });
+        if let Some(p) = system {
+            let _ = std::fs::remove_file(p);
+        }
+        answer
     }
 }
 
