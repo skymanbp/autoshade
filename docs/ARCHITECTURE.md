@@ -1892,7 +1892,9 @@ through `pipeline::edit::EditSession`:
    area's span in the frame and the scale of the numbers
    (`advisor::edits_words::scale`: the chroma a grey, a tint, a named colour
    and paint read at, and the chroma a named colour needs at the strength). A clause bound to a place or an object
-   is a mask, never a global move. A single unusable edit is dropped with its
+   is a mask, never a global move; the colour mixer's line says a band moves
+   that colour everywhere in the frame, so a clause bound to a place takes a
+   mask. A single unusable edit is dropped with its
    reason (`EDIT_DROPPED`), the rest stands;
 5. `pipeline::edit_apply::apply` lays the edits on the start's JSON (an
    adjust's base with its rasters anchored to the photo's develop dir first,

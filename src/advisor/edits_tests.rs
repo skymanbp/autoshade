@@ -357,6 +357,22 @@ fn a_number_stated_as_it_is_now_is_dropped_when_its_own_edits_move_it() {
     );
 }
 
+/// The colour mixer's line says its reach: a band moves everywhere that
+/// colour is in the frame, so a clause bound to a place takes a mask (two
+/// round-23 adjusts answered a request about the sky partly with the blue
+/// band, which moved every blue in the frame).
+///
+/// MUTATION: restore "the rest of the colours untouched." alone — this goes
+/// red.
+#[test]
+fn the_colour_mixer_line_says_it_moves_that_colour_everywhere() {
+    let s = words::system_text();
+    assert!(
+        s.contains("one colour band's hue, saturation or lightness, everywhere that colour is in the frame, the rest of the colours untouched - a clause bound to a place takes a mask."),
+        "{s}"
+    );
+}
+
 /// An `ai object` with `also` points goes to the segmenter as one prompt:
 /// the points ride as the object's gesture dabs after its first point.
 ///

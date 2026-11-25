@@ -73,7 +73,8 @@ THE CONTROLS - name (range, neutral): what it is for. A control you leave unset 
 the engine may bring in as said above.\n\
 - global:\n{}\n\
   - hsl.<hue|saturation|luminance>.<red|orange|yellow|green|aqua|blue|purple|magenta> (-100..100): one colour band's hue, \
-saturation or lightness, the rest of the colours untouched.\n\
+saturation or lightness, everywhere that colour is in the frame, the rest of the colours untouched - a clause bound to a \
+place takes a mask.\n\
   - color_grade.<{}> (hues 0..360, the rest -100..100): a colour pushed into the shadows, the midtones, the highlights or \
 all of them, at a saturation and a lightness; blending and balance set how the three overlap and where they meet.\n\
 {}\n\
