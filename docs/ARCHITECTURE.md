@@ -1992,7 +1992,10 @@ through `pipeline::edit::EditSession`:
    start, STANDS where they carried it (`dose::stand_past`, `Goal::stand`):
    the dose aims there (`dose::aim`), so no knob is cut and no tool pushes
    it back for it, while the reading still compares it with the stated
-   value and says "past it" for the judge and the revision. ONE VISIBLE STEP
+   value and says "past it" for the judge and the revision; the judge names
+   a number past the editor's own stated look as a fault only where the
+   picture itself shows the instruction over-done or a technical defect
+   (past the editor's estimate is not past the brief). ONE VISIBLE STEP
    (`dose::GOAL_MIN_DISTANCE`, 2 in L* or a*/b*) is the one unit every
    decision reads. A goal's READING (`dose::misses`, `dose::Reading::line`)
    is what it still visibly misses: each of its eleven numbers a step or more

@@ -229,8 +229,10 @@ in the way asked, and what went past it or off it, in L* and a*/b* at its tone p
 under {step} is not visible: an area with nothing left beyond that is on target; the share of the distance closed, \
 in brackets, decides nothing): {}. The measurements are evidence you can check by eye; decide from the picture \
 against the instruction. An area still visibly short of its stated look in the way asked is under-done, and the \
-hint names it; an area within one visible step is on target; an area past or off its look is a different fault, \
-and is named as such.",
+hint names it; an area within one visible step is on target. A number past the editor's own stated look is a fault \
+only where IMAGE 2 itself shows the instruction over-done or a technical defect, and is then named as such; \
+otherwise it is not named. A number off its look (one the look leaves alone, moved) is a different fault, and is \
+named as such.",
             BoundedUntrustedText::new(m, READING_MAX_BYTES, &[]),
             step = crate::pipeline::dose::GOAL_MIN_DISTANCE
         ));
@@ -436,6 +438,26 @@ mod tests {
         assert_eq!(req.frames.len(), 3);
         assert!(req.instruction.contains("THIRD - the comparison: IMAGE 3 is the FIRST develop"), "{}", req.instruction);
         assert!(!instruction_rubric(&ask(Some("x"))).contains("THIRD"));
+    }
+
+    /// A number past the editor's own stated look is not a fault by itself:
+    /// the check names it only where IMAGE 2 shows the instruction over-done
+    /// or a technical defect; "still short" stays the under-done rule (a
+    /// round-23 adjust: the check repeated the reading's "past it: shadows
+    /// 4 L* too dark" as a fault, the revision pulled back to on target, and
+    /// the next check found the change too faint to see).
+    ///
+    /// MUTATION: name every number past its look as a fault again ("an area
+    /// past or off its look is a different fault") — this goes red.
+    #[test]
+    fn a_number_past_its_stated_look_is_named_only_when_the_picture_shows_it_overdone() {
+        let mut a = ask(Some("x"));
+        a.reading = Some("sky: past it: shadows 4 L* too dark");
+        let r = instruction_rubric(&a);
+        assert!(r.contains("A number past the editor's own stated look is a fault only where IMAGE 2 itself shows the instruction over-done or a technical defect"), "{r}");
+        assert!(r.contains("otherwise it is not named"), "{r}");
+        assert!(!r.contains("an area past or off its look is a different fault"), "{r}");
+        assert!(r.contains("An area still visibly short of its stated look in the way asked is under-done, and the hint names it"), "{r}");
     }
 
     /// The hint comes in parts the engine can bind: a part's point and way
