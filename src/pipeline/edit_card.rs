@@ -172,6 +172,7 @@ pub(crate) fn measure(plate: &crate::render::Plate, start: &EditRecipe, start_la
 
 /// The renders [`measure`] makes: one per global control, and one per mask
 /// control per region.
+#[cfg(test)]
 pub(crate) fn renders(regions: usize) -> usize {
     card_controls(true).len() + regions * card_controls(false).len()
 }
@@ -180,7 +181,7 @@ pub(crate) fn renders(regions: usize) -> usize {
 fn number_name(k: usize) -> String {
     const L: [&str; 5] = ["black point", "shadows", "midtones", "highlights", "white point"];
     const BAND: [&str; 3] = ["shadow", "midtone", "highlight"];
-    if k < 5 { format!("{} L*", L[k]) } else { format!("{} {}", BAND[(k - 5) / 2], if (k - 5) % 2 == 0 { "a*" } else { "b*" }) }
+    if k < 5 { format!("{} L*", L[k]) } else { format!("{} {}", BAND[(k - 5) / 2], if (k - 5).is_multiple_of(2) { "a*" } else { "b*" }) }
 }
 
 /// The visible moves of one measurement, or `None` when none reaches one
