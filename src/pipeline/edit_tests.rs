@@ -445,24 +445,29 @@ fn edit_probe_on_a_dump() {
     let req = crate::pipeline::GradeRequest::default();
     let raw = std::path::Path::new("probe.png");
     let started = std::time::Instant::now();
-    let session = EditSession::prepare(raw, &cfg, &req, None, &[], base.as_ref(), &tools).expect("the start");
+    let first_session = EditSession::prepare(raw, &cfg, &req, None, &[], base.as_ref(), &tools).expect("the start");
+    let start_masks = |r: Option<&EditRecipe>| -> Vec<String> { r.map(|b| b.masks.iter().map(|m| m.name.clone()).collect()).unwrap_or_default() };
+    // `AUTOSHADE_EDIT_PROBE_FIRST`: the first round's reply, laid and dosed
+    // in the first session; this one is then its revision, laid on a session
+    // continued from that result (its masks, the engine's own among them).
+    let continued = std::env::var_os("AUTOSHADE_EDIT_PROBE_FIRST").map(|first| {
+        let first = std::fs::read_to_string(first).unwrap();
+        let names: Vec<AreaName> = first_session.measured_looks().iter().map(|(n, _)| *n).collect();
+        let mut r1 = crate::advisor::edits::parse_edits(&first, &names, &start_masks(base.as_ref()), 0, &[]).expect("the first reply parses");
+        as_dumped(&first, &mut r1);
+        let out1 = first_session.lay(r1).expect("the first round");
+        let next = first_session.continued(&out1.recipe).expect("the revision's start");
+        (next, start_masks(Some(&out1.recipe)))
+    });
+    let (session, mask_names) = match &continued {
+        Some((next, masks)) => (next, masks.clone()),
+        None => (&first_session, start_masks(base.as_ref())),
+    };
     for (n, a) in &session.measured_looks() {
         println!("edit probe start {}: L {:?} ab {:?}", n.as_str(), a.l, a.ab);
     }
     let names: Vec<AreaName> = session.measured_looks().iter().map(|(n, _)| *n).collect();
-    let mask_names: Vec<String> = base.as_ref().map(|b| b.masks.iter().map(|m| m.name.clone()).collect()).unwrap_or_default();
-    // `AUTOSHADE_EDIT_PROBE_FIRST`: the first round's reply, laid before
-    // this one in the same session (this one is then its revision, and may
-    // change the masks the first added).
-    let mut editable: Vec<String> = Vec::new();
-    if let Some(first) = std::env::var_os("AUTOSHADE_EDIT_PROBE_FIRST") {
-        let first = std::fs::read_to_string(first).unwrap();
-        let mut r1 = crate::advisor::edits::parse_edits(&first, &names, &mask_names, &[], 0, &[]).expect("the first reply parses");
-        as_dumped(&first, &mut r1);
-        editable.extend(r1.masks.iter().filter(|m| m.op == crate::advisor::edits::MaskOp::Add).map(|m| m.name.clone()));
-        session.lay(r1).expect("the first round");
-    }
-    let mut r = crate::advisor::edits::parse_edits(&text, &names, &mask_names, &editable, 0, &[]).expect("the canned reply parses");
+    let mut r = crate::advisor::edits::parse_edits(&text, &names, &mask_names, 0, &[]).expect("the canned reply parses");
     as_dumped(&text, &mut r);
     println!("edit probe dropped: {:?}", r.dropped);
     // `AUTOSHADE_EDIT_PROBE_HINT`: a check's JSON (`edit-check.json` of the
@@ -485,7 +490,6 @@ fn edit_probe_on_a_dump() {
     for n in &out.notes {
         println!("edit probe note {}: {:?}", n.key.trim(), n.args);
     }
-    println!("edit probe applied: {}", out.applied);
     for m in &out.recipe.masks {
         let comps: Vec<String> = m.components.iter().map(|c| format!("{:?} {}", c.mode, serde_json::to_string(&c.geometry).unwrap_or_default().chars().take(140).collect::<String>())).collect();
         println!("edit probe mask {}: {} | {:?}", m.name, serde_json::to_string(&m.mask).unwrap_or_default().chars().take(140).collect::<String>(), comps);
@@ -530,7 +534,8 @@ fn edit_probe_on_a_dump() {
             }
         }
     }
-    drop(session);
+    drop(continued);
+    drop(first_session);
     drop(tools);
     let _ = std::fs::remove_dir_all(scratch);
 }

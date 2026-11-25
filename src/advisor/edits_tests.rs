@@ -35,7 +35,7 @@ fn ask<'a>(controls: &'a str, masks: &'a [String], areas: &'a [(AreaName, AreaLo
         areas,
         spans: &[],
         haze: None,
-        earlier: &[],
+        continued: false,
         controls,
         masks,
         direction: Some("darken the sky, make the sign stand out"),
@@ -139,7 +139,7 @@ fn a_reply_keeps_its_usable_edits_and_drops_the_rest_with_reasons() {
         "departures": [{"area": "sky", "why": "the reference is a sunset"}]
     })
     .to_string();
-    let r = parse_edits(&text, &[AreaName::Sky, AreaName::Ground], &["the sign".to_string()], &[], 2, &[]).unwrap();
+    let r = parse_edits(&text, &[AreaName::Sky, AreaName::Ground], &["the sign".to_string()], 2, &[]).unwrap();
     assert_eq!(r.guides, vec![1], "a guide the request did not carry is dropped");
     assert_eq!(r.global.iter().map(|s| s.control.as_str()).collect::<Vec<_>>(), vec!["exposure_ev", "hsl.saturation.blue"]);
     assert_eq!(r.curves.len(), 1);
@@ -150,7 +150,7 @@ fn a_reply_keeps_its_usable_edits_and_drops_the_rest_with_reasons() {
     for d in ["warp_drive", "mask \"nonexistent\"", "mask \"no selection\"", "the expected look of \"the moon\""] {
         assert!(dropped.contains(&d), "{d} not dropped: {:?}", r.dropped);
     }
-    assert!(parse_edits(r#"{"look":"x","global":"no"}"#, &[], &[], &[], 0, &[]).is_err(), "a part that is not a list refuses");
+    assert!(parse_edits(r#"{"look":"x","global":"no"}"#, &[], &[], 0, &[]).is_err(), "a part that is not a list refuses");
 }
 
 /// With references, the request carries each one's words AND measured
@@ -182,34 +182,41 @@ fn the_references_ride_as_words_numbers_and_targets() {
 /// image.
 ///
 /// Each part stands on a labelled line of its own: the edits as applied,
-/// where each look stands, what the reviewer found, what is missing, and the
-/// hint part the engine could not keep with why.
+/// what the reviewer found, what is missing, where each look stands, and
+/// the hint part the engine could not keep with why. The revision continues
+/// from the first result: IMAGE 1 is that result, so no other image rides
+/// it, and it asks only for what changes that state.
 ///
 /// MUTATION: drop the reading from the revision — this goes red; run the
-/// parts back into one paragraph — the labelled-line assertions go red.
+/// parts back into one paragraph — the labelled-line assertions go red; push
+/// the first result as a second image, or ask for the edits again — the
+/// frame count or the closing-line assertions go red.
 #[test]
-fn the_revision_carries_the_applied_edits_the_reading_and_the_hint() {
-    let (controls, masks) = crate::advisor::controls_text::describe(&EditRecipe::default());
+fn the_revision_continues_from_the_first_result_with_the_reading_and_the_hint() {
+    let (controls, masks) = crate::advisor::controls_text::describe(&EditRecipe { exposure_ev: -0.4, ..EditRecipe::default() });
     let areas = [(AreaName::Frame, look(50.0))];
     let mut a = ask(&controls, &masks, &areas);
+    a.continued = true;
     let held = [crate::advisor::HintPart { area: "brick".into(), point: 7, way: crate::advisor::HintWay::Hold }];
     a.revision = Some(EditRevision {
-        previous: "exposure_ev -0.40",
         progress: "frame: 45% of the way to its stated look",
-        result_jpeg: b"result",
         critique: "the sky is not dark enough",
         hint: Some("much deeper blue in the sky"),
         parts: &held,
     });
     let req = edit_request(&a);
     let t = &req.instruction;
+    assert!(t.starts_with("THE START - IMAGE 1 is the photograph AS YOUR FIRST EDITS LEFT IT"), "{t}");
     assert!(t.contains("REVISION.") && t.contains("exposure_ev -0.40") && t.contains("45% of the way"), "{t}");
-    for label in ["\n- The edits as applied: exposure_ev -0.40.", "\n- Where each look you stated stands", "\n- What a reviewer comparing it with the brief found: \"the sky", "\n- What is missing: \"much deeper", "\n- What the engine could not keep: the reviewer asked the "] {
+    for label in ["\n- What the reviewer found: \"the sky", "\n- What is missing: \"much deeper", "\n- Where each look you stated stands", "\n- What the engine could not keep: the reviewer asked the "] {
         assert!(t.contains(label), "{label:?} on a line of its own: {t}");
     }
+    assert!(!t.contains("The edits as applied") && !t.contains("Answer the edits again"), "{t}");
+    assert!(t.contains("Answer ONLY the edits that change the picture as it is NOW") && t.contains("leave alone what the reviewer did not name"), "{t}");
+    assert!(t.contains("pull back or repair where the reviewer names over-doing or a defect"), "{t}");
     assert!(t.contains("\"brick\" kept as it was. Why: "), "{t}");
     assert!(t.contains("much deeper blue in the sky") && t.contains("darken the sky, make the sign stand out"), "{t}");
-    assert_eq!(req.frames.len(), 2);
+    assert_eq!(req.frames.len(), 1, "IMAGE 1 is the first result; no other image");
 }
 
 /// The live runs' lessons ride the request: each area's span (so the model
@@ -361,7 +368,7 @@ fn a_colour_range_in_0_255_is_read_on_the_unit_scale() {
             "range": {"kind": "color", "r": r, "g": g, "b": b, "amount": 0.5, "px": 0.5, "py": 0.2}, "inverted": null, "set": [], "curve": null})
     };
     let text = serde_json::json!({"look": "x", "masks": [mask("bytes", 160.0, 100.0, 95.0), mask("unit", 0.62, 0.43, 0.41)]}).to_string();
-    let r = parse_edits(&text, &[], &[], &[], 0, &[]).unwrap();
+    let r = parse_edits(&text, &[], &[], 0, &[]).unwrap();
     let rgb = |i: usize| ["r", "g", "b"].map(|k| r.masks[i].range.as_ref().unwrap()[k].as_f64().unwrap());
     let close = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6);
     assert!(close(rgb(0), [160.0 / 255.0, 100.0 / 255.0, 95.0 / 255.0]), "{:?}", rgb(0));
@@ -382,7 +389,7 @@ fn a_masks_look_is_a_change_and_an_areas_absolute() {
         {"area": "sky", "L": [20, 30, 40, 50, 60], "ab_shadows": [0, -10], "ab_mids": [0, -15], "ab_highlights": [0, -8]}
     ]})
     .to_string();
-    let r = parse_edits(&text, &[AreaName::Sky], &[], &[], 0, &[]).unwrap();
+    let r = parse_edits(&text, &[AreaName::Sky], &[], 0, &[]).unwrap();
     let mesas = r.expect.iter().find(|e| e.area == "far mesas").expect("the mask's look");
     assert!(mesas.change && mesas.look.l[0] == -6.0 && mesas.look.ab[1] == [3.0, 10.0], "{mesas:?}");
     let sky = r.expect.iter().find(|e| e.area == "sky").expect("the area's look");

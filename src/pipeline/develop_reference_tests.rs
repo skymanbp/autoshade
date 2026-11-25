@@ -66,7 +66,7 @@ fn every_call_carries_the_references_words_numbers_and_pictures() {
     }
     assert_eq!(images_of(&d.bodies[0]).len(), 2, "the start and the reference");
     assert_eq!(images_of(&d.bodies[1]).len(), 3, "before, after and the reference");
-    assert_eq!(images_of(&d.bodies[2]).len(), 3, "the start, the reference and the first result");
+    assert_eq!(images_of(&d.bodies[2]).len(), 2, "the first result (the revision's start) and the reference");
     assert!(text_of(&d.bodies[1]).contains("THE PHOTOGRAPHER'S REFERENCES - part of the instruction"));
 }
 

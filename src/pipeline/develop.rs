@@ -268,7 +268,7 @@ impl Checked<'_> {
     /// fails: a check or a revision that cannot be made leaves the develop it
     /// has, and a note says so.
     fn judged(&self, session: &EditSession<'_>, first: EditOutcome) -> (EditRecipe, Verdict, Vec<Note>) {
-        let EditOutcome { recipe: mut held, notes: mut held_notes, reading, short, applied, .. } = first;
+        let EditOutcome { recipe: mut held, notes: mut held_notes, reading, short, .. } = first;
         // IMAGE 1 of every check: the start — the photograph's initial
         // develop, or the edit as it was before the request.
         let checked = (|| -> Result<(Vec<u8>, Vec<u8>, InstructionJudgement)> {
@@ -300,23 +300,22 @@ impl Checked<'_> {
             Self::note(&mut held, &mut held_notes, &j1);
             return (held, verdict_of(&j1), held_notes);
         }
-        // The ONE revision round: the hint, the measured shortfall, the
-        // result and the dosed edits go back to the same call, which answers
-        // the edits again.
-        (self.say)("one revision round: the control edits again with the check's hint and the measured shortfall");
+        // The ONE revision round: the same edit started from the first
+        // result (`EditSession::continued`), with the check's critique, its
+        // hint and the measured shortfall; it answers only what changes that
+        // state.
+        (self.say)("one revision round: the control edits from the first result, with the check's hint and the measured shortfall");
         let from_check = j1.hint.clone().or_else(|| j1.defects.clone());
         let measured = (!short.is_empty()).then(|| format!("Measured after the dose: {short}."));
         let hint = [from_check, measured].into_iter().flatten().collect::<Vec<_>>().join(" ");
         let second = (|| -> Result<(EditOutcome, InstructionJudgement)> {
             let rev = crate::advisor::edits::EditRevision {
-                previous: &applied,
                 progress: &reading,
-                result_jpeg: &after,
                 critique: &j1.critique,
                 hint: Some(hint.as_str()).filter(|h| !h.is_empty()),
                 parts: &j1.hint_parts,
             };
-            let out = session.round(Some(rev))?;
+            let out = session.continued(&held)?.round(Some(rev))?;
             let after2 = self.render(&out.recipe)?;
             // The revision's check sees the first develop beside it, and
             // says which of the two carries the instruction out better.

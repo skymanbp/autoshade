@@ -358,12 +358,13 @@ fn a_changed_masks_hard_cut_is_feathered_too() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A revision that changes a mask the first round added is laid with that
-/// mask added again, the change's values over its own, not dropped as "no
-/// mask of that name".
+/// The revision continues from the first result: a mask the first round
+/// added is in its start, so a change of it is laid in place, and what the
+/// revision does not set keeps the first round's value.
 ///
-/// MUTATION: lay the revision's changes as they are — the mask is dropped
-/// and the recipe has no "glow".
+/// MUTATION: start the continued session from the photograph's own develop
+/// (`EditSession::continued` passing no base) — "glow" is not in the start,
+/// the change is dropped as "no mask of that name" and this goes red.
 #[test]
 fn a_revision_may_change_a_mask_the_first_round_added() {
     let (dir, png) = fixture_png("edit-revise-mask");
@@ -377,15 +378,18 @@ fn a_revision_may_change_a_mask_the_first_round_added() {
         masks: vec![MaskEdit { op: MaskOp::Add, name: "glow".into(), mask: Some(whole), range: None, inverted: None, set: vec![set("exposure_ev", 0.3), set("temperature", 20.0)], curve: None, exclude: None }],
         ..EditReply::default()
     };
-    session.lay(first).expect("the first round");
+    let out1 = session.lay(first).expect("the first round");
+    let next = session.continued(&out1.recipe).expect("the revision's start");
     let revision = EditReply {
         look: "x".into(),
         masks: vec![MaskEdit { op: MaskOp::Change, name: "glow".into(), mask: None, range: None, inverted: None, set: vec![set("temperature", 40.0)], curve: None, exclude: None }],
         ..EditReply::default()
     };
-    let out = session.lay(revision).expect("the revision");
-    let glow = out.recipe.masks.iter().find(|m| m.name == "glow").expect("the first round's mask, added again");
-    assert!(glow.temperature > 20.0 && glow.exposure_ev > 0.0, "its values carried and changed: {} {}", glow.temperature, glow.exposure_ev);
+    let out = next.lay(revision).expect("the revision");
+    let glow = out.recipe.masks.iter().find(|m| m.name == "glow").expect("the first round's mask, in the revision's start");
+    assert!(glow.temperature > 20.0 && glow.exposure_ev > 0.0, "its values kept and changed: {} {}", glow.temperature, glow.exposure_ev);
+    assert_eq!(out.recipe.masks.iter().filter(|m| m.name == "glow").count(), 1, "changed in place, not added twice");
+    drop(next);
     drop(session);
     drop(t);
     let _ = std::fs::remove_dir_all(dir);

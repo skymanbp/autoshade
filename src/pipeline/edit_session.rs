@@ -1,6 +1,6 @@
-//! One photo's edit path: the start developed and measured once, then one or
-//! two rounds ([`EditSession::round`]) — the second a revision that sees the
-//! first round's result.
+//! One photo's edit path: the start developed and measured, then one round
+//! ([`EditSession::round`]); a revision is the same path started from the
+//! first round's result ([`EditSession::continued`]).
 
 use std::cell::Cell;
 use std::path::Path;
@@ -24,9 +24,15 @@ pub struct EditSession<'a> {
     direction: Option<&'a str>,
     tools: &'a EditTools<'a>,
     /// The recipe the edits are relative to: the photograph's initial
-    /// develop for an analysis, the current edit for an adjust.
+    /// develop for an analysis, the current edit for an adjust, the first
+    /// round's dosed develop for a revision.
     start: EditRecipe,
+    /// The brief is an adjust's request (the photographer's current edit was
+    /// its start), not an analysis's instruction.
     adjusting: bool,
+    /// The start is the first round's result ([`Self::continued`]): a
+    /// revision.
+    continued: bool,
     /// The plate at the dose's size.
     small: crate::render::Plate,
     frame: image::DynamicImage,
@@ -42,12 +48,6 @@ pub struct EditSession<'a> {
     spans: Vec<Option<[f32; 4]>>,
     /// The haze's raster and span ([`super::super::edit_haze::haze_of`]).
     haze: Option<(String, [f32; 4])>,
-    /// The masks the first round ADDED, and their names (which a revision
-    /// may add anew or change): the revision is laid on the start again, and
-    /// a change of a mask the first round made is carried as that mask added
-    /// anew (the road of 2026-11-23: "golden plains" and "mountains" were
-    /// dropped as "no mask of that name", and the kept revision lost both).
-    earlier: std::cell::OnceCell<(Vec<edits::MaskEdit>, Vec<String>)>,
     controls: String,
     masks: Vec<String>,
     /// The start's own masks for the request: each one's line and what it
@@ -76,6 +76,52 @@ impl<'a> EditSession<'a> {
         req: &'a super::super::GradeRequest,
         direction: Option<&'a str>,
         hits: &[crate::library::Hit<'_>],
+        base: Option<&EditRecipe>,
+        tools: &'a EditTools<'a>,
+    ) -> Result<Self> {
+        let (references, ref_err) = if hits.is_empty() {
+            (Vec::new(), None)
+        } else {
+            super::prepare_references(hits, tools, req.send_reference_image)
+        };
+        let files = hits.iter().map(|h| super::super::stem(Path::new(&h.entry.path)).to_string()).collect();
+        let mut session = Self::from_start(raw, cfg, req, direction, references, files, base, tools)?;
+        if let Some(e) = ref_err {
+            session.notes.push(Note::new(keys::STYLE_REF_IMAGE_FAILED, vec![("e", e)]));
+        }
+        Ok(session)
+    }
+
+    /// The revision's session: the same path started from the first round's
+    /// dosed develop `first` — its result is the picture NOW, its controls
+    /// and masks (the engine's own included) are THE CONTROLS NOW, its areas
+    /// and masks are measured as they stand, and the references are this
+    /// session's, their targets read again from that start. The brief and its
+    /// kind stay this session's; the dump's rounds go on from this one's.
+    /// Analysis and adjust are one function that differ only in the state
+    /// they start from (owner's ruling); the revision is that function again,
+    /// so what the first round got right is not answered again from nothing
+    /// (in the live analyses before round 24, answered again from the start,
+    /// four of eight revisions were judged no better than the first and
+    /// thrown away).
+    pub(crate) fn continued(&self, first: &EditRecipe) -> Result<EditSession<'a>> {
+        let mut next = Self::from_start(self.raw, self.cfg, self.req, self.direction, self.references.clone(), self.files.clone(), Some(first), self.tools)?;
+        next.adjusting = self.adjusting;
+        next.continued = true;
+        next.rounds.set(self.rounds.get());
+        Ok(next)
+    }
+
+    /// Develop and measure `base` (else the photograph's initial develop) as
+    /// a session's start, with prepared `references`.
+    #[allow(clippy::too_many_arguments)]
+    fn from_start(
+        raw: &'a Path,
+        cfg: &'a Config,
+        req: &'a super::super::GradeRequest,
+        direction: Option<&'a str>,
+        references: Vec<PreparedReference>,
+        files: Vec<String>,
         base: Option<&EditRecipe>,
         tools: &'a EditTools<'a>,
     ) -> Result<Self> {
@@ -123,14 +169,6 @@ impl<'a> EditSession<'a> {
         if crate::config::live_env_os("AUTOSHADE_DOSE_TRACE").is_some() {
             eprintln!("haze at {:?}", haze.as_ref().map(|(_, s)| *s));
         }
-        let (references, ref_err) = if hits.is_empty() {
-            (Vec::new(), None)
-        } else {
-            super::prepare_references(hits, tools, req.send_reference_image)
-        };
-        if let Some(e) = ref_err {
-            notes.push(Note::new(keys::STYLE_REF_IMAGE_FAILED, vec![("e", e)]));
-        }
         let weighed: Vec<(f64, &[(AreaName, crate::advisor::look::AreaLook)])> =
             references.iter().filter_map(|r| r.areas.as_deref().map(|a| (r.weight, a))).collect();
         let targets = super::reference_targets(&measured.looks, &weighed, req.strength.get());
@@ -158,7 +196,6 @@ impl<'a> EditSession<'a> {
         let spans = measured.areas.iter().map(|a| span_of(&a.weight, start_small.width() as usize)).collect();
         let edge = super::super::ADVISOR_PREVIEW_EDGE;
         let frame_jpeg = super::jpeg_of(&crate::render::thumbnail(&frame, edge, edge))?;
-        let files = hits.iter().map(|h| super::super::stem(Path::new(&h.entry.path)).to_string()).collect();
         Ok(EditSession {
             raw,
             cfg,
@@ -167,6 +204,7 @@ impl<'a> EditSession<'a> {
             tools,
             start,
             adjusting: base.is_some(),
+            continued: false,
             small,
             frame,
             sky,
@@ -181,7 +219,6 @@ impl<'a> EditSession<'a> {
             card,
             spans,
             haze,
-            earlier: std::cell::OnceCell::new(),
             frame_jpeg,
             notes,
             rounds: Cell::new(0),
@@ -222,6 +259,7 @@ impl<'a> EditSession<'a> {
         EditAsk {
             frame_jpeg: &self.frame_jpeg,
             adjusting: self.adjusting,
+            continued: self.continued,
             areas: &self.measured.looks,
             spans: &self.spans,
             haze: self.haze.as_ref().map(|(_, s)| *s),
@@ -229,10 +267,6 @@ impl<'a> EditSession<'a> {
             mask_lines: &self.mask_lines,
             card: self.card.as_deref(),
             masks: &self.masks,
-            earlier: match (&revision, self.earlier.get()) {
-                (Some(_), Some((_, names))) => names,
-                _ => &[],
-            },
             direction: self.direction,
             adherence: self.req.adherence,
             strength: self.req.strength,
@@ -244,7 +278,8 @@ impl<'a> EditSession<'a> {
     }
 
     /// ONE round: ask for the edits (with the revision's material when
-    /// given), lay them on the start, cut new selections, dose them — the
+    /// given, on a session [`Self::continued`] from the first round), lay
+    /// them on the start, cut new selections, dose them — the
     /// reply's own knobs first; then, for each goal they leave off target
     /// (a number a visible step or more from its look), the engine's tools: inside a mask the reply
     /// added, or in a mask of the engine's own for a base area (its sky, its
@@ -266,11 +301,6 @@ impl<'a> EditSession<'a> {
     /// A reply laid on the start and dosed, its goals bound by the parts of
     /// the check's hint (`hint`; none on a first round).
     pub(crate) fn lay_bound(&self, reply: edits::EditReply, hint: &[crate::advisor::HintPart]) -> Result<EditOutcome> {
-        let reply = self.carry_earlier(reply);
-        let _ = self.earlier.set((
-            reply.masks.iter().filter(|m| m.op == edits::MaskOp::Add).cloned().collect(),
-            reply.masks.iter().filter(|m| m.op == edits::MaskOp::Add).map(|m| m.name.clone()).collect(),
-        ));
         let mut notes = self.notes.clone();
         let mut applied = edit_apply::apply(&self.start, &reply)?;
         applied.bind_bitmap(super::super::edit_haze::HAZE_PLACEHOLDER, self.haze.as_ref().map(|(p, _)| p.as_str()));
@@ -495,39 +525,7 @@ impl<'a> EditSession<'a> {
         for note in notes {
             push(&mut recipe, &mut all, note);
         }
-        let applied_text = applied.describe(&recipe);
-        Ok(EditOutcome { recipe, look: reply.look, reading, short, applied: applied_text, stages, notes: all })
-    }
-
-    /// `reply` with each CHANGE of a mask the first round added (not in the
-    /// start) carried as that mask added again: its selection, range,
-    /// exclusion and settings, the change's own values over them.
-    fn carry_earlier(&self, mut reply: edits::EditReply) -> edits::EditReply {
-        let Some((added, _)) = self.earlier.get() else { return reply };
-        for m in &mut reply.masks {
-            if m.op != edits::MaskOp::Change || self.masks.contains(&m.name) {
-                continue;
-            }
-            let Some(first) = added.iter().find(|a| a.name == m.name) else { continue };
-            let mut set = first.set.clone();
-            for s in &m.set {
-                match set.iter_mut().find(|x| x.control == s.control) {
-                    Some(x) => x.value = s.value,
-                    None => set.push(s.clone()),
-                }
-            }
-            *m = edits::MaskEdit {
-                op: edits::MaskOp::Add,
-                name: m.name.clone(),
-                mask: m.mask.clone().or_else(|| first.mask.clone()),
-                range: m.range.clone().or_else(|| first.range.clone()),
-                inverted: m.inverted.or(first.inverted),
-                set,
-                curve: m.curve.clone().or_else(|| first.curve.clone()),
-                exclude: m.exclude.clone().or_else(|| first.exclude.clone()),
-            };
-        }
-        reply
+        Ok(EditOutcome { recipe, look: reply.look, reading, short, stages, notes: all })
     }
 
     /// A cut selection made what the reply means: an `ai object` keeps the

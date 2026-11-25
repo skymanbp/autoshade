@@ -138,6 +138,9 @@ pub struct EditAsk<'a> {
     pub frame_jpeg: &'a [u8],
     /// `true` for an adjust (the start is the photographer's current edit).
     pub adjusting: bool,
+    /// `true` for a revision: the start is the first round's result, dosed
+    /// (`pipeline::edit::EditSession::continued`).
+    pub continued: bool,
     /// The start's areas and what each measures, in order.
     pub areas: &'a [(AreaName, AreaLook)],
     /// Each area's extent in the frame, `[left, top, right, bottom]` in 0..1
@@ -157,9 +160,6 @@ pub struct EditAsk<'a> {
     pub card: Option<&'a str>,
     /// The start's masks an edit may change or remove, by name.
     pub masks: &'a [String],
-    /// On a revision, the masks the first round added: the revision may add
-    /// them anew or change them.
-    pub earlier: &'a [String],
     /// The photographer's own words: the typed direction or the adjust
     /// request. THE BRIEF when given.
     pub direction: Option<&'a str>,
@@ -176,16 +176,13 @@ pub struct EditAsk<'a> {
     pub revision: Option<EditRevision<'a>>,
 }
 
-/// What a revision request carries besides the first request.
+/// What a revision request carries besides the state it starts from (the
+/// first result is its IMAGE 1, its controls and masks THE CONTROLS NOW).
 #[derive(Debug, Clone, Copy)]
 pub struct EditRevision<'a> {
-    /// The first edits as they were applied (after the dose), compact.
-    pub previous: &'a str,
-    /// Where the result stands against each look, one line: what is still
-    /// short, past or off by a visible step or more.
+    /// Where the first result stands against each look, one line: what is
+    /// still short, past or off by a visible step or more.
     pub progress: &'a str,
-    /// The first result, a JPEG: the request's last image.
-    pub result_jpeg: &'a [u8],
     pub critique: &'a str,
     pub hint: Option<&'a str>,
     /// The hint in parts (`InstructionJudgement::hint_parts`): not sent, it
@@ -404,11 +401,14 @@ fn b64(bytes: &[u8]) -> String {
 /// ordered so what the model must decide comes after what it needs to know -
 /// THE START, THE BRIEF, STRENGTH, THE STATE NOW (controls, areas, the
 /// references), a REVISION's material, THE SCALE, WHAT TO ANSWER - and the
-/// frames in order: IMAGE 1 (the start), each shown reference, then - on a
-/// revision - the first result.
+/// frames in order: IMAGE 1 (the start: on a revision, the first result),
+/// then each shown reference.
 pub(crate) fn edit_request(ask: &EditAsk<'_>) -> VisionRequest {
     let direction = ask.direction.map(str::trim).filter(|d| !d.is_empty());
-    let mut text = String::from(if ask.adjusting {
+    let mut text = String::from(if ask.continued {
+        "THE START - IMAGE 1 is the photograph AS YOUR FIRST EDITS LEFT IT, after the engine dosed them; its controls and \
+masks, the engine's own among them, are listed below as they stand now."
+    } else if ask.adjusting {
         "THE START - IMAGE 1 is the photograph AS IT LOOKS NOW, with the photographer's current edit, whose controls are \
 listed below. Change those controls as the brief asks, and keep everything else as it is."
     } else {
@@ -486,18 +486,19 @@ hue or brightness.",
         text.push_str(card);
     }
     if let Some(rev) = &ask.revision {
-        let image = frames.len() + 1;
         text.push_str(&format!(
-            "\n\nREVISION. Your first edits were applied, dosed by the engine and rendered: IMAGE {image} is that \
-result.\n- The edits as applied: {}.\n- Where each look you stated stands (short, past or off by a visible step or \
-more): {}.\n- What a reviewer comparing it with the brief found: \"{}\"",
-            BoundedUntrustedText::new(rev.previous, 4096, &[]),
-            BoundedUntrustedText::new(rev.progress, 1024, &[]),
+            "\n\nREVISION. IMAGE 1, THE CONTROLS NOW, the areas and the masks above are your first edits as the engine \
+dosed them, measured as they stand. A reviewer compared that result with the photograph before your edits and with the \
+brief.\n- What the reviewer found: \"{}\"",
             BoundedUntrustedText::new(rev.critique, DIRECTION_MAX_BYTES * 2, &[])
         ));
         if let Some(h) = rev.hint.map(str::trim).filter(|h| !h.is_empty()) {
             text.push_str(&format!("\n- What is missing: \"{}\"", BoundedUntrustedText::new(h, DIRECTION_MAX_BYTES * 4, &[])));
         }
+        text.push_str(&format!(
+            "\n- Where each look you stated stands (short, past or off by a visible step or more): {}.",
+            BoundedUntrustedText::new(rev.progress, 1024, &[])
+        ));
         // A colour the reviewer asked kept in ONE band of a region: a mask's
         // colour controls move every band of its region together, so the
         // engine cannot hold it while it colours the rest - a selection
@@ -525,11 +526,10 @@ the mask's Color swatch (toning_hue and toning_amount) for a colour a near-neutr
 surface lacks, which saturation and hue cannot give it, a curve or the highlights and shadows for one band of tones.",
         );
         text.push_str(
-            "\nAnswer the edits again, RELATIVE TO THE CONTROLS NOW listed above (not to the first result), so the \
-finished picture carries out the brief FULLY: go further wherever it is under-done; pull back only where the \
-reviewer named a technical defect (clipping, halos, banding, broken colour).",
+            "\nAnswer ONLY the edits that change the picture as it is NOW, relative to THE CONTROLS NOW: go further where \
+the reviewer says it is under-done, pull back or repair where the reviewer names over-doing or a defect, and leave \
+alone what the reviewer did not name - a control you do not set keeps its value now.",
         );
-        frames.push(VisionFrame { b64: b64(rev.result_jpeg), detail: "high" });
     }
     text.push_str("\n\n");
     text.push_str(&words::scale(ask.strength));
@@ -717,7 +717,6 @@ pub fn parse_edits(
     text: &str,
     areas: &[AreaName],
     masks: &[String],
-    earlier: &[String],
     reference_count: usize,
     secrets: &[&str],
 ) -> Result<EditReply, AdvisorError> {
@@ -764,17 +763,13 @@ pub fn parse_edits(
         };
         let geometry = m.get("mask").filter(|g| !g.is_null()).cloned();
         let exists = masks.contains(&name);
-        // A mask the first round added: a revision, laid on the start again,
-        // may add it anew or change it (the session carries the change as
-        // that mask added, `EditSession::carry_earlier`).
-        let again = earlier.contains(&name);
         let taken = out.masks.iter().any(|e| e.name == name);
         let why = match op {
             _ if name.is_empty() => Some("it has no name"),
             _ if taken => Some("another edit already names it"),
             MaskOp::Add if geometry.is_none() => Some("it adds a mask with no selection"),
             MaskOp::Add if exists => Some("a mask of that name exists; change it instead"),
-            MaskOp::Change if !exists && !again => Some("no mask of that name can be edited"),
+            MaskOp::Change if !exists => Some("no mask of that name can be edited"),
             MaskOp::Remove if !exists => Some("no mask of that name can be edited"),
             _ => None,
         };
@@ -829,7 +824,7 @@ pub fn ask_edits(cfg: &Config, ask: &EditAsk<'_>) -> Result<EditReply, AdvisorEr
     let req = edit_request(ask);
     let text = role.vision(&req, super::PROPOSE_TIMEOUT_SECS, "could not locate structured output in the control edits response")?;
     let names: Vec<AreaName> = ask.areas.iter().map(|(n, _)| *n).collect();
-    parse_edits(&text, &names, ask.masks, ask.earlier, ask.references.len(), &role.secrets())
+    parse_edits(&text, &names, ask.masks, ask.references.len(), &role.secrets())
 }
 
 #[path = "edits_words.rs"]

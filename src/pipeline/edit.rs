@@ -195,6 +195,7 @@ fn jpeg_of(img: &image::DynamicImage) -> Result<Vec<u8>> {
 /// One reference prepared for the chain: its picture (only when it is
 /// shown), its measured areas, its phrases and its weight (how close its
 /// scene is).
+#[derive(Clone)]
 pub(crate) struct PreparedReference {
     pub(crate) number: usize,
     pub(crate) jpeg: Option<Vec<u8>>,
@@ -303,8 +304,6 @@ pub struct EditOutcome {
     /// number one visible step short of its look): the revision is asked for
     /// it.
     pub short: String,
-    /// The edits as applied, compact (the revision reads it).
-    pub applied: String,
     /// The reading at each stage of the dose: the edits as answered, the
     /// reply's own controls dosed, the engine's tools, after the guards.
     pub stages: Vec<(&'static str, String)>,

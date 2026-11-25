@@ -60,29 +60,6 @@ pub(super) fn differs(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// The leaves of `now` that differ from `start`, as `path value`: a whole
-/// slider or curve, or the HSL cells (`hsl.saturation.blue`) and colour-grade
-/// fields (`color_grade.shadow_hue`) that changed.
-pub(super) fn changed_leaves(path: &str, start: &Value, now: &Value, out: &mut Vec<String>) {
-    match (start, now) {
-        (Value::Object(a), Value::Object(b)) => {
-            for (k, v) in b {
-                changed_leaves(&format!("{path}.{k}"), a.get(k).unwrap_or(&Value::Null), v, out);
-            }
-        }
-        (Value::Array(a), Value::Array(b)) if path.starts_with("hsl.") && a.len() == b.len() => {
-            for (i, (x, y)) in a.iter().zip(b).enumerate() {
-                if x != y {
-                    let band = crate::recipe::HSL_BANDS.get(i).map_or_else(|| i.to_string(), |n| n.to_lowercase());
-                    out.push(format!("{path}.{band} {}", compact(y)));
-                }
-            }
-        }
-        _ if start != now => out.push(format!("{path} {}", compact(now))),
-        _ => {}
-    }
-}
-
 pub(super) fn compact(v: &Value) -> String {
     match v {
         Value::Number(n) => {

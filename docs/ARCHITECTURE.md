@@ -2037,10 +2037,10 @@ through `pipeline::edit::EditSession`:
    x1, 42 % to x0.25, for numbers the model had anchored on the start it was
    shown (the overcast photograph: contrast, highlights, shadows, blacks and
    saturation set for "faded blacks, rolled-off highlights", nine knobs cut
-   to a quarter, the picture "barely changed"). A revision is laid on the start
-   again: a change it makes to a mask the first round ADDED is carried as
-   that mask added anew, the change's values over its own
-   (`EditSession::carry_earlier`). The
+   to a quarter, the picture "barely changed"). A revision starts from the
+   first round's dosed develop (`EditSession::continued`): the masks that
+   round made, the engine's own among them, are in its start, and its dose
+   measures from that state. The
    DETAIL controls (clarity, texture, dehaze, sharpening, noise reduction)
    are never dosed: area tone numbers see their edge contrast only as a side
    effect, and dosing them by those numbers left clouds rimmed. So
@@ -2128,12 +2128,19 @@ carries the WHOLE instruction — the words, the references' words, numbers
 and targets, their pictures with the opt-in — and the engine's reading:
 FIRST whether the develop carried out the instruction, visibly and far
 enough for the strength, SECOND a separate technical gate. A develop not
-accepted buys ONE revision round: the first result and, one labelled line
-each, the edits as applied, where each stated look stands, what the reviewer
-found, what is missing (the hint with the measured shortfall) and any hint
-part the engine could not keep with why go back to the same edit call
-(`advisor::edits::EditRevision`), which answers edits relative to the start
-again, dosed the same way. The judge returns its hint in words and in
+accepted buys ONE revision round: the same edit started from the first
+result (`EditSession::continued`) — IMAGE 1 is that result, THE CONTROLS NOW
+its controls and masks (the engine's own among them), its areas and masks
+measured as they stand — with, one labelled line each, what the reviewer
+found, what is missing (the hint with the measured shortfall), where each
+stated look stands and any hint part the engine could not keep with why
+(`advisor::edits::EditRevision`). It answers only the edits that change that
+state — further where the reviewer says under-done, back or repaired where it
+names over-doing or a defect, nothing it did not name — and is dosed the same
+way, from that state (analysis and adjust are one function that differ only
+in their start; the revision is that function again: answered from the
+neutral start, four of eight live revisions were judged no better than the
+first and thrown away). The judge returns its hint in words and in
 parts (`hint_points`: per area, which tone point or colour must hold as the
 start has it and which must move, and which way), and the parts bind the
 revision's goals by the rule that binds a stated look to its controls

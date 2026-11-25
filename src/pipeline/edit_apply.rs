@@ -27,7 +27,7 @@ use crate::recipe::{EditRecipe, LocalAdjustment};
 #[path = "edit_apply_values.rs"]
 mod values;
 use crate::advisor::control_kind::{kind_of, Kind};
-use values::{NOT_DOSED, NOT_DOSED_GRADE, changed_leaves, compact, default_global, default_local, differs, lerp, lerp_temperature};
+use values::{NOT_DOSED, NOT_DOSED_GRADE, compact, default_global, default_local, differs, lerp, lerp_temperature};
 
 /// What one group of edits is: the globals, or one mask by its name.
 #[derive(Debug, Clone, PartialEq)]
@@ -916,39 +916,6 @@ impl Applied {
             GroupKind::Global => k.key.clone(),
             GroupKind::Mask(n) => format!("{} in mask \"{n}\"", k.key),
         }
-    }
-
-    /// The edits a recipe carries relative to the start, compact (the
-    /// revision round's "edits as applied"): each changed global and each
-    /// added or changed mask's changed adjustments, the engine's tools and
-    /// masks among them.
-    pub fn describe(&self, recipe: &EditRecipe) -> String {
-        let Ok(now) = serde_json::to_value(recipe) else { return String::new() };
-        let mut parts: Vec<String> = Vec::new();
-        for g in &self.groups {
-            match &g.kind {
-                GroupKind::Global => {
-                    for k in g.keys.iter().chain(&g.tools) {
-                        changed_leaves(k, self.start.get(k).unwrap_or(&Value::Null), &now[k.as_str()], &mut parts);
-                    }
-                }
-                GroupKind::Mask(n) => {
-                    let Some(m) = g.mask_index.and_then(|i| now["masks"].get(i)).filter(|m| m["name"] == json!(n)) else { continue };
-                    let base = g.mask_start.as_ref();
-                    let mut sets: Vec<String> = g.keys.iter().map(|k| format!("{k} {}", compact(&m[k.as_str()]))).collect();
-                    for k in &g.tools {
-                        let from = base.and_then(|b| b.get(k)).cloned().unwrap_or_else(|| default_local(k));
-                        if m[k.as_str()] != from {
-                            let hue = if k == "toning_amount" { format!(" at hue {}", compact(&m["toning_hue"])) } else { String::new() };
-                            sets.push(format!("{k} {}{hue} (the engine's)", compact(&m[k.as_str()])));
-                        }
-                    }
-                    let how = if g.engine { "added by the engine" } else if g.added { "added" } else { "changed" };
-                    parts.push(format!("mask \"{n}\" ({how}): {}", sets.join(", ")));
-                }
-            }
-        }
-        if parts.is_empty() { "no edits".into() } else { parts.join("; ") }
     }
 
     /// Is any control of the start other than the edited ones different in

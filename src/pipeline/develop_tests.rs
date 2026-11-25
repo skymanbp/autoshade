@@ -289,9 +289,10 @@ fn a_place_bound_clause_becomes_a_mask() {
     assert!(r.recipe.rationale.contains("mask \"the sign\": saturation x"), "the mask's dose is reported: {}", r.recipe.rationale);
 }
 
-/// An under-done first develop buys ONE revision: the same call again with
-/// the hint, the edits as applied, the reading and the first result; the
-/// check of the revision sees the first develop beside it and decides —
+/// An under-done first develop buys ONE revision: the same edit started
+/// from the first result (IMAGE 1, its controls the controls now) with the
+/// hint and the reading; the check of the revision sees the first develop
+/// beside it and decides —
 /// kept when it judges the revision the better of the two, the first kept
 /// otherwise, whatever the scores. The direction rides every call. Never a
 /// third edit call.
@@ -313,7 +314,8 @@ fn one_revision_at_most_and_the_better_develop_is_kept() {
     }
     let revision = text_of(&better.bodies[2]);
     assert!(revision.contains("REVISION.") && revision.contains(hint) && revision.contains("exposure_ev 0.30"), "{revision}");
-    assert_eq!(images_of(&better.bodies[2]).len(), 2, "the start, then the first result");
+    assert_eq!(images_of(&better.bodies[2]).len(), 1, "IMAGE 1 is the first result");
+    assert!(revision.contains("AS YOUR FIRST EDITS LEFT IT"), "{revision}");
     assert_eq!(images_of(&better.bodies[3]).len(), 3, "the revision's check: the start, the revision, the first develop");
     assert!(text_of(&better.bodies[3]).contains("IMAGE 3 is the FIRST develop"));
     let worse = run(script(80, false), Ask { guidance: Some(words), ..Ask::default() });

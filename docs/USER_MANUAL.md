@@ -1560,9 +1560,11 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   measured reading): first whether it was carried out, visibly and far
   enough for the Strength; separately, whether it has a technical defect
   (clipping, halos, banding, broken colour). When the check finds it short,
-  or the measurement says an area is still short, the model sees the result,
-  the edits as applied, the check's hint and what each area still lacks, and
-  makes the edits once more; the check then looks at the second develop
+  or the measurement says an area is still short, the model starts again
+  from that result — its sliders and masks as they now stand — with the
+  check's findings, its hint and what each area still lacks, and changes only
+  what the check named: further where it is short, back where it is overdone
+  or flawed; the check then looks at the second develop
   beside the first and keeps the second only when it carries out the
   instruction better (otherwise the first stays). So one
   analysis makes at most 4 analysis-model calls with pictures. The develop is
