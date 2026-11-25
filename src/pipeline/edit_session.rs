@@ -287,6 +287,44 @@ impl<'a> EditSession<'a> {
         // The edits AS ANSWERED, all of them: what the check's hint is read
         // against, and the first stage's reading.
         let answered = crate::advisor::look::lab_of_image(&render(&edited)?.to_rgb8());
+        let mut against: Vec<(String, String)> = Vec::new();
+        let (mut areas, mut mask_goals) = (areas, mask_goals);
+        // The check's hint binds the revision by the same rule
+        // (`super::bound_by_hint`): where a part of it and a goal disagree by
+        // `AGAINST_MIN`, the hint stands. A region it names that has no goal
+        // gets one where the edits as answered move a number it binds
+        // against it: those edits' own result, that number held at the start.
+        if !hint.is_empty() {
+            for g in areas.iter_mut().chain(mask_goals.iter_mut()) {
+                let now = crate::advisor::look::measure(&answered, &g.weight);
+                let (why, unbound) = super::bound_by_hint(g, hint, Some(&now));
+                for why in why.into_iter().chain(unbound) {
+                    against.push((format!("the expected look of \"{}\"", g.label), why));
+                }
+            }
+            let mut named: Vec<&str> = Vec::new();
+            for p in hint {
+                if !named.contains(&p.area.as_str()) {
+                    named.push(&p.area);
+                }
+            }
+            named.retain(|l| !areas.iter().chain(&mask_goals).any(|g| g.label == *l));
+            for label in named {
+                let base = self.measured.areas.iter().zip(&self.measured.looks).find(|(_, (n, _))| n.as_str() == label);
+                if let Some((area, (_, start))) = base {
+                    let now = crate::advisor::look::measure(&answered, &area.weight);
+                    let goal = super::hint_goal(label, *start, area.weight.clone(), global, &now, hint);
+                    areas.extend(goal);
+                    continue;
+                }
+                let group = applied.groups.iter().position(|g| matches!(&g.kind, GroupKind::Mask(n) if n == label));
+                if let Some((g, cov)) = group.and_then(|g| coverage.iter().find(|(k, _)| *k == g)) {
+                    let (start, now) = (crate::advisor::look::measure(&self.measured.lab, cov), crate::advisor::look::measure(&answered, cov));
+                    let goal = super::hint_goal(label, start, cov.clone(), *g, &now, hint);
+                    mask_goals.extend(goal);
+                }
+            }
+        }
         // Each stating group's OWN edits as answered, measured by themselves
         // (every other group's knobs at 0): what its stated look is read
         // against, number by number. Another group's edits landing on its
@@ -322,7 +360,6 @@ impl<'a> EditSession<'a> {
             own_of(g).map(|m| super::against_own(&g.start, &g.goal, &m).into_iter().filter(|&k| !carried(g, k)).collect()).unwrap_or_default()
         };
         let (left_areas, left_masks): (Vec<Vec<usize>>, Vec<Vec<usize>>) = (areas.iter().map(against_of).collect(), mask_goals.iter().map(against_of).collect());
-        let mut against: Vec<(String, String)> = Vec::new();
         let mut leave = |goals: Vec<dose::Goal>, lefts: Vec<Vec<usize>>| -> Vec<dose::Goal> {
             goals
                 .into_iter()
@@ -338,44 +375,8 @@ impl<'a> EditSession<'a> {
                 })
                 .collect()
         };
-        let mut areas: Vec<dose::Goal> = leave(areas, left_areas);
-        let mut mask_goals: Vec<dose::Goal> = leave(mask_goals, left_masks);
-        // The check's hint binds the revision by the same rule
-        // (`super::bound_by_hint`): where a part of it and a goal disagree by
-        // `AGAINST_MIN`, the hint stands. A region it names that has no goal
-        // left gets one where the edits as answered move a number it binds
-        // against it: those edits' own result, that number held at the start.
-        if !hint.is_empty() {
-            for g in areas.iter_mut().chain(mask_goals.iter_mut()) {
-                let now = crate::advisor::look::measure(&answered, &g.weight);
-                let (why, unbound) = super::bound_by_hint(g, hint, Some(&now));
-                for why in why.into_iter().chain(unbound) {
-                    against.push((format!("the expected look of \"{}\"", g.label), why));
-                }
-            }
-            let mut named: Vec<&str> = Vec::new();
-            for p in hint {
-                if !named.contains(&p.area.as_str()) {
-                    named.push(&p.area);
-                }
-            }
-            named.retain(|l| !areas.iter().chain(&mask_goals).any(|g| g.label == *l));
-            for label in named {
-                let base = self.measured.areas.iter().zip(&self.measured.looks).find(|(_, (n, _))| n.as_str() == label);
-                if let Some((area, (_, start))) = base {
-                    let now = crate::advisor::look::measure(&answered, &area.weight);
-                    let goal = super::hint_goal(label, *start, area.weight.clone(), global, &now, hint);
-                    areas.extend(goal);
-                    continue;
-                }
-                let group = applied.groups.iter().position(|g| matches!(&g.kind, GroupKind::Mask(n) if n == label));
-                if let Some((g, cov)) = group.and_then(|g| coverage.iter().find(|(k, _)| *k == g)) {
-                    let (start, now) = (crate::advisor::look::measure(&self.measured.lab, cov), crate::advisor::look::measure(&answered, cov));
-                    let goal = super::hint_goal(label, start, cov.clone(), *g, &now, hint);
-                    mask_goals.extend(goal);
-                }
-            }
-        }
+        let areas: Vec<dose::Goal> = leave(areas, left_areas);
+        let mask_goals: Vec<dose::Goal> = leave(mask_goals, left_masks);
         let mask_goals = dose::areas_govern(mask_goals, &areas, &self.measured.lab);
         let mut goals = dose::masks_govern(areas, &mask_goals, &self.measured.lab);
         goals.extend(mask_goals);

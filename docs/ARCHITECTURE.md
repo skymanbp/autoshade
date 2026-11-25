@@ -1959,11 +1959,14 @@ through `pipeline::edit::EditSession`:
    redden a grass whose Tint greens it a little). Only that number leaves:
    the goal's others stay and are dosed, and a goal leaves only when none
    is left (a darkened sky keeps its darkening when the colour its
-   darkening fades leaves). Another group's edits on the same pixels are
-   spill, and a number the look HOLDS (moves by less than `OWN_MIN`) never
-   leaves — it is what guards against spill. An area under the globals is
-   read so only when no other stated area moves with its own region there;
-   a check's hint that holds a left number brings it back, at the start)
+   darkening fades leaves). A number the look HOLDS (moves by less than
+   `OWN_MIN`) is read the same way since round 22: its own edits moving it a
+   visible step take it out of the look, and the controls stand. Another
+   group's edits on the same pixels are spill, which the own-edits reading
+   leaves out, so a hold still guards against spill. An area under the
+   globals is read so only when no other stated area moves with its own
+   region there; a check's hint binds BEFORE this rule is read, so a number
+   it holds that the region's own controls move a visible step leaves too)
    and doses every edited
    control — each one a KNOB with its own factor on its delta from the start
    (`edit_apply::Applied::knobs`) — by a bounded, damped Gauss-Newton solve:

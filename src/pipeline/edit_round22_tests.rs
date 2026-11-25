@@ -25,16 +25,6 @@ fn whole_mask(name: &str, set: Vec<SetValue>) -> MaskEdit {
     }
 }
 
-/// A dark grey ramp (a lift stays clear of clipping) and a whole-frame
-/// weight.
-fn dark_ramp() -> (crate::render::Plate, Vec<f32>) {
-    let plate = crate::render::Plate::baked(image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(64, 32, |x, _| {
-        let v = (20 + x) as u8;
-        image::Rgb([v, v, v])
-    })));
-    (plate, vec![1.0f32; 64 * 32])
-}
-
 /// Rule 2: a number the look moves and the edits as answered carry past it
 /// stands where they carried it; a number they leave short, a number the
 /// look holds, and a number that left the look do not. The dose aims at the
@@ -112,4 +102,42 @@ fn no_tool_undoes_what_the_replys_controls_did() {
     let end = look::measure(&look::lab_of_image(&render(&d.recipe).unwrap().to_rgb8()), &weight);
     assert!(end.l[1] >= answered.l[1] - 1.0, "the shadows stay where the reply put them or above: {} (answered {})", end.l[1], answered.l[1]);
     assert!(d.factors.iter().zip(applied.knobs()).all(|(f, k)| k.tool || *f >= 1.0), "no reply knob is cut: {:?}", d.factors);
+}
+
+/// Rule 3: a number its group's OWN edits move away from its stated value
+/// by a visible step leaves the look — a number stated as held included. A
+/// held black point its own edits lift 5 leaves; one they lift 1 stays (a
+/// hold still guards against another group's spill, which the own-edits
+/// reading leaves out); a number asked up that the edits move up stays; one
+/// they move down 3 leaves. A number the check's hint holds is read the same
+/// way once bound.
+///
+/// MUTATION: exempt held numbers again (require the look to move a number
+/// by `OWN_MIN` in `against_own`) — the lifted held black point stays and
+/// the first assertion goes red.
+#[test]
+fn a_held_number_its_own_edits_move_leaves_the_look() {
+    use crate::advisor::{HintPart, HintWay};
+    let lab: Vec<[f32; 3]> = (0..50).map(|i| [10.0 + i as f32, 0.0, 0.0]).collect();
+    let start = look::measure(&lab, &[1.0; 50]);
+    // The look: black point and shadows held, midtones up 6, white point up 6.
+    let mut stated = AreaStatement { l: start.l, ab: start.ab };
+    stated.l[2] += 6.0;
+    stated.l[4] += 6.0;
+    // Its own edits: black point +5, shadows +1, midtones +4, white point -3.
+    let mut own = start;
+    own.l[0] += 5.0;
+    own.l[1] += 1.0;
+    own.l[2] += 4.0;
+    own.l[4] -= 3.0;
+    let left = super::against_own(&start, &stated, &own);
+    assert!(left.contains(&0), "the held black point its edits lift a visible step leaves: {left:?}");
+    assert!(!left.contains(&1) && !left.contains(&2), "a hold moved under a step, and a number moved with the look, stay: {left:?}");
+    assert!(left.contains(&4), "the white point moved against the look leaves: {left:?}");
+    // The hint holds the midtones: bound, they are held, and the edits'
+    // +4 takes them out of the look.
+    let mut g = dose::Goal { left: [false; 11], stand: [None; 11], label: "m".into(), source: dose::Source::Stated, group: 0, weight: vec![1.0; 50], start, goal: stated };
+    let (bound, _) = super::bound_by_hint(&mut g, &[HintPart { area: "m".into(), point: 2, way: HintWay::Hold }], Some(&own));
+    assert_eq!(bound.len(), 1, "the hint binds the midtones");
+    assert!(super::against_own(&start, &g.goal, &own).contains(&2), "the bound hold its own edits move leaves too");
 }

@@ -524,7 +524,7 @@ fn a_masks_look_is_read_against_its_controls_with_the_globals() {
     };
     for global in [-0.8, 0.0] {
         let out = laid(reply(global), None);
-        assert!(out.recipe.rationale.contains("its midtones L*") && out.recipe.rationale.contains("its own edits move them the other way"), "{global}: {}", out.recipe.rationale);
+        assert!(out.recipe.rationale.contains("its midtones L*") && out.recipe.rationale.contains("its own edits move them away from it"), "{global}: {}", out.recipe.rationale);
         assert!(out.stages.iter().any(|(_, r)| r.contains("glow against ")), "{global}: {:?}", out.stages);
     }
 }

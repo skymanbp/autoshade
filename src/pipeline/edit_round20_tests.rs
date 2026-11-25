@@ -48,17 +48,16 @@ fn is_mask(k: &edit_apply::GroupKind) -> bool {
 /// swatch, with a little green Tint, goes redder: of a look stated greener
 /// AND warmer only the three a* numbers leave, and the b* it asks warmer,
 /// with the edits, stays (the grass of 2026-11-24 kept b* and L* and lost
-/// a*). A number the look holds never leaves, whatever the edits do to it:
-/// it is what guards against another group's spill. A glow lifted by its
+/// a*). A number the look holds leaves when its own edits move it a
+/// visible step (round 22), and stays when they move it less. A glow lifted by its
 /// own mask under a frame darkened more is brighter BY ITS OWN EDITS, and a
 /// look stated darker runs against them — the frame's darkening is the
 /// globals', not the glow's.
 ///
 /// MUTATION: return every number of a goal once one runs against the edits
 /// (the whole-goal drop this replaced) — the warm b* leaves and the second
-/// assertion goes red; drop the `asked` test from `against_own` — the held
-/// L* numbers leave and the third goes red; read the glow on every edit at
-/// once — it reads darker and the last goes red.
+/// assertion goes red; read the glow on every edit at once — it reads
+/// darker and the last goes red.
 #[test]
 fn a_number_leaves_when_its_groups_own_edits_move_it_the_other_way() {
     let grassy = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(48, 32, |x, _| image::Rgb([(90 + x) as u8, (110 + x) as u8, 50])));
@@ -72,8 +71,10 @@ fn a_number_leaves_when_its_groups_own_edits_move_it_the_other_way() {
     let greener = AreaStatement { l: start.l, ab: start.ab.map(|[a, b]| [a - 3.0, b + 12.0]) };
     let left = super::against_own(&start, &greener, &moved);
     assert!(left.contains(&7), "the midtone a* stated greener leaves: {left:?}");
-    assert!(left.iter().all(|k| [5, 7, 9].contains(k)), "only a* numbers leave; the warmer b* stays: {left:?}");
-    assert!(left.iter().all(|&k| k >= 5), "the held L* never leaves: {left:?}");
+    assert!(left.iter().all(|k| ![6, 8, 10].contains(k)), "the warmer b* stays: {left:?}");
+    for k in 0..5 {
+        assert_eq!(left.contains(&k), (moved.l[k] - start.l[k]).abs() >= dose::GOAL_MIN_DISTANCE, "a held L* leaves only when the edits move it a visible step: {left:?}");
+    }
     let grey = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(48, 32, |x, _| image::Rgb([(60 + 2 * x) as u8, (60 + 2 * x) as u8, (60 + 2 * x) as u8])));
     let glow = EditReply { look: "x".into(), global: vec![set("exposure_ev", -1.0)], masks: vec![whole_mask("glow", vec![set("exposure_ev", 0.3)])], ..Default::default() };
     let (start, moved) = own(&grey, &glow, is_mask);

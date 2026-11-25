@@ -475,16 +475,19 @@ pub const AGAINST_MIN: f32 = 2.0;
 /// look that its group's OWN edits, as answered and measured by themselves
 /// (`own`, over the look's region), move AWAY from it by one visible step
 /// ([`dose::GOAL_MIN_DISTANCE`]) or more: the look moves the number by
-/// [`dose::OWN_MIN`] or more one way, the edits move it the other. Each of
-/// the eleven alike. A number the look leaves alone — a hold — is never one:
-/// it guards against another group's spill (a darkened sky's colour, stated
-/// unchanged, holds whatever its darkening does to it).
+/// [`dose::OWN_MIN`] or more one way and the edits move it the other, or the
+/// look HOLDS it (moves it less than that) and the edits move it. Each of
+/// the eleven alike. A hold guards against another group's spill, which
+/// `own` leaves out; against the region's own controls it is the model's
+/// contradiction, and the controls stand (round 22: a hold its own edits
+/// moved kept the dose cutting them, the overcast photograph's lifted
+/// blacks among them).
 pub(crate) fn against_own(start: &look::AreaLook, goal: &AreaStatement, own: &look::AreaLook) -> Vec<usize> {
     (0..11)
         .filter(|&k| {
             let s = number(&start.l, &start.ab, k);
             let (asked, moved) = (number(&goal.l, &goal.ab, k) - s, number(&own.l, &own.ab, k) - s);
-            asked.abs() >= dose::OWN_MIN && asked * moved < 0.0 && moved.abs() >= dose::GOAL_MIN_DISTANCE
+            moved.abs() >= dose::GOAL_MIN_DISTANCE && (asked.abs() < dose::OWN_MIN || asked * moved < 0.0)
         })
         .collect()
 }
@@ -498,7 +501,7 @@ pub(crate) fn moves_with_own(start: &look::AreaLook, goal: &AreaStatement, own: 
 }
 
 /// "its midtone colour b* and its highlight colour b* left the look: its own
-/// edits move them the other way; the controls stand".
+/// edits move them away from it; the controls stand".
 pub(crate) fn left_words(numbers: &[usize]) -> String {
     let name = |k: usize| {
         if k < 5 {
@@ -508,7 +511,7 @@ pub(crate) fn left_words(numbers: &[usize]) -> String {
         }
     };
     let names: Vec<String> = numbers.iter().map(|&k| name(k)).collect();
-    format!("{} left the look: its own edits move {} the other way; the controls stand", names.join(" and "), if numbers.len() == 1 { "it" } else { "them" })
+    format!("{} left the look: its own edits move {} away from it; the controls stand", names.join(" and "), if numbers.len() == 1 { "it" } else { "them" })
 }
 
 /// Number `k` of a look's eleven: the five L* anchors, then a* and b* of the
@@ -546,12 +549,13 @@ fn colour_hold_conflicts(goal: &Goal, answered: Option<&look::AreaLook>, k: usiz
 /// `goal` bound by the parts of the check's hint that name its region: each
 /// number a part binds that the goal's stated look, or the edits as answered
 /// (`answered`, measured over the region), move against it ([`against_way`])
-/// is set back to the start — the hint stands, as a region's own controls
-/// stand over a stated number they move the other way ([`against_own`]): one
-/// rule over the edits, the reply's stated look and the judge's hint, with
-/// one threshold. The bridge of 2026-11-24: the check asked the blacks kept
-/// black; the revision stated its black point 1 L* up and its controls
-/// raised it 2.6.
+/// is set back to the start — the hint stands over the reply's stated look.
+/// It is bound BEFORE the own-edits rule is read ([`against_own`]): a number
+/// it holds that the region's own controls move a visible step leaves like
+/// any other, and the controls stand — pulling them back is the revision's
+/// act, never the dose's (round 22). The bridge of 2026-11-24: the check
+/// asked the blacks kept black; the revision stated its black point 1 L* up
+/// and its controls raised it 2.6 — the reading says so, the judge sees it.
 ///
 /// The hint goes through the same contradiction rule: a colour hold the
 /// asked controls cannot keep ([`colour_hold_conflicts`]) does not bind —
@@ -580,9 +584,6 @@ pub(crate) fn bound_by_hint(goal: &mut Goal, hint: &[HintPart], answered: Option
                 } else {
                     goal.goal.ab[(k - 5) / 2][(k - 5) % 2] = s;
                 }
-                // A hold, dosed: a number its own edits had taken out of
-                // the look is back in it, at the start.
-                goal.left[k] = false;
                 bound = true;
             }
         }
