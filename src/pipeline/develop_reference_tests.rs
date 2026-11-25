@@ -66,7 +66,8 @@ fn every_call_carries_the_references_words_numbers_and_pictures() {
     }
     assert_eq!(images_of(&d.bodies[0]).len(), 2, "the start and the reference");
     assert_eq!(images_of(&d.bodies[1]).len(), 3, "before, after and the reference");
-    assert_eq!(images_of(&d.bodies[2]).len(), 2, "the first result (the revision's start) and the reference");
+    assert_eq!(images_of(&d.bodies[2]).len(), 3, "the first result (the revision's start), the reference, and the footprint of the mask the engine made");
+    assert!(text_of(&d.bodies[2]).contains("MASK FOOTPRINTS - IMAGE 3"), "{}", text_of(&d.bodies[2]));
     assert!(text_of(&d.bodies[1]).contains("THE PHOTOGRAPHER'S REFERENCES - part of the instruction"));
 }
 

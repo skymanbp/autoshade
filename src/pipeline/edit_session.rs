@@ -57,6 +57,9 @@ pub struct EditSession<'a> {
     /// request states it; `None` when it could not be measured.
     card: Option<String>,
     frame_jpeg: Vec<u8>,
+    /// The start's masks' footprints as one JPEG, and each panel's mask
+    /// name in order ([`super::footprints`]); `None` without masks.
+    footprints: Option<(Vec<u8>, Vec<String>)>,
     notes: Vec<Note>,
     rounds: Cell<usize>,
 }
@@ -196,6 +199,10 @@ impl<'a> EditSession<'a> {
         let spans = measured.areas.iter().map(|a| span_of(&a.weight, start_small.width() as usize)).collect();
         let edge = super::super::ADVISOR_PREVIEW_EDGE;
         let frame_jpeg = super::jpeg_of(&crate::render::thumbnail(&frame, edge, edge))?;
+        let footprints = match super::footprints::footprints(&start, &small, &start_small) {
+            Some((sheet, names)) => Some((super::jpeg_of(&image::DynamicImage::ImageRgb8(sheet))?, names)),
+            None => None,
+        };
         Ok(EditSession {
             raw,
             cfg,
@@ -220,6 +227,7 @@ impl<'a> EditSession<'a> {
             spans,
             haze,
             frame_jpeg,
+            footprints,
             notes,
             rounds: Cell::new(0),
         })
@@ -267,6 +275,7 @@ impl<'a> EditSession<'a> {
             mask_lines: &self.mask_lines,
             card: self.card.as_deref(),
             masks: &self.masks,
+            footprints: self.footprints.as_ref().map(|(j, n)| (j.as_slice(), n.as_slice())),
             direction: self.direction,
             adherence: self.req.adherence,
             strength: self.req.strength,
@@ -485,6 +494,12 @@ impl<'a> EditSession<'a> {
             let result = render(&dosed.recipe)?;
             if let Err(e) = super::dump(&dir.join(format!("round-{round}")), &self.frame, [self.sky.as_ref(), self.subject.as_ref()], &result, &reply, &dosed, &labels, applied.knobs(), &stages) {
                 crate::diag::Diag::about(crate::diag::stderr(), self.raw).warn(format!("the AI edit dump could not be written ({e:#})"));
+            }
+            // The footprints this round's request carried, as sent.
+            if let Some((jpeg, _)) = &self.footprints
+                && let Err(e) = std::fs::write(dir.join(format!("round-{round}")).join("edit-footprints.jpg"), jpeg)
+            {
+                crate::diag::Diag::about(crate::diag::stderr(), self.raw).warn(format!("the masks' footprints could not be written to the dump ({e})"));
             }
         }
         let mut recipe = dosed.recipe.clone();

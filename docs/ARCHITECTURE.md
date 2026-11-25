@@ -2150,7 +2150,7 @@ accepted buys up to `EDIT_REVISION_ROUNDS` (3, the owner's ruling of
 so far (`EditSession::continued`; the first round from the first result) —
 IMAGE 1 is that result, THE CONTROLS NOW
 its controls and masks (the engine's own among them), its areas and masks
-measured as they stand — with, one labelled line each, what the reviewer
+measured as they stand, and the masks' FOOTPRINTS as one more image — with, one labelled line each, what the reviewer
 found, what is missing (the hint with the measured shortfall), where each
 stated look stands and any hint part the engine could not keep with why — all
 from the check of THAT develop
@@ -2191,7 +2191,24 @@ finds it no better than the best delivers the best as accepted.
 `EDIT_REVISION_FAILED` say, round by round, which stood, and
 `AUTOSHADE_EDIT_DUMP` saves every check (`round-<n>/edit-check.json`). At most
 `EDIT_MAX_CALLS` (8: the edits and their check, and two calls per revision
-round) analysis-model calls; no reverse fit. The develop is delivered whatever the verdict
+round) analysis-model calls; no reverse fit. Whenever the start of a request
+has masks — every revision's start that holds the reply's or the engine's
+masks, and an adjust from a develop that has some — the request carries one
+more image after IMAGE 1 and the references: the masks' FOOTPRINTS
+(`edit::footprints`), one sheet whatever their number, a panel per mask in
+the order the request lists them, numbered (the names are in the text), each
+the start dimmed with what that mask selects lit and tinted at its real
+per-pixel weight (`edit::coverage_of`, the range read where the mask runs),
+so a feather or a range shows as a fade. The panels are the dose plate's size
+(`DOSE_EDGE`, 640 px on the long side) in a near-square grid; the sheet is
+scaled down to IMAGE 1's edge (`ADVISOR_PREVIEW_EDGE`, 1568 px) when the grid
+is wider — for a landscape frame four masks fit unscaled, nine are about
+520 px a panel, sixteen about 390 — and sent as one JPEG. The model places a mask by coordinates and
+ranges and otherwise never sees what it selected (a radial's edge on flat
+sky, a selection spilling onto poles, a cut through featureless air); the
+text says a footprint that takes in the wrong thing is repaired by changing
+or replacing that mask's selection. `AUTOSHADE_EDIT_DUMP` keeps it as sent
+(`round-<n>/edit-footprints.jpg`). The develop is delivered whatever the verdict
 (`pipeline::lands_whatever_the_verdict`). Generated pixels, an analysis model
 that is not set up, or a first round that fails run the controls chain with
 an `EDIT_UNAVAILABLE` / `EDIT_FAILED` note. `AUTOSHADE_EDIT_DUMP` writes each

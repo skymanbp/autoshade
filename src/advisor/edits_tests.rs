@@ -36,6 +36,7 @@ fn ask<'a>(controls: &'a str, masks: &'a [String], areas: &'a [(AreaName, AreaLo
         spans: &[],
         haze: None,
         continued: false,
+        footprints: None,
         controls,
         masks,
         direction: Some("darken the sky, make the sign stand out"),

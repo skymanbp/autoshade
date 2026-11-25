@@ -318,6 +318,9 @@ pub use session::EditSession;
 #[path = "edit_card.rs"]
 pub(crate) mod card;
 
+#[path = "edit_footprints.rs"]
+pub(crate) mod footprints;
+
 /// The diagnostic dump (`AUTOSHADE_EDIT_DUMP`): what one paid round produced,
 /// in its own folder (`round-1`, `round-2`): the start render that was
 /// measured, its sky and subject masks, the dosed result at the dose's size,

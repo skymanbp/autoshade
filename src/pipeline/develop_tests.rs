@@ -354,6 +354,37 @@ fn the_revisions_go_on_from_the_kept_develop_and_stop_on_accept_or_no_better() {
     assert_eq!((accepted.recipe.exposure_ev, accepted.verdict.decision), (0.6, Decision::Accept));
 }
 
+/// The masks' footprints ride a request whose start has masks: the
+/// revision (its start the first develop, with the mask the first round
+/// added) carries them as its last image, the panel named in the text; an
+/// adjust whose develop has a mask carries them on its first request; the
+/// neutral start, with none, carries no such image.
+///
+/// MUTATION: drop the footprints frame from `edit_request` — the revision
+/// and the adjust have one image each and this goes red.
+#[test]
+fn the_masks_footprints_ride_a_request_whose_start_has_masks() {
+    let glow = || {
+        edits(
+            json!([]),
+            json!([{"op": "add", "name": "glow", "mask": {"kind": "radial", "top": 0.1, "left": 0.1, "bottom": 0.6, "right": 0.6, "feather": 0.5, "roundness": 0.0, "flipped": false, "angle": 0.0},
+                    "range": null, "inverted": null, "set": [{"control": "exposure_ev", "value": 0.4}], "curve": null}]),
+            json!([]),
+        )
+    };
+    let r = run(vec![glow(), checked("revise", 60, true, Some("more")), exposure(0.2), rechecked("accept", 80, true, true)], Ask::default());
+    assert_eq!(images_of(&r.bodies[0]).len(), 1, "the neutral start has no mask");
+    assert!(!text_of(&r.bodies[0]).contains("MASK FOOTPRINTS"));
+    let rev = text_of(&r.bodies[2]);
+    assert!(rev.contains("MASK FOOTPRINTS - IMAGE 2: one numbered panel per mask above (1 \"glow\")"), "{rev}");
+    assert!(rev.contains("is repaired by changing or replacing that mask's selection"), "{rev}");
+    assert_eq!(images_of(&r.bodies[2]).len(), 2, "IMAGE 1 and the footprints");
+    let base = r.recipe.clone();
+    let a = run(vec![exposure(0.1), checked("accept", 90, true, None)], Ask { guidance: Some("a touch brighter"), base: Some(&base), ..Ask::default() });
+    assert_eq!(images_of(&a.bodies[0]).len(), 2, "an adjust from a develop with a mask sees its footprint");
+    assert!(text_of(&a.bodies[0]).contains("(1 \"glow\")"));
+}
+
 /// The delivered develop carries the verdict of the check that saw both
 /// develops: one that accepts the revision but judges it no better than the
 /// first delivers the first as ACCEPTED — the second look found the two

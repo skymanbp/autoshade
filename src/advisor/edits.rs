@@ -160,6 +160,11 @@ pub struct EditAsk<'a> {
     pub card: Option<&'a str>,
     /// The start's masks an edit may change or remove, by name.
     pub masks: &'a [String],
+    /// The start's masks' footprints, one JPEG (a numbered panel per mask:
+    /// the start dimmed, what the mask selects lit at its weight), and each
+    /// panel's mask name in order (`pipeline::edit::footprints`); `None`
+    /// when the start has no mask.
+    pub footprints: Option<(&'a [u8], &'a [String])>,
     /// The photographer's own words: the typed direction or the adjust
     /// request. THE BRIEF when given.
     pub direction: Option<&'a str>,
@@ -401,8 +406,9 @@ fn b64(bytes: &[u8]) -> String {
 /// ordered so what the model must decide comes after what it needs to know -
 /// THE START, THE BRIEF, STRENGTH, THE STATE NOW (controls, areas, the
 /// references), a REVISION's material, THE SCALE, WHAT TO ANSWER - and the
-/// frames in order: IMAGE 1 (the start: on a revision, the first result),
-/// then each shown reference.
+/// frames in order: IMAGE 1 (the start: on a revision, the best develop so
+/// far), then each shown reference, then the masks' footprints when the
+/// start has masks.
 pub(crate) fn edit_request(ask: &EditAsk<'_>) -> VisionRequest {
     let direction = ask.direction.map(str::trim).filter(|d| !d.is_empty());
     let mut text = String::from(if ask.continued {
@@ -476,6 +482,17 @@ nearest to this scene, in words and in the same numbers.",
 a different light from this frame's is a guide to their hand - how strong their colour, how much contrast - not to \
 hue or brightness.",
         );
+    }
+    if let Some((jpeg, names)) = ask.footprints {
+        let image = frames.len() + 1;
+        let panels: Vec<String> = names.iter().enumerate().map(|(i, n)| format!("{} \"{n}\"", i + 1)).collect();
+        text.push_str(&format!(
+            "\n\nMASK FOOTPRINTS - IMAGE {image}: one numbered panel per mask above ({}), each IMAGE 1 dimmed with what \
+that mask selects lit and tinted at its real strength, fading through its feather or range. A footprint that takes in \
+the wrong thing, or misses what the mask is for, is repaired by changing or replacing that mask's selection.",
+            panels.join(", ")
+        ));
+        frames.push(VisionFrame { b64: b64(jpeg), detail: "high" });
     }
     if let Some(t) = targets_paragraph(ask.targets, ask.strength) {
         text.push_str("\n\n");

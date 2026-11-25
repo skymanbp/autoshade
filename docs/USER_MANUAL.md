@@ -1584,7 +1584,10 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   reverse-fitted or AI-analysed alike: the model changes the card's controls
   toward your request and keeps every other control as it is, your computer
   measures and scales the change, and the check and its revisions (up to 3)
-  work as for Analyze, at most 8 analysis-model calls. The card's crop and
+  work as for Analyze, at most 8 analysis-model calls. When the card already
+  has masks, and on every revision whose develop has masks, the model is also
+  shown one picture of what each mask selects, so it can see a mask that
+  takes in the wrong thing and fix its selection. The card's crop and
   straighten, its lens corrections, your own masks, the post-crop vignette,
   retouching, lens blur and a reverse fit's colour field and zones are kept
   as they are. It lands like an analysis: into the sliders, undoable, and as a

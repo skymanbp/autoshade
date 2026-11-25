@@ -92,6 +92,37 @@ fn a_refused_step_holds_the_knob_whose_response_clips() {
     assert!(d.factors[tint] > 1.0, "the magenta goes on: x{}", d.factors[tint]);
 }
 
+/// The masks' footprints are one sheet whatever their number: a panel
+/// per mask in the order the request lists them, laid out in a near-square
+/// grid, each the start dimmed with what its mask selects lit at its weight;
+/// the names come back in panel order.
+///
+/// MUTATION: draw every panel dimmed whatever the weight — the inside of
+/// the first mask is no brighter than its outside and the last assertion
+/// goes red.
+#[test]
+fn the_footprints_are_one_sheet_a_panel_per_mask() {
+    let plate = crate::render::Plate::baked(image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(96, 64, image::Rgb([120, 120, 120]))));
+    let radial = |name: &str, left: f32| crate::recipe::LocalAdjustment {
+        name: name.into(),
+        mask: serde_json::from_value(serde_json::json!({"kind": "radial", "top": 0.1, "left": left, "bottom": 0.5, "right": left + 0.3, "feather": 0.0, "roundness": 0.0, "flipped": false, "angle": 0.0})).unwrap(),
+        exposure_ev: 0.3,
+        ..Default::default()
+    };
+    let start = EditRecipe { masks: (0..5).map(|i| radial(&format!("m{i}"), 0.1 * i as f32)).collect(), ..Default::default() };
+    let picture = crate::render::develop_preview(&plate, &super::without_framing(&start));
+    let (sheet, names) = super::footprints::footprints(&start, &plate, &picture).expect("five masks, one sheet");
+    assert_eq!(names, ["m0", "m1", "m2", "m3", "m4"]);
+    assert_eq!(sheet.dimensions(), (3 * 96 + 2 * 6, 2 * 64 + 6), "five panels in three columns and two rows");
+    // The first mask spans x 0-0.3, y 0.1-0.5 of its panel (an ellipse
+    // centred near x 14, y 19 px; its number's tab covers the 20 x 28 px at
+    // the corner); nothing selects the bottom right.
+    let inside = sheet.get_pixel(22, 25).0[0];
+    let outside = sheet.get_pixel(80, 55).0[0];
+    assert!(inside > outside + 40, "the first mask's selection is lit ({inside}) over the dimmed rest ({outside})");
+    assert!(super::footprints::footprints(&EditRecipe::default(), &plate, &picture).is_none(), "no mask, no sheet");
+}
+
 /// (c) The held list names the guard that REDUCED a knob: a knob a step
 /// guard held before and the seam guard then halves is listed first for the
 /// seam (the dose line reads the first), the earlier hold after it.
