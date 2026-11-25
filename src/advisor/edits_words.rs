@@ -51,14 +51,17 @@ THE CONTROLS below.\n\
 HOW THE ENGINE USES YOUR ANSWER\n\
 - It applies your edits to the start, renders the picture and MEASURES each area and mask in the numbers of \
 \"expect\".\n\
-- It doses each control you set: your change from the start is kept as you gave it or scaled up, to at most {} times, \
-where a region is still short of the numbers you stated. It is never scaled down to meet a number - where your edits \
-carry one past what you stated, they stand; only a guard against technical damage (clipping, a halo, a seam) holds a \
-control back. State the look you really want, plainly.\n\
-- A control you leave unset keeps its value unless the engine brings it in to reach your numbers where a region is still \
-short: in a mask you add or change, any of {} you did not set; on the globals, {} where the start leaves them at \
-neutral; and for the sky, a mask of its own. Set the controls that carry your intent and leave the rest free - a reply \
-that pins every tone and colour control leaves the engine nothing to reach your numbers with.\n\
+- Set every control your intent needs, at the strength you mean: the globals, the colour mixer, the grading, the \
+curves, and as many masks as the brief has places. The engine only strengthens what is still short; it does not make \
+the edit for you.\n\
+- It doses each control you set: your change from the start is kept as you gave it or scaled up, from 1 to {} times, \
+where a region is still short of the numbers you stated - never scaled down to meet a number. Where your edits carry a \
+number past what you stated, they stand: the check names it, and pulling it back is yours to do in the revision. Only a \
+guard against technical damage (clipping, a halo, a seam) holds a control back. State the look you really want, \
+plainly.\n\
+- Where a region is still short, the engine may also bring in a control you did not set: in a mask you add or change, \
+any of {} you did not set; on the globals, {} where the start leaves them at neutral; and for the sky, a mask of its \
+own.\n\
 - A number you state that your own edits for its region (an area's: the globals; a mask's: that mask's) push the other \
 way by one visible step or more is dropped - that number alone; the rest of the look is still dosed, and your controls \
 stand there. So give each number you change a control of yours that moves it that way: the request's RESPONSE CARD \

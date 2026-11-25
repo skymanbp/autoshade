@@ -1869,15 +1869,22 @@ through `pipeline::edit::EditSession`:
    "expect" answers them, one decimal, a number that rounds away printed 0;
    a line goes only when all eleven round to 0.0 (a display precision,
    nothing decides on it); one render per global control and one per mask
-   control per region. The system text says how the
-   engine uses the answer, as it does: it keeps or raises the controls the
-   model set (`KNOB_MIN`..`KNOB_MAX` of the change, never down to meet a
-   number; only a technical-damage guard holds one back); the tools it brings where the
-   model left a control unset (a mask it adds or changes, the globals'
-   tone-region controls where the start leaves them neutral, its own sky
-   mask), so the model sets what carries its intent and leaves the rest
-   free; and that a stated number its own edits push the other way leaves,
-   that number alone.
+   control per region. The system text tells the model to set every
+   control its intent needs, at the strength it means — globals, mixer,
+   grading, curves and as many masks as the brief has places — since the
+   engine only strengthens what is still short (round 23: round 21's advice
+   to "leave the rest free" for the engine took the replies on eight
+   photographs from 187 controls to 131, and the blind comparisons followed
+   the replies, not the dose rule). It says how the engine uses the answer,
+   as it does: it keeps or raises the controls the model set
+   (`KNOB_MIN`..`KNOB_MAX` of the change, never down to meet a number; a
+   number carried past its look is the check's to name and the revision's
+   to pull back; only a technical-damage guard holds a control back); the
+   tools it may bring where the model left a control unset (a mask it adds
+   or changes, the globals' tone-region controls where the start leaves
+   them neutral, its own sky mask), as one neutral clause; and that a
+   stated number its own edits push the other way leaves, that number
+   alone.
    The request gives each
    area's span in the frame and the scale of the numbers
    (`advisor::edits_words::scale`: the chroma a grey, a tint, a named colour

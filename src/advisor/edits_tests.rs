@@ -318,7 +318,12 @@ fn the_system_text_says_how_the_reply_is_used() {
     let s = words::system_text();
     assert!(!s.contains("stays exactly as it is"), "{s}");
     // MUTATION: say the change is scaled up or down again — this goes red.
-    assert!(s.contains("kept as you gave it or scaled up, to at most 4 times") && s.contains("never scaled down to meet a number"), "{s}");
+    assert!(s.contains("kept as you gave it or scaled up, from 1 to 4 times") && s.contains("never scaled down to meet a number"), "{s}");
+    // MUTATION (round 23): tell the model to leave controls free for the
+    // engine again, or drop the "past it" case's owner — these go red.
+    assert!(!s.contains("leave the rest free") && !s.contains("leaves the engine nothing"), "{s}");
+    assert!(s.contains("Set every control your intent needs, at the strength you mean") && s.contains("it does not make the edit for you"), "{s}");
+    assert!(s.contains("the check names it, and pulling it back is yours to do in the revision"), "{s}");
     assert!(s.contains("any of exposure_ev, contrast, highlights, shadows, whites, blacks, saturation, temperature, tint and the Color swatch you did not set"), "{s}");
     assert!(s.contains("on the globals, contrast, highlights, shadows, whites and blacks where the start leaves them"), "{s}");
     assert!(s.contains("that number alone") && s.contains("RESPONSE CARD"), "{s}");
