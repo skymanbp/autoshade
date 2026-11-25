@@ -116,7 +116,7 @@ fn the_card_text_gives_all_eleven_numbers_in_order() {
     let by = |v: f32| { let mut b = [0.0f32; 11]; b[2] = v; b[8] = 0.5; b[10] = -0.04; b };
     let card = Card {
         global: vec![
-            Move { control: "exposure_ev", step: 0.25, region: "\"sky\"".into(), by: by(3.14) },
+            Move { control: "exposure_ev", step: 0.25, region: "\"sky\"".into(), by: by(3.13) },
             Move { control: "tint", step: 10.0, region: "\"sky\"".into(), by: by(0.4) },
             Move { control: "vibrance", step: 10.0, region: "\"sky\"".into(), by: [0.04; 11] },
         ],
