@@ -1093,7 +1093,7 @@ pub(crate) struct VisionFrame {
 /// none), the instruction, the frames in order, and the JSON schema the
 /// answer must take (its name and the schema), if the call has one. Every
 /// provider sends the same two texts: the Responses `instructions`, a Chat
-/// system message, the claude CLI's `--system-prompt`. The MODEL is not here: the role supplies it
+/// system message, the claude CLI's `--system-prompt-file`. The MODEL is not here: the role supplies it
 /// (`analysis::AnalysisRole`), so no caller can pick one.
 ///
 /// The callers (the proposer, the style description, the visual judge and its
