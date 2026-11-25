@@ -80,7 +80,7 @@ fn no_step_buys_one_goal_at_anothers_expense() {
     let weight = vec![1.0f32; start_lab.len()];
     let now = look::measure(&start_lab, &weight);
     let lift = |d: f32| AreaStatement { l: now.l.map(|v| (v + d).min(100.0)), ab: now.ab };
-    let goal = |label: &str, g: AreaStatement| dose::Goal { left: [false; 11], label: label.into(), source: dose::Source::Stated, group: 0, weight: weight.clone(), start: now, goal: g };
+    let goal = |label: &str, g: AreaStatement| dose::Goal { left: [false; 11], stand: [None; 11], label: label.into(), source: dose::Source::Stated, group: 0, weight: weight.clone(), start: now, goal: g };
     let goals = vec![goal("near", lift(6.0)), goal("far", lift(30.0))];
     let r = EditReply { look: "x".into(), global: vec![set("exposure_ev", 0.2)], ..Default::default() };
     let applied = edit_apply::apply(&start, &r).unwrap();
@@ -142,7 +142,7 @@ fn a_control_the_reply_set_is_never_a_tool() {
     let g = applied.groups.iter().position(|x| matches!(&x.kind, edit_apply::GroupKind::Mask(n) if n == "m")).unwrap();
     // The stated look: 8 L* brighter, against the reply's own darkening.
     let goal = AreaStatement { l: now.l.map(|v| v + 8.0), ab: now.ab };
-    let goals = vec![dose::Goal { left: [false; 11], label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal }];
+    let goals = vec![dose::Goal { left: [false; 11], stand: [None; 11], label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal }];
     let guards = dose::Guards::plain(std::slice::from_ref(&weight));
     let _ = (&goals, &guards, &start_lab);
     applied.add_tools(g, None, "m");
@@ -234,7 +234,7 @@ fn an_object_cut_keeps_the_body_under_every_point() {
 fn the_masks_inside_an_area_govern_it() {
     let n = 100;
     let look = look::measure(&vec![[50.0f32, 0.0, 0.0]; n], &vec![1.0; n]);
-    let goal = |label: &str, weight: Vec<f32>| dose::Goal { left: [false; 11], label: label.into(), source: dose::Source::Stated, group: 0, weight, start: look, goal: AreaStatement { l: look.l.map(|v| v + 10.0), ab: look.ab } };
+    let goal = |label: &str, weight: Vec<f32>| dose::Goal { left: [false; 11], stand: [None; 11], label: label.into(), source: dose::Source::Stated, group: 0, weight, start: look, goal: AreaStatement { l: look.l.map(|v| v + 10.0), ab: look.ab } };
     let sky = goal("sky", (0..n).map(|i| if i < 50 { 1.0 } else { 0.0 }).collect());
     let ground = goal("ground", (0..n).map(|i| if i >= 50 { 1.0 } else { 0.0 }).collect());
     let mut clouds = goal("clouds", (0..n).map(|i| if i < 40 { 1.0 } else if i < 55 { 0.5 } else { 0.0 }).collect());
@@ -272,8 +272,8 @@ fn a_look_the_reply_overshot_does_not_freeze_the_others() {
     let applied = edit_apply::apply(&start, &r).unwrap();
     let g = applied.groups.iter().position(|x| matches!(&x.kind, edit_apply::GroupKind::Mask(n) if n == "right")).unwrap();
     let goals = vec![
-        dose::Goal { left: [false; 11], label: "left".into(), source: dose::Source::Stated, group: 0, weight: left.clone(), start: now_l, goal: lift(&now_l, 3.0) },
-        dose::Goal { left: [false; 11], label: "right".into(), source: dose::Source::Stated, group: g, weight: right.clone(), start: now_r, goal: lift(&now_r, 15.0) },
+        dose::Goal { left: [false; 11], stand: [None; 11], label: "left".into(), source: dose::Source::Stated, group: 0, weight: left.clone(), start: now_l, goal: lift(&now_l, 3.0) },
+        dose::Goal { left: [false; 11], stand: [None; 11], label: "right".into(), source: dose::Source::Stated, group: g, weight: right.clone(), start: now_r, goal: lift(&now_r, 15.0) },
     ];
     let weights = vec![left.clone(), right.clone()];
     let d = dose::dose(&applied, &goals, &start_lab, &dose::Guards::plain(&weights), &render, dose::Stage::own(&applied)).unwrap();
@@ -522,7 +522,7 @@ fn an_area_inside_a_wider_mask_keeps_its_own_look() {
     let lab: Vec<[f32; 3]> = (0..n).map(|i| if i < 30 { [50.0, 0.0, 2.0] } else { [50.0, 2.0, 12.0] }).collect();
     let goal = |label: &str, weight: Vec<f32>, b: f32| {
         let start = look::measure(&lab, &weight);
-        dose::Goal { left: [false; 11], label: label.into(), source: dose::Source::Stated, group: 0, weight, start, goal: AreaStatement { l: start.l.map(|v| v + 5.0), ab: [[2.0, b]; 3] } }
+        dose::Goal { left: [false; 11], stand: [None; 11], label: label.into(), source: dose::Source::Stated, group: 0, weight, start, goal: AreaStatement { l: start.l.map(|v| v + 5.0), ab: [[2.0, b]; 3] } }
     };
     let road = goal("subject", (0..n).map(|i| if i < 30 { 1.0 } else { 0.0 }).collect(), 4.0);
     let grass = goal("golden grass", vec![1.0; n], 34.0);
@@ -562,7 +562,7 @@ fn an_area_stating_a_masks_look_again_leaves() {
     let lab = vec![[40.0f32, 2.0, 2.0]; n];
     let look = look::measure(&lab, &vec![1.0; n]);
     let warm = AreaStatement { l: look.l, ab: [[9.0, 12.0]; 3] };
-    let goal = |label: &str, weight: Vec<f32>| dose::Goal { left: [false; 11], label: label.into(), source: dose::Source::Stated, group: 0, weight, start: look, goal: warm };
+    let goal = |label: &str, weight: Vec<f32>| dose::Goal { left: [false; 11], stand: [None; 11], label: label.into(), source: dose::Source::Stated, group: 0, weight, start: look, goal: warm };
     let subject = goal("subject", vec![1.0; n]);
     let brick = goal("warm brick building", (0..n).map(|i| if i < 30 { 1.0 } else { 0.0 }).collect());
     let kept = dose::masks_govern(vec![subject], std::slice::from_ref(&brick), &lab);
@@ -692,7 +692,7 @@ fn the_dose_goes_on_while_the_miss_still_falls() {
     // The mark: what x4 of the reply's Exposure +0.2 does.
     let there = look::measure(&look::lab_of_image(&render(&EditRecipe { exposure_ev: 0.8, ..Default::default() }).unwrap().to_rgb8()), &weight);
     let goal = AreaStatement { l: there.l, ab: there.ab };
-    let goals = vec![dose::Goal { left: [false; 11], label: "lift".into(), source: dose::Source::Stated, group: 0, weight: weight.clone(), start: now, goal }];
+    let goals = vec![dose::Goal { left: [false; 11], stand: [None; 11], label: "lift".into(), source: dose::Source::Stated, group: 0, weight: weight.clone(), start: now, goal }];
     let r = EditReply { look: "x".into(), global: vec![set("exposure_ev", 0.2)], ..Default::default() };
     let applied = edit_apply::apply(&start, &r).unwrap();
     let d = dose::dose(&applied, &goals, &start_lab, &dose::Guards::plain(std::slice::from_ref(&weight)), &render, dose::Stage::own(&applied)).unwrap();
@@ -720,7 +720,7 @@ fn the_checks_hint_binds_the_revision_by_the_controls_rule() {
     stated.l[2] -= 1.5; // the midtones lowered a little: under AGAINST_MIN
     stated.l[3] += 6.0; // the highlights: bound only in the sky
     stated.ab[0][1] -= 4.0; // the shadows bluer: against the colour hold
-    let mut goal = dose::Goal { left: [false; 11], label: "bridge".into(), source: dose::Source::Stated, group: 0, weight: vec![1.0; 50], start, goal: stated };
+    let mut goal = dose::Goal { left: [false; 11], stand: [None; 11], label: "bridge".into(), source: dose::Source::Stated, group: 0, weight: vec![1.0; 50], start, goal: stated };
     let (why, _) = super::bound_by_hint(&mut goal, &hint, None);
     assert_eq!(goal.goal.l[0], start.l[0], "the black point is held");
     assert_eq!(goal.goal.ab[0][1], start.ab[0][1], "and the shadows' colour");
@@ -775,7 +775,7 @@ fn a_by_product_drift_does_not_cut_the_lift_and_the_tools_take_it_back() {
     let goal = AreaStatement { l: lifted.l, ab: now.ab };
     let mut applied = edit_apply::apply(&start, &EditReply { look: "x".into(), masks: vec![mask(2.0)], ..Default::default() }).unwrap();
     let g = applied.groups.iter().position(|x| matches!(&x.kind, edit_apply::GroupKind::Mask(_))).unwrap();
-    let goals = vec![dose::Goal { left: [false; 11], label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal }];
+    let goals = vec![dose::Goal { left: [false; 11], stand: [None; 11], label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal }];
     let guards = dose::Guards::plain(std::slice::from_ref(&weight));
     let own = dose::dose(&applied, &goals, &start_lab, &guards, &render, dose::Stage::own(&applied)).unwrap();
     let b_of = |f: &[f32], a: &edit_apply::Applied| look::measure(&look::lab_of_image(&render(&a.dosed(f).unwrap()).unwrap().to_rgb8()), &weight).ab[1][1];
@@ -828,7 +828,7 @@ fn the_tone_tools_hold_one_part_of_the_scale_while_the_lift_carries_another() {
     let goal = AreaStatement { l: [now.l[0], lifted.l[1], lifted.l[2], lifted.l[3], now.l[4]], ab: now.ab };
     assert!(lifted.l[4] - now.l[4] >= 4.0, "the premise: the lift raises L95 too ({} -> {})", now.l[4], lifted.l[4]);
     let g = applied.groups.iter().position(|x| matches!(&x.kind, edit_apply::GroupKind::Mask(_))).unwrap();
-    let goals = vec![dose::Goal { left: [false; 11], label: "people".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal }];
+    let goals = vec![dose::Goal { left: [false; 11], stand: [None; 11], label: "people".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal }];
     let guards = dose::Guards::plain(std::slice::from_ref(&weight));
     let own = dose::dose(&applied, &goals, &start_lab, &guards, &render, dose::Stage::own(&applied)).unwrap();
     let before = applied.knobs().to_vec();

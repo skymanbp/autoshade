@@ -229,7 +229,7 @@ fn the_dose_raises_an_under_done_edit_and_never_moves_an_untouched_control() {
     let brighter = AreaStatement { l: now.l.map(|v| (v + 15.0).min(100.0)), ab: now.ab };
     let r = EditReply { look: "x".into(), global: vec![set("exposure_ev", 0.2)], ..Default::default() };
     let applied = edit_apply::apply(&start, &r).unwrap();
-    let goal = |g: AreaStatement| vec![dose::Goal { left: [false; 11], label: "frame".into(), source: dose::Source::Stated, group: 0, weight: weight.clone(), start: now, goal: g }];
+    let goal = |g: AreaStatement| vec![dose::Goal { left: [false; 11], stand: [None; 11], label: "frame".into(), source: dose::Source::Stated, group: 0, weight: weight.clone(), start: now, goal: g }];
     let first = look::measure(&look::lab_of_image(&render(&applied.dosed(&applied.initial()).unwrap()).unwrap().to_rgb8()), &weight);
     let at_one = dose::progress(&now, &first, &brighter);
     let d = dose::dose(&applied, &goal(brighter), &start_lab, &dose::Guards::plain(std::slice::from_ref(&weight)), &render, dose::Stage::own(&applied)).unwrap();
@@ -277,7 +277,7 @@ fn a_dose_never_lets_a_masks_range_take_in_more_of_the_picture() {
     let weight = vec![1.0f32; start_lab.len()];
     let now = look::measure(&start_lab, &weight);
     let darker = AreaStatement { l: now.l.map(|v| (v - 25.0).max(0.0)), ab: now.ab };
-    let goals = vec![dose::Goal { left: [false; 11], label: "frame".into(), source: dose::Source::Stated, group: 0, weight: weight.clone(), start: now, goal: darker }];
+    let goals = vec![dose::Goal { left: [false; 11], stand: [None; 11], label: "frame".into(), source: dose::Source::Stated, group: 0, weight: weight.clone(), start: now, goal: darker }];
     let weights = vec![weight.clone(), weight];
     let ranged = vec![(1usize, answered.clone())];
     let guards = dose::Guards { weights: &weights, ranged: &ranged, select: &select };

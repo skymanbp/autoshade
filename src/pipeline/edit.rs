@@ -399,7 +399,7 @@ pub(crate) fn area_goals(
         if dose::distance(start, &goal) < dose::GOAL_MIN_DISTANCE {
             continue;
         }
-        out.push(Goal { left: [false; 11], label: name.as_str().to_string(), source, group, weight: area.weight.clone(), start: *start, goal });
+        out.push(Goal { left: [false; 11], stand: [None; 11], label: name.as_str().to_string(), source, group, weight: area.weight.clone(), start: *start, goal });
     }
     out
 }
@@ -446,7 +446,7 @@ pub(crate) fn mask_goals(
             let start = look::measure(start_lab, &cov);
             let goal = if e.change { changed(&start, &e.look) } else { e.look };
             if start.share > 0.0 && dose::distance(&start, &goal) >= dose::GOAL_MIN_DISTANCE {
-                goals.push(Goal { left: [false; 11], label: name.clone(), source: Source::Stated, group: g, weight: cov.clone(), start, goal });
+                goals.push(Goal { left: [false; 11], stand: [None; 11], label: name.clone(), source: Source::Stated, group: g, weight: cov.clone(), start, goal });
             }
         }
         coverage.push((g, cov));
@@ -603,7 +603,7 @@ pub(crate) fn bound_by_hint(goal: &mut Goal, hint: &[HintPart], answered: Option
 /// a part binds that they move against it set back to the start. `None` when
 /// they move none so — nothing to bind.
 pub(crate) fn hint_goal(label: &str, start: look::AreaLook, weight: Vec<f32>, group: usize, answered: &look::AreaLook, hint: &[HintPart]) -> Option<Goal> {
-    let mut goal = Goal { left: [false; 11], label: label.to_string(), source: Source::Stated, group, weight, start, goal: AreaStatement { l: answered.l, ab: answered.ab } };
+    let mut goal = Goal { left: [false; 11], stand: [None; 11], label: label.to_string(), source: Source::Stated, group, weight, start, goal: AreaStatement { l: answered.l, ab: answered.ab } };
     (!bound_by_hint(&mut goal, hint, None).0.is_empty()).then_some(goal)
 }
 
@@ -628,3 +628,7 @@ mod guard_tests;
 #[cfg(test)]
 #[path = "edit_round20_tests.rs"]
 mod round20_tests;
+
+#[cfg(test)]
+#[path = "edit_round22_tests.rs"]
+mod round22_tests;

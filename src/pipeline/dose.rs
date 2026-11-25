@@ -208,6 +208,44 @@ pub struct Goal {
     /// look — the stating group's own edits move it the other way
     /// (`edit::against_own`) — and is neither dosed nor read ([`seen`]).
     pub left: [bool; 11],
+    /// Per number: where the reply's edits AS ANSWERED already carry it past
+    /// its stated value, away from the start, the value they carry it to
+    /// ([`stand_past`]). The dose aims there ([`aim`]): the controls stand —
+    /// no knob is cut for it and no tool undoes them; the reading still
+    /// compares it with the stated value and says "past it", for the judge
+    /// and the revision. `None`: the dose aims at the stated value.
+    pub stand: [Option<f32>; 11],
+}
+
+/// Where the dose aims goal `g`: its stated look, each number the edits as
+/// answered carried past it ([`Goal::stand`]) where they carried it.
+pub fn aim(g: &Goal) -> AreaStatement {
+    let mut out = g.goal;
+    for (k, v) in g.stand.iter().enumerate() {
+        if let Some(v) = *v {
+            if k < 5 {
+                out.l[k] = v;
+            } else {
+                out.ab[(k - 5) / 2][(k - 5) % 2] = v;
+            }
+        }
+    }
+    out
+}
+
+/// Mark each number of `g` that the reply's edits as answered (`answered`,
+/// measured over the goal's region) carry past its stated value — a number
+/// the look moves by [`OWN_MIN`] or more, the edits beyond it, away from the
+/// start — as standing there ([`Goal::stand`]). The model edits the controls,
+/// the engine adds force: the overcast photograph of 2026-11-25 had its
+/// contrast, highlights, shadows, blacks and saturation cut, nine of them to
+/// a quarter, because the look's numbers sat within a point or two of the
+/// start, and ended "barely changed". A number that left the look stays out.
+pub fn stand_past(g: &mut Goal, answered: &AreaLook) {
+    let (s, t, a) = (vector(&g.start), stated(&g.goal), vector(answered));
+    for k in (0..11).filter(|&k| !g.left[k]) {
+        g.stand[k] = ((t[k] - s[k]).abs() >= OWN_MIN && (a[k] - t[k]) * (t[k] - s[k]) > 0.0).then_some(a[k]);
+    }
 }
 
 /// `a` as the goal reads it: each number that left the look ([`Goal::left`])
@@ -364,6 +402,9 @@ pub struct Dosed {
     pub renders: usize,
     /// KNOBS a guard held where they were, and which guard.
     pub held: Vec<(usize, &'static str)>,
+    /// Per goal: a number still one visible step or more from where the
+    /// dose aims it ([`aim`]) — the goals the engine's tools are brought for.
+    pub open: Vec<bool>,
     /// Per group: the clipped share allowed.
     pub allowance: Vec<f32>,
 }
@@ -659,7 +700,7 @@ pub fn dose(
         let recipe = applied.dosed(f)?;
         let lab = look::lab_of_image(&render(&recipe)?.to_rgb8());
         let now: Vec<AreaLook> = goals.iter().map(|g| seen(g, &look::measure(&lab, &g.weight))).collect();
-        let err = now.iter().zip(goals).map(|(m, g)| distance(m, &g.goal)).sum::<f32>() / goals.len().max(1) as f32;
+        let err = now.iter().zip(goals).map(|(m, g)| distance(m, &aim(g))).sum::<f32>() / goals.len().max(1) as f32;
         if trace {
             let p: Vec<String> = goals.iter().zip(&now).map(|(g, m)| format!("{} {:.0}%", g.label, 100.0 * progress(&seen(g, &g.start), m, &g.goal))).collect();
             eprintln!("dose {f:?}: mean miss {err:.2}, {}", p.join(", "));
@@ -680,9 +721,11 @@ pub fn dose(
     }
     // Each goal's distance from its look where the stage starts: what the
     // progress guard keeps.
-    let before: Vec<f32> = goals.iter().zip(&cur.now).map(|(g, m)| distance(m, &g.goal)).collect();
-    // No gain worth one visible step is left once every goal is on target.
-    let on_target = |e: &Eval| goals.iter().zip(&e.now).all(|(g, m)| misses(&seen(g, &g.start), m, &g.goal).is_empty());
+    let before: Vec<f32> = goals.iter().zip(&cur.now).map(|(g, m)| distance(m, &aim(g))).collect();
+    // No gain worth one visible step is left once every goal is where the
+    // dose aims it.
+    let open = |e: &Eval| goals.iter().zip(&e.now).map(|(g, m)| !misses(&seen(g, &g.start), m, &aim(g)).is_empty()).collect::<Vec<bool>>();
+    let on_target = |e: &Eval| !open(e).contains(&true);
     let allowance = stage.allowance.unwrap_or_else(|| (0..n).map(|g| clip_growth(&cur.lab, g).max(0.0) + CLIP_GROWTH_MAX).collect());
     let mut held: Vec<(usize, &'static str)> = Vec::new();
     let mut renders = 1usize;
@@ -700,7 +743,7 @@ pub fn dose(
         // fogged lake stopped with its miss still falling at a fixed four).
         while rounds < DOSE_ROUNDS && !free.is_empty() && !on_target(&cur) {
             let base = cur.numbers();
-            let target: Vec<f32> = goals.iter().flat_map(|g| stated(&g.goal)).collect();
+            let target: Vec<f32> = goals.iter().flat_map(|g| stated(&aim(g))).collect();
             let r: Vec<f64> = target.iter().zip(&base).map(|(t, b)| f64::from(t - b)).collect();
             // Each free knob's response, a step further (back, at its end).
             let (mut jac, mut cols) = (Vec::new(), Vec::new());
@@ -823,7 +866,7 @@ pub fn dose(
                 // stated green (chroma 12 -> 47, neon). A change a goal does
                 // not show is not refused: the street's people stopped at
                 // 54 % where the shade beside them would have given up 1.2 ΔE.
-                let robbed = goals.iter().zip(e.now.iter().zip(&before)).any(|(g, (a, &b))| distance(a, &g.goal) > b + GOAL_MIN_DISTANCE);
+                let robbed = goals.iter().zip(e.now.iter().zip(&before)).any(|(g, (a, &b))| distance(a, &aim(g)) > b + GOAL_MIN_DISTANCE);
                 if robbed {
                     guarded = guarded.or(Some("a goal losing ground"));
                     continue;
@@ -861,7 +904,8 @@ pub fn dose(
             eprintln!("goal {}: start [{}] stated [{}] now [{}] left [{}]", g.label, numbers(vector(&g.start)), numbers(stated(&g.goal)), numbers(vector(m)), left.join(" "));
         }
     }
-    Ok(Dosed { recipe: cur.recipe, factors: x, readings, renders, held, allowance })
+    let open = open(&cur);
+    Ok(Dosed { recipe: cur.recipe, factors: x, readings, renders, held, allowance, open })
 }
 
 /// Each goal's reading over its region as measured now.

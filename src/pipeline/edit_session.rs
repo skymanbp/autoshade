@@ -379,6 +379,12 @@ impl<'a> EditSession<'a> {
         let mask_goals = dose::areas_govern(mask_goals, &areas, &self.measured.lab);
         let mut goals = dose::masks_govern(areas, &mask_goals, &self.measured.lab);
         goals.extend(mask_goals);
+        // A number the edits as answered already carry past its stated value
+        // stands there (`dose::stand_past`): the dose aims at what the
+        // controls did, never back toward the number.
+        for g in &mut goals {
+            dose::stand_past(g, &crate::advisor::look::measure(&answered, &g.weight));
+        }
         let pixels = self.measured.lab.len();
         let weights_of = |applied: &edit_apply::Applied, coverage: &[(usize, Vec<f32>)]| -> Vec<Vec<f32>> {
             (0..applied.groups.len())
@@ -693,13 +699,13 @@ impl<'a> EditSession<'a> {
     /// brought.
     fn bring_tools(&self, applied: &mut edit_apply::Applied, goals: &[dose::Goal], dosed: &dose::Dosed) -> bool {
         let before = applied.knobs().len();
-        for (goal, reading) in goals.iter().zip(&dosed.readings) {
-            // Tools for a goal not on target (a number one visible step or
-            // more from its look, short, past or off): which of its numbers
-            // each may answer is `dose::tool_answers`' (never against the
-            // reply's own controls of that kind, a by-product of the other
-            // kind yes).
-            if reading.on_target() {
+        for (goal, &open) in goals.iter().zip(&dosed.open) {
+            // Tools only for a goal with a number still a visible step or
+            // more from where the dose aims it (`dose::aim`): a number the
+            // reply's edits carried past its look stands where they put it,
+            // and no tool is brought to undo them. Which of its numbers each
+            // may answer is `dose::tool_answers`'.
+            if !open {
                 continue;
             }
             let lacks = lacking_hue(goal, &dosed.recipe, &self.small);

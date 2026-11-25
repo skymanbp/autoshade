@@ -1976,7 +1976,12 @@ through `pipeline::edit::EditSession`:
    damped (`DAMPING`), each knob pulled toward the reply's own value at
    `MODEL_RIDGE` of its response's energy and moved at most `TRUST` (0.5)
    per round, a step that reads worse is halved — the dose finishes the
-   reply's mix rather than replacing it. ONE VISIBLE STEP
+   reply's mix rather than replacing it. A number the look moves that the
+   edits AS ANSWERED already carry past its stated value, away from the
+   start, STANDS where they carried it (`dose::stand_past`, `Goal::stand`):
+   the dose aims there (`dose::aim`), so no knob is cut and no tool pushes
+   it back for it, while the reading still compares it with the stated
+   value and says "past it" for the judge and the revision. ONE VISIBLE STEP
    (`dose::GOAL_MIN_DISTANCE`, 2 in L* or a*/b*) is the one unit every
    decision reads. A goal's READING (`dose::misses`, `dose::Reading::line`)
    is what it still visibly misses: each of its eleven numbers a step or more
@@ -2032,8 +2037,11 @@ through `pipeline::edit::EditSession`:
    apart, and a knob held at its range's end stops responding while the
    others take over. A step a guard refuses at every length holds the knob
    that moved the picture most and solves the rest again;
-7. a goal the reply's own knobs leave off target (a number a visible step
-   or more from its look) gets the engine's TOOLS (`edit_apply::MASK_TOOLS`: exposure,
+7. a goal the reply's own knobs leave with a number still a visible step
+   or more from where the dose aims it (`Dosed::open`; a number that stands
+   past its look does not count) gets the engine's TOOLS, brought only
+   toward what is still short and never to undo what the reply's own
+   controls did (`edit_apply::MASK_TOOLS`: exposure,
    contrast, the highlights, shadows, whites and blacks, saturation, Temp,
    Tint and the Color swatch, its hue set toward
    the colour the region lacks — the one control that turns a near-neutral

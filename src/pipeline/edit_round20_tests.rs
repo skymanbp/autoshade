@@ -95,7 +95,7 @@ fn a_left_number_is_neither_read_nor_dosed() {
     let lab = vec![[40.0f32, 0.0, -10.0]; 20];
     let start = look::measure(&lab, &[1.0; 20]);
     let goal = AreaStatement { l: start.l.map(|v| v - 8.0), ab: start.ab.map(|[a, b]| [a, b - 6.0]) };
-    let mut g = dose::Goal { left: [false; 11], label: "sky".into(), source: dose::Source::Stated, group: 0, weight: vec![1.0; 20], start, goal };
+    let mut g = dose::Goal { left: [false; 11], stand: [None; 11], label: "sky".into(), source: dose::Source::Stated, group: 0, weight: vec![1.0; 20], start, goal };
     g.left[6] = true;
     g.left[8] = true;
     g.left[10] = true;
@@ -145,7 +145,7 @@ fn a_replys_control_is_never_cut_below_what_it_answered() {
         look::measure(&look::lab_of_image(&render(&applied.dosed(&x).unwrap()).unwrap().to_rgb8()), &weight)
     };
     let g = applied.groups.iter().position(|x| matches!(&x.kind, edit_apply::GroupKind::Mask(_))).unwrap();
-    let goal_at = |l: look::AreaLook| vec![dose::Goal { left: [false; 11], label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal: AreaStatement { l: l.l, ab: l.ab } }];
+    let goal_at = |l: look::AreaLook| vec![dose::Goal { left: [false; 11], stand: [None; 11], label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal: AreaStatement { l: l.l, ab: l.ab } }];
     let guards = dose::Guards::plain(std::slice::from_ref(&weight));
     let d = dose::dose(&applied, &goal_at(at(0.5)), &start_lab, &guards, &render, dose::Stage::own(&applied)).unwrap();
     assert_eq!(d.factors[0], 1.0, "an over-done lift stands as answered");
@@ -171,7 +171,7 @@ fn a_tool_crosses_zero_when_the_measurement_turns() {
     let g = applied.groups.iter().position(|x| matches!(&x.kind, edit_apply::GroupKind::Mask(_))).unwrap();
     let now = look::measure(&start_lab, &weight);
     let goal = AreaStatement { l: lifted.l, ab: now.ab.map(|[a, b]| [a - 6.0, b]) };
-    let goals = vec![dose::Goal { left: [false; 11], label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal }];
+    let goals = vec![dose::Goal { left: [false; 11], stand: [None; 11], label: "m".into(), source: dose::Source::Stated, group: g, weight: weight.clone(), start: now, goal }];
     applied.add_tools(g, None, "m");
     let tint = applied.knobs().iter().position(|k| k.tool && k.key == "tint").unwrap();
     let mut from = applied.initial();
@@ -196,7 +196,7 @@ fn the_reading_names_what_is_short_past_or_off_in_visible_steps() {
     let start = look::measure(&lab, &[1.0; 50]);
     let small = AreaStatement { l: start.l.map(|v| v + 3.0), ab: start.ab };
     let half = look::AreaLook { l: start.l.map(|v| v + 1.5), ..start };
-    let r = dose::readings_of(&[dose::Goal { left: [false; 11], label: "clouds".into(), source: dose::Source::Stated, group: 0, weight: vec![1.0; 50], start, goal: small }], &[half]);
+    let r = dose::readings_of(&[dose::Goal { left: [false; 11], stand: [None; 11], label: "clouds".into(), source: dose::Source::Stated, group: 0, weight: vec![1.0; 50], start, goal: small }], &[half]);
     assert!(r[0].on_target() && r[0].progress < 0.6, "within a visible step it is on target: {}", r[0].line());
     let lift = AreaStatement { l: [start.l[0], start.l[1] + 12.0, start.l[2] + 12.0, start.l[3] + 9.0, start.l[4] + 4.0], ab: start.ab };
     let now = look::AreaLook { l: [start.l[0], start.l[1] + 9.0, start.l[2] + 8.0, start.l[3] + 12.0, start.l[4] + 13.0], ab: [start.ab[0], [start.ab[1][0] + 3.0, start.ab[1][1]], start.ab[2]], ..start };
@@ -226,7 +226,7 @@ fn a_colour_hold_the_asked_controls_cannot_keep_does_not_bind() {
     let warm = AreaStatement { l: start.l, ab: [[start.ab[0][0] + 5.0, start.ab[0][1] + 9.0], [start.ab[1][0] + 9.0, start.ab[1][1] + 16.0], [start.ab[2][0] + 7.0, start.ab[2][1] + 13.0]] };
     let answered = look::AreaLook { ab: [[0.0, 0.0], [0.0, 0.0], [start.ab[2][0] + 6.0, start.ab[2][1] + 11.0]], ..start };
     let part = |point: usize, way: HintWay| HintPart { area: "brick".into(), point, way };
-    let mut goal = dose::Goal { left: [false; 11], label: "brick".into(), source: dose::Source::Stated, group: 1, weight: vec![1.0; 50], start, goal: warm };
+    let mut goal = dose::Goal { left: [false; 11], stand: [None; 11], label: "brick".into(), source: dose::Source::Stated, group: 1, weight: vec![1.0; 50], start, goal: warm };
     let (bound, unbound) = super::bound_by_hint(&mut goal, &[part(7, HintWay::Hold), part(4, HintWay::Hold)], Some(&answered));
     assert_eq!(goal.goal.ab[2], warm.ab[2], "the highlight colour stays the look's");
     assert!(unbound.len() == 1 && unbound[0].contains("outside its selection"), "{unbound:?}");
