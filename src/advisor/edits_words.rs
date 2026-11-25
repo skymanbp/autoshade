@@ -56,12 +56,12 @@ color_grade.<{}> (hues 0..360, the rest -100..100).\n\
 MASKS\n\
 - op \"add\" makes a new one: \"name\" (short, unique) and \"mask\", its selection.\n\
 - kind \"ai\" with what = sky (the area \"sky\"), subject (EXACTLY the area \"subject\", where one is listed - mind \
-its span: it may hold more than the thing you mean, a sign together with its poles), object (the object under the point \
-ref_x, ref_y; frame coordinates 0..1, origin top-left - the segmenter takes the thing it sees under the point: on a letter \
-of a sign, the letter alone; on the panel, the panel with what it stands on (its poles). Put ref_x, ref_y on the body of \
-what you mean and give 2 to 4 more points across it in \"also\" ([[x, y], ...]: the panel's corners, between the \
-letters) - the segmenter takes the one thing holding them all; the engine keeps the body under the first point and drops \
-parts joined to it by a narrow neck. \"also\" is [] for the sky, the subject and the rest), face, eyes or background \
+its span: it may hold more than the thing you mean, with what it stands on or is joined to), object (the object under \
+the point ref_x, ref_y; frame coordinates 0..1, origin top-left - the segmenter takes the one thing it sees under the \
+point: a point on a small part takes that part alone, a point on a larger body takes the body with what is joined to it. \
+Put ref_x, ref_y on the body of what you mean and give 2 to 4 more points across it in \"also\" ([[x, y], ...]: near its \
+edges and across its parts) - the segmenter takes the one thing holding them all; the engine keeps the body under the \
+first point and drops parts joined to it by a narrow neck. \"also\" is [] for the sky, the subject and the rest), face, eyes or background \
 (everything but the person).\n\
 - kind \"linear\": a gradient from zero_x, zero_y (no effect) to full_x, full_y (full effect, and everything beyond it to \
 the frame's edge).\n\
@@ -74,15 +74,15 @@ leaves out (\"sky\" or \"subject\", cut by the same segmenter, or \"haze\" where
 adjustments that change. op \"remove\" deletes one.\n\
 - A range reads the picture AS YOUR OTHER EDITS LEAVE IT: a sky you darken falls into a luminance range meant for the \
 land below it - to keep a mask on the land off the sky, exclude the sky.\n\
-- A gradient band takes in EVERYTHING across it - the rock, the haze behind it, the land below - and its Color swatch \
-paints all of it one hue: light meant for one surface goes on a selection of that surface (an object at a point on it).\n\
-- When a clause of the brief is bound to a PLACE or an OBJECT - \"only the far mesas\", \"the sign\", \"the left \
-foreground\" - that change goes on a MASK selecting exactly that, never on the globals; a mood that belongs to the whole \
+- A gradient band takes in EVERYTHING across it - every surface in the band and the air between them - and its Color \
+swatch paints all of it one hue: light meant for one surface goes on a selection of that surface (an object at a point on it).\n\
+- When a clause of the brief is bound to a PLACE or an OBJECT, that change goes on a MASK selecting exactly that, never \
+on the globals; a mood that belongs to the whole \
 picture goes on the globals.\n\
-- A colour a surface does not have (a red on a faded grey-brown sign) comes from the mask's Color swatch, toning_hue with \
+- A colour a surface does not have comes from the mask's Color swatch, toning_hue with \
 toning_amount; saturation and hue only scale or turn the colour it already has. The swatch adds the SAME colour to every \
 pixel it covers, shadows and highlights alike: a little of it tints, a lot of it paints a flat patch with a cut-out edge.\n\
-- Light that falls on a surface (a last glow, a dusk) is temperature, exposure and the highlights, which keep the \
+- Light that falls on a surface (a warm or a cool light) is temperature, exposure and the highlights, which keep the \
 surface's own shading.\n\
 - In a sky the clouds ARE its highlights: Highlights down presses them into the blue, thin and flat; to deepen the blue and \
 keep the clouds, lower the blue's luminance (hsl.luminance.blue) or the sky's exposure and leave its Highlights near 0.\n\n\
@@ -122,9 +122,8 @@ pub(super) fn scale(strength: GradeStrength) -> String {
         StrengthTier::Committed => "a strong colour (chroma 28 or more)",
     };
     format!(
-        "THE SCALE OF THE NUMBERS. Chroma is the length of (a*, b*): under 5 reads as grey, 8-15 as a tint (a cool \
-morning, a warm afternoon), 20-35 as a named colour (a deep dusk blue, golden light, a red sign), 40 and more as \
-paint or neon. b* -20 is a clear blue, b* +30 a clear gold; a* +30 a clear red. A colour the brief names must \
+        "THE SCALE OF THE NUMBERS. Chroma is the length of (a*, b*): under 5 reads as grey, 8-15 as a tint (a light \
+cast), 20-35 as a named colour (a deep blue, a gold, a saturated red), 40 and more as paint or neon. b* -20 is a clear blue, b* +30 a clear gold; a* +30 a clear red. A colour the brief names must \
 reach that colour's chroma in the area or mask it names - at this strength {named} - and a DEEP colour is darker \
 AND more chromatic, never greyer: lowering an area's chroma is the opposite of deepening its colour. A MASK's look \
 stays within what light could do to that surface beside what surrounds it: a local change far beyond its \

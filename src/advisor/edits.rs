@@ -324,8 +324,7 @@ pub(crate) fn brief_paragraph(direction: &str, adherence: DirectionAdherence, ad
 This is the job, not a preference. Every clause of it must be plainly visible in the finished picture. \
 Work out which part of the picture each clause concerns and which controls carry it, and move them \
 decisively: far enough that anyone comparing IMAGE 1 with the result, told the brief, would say at once \
-that it was carried out. A mood or an atmosphere (golden hour, moody, a cold winter morning) is carried by \
-colour AND light together: the hue of the light in the highlights, the hue of the shade in the shadows, \
+that it was carried out. A mood or an atmosphere is carried by colour AND light together: the hue of the light in the highlights, the hue of the shade in the shadows, \
 the depth and contrast of the tones. Do not water it down toward a neutral or generic finish and do not \
 trade it for your own taste. {tier}"
     )
@@ -377,8 +376,8 @@ IMAGE 1 by the strength ({:.0}%), give the look each area should reach:",
     }
     out.push_str(
         "\nThese are the expected look of those areas: state them in \"expect\" and choose edits that reach \
-them. Depart from a target only where this frame's own light makes it wrong (a sunset reference beside a \
-midday frame), and then name the area in \"departures\" with the reason - the photographer is shown it.",
+them. Depart from a target only where this frame's own light makes it wrong (a reference taken in another \
+light), and then name the area in \"departures\" with the reason - the photographer is shown it.",
     );
     Some(out)
 }
@@ -432,7 +431,7 @@ positive = magenta-red; b* negative = blue, positive = yellow):\n",
         text.push_str(&format!(
             "\n- haze: featureless air between the sky's selection and the land below it; it spans x {:.2}-{:.2}, y \
 {:.2}-{:.2} of the frame. The engine treats it as sky: a sky selection takes it in, and a mask on the land below \
-it is kept out of it, so light or colour meant for the far mesas lands on them, not on the air behind them. \
+it is kept out of it, so light or colour meant for the land lands on it, not on the air behind it. \
 (\"exclude\": \"haze\" leaves out the sky and the haze together, for a mask you mean to keep off both.)",
             s[0], s[2], s[1], s[3]
         ));
@@ -456,9 +455,9 @@ nearest to this scene, in words and in the same numbers.",
     }
     if !ask.references.is_empty() {
         text.push_str(
-            " State the look THIS photographer would give the frame, not your own preference; a reference of a \
-different light (a sunset beside a midday or a night frame) is a guide to their hand - how strong their \
-colour, how much contrast - not to hue or brightness.",
+            " State the look THIS photographer would give the frame, not your own preference; a reference taken in \
+a different light from this frame's is a guide to their hand - how strong their colour, how much contrast - not to \
+hue or brightness.",
         );
     }
     if let Some(t) = targets_paragraph(ask.targets, ask.strength) {
@@ -491,16 +490,16 @@ visible step or more): {}. A reviewer compared it with the brief and found: \"{}
         if !held.is_empty() {
             text.push_str(&format!(
                 " The reviewer asked {} kept as it was. A region's colour controls move the colour of all its tones together: \
-the engine cannot keep one band of a region as it was while it colours the rest, and the brief comes first. If something \
-inside that mask should keep its colour (a roof, window trims, a white wall), take it out of the mask's selection - \
-tighten the mask, exclude it, or confine the mask by a colour range.",
+the engine cannot keep one band of a region as it was while it colours the rest, and the brief comes first. If part of \
+that mask's region should keep its colour, take it out of the mask's selection - tighten the mask, exclude it, or \
+confine the mask by a colour range.",
                 held.join(" and ")
             ));
         }
         text.push_str(
             "\nWhere a region is still short and the controls that carried it are at the end of their range, or cannot move \
-what it lacks, bring a DIFFERENT control that can: a mask for one region the global controls move together with another \
-(the sky darker than the ground), the mask's Color swatch (toning_hue and toning_amount) for a colour a near-neutral \
+what it lacks, bring a DIFFERENT control that can: a mask for one region the global controls move together with another, \
+the mask's Color swatch (toning_hue and toning_amount) for a colour a near-neutral \
 surface lacks, which saturation and hue cannot give it, a curve or the highlights and shadows for one band of tones.",
         );
         text.push_str(

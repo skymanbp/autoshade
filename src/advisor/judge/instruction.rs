@@ -246,9 +246,8 @@ score: the carried_out score, lowered only for a technical defect. decision: 'ac
 instruction is carried out far enough and technical_ok is true; 'revise' when it is under-done or a \
 defect can be repaired; 'reject' when IMAGE 2 is a different look or broken. critique: 1-3 short \
 English sentences, the instruction check first. hint: when revising or rejecting, ONE short instruction \
-naming what is MISSING relative to the instruction - which area, which way, how much further (e.g. \
-'the clouds need far more orange in their highlights and the ground deeper, warmer shadows') - or the \
-named technical defect to repair; never a request to walk the instruction back. Else null. \
+naming what is MISSING relative to the instruction - which area, which tone point or colour band, which way and how \
+much further - or the named technical defect to repair; never a request to walk the instruction back. Else null. \
 hint_points: the same hint in parts, one per area and point it names - area: an area or mask the MEASURED \
 reading names, or sky, ground, subject, background or frame; point: a tone point (black point, shadows, \
 midtones, highlights, white point) or a colour (shadow colour, midtone colour, highlight colour); way: \
