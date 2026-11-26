@@ -61,6 +61,7 @@ import sys
 # is the running script's own directory, which the Rust side resolves against
 # the program's tree and never the working directory.
 from _device import pick_device
+from _weights import default_weights_dir
 
 # The download/verify half of the sidecar contract, imported rather than
 # copied. Python puts this script's own directory on sys.path[0], so a
@@ -586,7 +587,7 @@ def main() -> None:
     )
     ap.add_argument("--output")
     ap.add_argument("--batch", type=int, default=8, help="images per forward pass")
-    ap.add_argument("--cache", default=os.path.join(os.path.dirname(__file__), "weights"))
+    ap.add_argument("--cache", default=default_weights_dir())
     ap.add_argument("--fp16", action="store_true")
     ap.add_argument("--cpu", action="store_true")
     ap.add_argument("--self-test", action="store_true")

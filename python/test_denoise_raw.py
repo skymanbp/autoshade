@@ -21,6 +21,7 @@ from unittest import mock
 import numpy as np
 
 import denoise_raw
+from _weights import default_weights_dir
 
 PATTERNS = ("RGGB", "BGGR", "GRBG", "GBRG")
 
@@ -441,8 +442,7 @@ class ThePins(unittest.TestCase):
 
 
 def _weights_present():
-    cache = os.environ.get("AUTOSHADE_WEIGHTS_DIR") or os.path.join(
-        os.path.dirname(os.path.abspath(denoise_raw.__file__)), "weights")
+    cache = default_weights_dir()
     return all(os.path.exists(os.path.join(cache, n)) for n in denoise_raw.PINS), cache
 
 

@@ -169,6 +169,7 @@ import sys
 # is the running script's own directory, which the Rust side resolves against
 # the program's tree and never the working directory.
 from _device import pick_device
+from _weights import default_weights_dir
 
 
 def die(msg: str) -> None:
@@ -1384,7 +1385,7 @@ def main() -> None:
         default=BIREFNET_EDGE,
         help="BiRefNet's square inference edge (--target subject; 1024 measured, 1536 fits)",
     )
-    ap.add_argument("--cache", default=os.path.join(os.path.dirname(__file__), "weights"))
+    ap.add_argument("--cache", default=default_weights_dir())
     # The other four sidecars have had this since they were written; segment.py
     # never did, so there was no way to ask for the CPU path on a machine that
     # HAS an accelerator — which is exactly what a reproducibility check, and a

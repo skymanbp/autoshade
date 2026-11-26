@@ -54,8 +54,10 @@ import os
 import sys
 from types import SimpleNamespace
 
+# The shared weight-folder default, beside this script; it imports only `os`.
+from _weights import default_weights_dir
+
 TAG = "face"
-HERE = os.path.dirname(os.path.abspath(__file__))
 
 # MediaPipe Face Landmarker, float16, version 1 — pinned 2026-10-25. The URL is
 # VERSIONED (`/1/`), and on that day `/latest/` served the same object (same
@@ -426,7 +428,7 @@ def parse_args():
     ap.add_argument("--input", help="the photo, in any format OpenCV reads")
     ap.add_argument("--output", help="where the faces JSON goes")
     ap.add_argument("--max-faces", type=int, default=MAX_FACES, help=f"most faces reported (default {MAX_FACES})")
-    ap.add_argument("--cache", default=os.path.join(HERE, "weights"), help="the pinned-weights directory")
+    ap.add_argument("--cache", default=default_weights_dir(), help="the pinned-weights directory")
     return ap.parse_args()
 
 

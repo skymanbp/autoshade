@@ -30,10 +30,11 @@ TABLE = os.path.join(ROOT, "src", "library", "light_classes.json")
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--cache", default=os.path.join(ROOT, "python", "weights"), help="the sidecars' weight directory")
-    a = ap.parse_args()
     sys.path.insert(0, os.path.join(ROOT, "python"))
+    weights = importlib.import_module("_weights")
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--cache", default=weights.default_weights_dir(), help="the sidecars' weight directory")
+    a = ap.parse_args()
     np = importlib.import_module("numpy")
     embed = importlib.import_module("embed")
 

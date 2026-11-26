@@ -52,6 +52,7 @@ sys.path.insert(0, PY)
 
 import denoise as scunet  # noqa: E402  why: the sidecar package dir is only on sys.path after the insert above
 import denoise_raw as dnraw  # noqa: E402  why: same — imports must follow the sys.path insert
+from _weights import default_weights_dir  # noqa: E402  why: importable only after the sys.path insert above
 
 PLANES = dnraw.PLANES
 
@@ -222,7 +223,7 @@ def main():
     ap.add_argument("--windows", default="2000,4000;4000,2000",
                     help="'row,col;…' top-left corners of the windows, default two")
     ap.add_argument("--window-size", type=int, default=2048)
-    ap.add_argument("--cache", default=os.path.join(PY, "weights"), help="the sidecars' weight cache")
+    ap.add_argument("--cache", default=default_weights_dir(), help="the sidecars' weight cache")
     ap.add_argument("--weights", help="a candidate RAW-cleaner state dict to score in place of the shipped one")
     ap.add_argument("--out", default="denoise_bench_out", help="where the PNG outputs go")
     ap.add_argument("--margin", type=float, default=1.5,

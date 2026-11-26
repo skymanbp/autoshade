@@ -55,6 +55,7 @@ import tifffile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "python"))
 import denoise_raw as dr  # noqa: E402  why: the sidecar directory is only importable after the sys.path insert above
 from _device import pick_device  # noqa: E402  why: same — lives beside denoise_raw.py
+from _weights import default_weights_dir  # noqa: E402  why: importable only after the sys.path insert above
 
 WIN = 2048
 
@@ -155,7 +156,7 @@ def main():
                          "against its input only (the Lightroom columns read null)")
     ap.add_argument("--min-iso", type=int, default=1000)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--cache", default=str(pathlib.Path(__file__).resolve().parent.parent / "python" / "weights"))
+    ap.add_argument("--cache", default=default_weights_dir())
     ap.add_argument("--weights", help="candidate RAW-cleaner state dict, loaded strict into the shipped architecture "
                                       "(the same split denoise_bench.py uses; everything else stays the verified cache)")
     ap.add_argument("--limit", type=int, default=0)

@@ -82,6 +82,7 @@ import sys
 # is the running script's own directory, which the Rust side resolves against
 # the program's tree and never the working directory.
 from _device import pick_device
+from _weights import default_weights_dir
 
 # The download/verify half of the sidecar contract, imported rather than
 # copied - same rule as embed.py and correspond.py: a relocated describe.py
@@ -598,7 +599,7 @@ def main() -> None:
         help='JSONL manifest of {"path": ...}; writes one JSON record per line',
     )
     ap.add_argument("--output")
-    ap.add_argument("--cache", default=os.path.join(os.path.dirname(__file__), "weights"))
+    ap.add_argument("--cache", default=default_weights_dir())
     ap.add_argument("--bf16", action="store_true", help="bfloat16 weights on CUDA")
     ap.add_argument("--cpu", action="store_true")
     ap.add_argument("--self-test", action="store_true")

@@ -153,8 +153,12 @@ def sidecar_env(data_dir):
         key = f"AUTOSHADE_{s.upper()}_SCRIPT"
         if key not in env and (REPO / "python" / f"{s}.py").exists():
             env[key] = str(REPO / "python" / f"{s}.py")
-    if "AUTOSHADE_WEIGHTS_DIR" not in env and (REPO / "python" / "weights").is_dir():
-        env["AUTOSHADE_WEIGHTS_DIR"] = str(REPO / "python" / "weights")
+    # The fresh data dir above hides the settings file's models folder, so the
+    # child is told the folder the hand-run sidecars use (`python/_weights.py`).
+    if "AUTOSHADE_WEIGHTS_DIR" not in env:
+        sys.path.insert(0, str(REPO / "python"))
+        from _weights import default_weights_dir
+        env["AUTOSHADE_WEIGHTS_DIR"] = default_weights_dir()
     return env
 
 

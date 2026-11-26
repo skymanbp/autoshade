@@ -81,6 +81,7 @@ import sys
 # is the running script's own directory, which the Rust side resolves against
 # the program's tree and never the working directory.
 from _device import pick_device
+from _weights import default_weights_dir
 
 # The download/verify half of the sidecar contract, imported rather than
 # copied - same rule as embed.py: a relocated correspond.py without
@@ -385,7 +386,7 @@ def main() -> None:
     ap.add_argument("--source", required=True, help="the source rendition (any PIL-readable)")
     ap.add_argument("--target", required=True, help="the target rendition of the same frame")
     ap.add_argument("--output", required=True, help="correspondence JSON to write")
-    ap.add_argument("--cache", default=os.path.join(os.path.dirname(__file__), "weights"))
+    ap.add_argument("--cache", default=default_weights_dir())
     ap.add_argument("--ensemble", type=int, default=8, help="noise draws averaged (paper: 8)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--cpu", action="store_true")

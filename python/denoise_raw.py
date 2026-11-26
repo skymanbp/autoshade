@@ -115,6 +115,7 @@ import warnings
 # The shared device rule and the shared sidecar plumbing, beside this script
 # in `python/` (see `_device.py` for why that directory is trusted).
 from _device import pick_device
+from _weights import default_weights_dir
 
 warnings.filterwarnings("ignore")  # requests/urllib3 version warnings only
 
@@ -827,7 +828,7 @@ def main():
                     help="0..1: RAW-domain blend, 0 = the input bytes, 1 = the model's whole output")
     ap.add_argument("--tile", type=int, default=512)
     ap.add_argument("--overlap", type=int, default=32)
-    ap.add_argument("--cache", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "weights"))
+    ap.add_argument("--cache", default=default_weights_dir())
     ap.add_argument("--fp16", action="store_true")
     ap.add_argument("--cpu", action="store_true")
     args = ap.parse_args()

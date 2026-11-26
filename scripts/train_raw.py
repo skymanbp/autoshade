@@ -116,6 +116,7 @@ sys.path.insert(0, str(REPO / "python"))
 import denoise_raw as dr  # noqa: E402  why: importable only after the sys.path insert
 import noise_synth as ns  # noqa: E402  why: same
 import point_sources as ps  # noqa: E402  because it is importable only after the sys.path insert above
+from _weights import default_weights_dir  # noqa: E402  why: importable only after the sys.path insert above
 
 
 # ── data ─────────────────────────────────────────────────────────────────────
@@ -311,7 +312,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--cache", default=str(REPO / "python" / "weights"))
+    ap.add_argument("--cache", default=default_weights_dir())
     ap.add_argument("--iters", type=int, default=60000)
     ap.add_argument("--batch", type=int, default=8)
     ap.add_argument("--size", type=int, default=192)

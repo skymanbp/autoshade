@@ -27,6 +27,7 @@ import numpy as np
 import torch
 
 import train_raw as T  # the data, the forward and the batch maths, unchanged
+from _weights import default_weights_dir  # python/ is on sys.path once train_raw is imported
 
 BINS = (("low", 0.0, 3e-4), ("mid", 3e-4, 1.5e-3), ("high", 1.5e-3, 1.0))
 
@@ -34,7 +35,7 @@ BINS = (("low", 0.0, 3e-4), ("mid", 3e-4, 1.5e-3), ("high", 1.5e-3, 1.0))
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True)
-    ap.add_argument("--cache", default=str(T.REPO / "python" / "weights"))
+    ap.add_argument("--cache", default=default_weights_dir())
     ap.add_argument("--weights", required=True, help="a state dict, or 'pretrained'")
     ap.add_argument("--scales", default="0.5,0.6,0.7,0.85,1.0")
     ap.add_argument("--val-crops", type=int, default=512)

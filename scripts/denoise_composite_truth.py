@@ -45,6 +45,7 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "python"))   # the sidecar imports its neighbours (_device) by bare name
 import point_sources as ps  # noqa: E402  why: importable only after the sys.path insert
+from _weights import default_weights_dir  # noqa: E402  why: importable only after the sys.path insert above
 
 NAMES = ("R", "G1", "G2", "B")
 SNRS = (8.0, 15.0, 30.0)
@@ -112,7 +113,7 @@ def main():
     ap.add_argument("--sky", default="128,128,9216,4096", help="x,y,w,h of empty sky in render coordinates")
     ap.add_argument("--json", required=True)
     ap.add_argument("--work", help="where the injected mosaics and the cleaner's outputs go (cached by shape)")
-    ap.add_argument("--cache", default=str(REPO / "python" / "weights"))
+    ap.add_argument("--cache", default=default_weights_dir())
     ap.add_argument("--seed", type=int, default=37)
     args = ap.parse_args()
     work = pathlib.Path(args.work or (pathlib.Path(args.json).resolve().parent / "composite-work"))

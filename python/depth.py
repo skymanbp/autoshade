@@ -35,6 +35,7 @@ except ImportError as e:  # pragma: no cover - environment shape, not logic
     print(f"depth.py: cannot import _sidecar.py ({e}) - it must sit beside depth.py in python/.", file=sys.stderr)
     sys.exit(2)
 from _device import pick_device
+from _weights import default_weights_dir
 
 TAG = "depth"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -166,7 +167,7 @@ def parse_args():
     ap.add_argument("--input", help="the photo, in any format OpenCV reads")
     ap.add_argument("--output", help="where the 16-bit nearness PNG goes")
     ap.add_argument("--cpu", action="store_true", help="never use an accelerator")
-    ap.add_argument("--cache", default=os.path.join(HERE, "weights"), help="the pinned-weights directory")
+    ap.add_argument("--cache", default=default_weights_dir(), help="the pinned-weights directory")
     return ap.parse_args()
 
 

@@ -36,6 +36,7 @@ import numpy as np
 REPO = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "python"))
 import denoise_raw as dr  # noqa: E402  because it is importable only after the sys.path insert above
+from _weights import default_weights_dir  # noqa: E402  why: importable only after the sys.path insert above
 
 BLACK, WHITE = 512.0, 15360.0
 GAIN, READ = 4.9e-4, 6.2e-6      # var = GAIN * x + READ in normalised units: the G fit on the star frame
@@ -150,7 +151,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True, help="directory for flux-truth.json")
     ap.add_argument("--weights", help="a candidate state dict to measure in place of the shipped weights")
-    ap.add_argument("--cache", default=str(REPO / "python" / "weights"))
+    ap.add_argument("--cache", default=default_weights_dir())
     ap.add_argument("--size", type=int, default=3072, help="mosaic side, a multiple of 64")
     ap.add_argument("--seed", type=int, default=20260921)
     ap.add_argument("--plate")

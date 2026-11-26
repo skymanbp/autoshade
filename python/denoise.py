@@ -43,6 +43,7 @@ import warnings
 # is the running script's own directory, which the Rust side resolves against
 # the program's tree and never the working directory.
 from _device import pick_device
+from _weights import default_weights_dir
 # Where our own copy of every pinned download lives. Stdlib-only table; the
 # fetch below consults it so no caller has to know a mirror exists.
 import _mirror
@@ -569,7 +570,7 @@ def main():
                     help="0..1: luminance blend; chroma from the model at min(1, 2*strength)")
     ap.add_argument("--tile", type=int, default=512)
     ap.add_argument("--overlap", type=int, default=32)
-    ap.add_argument("--cache", default=os.path.join(os.path.dirname(__file__), "weights"))
+    ap.add_argument("--cache", default=default_weights_dir())
     ap.add_argument("--fp16", action="store_true")
     ap.add_argument("--cpu", action="store_true")
     args = ap.parse_args()
