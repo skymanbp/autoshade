@@ -1376,7 +1376,7 @@ still recognised from the name the writer gives it (`sky`, `land`,
 listed on its left: **General** (language, theme, accent colour — these apply
 at once), **Folders** (the delivery folder and the develop store), **AI
 models** (the analysis model and the image model), **Advanced** (the Python
-interpreter and the segmentation helper) and **About** (the version, and
+interpreter, the models folder and the segmentation helper) and **About** (the version, and
 whether a newer one is out — [Check for updates](#check-for-updates)). The
 **Save settings** button at the bottom of the Folders, AI models and Advanced
 pages saves those three pages' fields together.
@@ -1475,10 +1475,22 @@ silently unchanged. Blank means the platform default: `python` on Windows,
 The field matters most on macOS, where an app launched from Finder inherits no
 shell environment and the variable below therefore cannot be set for it at all.
 
+**Models folder.** Every local AI model (segmentation, denoise, depth, faces,
+style) is downloaded once, on first use, into one folder. The **Models folder**
+field on the same page chooses it: type a path or press **Browse…**, then
+**Save settings**; the line under the field shows the folder in use. Blank
+means `AUTOSHADE_WEIGHTS_DIR` when that is set, otherwise `weights/` beside the
+scripts (inside a macOS `.app`, a `weights` folder in the develop store).
+Changing it moves nothing: move the old folder's contents yourself, or the
+models download again the next time each one is needed. A script in `python/`
+or `scripts/` that you run by hand cannot read the Settings choice; it uses
+`AUTOSHADE_WEIGHTS_DIR` when set and `python/weights` otherwise, so set the
+variable to the same folder if you run them yourself.
+
 | Variable | Effect |
 |---|---|
-| `AUTOSHADE_PYTHON` | The interpreter the sidecars are launched with. The same setting as the Settings field; the environment wins where both are set. |
-| `AUTOSHADE_WEIGHTS_DIR` | Where every sidecar keeps downloaded model weights. Defaults to `weights/` beside the scripts — except inside a macOS `.app`, where it defaults into the develop store, because the bundle is signed and read-only. |
+| `AUTOSHADE_PYTHON` | The interpreter the sidecars are launched with. The same setting as the Settings field; a path saved there wins, and a blank field leaves the choice to this variable. |
+| `AUTOSHADE_WEIGHTS_DIR` | Where every sidecar keeps downloaded model weights. The same setting as **Models folder** in Settings; a folder saved there wins, and a blank field leaves the choice to this variable. Defaults to `weights/` beside the scripts — except inside a macOS `.app`, where it defaults into the develop store, because the bundle is signed and read-only. Scripts run by hand read this variable too. |
 | `AUTOSHADE_FACE_SCRIPT` | The face finder the Portraits panel runs (`python/face.py` beside the app by default) — set it to use a copy elsewhere, for instance one beside a Python that has `mediapipe`. |
 
 All three are *destination* settings — they name a program to execute or a
@@ -1779,7 +1791,8 @@ put there. It installs into the SAME directory as the existing install, even if
 that is not the default one, replaces every program file, and leaves one entry
 in Programs and Features, one `PATH` entry and one set of Start Menu shortcuts
 rather than a second copy of each. Two things it does not touch: the model
-weights under `python\weights` inside the install folder, which are a
+weights under `python\weights` inside the install folder (or in the folder
+**Models folder** names, which setup never touches at all), which are a
 multi-gigabyte download the AI sidecars fetch on first use, and your develop
 store in `%LOCALAPPDATA%\autoshade`, which holds your edits, thumbnails and
 reference library. If AutoShade is running, setup closes it before replacing its
