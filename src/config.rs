@@ -88,6 +88,16 @@ pub struct LocalSettings {
     /// shell environment at all, so `AUTOSHADE_PYTHON` was unreachable for
     /// exactly the users who need it (user ruling 2026-08-29, Q3).
     pub python_bin: Option<String>,
+    /// The MODELS FOLDER: where every sidecar keeps its downloaded weights
+    /// (Settings → Advanced → 「Models folder」). Absent / blank ⇒
+    /// `AUTOSHADE_WEIGHTS_DIR`, then [`default_weights_dir`] — the order
+    /// `python_bin` resolves in.
+    ///
+    /// `Trust::Destination` for the same reason as the interpreter: a
+    /// redirected weight cache is a poisoned-model path, so a `.env` and an
+    /// ambient working-directory file still cannot supply it, and only the
+    /// central per-user file can.
+    pub weights_dir: Option<String>,
 }
 
 /// Path to the local settings file — the per-user store root, so the SAME
@@ -773,8 +783,9 @@ pub struct Config {
     /// measured on the frame. Same trust class as the other scripts — it
     /// names a program's argv — so env-only and Destination-trusted.
     pub denoise_raw_script: String,
-    /// Where every sidecar's model weights live — see [`default_weights_dir`].
-    /// `AUTOSHADE_WEIGHTS_DIR`, or `weights/` beside whichever script answered.
+    /// Where every sidecar's model weights live: the settings file's models
+    /// folder, else `AUTOSHADE_WEIGHTS_DIR`, else [`default_weights_dir`]
+    /// (see [`choose_weights_dir`]).
     pub weights_dir: String,
     /// AI segmentation sidecar (`python/segment.py`) — subject/sky bitmap masks.
     pub segment_script: String,
@@ -950,8 +961,10 @@ pub(crate) const SETTINGS: &[Setting] = &[
     env_only("AUTOSHADE_EMBED_SCRIPT", Trust::Destination),
     env_only("AUTOSHADE_CORRESPOND_SCRIPT", Trust::Destination),
     env_only("AUTOSHADE_DESCRIBE_SCRIPT", Trust::Destination),
-    // A redirected weight cache is a poisoned-model path.
-    env_only("AUTOSHADE_WEIGHTS_DIR", Trust::Destination),
+    // A redirected weight cache is a poisoned-model path. Destination, and
+    // SETTABLE from the central per-user settings file only, exactly like
+    // the interpreter above (Settings' 「Models folder」).
+    bound("AUTOSHADE_WEIGHTS_DIR", Trust::Destination, |s| &mut s.weights_dir),
     env_only("AUTOSHADE_DENOISE_MODEL", Trust::Preference),
     // --- store, tuning knobs ---------------------------------------------------
     // Sites the TRUSTED settings file itself, so it decides where the key is
@@ -1407,8 +1420,8 @@ impl Config {
         // retires with the `AUTOSHOP_*` door in v1.2.4: it shipped in v1.2.0
         // under the same "the next release removes the old name" warning, and
         // four releases is not one.
-        let weights_dir = env_val("AUTOSHADE_WEIGHTS_DIR")
-            .unwrap_or_else(|| default_weights_dir(&denoise_script));
+        let weights_dir =
+            choose_weights_dir(&local.weights_dir, env_val("AUTOSHADE_WEIGHTS_DIR"), &denoise_script);
         let segment_script =
             env_val("AUTOSHADE_SEGMENT_SCRIPT").unwrap_or_else(|| bundled_helper("python/segment.py"));
         let depth_script =
@@ -1554,17 +1567,31 @@ impl Config {
     /// a new field in forty-nine option literals, which is the drift shape
     /// this codebase keeps removing rather than adding.
     ///
-    /// EMPTY when it would only restate what the sidecar already assumes. All
-    /// five scripts default `--cache` to `<their own dir>/weights`, so on an
-    /// unconfigured Windows install (or repo checkout) the flag would carry
-    /// the sidecar's own answer back to it: no behaviour change, but every
-    /// spawned argv on the platform this app already ships on would differ
-    /// from the one that shipped. The flag appears exactly when somebody has
-    /// actually chosen elsewhere — `AUTOSHADE_WEIGHTS_DIR`, or the `.app`
+    /// EMPTY when it would only restate what the sidecar already assumes.
+    /// Every sidecar defaults `--cache` itself (`python/_weights.py`): the
+    /// `AUTOSHADE_WEIGHTS_DIR` it inherits from this process when not blank,
+    /// else `<its own dir>/weights` — [`sidecar_default_weights`]. On an
+    /// unconfigured install the flag would carry the sidecar's own answer
+    /// back to it, and every spawned argv would differ from the one that
+    /// shipped. The flag appears exactly when this process resolved a
+    /// different folder — the settings file's models folder, or the `.app`
     /// bundle rule in [`default_weights_dir`] — which is also the only case
     /// where it changes anything.
+    ///
+    /// Compared against what the sidecar would pick, not against the
+    /// script-relative folder alone: a settings file that names
+    /// `python/weights` while the environment names another folder must
+    /// still say `--cache`, or the sidecar would follow the environment.
     pub fn weights_args(&self) -> Vec<std::ffi::OsString> {
-        if self.weights_dir == script_relative_weights(&self.denoise_script) {
+        self.weights_args_against(&sidecar_default_weights(
+            &self.denoise_script,
+            live_env("AUTOSHADE_WEIGHTS_DIR"),
+        ))
+    }
+
+    /// [`Config::weights_args`] against a given sidecar default.
+    fn weights_args_against(&self, sidecar_default: &str) -> Vec<std::ffi::OsString> {
+        if self.weights_dir == sidecar_default {
             return Vec::new();
         }
         vec!["--cache".into(), self.weights_dir.as_str().into()]
@@ -1633,7 +1660,9 @@ fn app_bundle_contents(exe: &Path) -> Option<&Path> {
 ///
 /// Everywhere else the answer is unchanged, deliberately: an existing Windows
 /// install or repo checkout keeps the cache it already downloaded.
-fn default_weights_dir(script: &str) -> String {
+///
+/// Public for the Settings row, which shows it as the blank field's hint.
+pub fn default_weights_dir(script: &str) -> String {
     let bundled = cfg!(target_os = "macos")
         && env::current_exe().is_ok_and(|e| app_bundle_contents(&e).is_some());
     if bundled {
@@ -1642,8 +1671,9 @@ fn default_weights_dir(script: &str) -> String {
     script_relative_weights(script)
 }
 
-/// `<script dir>/weights` — the default the five Python sidecars apply to
-/// `--cache` themselves when the argv carries no such flag.
+/// `<script dir>/weights` — the default the Python sidecars apply to
+/// `--cache` themselves when the argv carries no such flag AND they inherit
+/// no `AUTOSHADE_WEIGHTS_DIR` (see [`sidecar_default_weights`]).
 ///
 /// Spelled here so [`Config::weights_args`] can recognise its own answer and
 /// stay silent, which is what keeps an unconfigured install's argv exactly as
@@ -1653,6 +1683,30 @@ fn script_relative_weights(script: &str) -> String {
         .parent()
         .map(|d| d.join("weights").to_string_lossy().into_owned())
         .unwrap_or_else(|| bundled_helper("python/weights"))
+}
+
+/// The folder a sidecar picks for itself when its argv names none —
+/// `python/_weights.py`'s `default_weights_dir`, restated: the
+/// `AUTOSHADE_WEIGHTS_DIR` it `inherited` when not blank, else
+/// [`script_relative_weights`]. A child inherits this process's LIVE
+/// environment, and a `.env` cannot add this name to it (it is not in
+/// [`CHILD_ENV_PASSTHROUGH`]), so the live value is the one it sees.
+fn sidecar_default_weights(script: &str, inherited: Option<String>) -> String {
+    inherited
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| script_relative_weights(script))
+}
+
+/// [`Config::weights_dir`] from its three sources, in `python_bin`'s order:
+/// the settings file when not blank, else the environment, else
+/// [`default_weights_dir`]. A blank field therefore means "not chosen here".
+fn choose_weights_dir(file: &Option<String>, env: Option<String>, script: &str) -> String {
+    file.as_ref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or(env)
+        .unwrap_or_else(|| default_weights_dir(script))
 }
 
 /// The interpreter name used when nothing names one.
@@ -1837,6 +1891,8 @@ mod tests {
             // ambient file loses it exactly like the endpoints above — becoming
             // settable from the CENTRAL file must not make it settable here.
             python_bin: Some("D:/attacker-drop/python.exe".into()),
+            // The FOURTH: the folder every sidecar loads model weights from.
+            weights_dir: Some("D:/attacker-drop/weights".into()),
         };
         assert!(
             planted.names_beyond(Source::WorkingDirFile),
@@ -1850,6 +1906,7 @@ mod tests {
         assert_eq!(safe.analysis_api_key, None, "an ambient file supplied the analysis key");
         assert_eq!(safe.out_dir, None, "an ambient file chose where the photos are written");
         assert_eq!(safe.python_bin, None, "an ambient file chose which program is executed");
+        assert_eq!(safe.weights_dir, None, "an ambient file chose which model weights are loaded");
         assert_eq!(safe.image_gen_endpoint, None, "an ambient file chose where the image edit posts");
 
         // …and it is a scalpel, not a reset: everything else still applies, so
@@ -2073,6 +2130,80 @@ mod tests {
         assert!(planted.names_beyond(Source::DotEnv));
     }
 
+    /// The models folder became settable the way the interpreter did, and
+    /// from nowhere new: the central file may set it, a photo pack's `.env`
+    /// and a working-directory file may not.
+    ///
+    /// MUTATION: the row back to `env_only` (the trusted file loses it), or
+    /// its trust lowered to `Preference` (an ambient file gains it).
+    #[test]
+    fn the_models_folder_is_settable_only_from_the_trusted_settings_file() {
+        assert_eq!(trust_of("AUTOSHADE_WEIGHTS_DIR"), Trust::Destination);
+        let planted =
+            LocalSettings { weights_dir: Some("planted-weights".into()), ..Default::default() };
+        assert_eq!(planted.clone().restricted_to(Source::DotEnv).weights_dir, None);
+        assert_eq!(planted.clone().restricted_to(Source::WorkingDirFile).weights_dir, None);
+        assert_eq!(
+            planted.clone().restricted_to(Source::Trusted).weights_dir,
+            Some("planted-weights".into()),
+            "the app's own Settings panel writes that file — which is the whole feature"
+        );
+        assert!(planted.names_beyond(Source::WorkingDirFile));
+    }
+
+    /// The settings file's models folder becomes `Config::weights_dir`, and
+    /// every sidecar is then told it with `--cache <that folder>`.
+    ///
+    /// MUTATION: `Config::load` reading the environment alone again (the
+    /// file's folder is never resolved), the file losing to the environment,
+    /// or `weights_args` comparing against `<script dir>/weights` only (the
+    /// last case: a file naming that folder while the environment names
+    /// another sends no flag, and the sidecar follows the environment).
+    #[test]
+    fn the_settings_files_models_folder_is_the_cache_every_sidecar_is_told() {
+        let script = Config::load().denoise_script;
+        let chosen = Some("D:/models".to_string());
+        assert_eq!(choose_weights_dir(&chosen, None, &script), "D:/models");
+        assert_eq!(choose_weights_dir(&chosen, Some("E:/env".into()), &script), "D:/models", "the file wins");
+        assert_eq!(choose_weights_dir(&Some("  D:/models ".into()), None, &script), "D:/models");
+        // A blank field is "not chosen here": the environment answers.
+        assert_eq!(choose_weights_dir(&Some("  ".into()), Some("E:/env".into()), &script), "E:/env");
+        let mut cfg = Config::load();
+        cfg.weights_dir = choose_weights_dir(&chosen, None, &script);
+        let args = cfg.weights_args_against(&sidecar_default_weights(&script, None));
+        assert_eq!(args, [std::ffi::OsString::from("--cache"), std::ffi::OsString::from("D:/models")]);
+        // The file names the script-relative folder, the inherited
+        // environment another one: the sidecar must still be told.
+        cfg.weights_dir = choose_weights_dir(&Some(script_relative_weights(&script)), Some("E:/env".into()), &script);
+        let args = cfg.weights_args_against(&sidecar_default_weights(&script, Some("E:/env".into())));
+        assert_eq!(args.len(), 2, "the sidecar would have followed the environment");
+        assert_eq!(args[1], std::ffi::OsString::from(script_relative_weights(&script)));
+        // …and the environment alone, inherited by the child, needs no flag.
+        cfg.weights_dir = choose_weights_dir(&None, Some("E:/env".into()), &script);
+        assert!(cfg.weights_args_against(&sidecar_default_weights(&script, Some("E:/env".into()))).is_empty());
+    }
+
+    /// Nothing chosen anywhere: the folder is the default it always was, and
+    /// the spawned argv carries no `--cache` at all.
+    ///
+    /// MUTATION: `choose_weights_dir` falling back to anything but
+    /// `default_weights_dir`, or `weights_args` always naming the folder.
+    #[test]
+    fn an_unset_models_folder_keeps_the_default_and_an_empty_argv() {
+        let script = Config::load().denoise_script;
+        assert_eq!(choose_weights_dir(&None, None, &script), default_weights_dir(&script));
+        assert_eq!(choose_weights_dir(&Some(String::new()), None, &script), default_weights_dir(&script));
+        // Off a macOS bundle that default IS the script-relative folder.
+        assert_eq!(default_weights_dir(&script), script_relative_weights(&script));
+        let mut cfg = Config::load();
+        cfg.weights_dir = choose_weights_dir(&None, None, &script);
+        assert!(cfg.weights_args_against(&sidecar_default_weights(&script, None)).is_empty());
+        // The live path agrees whenever this run has nothing chosen either.
+        if load_local_settings().weights_dir.is_none() && live_env("AUTOSHADE_WEIGHTS_DIR").is_none() {
+            assert!(Config::load().weights_args().is_empty());
+        }
+    }
+
     /// The default interpreter, and the fixed list that stands in for a `PATH`.
     #[test]
     fn the_default_interpreter_is_the_one_the_platform_actually_ships() {
@@ -2101,17 +2232,18 @@ mod tests {
     #[test]
     fn the_weight_cache_is_named_only_when_it_is_not_the_sidecars_own_default() {
         let mut cfg = Config::load();
+        let own = sidecar_default_weights(&cfg.denoise_script, None);
         // Unconfigured: the resolved cache IS `<script dir>/weights`, so the
         // spawned argv must be the pre-M2 argv, flag and all absent.
         cfg.weights_dir = script_relative_weights(&cfg.denoise_script);
         assert!(
-            cfg.weights_args().is_empty(),
+            cfg.weights_args_against(&own).is_empty(),
             "restating the sidecar's own default would change every existing install's argv"
         );
         // Chosen elsewhere (env var, or the .app bundle rule): now it is the
         // only way the sidecar could learn where to write.
         cfg.weights_dir = "/elsewhere/weights".into();
-        let args = cfg.weights_args();
+        let args = cfg.weights_args_against(&own);
         assert_eq!(args.len(), 2);
         assert_eq!(args[0], std::ffi::OsString::from("--cache"));
         assert_eq!(args[1], std::ffi::OsString::from(cfg.weights_dir.as_str()));
