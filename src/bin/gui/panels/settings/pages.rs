@@ -719,9 +719,9 @@ impl AutoShadeApp {
                     }
                 });
                 // What the app will ACTUALLY run. The field above holds the FILE's
-                // spelling and an `AUTOSHADE_PYTHON` in the environment outranks it,
-                // so a user whose environment already answers would otherwise be
-                // looking at an empty box.
+                // spelling, and a BLANK field falls through to `AUTOSHADE_PYTHON`
+                // and then the platform default, so the box may be empty while
+                // something is in use.
                 path_label(ui, &cfg_now.python_bin, None);
             });
         });

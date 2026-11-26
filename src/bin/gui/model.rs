@@ -1200,9 +1200,10 @@ pub(crate) struct SettingsForm {
     /// blank SAVES as blank for the same reason the delivery root does: only
     /// an explicitly stored empty value can undo a path saved earlier.
     ///
-    /// The panel echoes the RESOLVED spelling beside it, because an
-    /// `AUTOSHADE_PYTHON` in the environment outranks this file and a user
-    /// whose environment already answers would otherwise see an empty box.
+    /// The panel echoes the RESOLVED spelling beside it, because a BLANK field
+    /// falls through to `AUTOSHADE_PYTHON` and then the platform default: the
+    /// box may be empty while an interpreter is in use. (A path saved here
+    /// wins over the environment.)
     pub(crate) python_bin: String,
     /// The MODELS FOLDER as the settings FILE spells it — blank means "not
     /// chosen here": `AUTOSHADE_WEIGHTS_DIR`, else the folder beside the
