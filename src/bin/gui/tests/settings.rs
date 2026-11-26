@@ -180,7 +180,7 @@
                         tr(lang, "Image-gen API"),
                     ],
                 ),
-                (SettingsTab::Advanced, vec![tr(lang, "Path")]),
+                (SettingsTab::Advanced, vec![tr(lang, "Path"), tr(lang, "Folder")]),
                 (SettingsTab::About, vec![tr(lang, "Version")]),
             ];
             for (tab, labels) in rows {
@@ -245,7 +245,17 @@
                         tr(lang, "Custom"),
                     ],
                 ),
-                (SettingsTab::Advanced, vec![tr(lang, "Python interpreter"), tr(lang, "Detect"), tr(lang, "Segmentation helper")]),
+                (
+                    SettingsTab::Advanced,
+                    vec![
+                        tr(lang, "Python interpreter"),
+                        tr(lang, "Detect"),
+                        tr(lang, "Models folder"),
+                        tr(lang, "Browse…"),
+                        tr(lang, "Models already downloaded are not moved: move the folder's contents yourself, or they download again on first use."),
+                        tr(lang, "Segmentation helper"),
+                    ],
+                ),
                 (SettingsTab::About, vec![tr(lang, "Version")]),
             ];
             for (tab, labels) in keys {
@@ -257,6 +267,34 @@
                 }
             }
         }
+    }
+
+    /// The models folder survives the form's round trip: the settings file's
+    /// folder fills the field, 「Save settings」 writes it back unchanged, and an
+    /// emptied field saves as an explicit blank (the only way to undo a folder
+    /// saved earlier). A file that names none shows an empty field.
+    ///
+    /// MUTATION: `settings_form_from` leaving `weights_dir` blank or showing the
+    /// RESOLVED folder, or `write_settings_form` skipping the field (a cleared
+    /// box would then keep the old folder).
+    #[test]
+    fn the_models_folder_round_trips_through_the_settings_form() {
+        use crate::panels::settings::{settings_form_from, write_settings_form};
+        use autoshade::config::LocalSettings;
+        let cfg = autoshade::config::Config::load();
+        let file = LocalSettings { weights_dir: Some("D:/models".into()), ..Default::default() };
+        let mut form = settings_form_from(&cfg, file.clone(), Default::default(), Default::default());
+        assert_eq!(form.weights_dir, "D:/models", "the field shows the file's folder");
+        let mut saved = file.clone();
+        write_settings_form(&form, &mut saved);
+        assert_eq!(saved.weights_dir.as_deref(), Some("D:/models"), "a save keeps it");
+        form.weights_dir = "  ".into();
+        write_settings_form(&form, &mut saved);
+        assert_eq!(saved.weights_dir.as_deref(), Some(""), "an emptied field saves blank");
+        let reopened = settings_form_from(&cfg, saved, Default::default(), Default::default());
+        assert_eq!(reopened.weights_dir, "", "a blank file field shows blank");
+        let unset = settings_form_from(&cfg, LocalSettings::default(), Default::default(), Default::default());
+        assert_eq!(unset.weights_dir, "", "nothing saved shows the hint, not the resolved folder");
     }
 
     /// 「Save settings」 stands in the footer of the three pages whose fields

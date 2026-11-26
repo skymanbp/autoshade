@@ -909,8 +909,9 @@
     /// `config::SETTINGS` registers the variable `env_only(Trust::Destination)`
     /// to forbid. So the NEGATIVE half is the point: the heading and the
     /// resolved path are drawn on the Advanced page, and no 「Browse…」 button
-    /// appears there (the delivery-root row on the Folders page has one, which
-    /// is what makes the absence here a decision rather than an oversight).
+    /// appears in that card (the delivery-root row on the Folders page has one,
+    /// which is what makes the absence here a decision rather than an
+    /// oversight). MUTATION: a picker added to the sidecar card.
     #[test]
     fn the_settings_panel_shows_the_sidecar_path_without_offering_to_change_it() {
         use crate::panels::settings::SettingsTab;
@@ -936,9 +937,12 @@
                 "{lang:?}: the delivery-root Browse button is gone — the negative \
                  assertion below would then prove nothing: {folders:?}"
             );
+            // From the sidecar heading on (its card is the page's last): the
+            // models-folder card above it has a picker of its own, for a folder
+            // models are KEPT in, not a program the app runs.
             assert!(
-                seen.iter().all(|t| t != browse),
-                "{lang:?}: a picker appeared on the page of the executed sidecar path: {seen:?}"
+                seen[at..].iter().all(|t| t != browse),
+                "{lang:?}: a picker appeared in the card of the executed sidecar path: {seen:?}"
             );
         }
     }

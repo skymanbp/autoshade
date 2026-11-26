@@ -19,7 +19,7 @@ pub(crate) enum SettingsTab {
     Folders,
     /// The analysis model and the image model.
     Models,
-    /// The Python interpreter and the segmentation helper.
+    /// The Python interpreter, the models folder and the segmentation helper.
     Advanced,
     /// The name and the version.
     About,
@@ -84,39 +84,10 @@ impl AutoShadeApp {
         // carry the per-role auto-fetch guards and generation stamps.
         let image_models = std::mem::take(&mut self.settings.image_models);
         let analysis_models = std::mem::take(&mut self.settings.analysis_models);
-        // ONE read of the settings file for the two fields below that show the
+        // ONE read of the settings file for the three fields that show the
         // file's own spelling rather than the resolved value.
         let local = autoshade::config::load_local_settings();
-        self.settings = SettingsForm {
-            analysis_provider_api: cfg.analysis_is_api(),
-            image_provider_oauth: cfg.image_is_oauth(),
-            analysis_model: cfg.analysis_model.clone(),
-            analysis_base_url: cfg.analysis_base_url.clone(),
-            analysis_api_key: String::new(),
-            analysis_key_present: cfg.analysis_api_key.is_some(),
-            analysis_effort: cfg.analysis_effort.clone().unwrap_or_default(),
-            analysis_api_family: cfg.analysis_api_family.clone(),
-            image_base_url: cfg.openai_base_url.clone(),
-            image_gen_model: cfg.openai_image_model.clone(),
-            image_api_key: String::new(),
-            image_key_present: cfg.openai_api_key.is_some(),
-            image_gen_custom: cfg.image_gen_endpoint.is_some(),
-            image_gen_endpoint: cfg.image_gen_endpoint.clone().unwrap_or_default(),
-            // The FILE's own spelling, not the resolved root: this is the
-            // field the user edits, and showing a resolved absolute path in it
-            // would silently turn "use the default" into a pinned folder on
-            // the next save. `load_local_settings` (not the raw file) so an
-            // ambient working-directory copy cannot pre-fill it either.
-            out_dir: local.out_dir.unwrap_or_default(),
-            // Same rule for the interpreter (M1-3): showing the RESOLVED
-            // program here would turn "use the default" into a pinned path on
-            // the next save, and `load_local_settings` is what keeps an
-            // ambient working-directory copy from pre-filling either field.
-            python_bin: local.python_bin.unwrap_or_default(),
-            status: String::new(),
-            image_models,
-            analysis_models,
-        };
+        self.settings = settings_form_from(&cfg, local, image_models, analysis_models);
         // Availability is credential-dependent: another surface (the web
         // Settings) may have replaced a saved key since these lists were
         // fetched, and the URL-keyed self-invalidation on the AI models
@@ -172,53 +143,7 @@ impl AutoShadeApp {
         // process merge onto the same file, and the old unlocked cycle here
         // let a save that landed between its load and its rename be erased.
         let form = &self.settings;
-        let saved = autoshade::config::update_local_settings(|cur| {
-            cur.analysis_provider =
-                Some(if form.analysis_provider_api { "api" } else { "oauth" }.to_string());
-            cur.image_provider =
-                Some(if form.image_provider_oauth { "oauth" } else { "api" }.to_string());
-            cur.analysis_model = Some(form.analysis_model.trim().to_string());
-            cur.analysis_base_url = Some(form.analysis_base_url.trim().to_string());
-            cur.image_base_url = Some(form.image_base_url.trim().to_string());
-            cur.image_gen_model = Some(form.image_gen_model.trim().to_string());
-            // Effort: an empty field is a real choice — "let the provider
-            // decide" — so it is stored as empty rather than skipped, or
-            // clearing the field could never take effect.
-            cur.analysis_effort = Some(form.analysis_effort.trim().to_string());
-            cur.analysis_api_family = Some(form.analysis_api_family.trim().to_string());
-            // Stored blank for OpenAI's call, so the choice can undo a template.
-            cur.image_gen_endpoint = Some(if form.image_gen_custom {
-                form.image_gen_endpoint.trim().to_string()
-            } else {
-                String::new()
-            });
-            // The delivery root (M8), same explicit-blank rule as the two
-            // efforts: an emptied field is a real choice ("the default
-            // ./out"), so it is STORED empty rather than skipped, or clearing
-            // it could never take effect. `update_local_settings` drops the
-            // memo, so the next export claim reads this value.
-            cur.out_dir = Some(form.out_dir.trim().to_string());
-            // The interpreter (M1-3), same explicit-blank rule: an emptied
-            // field is the real choice "use the platform default", and only a
-            // STORED blank can undo a path saved earlier.
-            cur.python_bin = Some(form.python_bin.trim().to_string());
-            // Secrets: only overwrite when a non-empty value was actually
-            // typed — and a typed key is FOR the endpoint on screen beside
-            // it, so record that home (`config::file_key_for` enforces it at
-            // load: a later provider flip or base edit cannot re-route it).
-            let ak = form.analysis_api_key.trim().to_string();
-            let ik = form.image_api_key.trim().to_string();
-            if !ak.is_empty() {
-                cur.analysis_api_key = Some(ak);
-                cur.analysis_api_key_base =
-                    cur.analysis_base_url.clone().filter(|s| !s.trim().is_empty());
-            }
-            if !ik.is_empty() {
-                cur.image_api_key = Some(ik);
-                cur.image_api_key_base =
-                    cur.image_base_url.clone().filter(|s| !s.trim().is_empty());
-            }
-        });
+        let saved = autoshade::config::update_local_settings(|cur| write_settings_form(form, cur));
         // Did the user type a key on this save? Asked BEFORE the fields are
         // cleared, so the refusal check below can tell "typed and rejected"
         // from "left blank on purpose".
@@ -433,5 +358,103 @@ impl AutoShadeApp {
                 .clicked();
         });
         save
+    }
+}
+
+/// The Settings form for the resolved `cfg` and the settings FILE's own
+/// spelling `local` (keys are shown only as "present", never revealed). A
+/// pure function of its inputs, so the load → save round trip is testable
+/// without the real settings file.
+pub(crate) fn settings_form_from(
+    cfg: &autoshade::config::Config,
+    local: autoshade::config::LocalSettings,
+    image_models: ModelCatalogue,
+    analysis_models: ModelCatalogue,
+) -> SettingsForm {
+    SettingsForm {
+        analysis_provider_api: cfg.analysis_is_api(),
+        image_provider_oauth: cfg.image_is_oauth(),
+        analysis_model: cfg.analysis_model.clone(),
+        analysis_base_url: cfg.analysis_base_url.clone(),
+        analysis_api_key: String::new(),
+        analysis_key_present: cfg.analysis_api_key.is_some(),
+        analysis_effort: cfg.analysis_effort.clone().unwrap_or_default(),
+        analysis_api_family: cfg.analysis_api_family.clone(),
+        image_base_url: cfg.openai_base_url.clone(),
+        image_gen_model: cfg.openai_image_model.clone(),
+        image_api_key: String::new(),
+        image_key_present: cfg.openai_api_key.is_some(),
+        image_gen_custom: cfg.image_gen_endpoint.is_some(),
+        image_gen_endpoint: cfg.image_gen_endpoint.clone().unwrap_or_default(),
+        // The FILE's own spelling, not the resolved root: this is the
+        // field the user edits, and showing a resolved absolute path in it
+        // would silently turn "use the default" into a pinned folder on
+        // the next save. `load_local_settings` (not the raw file) so an
+        // ambient working-directory copy cannot pre-fill it either.
+        out_dir: local.out_dir.unwrap_or_default(),
+        // Same rule for the interpreter (M1-3): showing the RESOLVED
+        // program here would turn "use the default" into a pinned path on
+        // the next save, and `load_local_settings` is what keeps an
+        // ambient working-directory copy from pre-filling either field.
+        python_bin: local.python_bin.unwrap_or_default(),
+        // And for the models folder: the file's spelling, blank when the
+        // folder comes from the environment or the default.
+        weights_dir: local.weights_dir.unwrap_or_default(),
+        status: String::new(),
+        image_models,
+        analysis_models,
+    }
+}
+
+/// What 「Save settings」 writes into the settings file `cur`, read from the
+/// form alone (`save_settings_form` runs it under the settings lock).
+pub(crate) fn write_settings_form(form: &SettingsForm, cur: &mut autoshade::config::LocalSettings) {
+    cur.analysis_provider =
+        Some(if form.analysis_provider_api { "api" } else { "oauth" }.to_string());
+    cur.image_provider =
+        Some(if form.image_provider_oauth { "oauth" } else { "api" }.to_string());
+    cur.analysis_model = Some(form.analysis_model.trim().to_string());
+    cur.analysis_base_url = Some(form.analysis_base_url.trim().to_string());
+    cur.image_base_url = Some(form.image_base_url.trim().to_string());
+    cur.image_gen_model = Some(form.image_gen_model.trim().to_string());
+    // Effort: an empty field is a real choice — "let the provider
+    // decide" — so it is stored as empty rather than skipped, or
+    // clearing the field could never take effect.
+    cur.analysis_effort = Some(form.analysis_effort.trim().to_string());
+    cur.analysis_api_family = Some(form.analysis_api_family.trim().to_string());
+    // Stored blank for OpenAI's call, so the choice can undo a template.
+    cur.image_gen_endpoint = Some(if form.image_gen_custom {
+        form.image_gen_endpoint.trim().to_string()
+    } else {
+        String::new()
+    });
+    // The delivery root (M8), same explicit-blank rule as the two
+    // efforts: an emptied field is a real choice ("the default
+    // ./out"), so it is STORED empty rather than skipped, or clearing
+    // it could never take effect. `update_local_settings` drops the
+    // memo, so the next export claim reads this value.
+    cur.out_dir = Some(form.out_dir.trim().to_string());
+    // The interpreter (M1-3), same explicit-blank rule: an emptied
+    // field is the real choice "use the platform default", and only a
+    // STORED blank can undo a path saved earlier.
+    cur.python_bin = Some(form.python_bin.trim().to_string());
+    // The models folder, same explicit-blank rule: only a stored blank
+    // undoes a folder saved earlier. Nothing on disk moves with it.
+    cur.weights_dir = Some(form.weights_dir.trim().to_string());
+    // Secrets: only overwrite when a non-empty value was actually
+    // typed — and a typed key is FOR the endpoint on screen beside
+    // it, so record that home (`config::file_key_for` enforces it at
+    // load: a later provider flip or base edit cannot re-route it).
+    let ak = form.analysis_api_key.trim().to_string();
+    let ik = form.image_api_key.trim().to_string();
+    if !ak.is_empty() {
+        cur.analysis_api_key = Some(ak);
+        cur.analysis_api_key_base =
+            cur.analysis_base_url.clone().filter(|s| !s.trim().is_empty());
+    }
+    if !ik.is_empty() {
+        cur.image_api_key = Some(ik);
+        cur.image_api_key_base =
+            cur.image_base_url.clone().filter(|s| !s.trim().is_empty());
     }
 }

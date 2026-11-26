@@ -1204,6 +1204,11 @@ pub(crate) struct SettingsForm {
     /// `AUTOSHADE_PYTHON` in the environment outranks this file and a user
     /// whose environment already answers would otherwise see an empty box.
     pub(crate) python_bin: String,
+    /// The MODELS FOLDER as the settings FILE spells it — blank means "not
+    /// chosen here": `AUTOSHADE_WEIGHTS_DIR`, else the folder beside the
+    /// sidecars (`config::default_weights_dir`). Saved blank for the same
+    /// reason as the interpreter, and the panel echoes the RESOLVED folder.
+    pub(crate) weights_dir: String,
     pub(crate) status: String,
     /// Live pick-lists, one per endpoint (see [`ModelCatalogue`]). Each
     /// carries its own once-per-session auto-fetch guard: one global boolean

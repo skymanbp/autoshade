@@ -1243,6 +1243,13 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     ("Which Python runs the AI sidecars (segmentation, denoise, style). Blank = the platform default. It can only be set here or by the AUTOSHADE_PYTHON environment variable — never by a file that arrives beside your photos.",
         "运行 AI 侧车（分割、降噪、风格）的 Python。留空表示用平台默认值。只能在这里设置，或用 AUTOSHADE_PYTHON 环境变量；随照片一起到来的文件永远不能指定它。"),
     ("Detect", "自动查找"),
+    // The models-folder row beside it.
+    ("Models folder", "模型文件夹"),
+    ("Where the AI models are kept (segmentation, denoise, depth, faces, style). Blank = the AUTOSHADE_WEIGHTS_DIR environment variable if it is set, otherwise the folder shown in the box. It can only be set here or by that environment variable — never by a file that arrives beside your photos.",
+        "AI 模型的存放位置（分割、降噪、深度、人脸、风格）。留空表示：设置了 AUTOSHADE_WEIGHTS_DIR 环境变量就用它，否则用框里显示的文件夹。只能在这里设置，或用该环境变量；随照片一起到来的文件永远不能指定它。"),
+    ("Pick the models folder", "选择模型文件夹"),
+    ("Models already downloaded are not moved: move the folder's contents yourself, or they download again on first use.",
+        "已下载的模型不会被移动：请自己把文件夹里的内容移过去，否则首次使用时会重新下载。"),
     ("Look in the standard install locations for a working Python 3",
         "在标准安装位置里找一个能用的 Python 3"),
     ("found {bin}", "已找到 {bin}"),

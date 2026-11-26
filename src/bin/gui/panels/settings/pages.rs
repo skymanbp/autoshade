@@ -657,7 +657,8 @@ impl AutoShadeApp {
         }
     }
 
-    /// The Python the sidecars run under, and the segmentation helper's path.
+    /// The Python the sidecars run under, where their models are kept, and
+    /// the segmentation helper's path.
     fn settings_advanced(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
         // One resolved config for both groups of this page — `Config::load`
@@ -722,6 +723,38 @@ impl AutoShadeApp {
                 // so a user whose environment already answers would otherwise be
                 // looking at an empty box.
                 path_label(ui, &cfg_now.python_bin, None);
+            });
+        });
+        // --- the MODELS FOLDER ----------------------------------------------
+        // Writable for the interpreter's reason: `AUTOSHADE_WEIGHTS_DIR` stays
+        // `Trust::Destination` and this field writes only the trusted per-user
+        // file. A folder dialog is fine here, unlike for the sidecar path
+        // below: the user picks where models are KEPT, not a program to run,
+        // and every downloaded file is still checked against its pinned digest.
+        settings_card(ui, tr(lang, "Models folder"), |ui| {
+            form_row(ui, tr(lang, "Folder"), |ui| {
+                let f = &mut self.settings;
+                let browse = tr(lang, "Browse…");
+                ui.horizontal(|ui| {
+                    let w = field_w(ui, trailing_w(ui, browse));
+                    let default = autoshade::config::default_weights_dir(&cfg_now.denoise_script);
+                    ui.add(field_edit(ui, &mut f.weights_dir, w).hint_text(default))
+                        .on_hover_text(tr(
+                            lang,
+                            "Where the AI models are kept (segmentation, denoise, depth, faces, style). Blank = the AUTOSHADE_WEIGHTS_DIR environment variable if it is set, otherwise the folder shown in the box. It can only be set here or by that environment variable — never by a file that arrives beside your photos.",
+                        ));
+                    if action(ui, true, browse)
+                        .on_hover_text(tr(lang, "Pick the models folder"))
+                        .clicked()
+                        && let Some(dir) = rfd::FileDialog::new().pick_folder()
+                    {
+                        f.weights_dir = dir.display().to_string();
+                    }
+                });
+                // The folder the sidecars will ACTUALLY use, which the empty
+                // field does not say when the environment answers.
+                path_label(ui, &abs_display(std::path::Path::new(&cfg_now.weights_dir)), None);
+                form_help(ui, tr(lang, "Models already downloaded are not moved: move the folder's contents yourself, or they download again on first use."));
             });
         });
         // --- the SEGMENTATION SIDECAR path (R25, closing R22-1) --------------
