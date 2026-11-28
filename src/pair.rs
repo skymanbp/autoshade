@@ -35,6 +35,12 @@ pub mod types;
 pub use types::*;
 pub use unbuilt::*;
 
+mod grain;
+mod pixel;
+mod replace;
+pub use grain::match_grain;
+pub use replace::replace;
+
 /// The blocks' signatures, each with a body that refuses
 /// [`Refusal::NotBuilt`] until its own file shadows it.
 ///
