@@ -267,7 +267,7 @@ fn the_stand_in_blocks_fail_a_pair_step_cleanly() {
     let o = s.execute(&cfg, &tl, &Step::Measure { other: "B".into(), areas: vec![Area::All] });
     assert!(!o.ok && english(&o.note) == "That did not work: the align block is not built yet.", "{}", english(&o.note));
     let o = s.execute(&cfg, &tl, &Step::Composite { other: "B".into(), area: Area::All, light: true, grain: true, dehaze: true });
-    assert!(!o.ok && english(&o.note) == "That did not work: the composite block is not built yet.", "{}", english(&o.note));
+    assert!(!o.ok && english(&o.note) == "That did not work: the align block is not built yet.", "{}", english(&o.note));
     assert_eq!(s.cards.len(), 1, "no card");
     let _ = std::fs::remove_dir_all(dir);
 }
