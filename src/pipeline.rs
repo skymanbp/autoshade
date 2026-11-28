@@ -36,6 +36,7 @@ mod references;
 // The AI edit with its instruction check, and the controls chain where it cannot run.
 mod develop;
 pub use develop::{EDIT_MAX_CALLS, EDIT_REVISION_ROUNDS, lands_whatever_the_verdict, produce_develop};
+pub(crate) use develop::produce_develop_with;
 // The stub config the analysis tests drive the chain with, for the judge's own tests.
 #[cfg(test)]
 pub(crate) use advise::tests::stub_cfg as advise_test_cfg;
@@ -181,7 +182,7 @@ impl Guide {
 /// The long edge of the JPEG preview handed to the vision proposer. Named
 /// since R23-2 so the opt-in REFERENCE photos go through the same sizing as
 /// the photo being developed instead of a second hand-typed number.
-const ADVISOR_PREVIEW_EDGE: u32 = 1568;
+pub(crate) const ADVISOR_PREVIEW_EDGE: u32 = 1568;
 
 /// The intent every downstream reviewer of one analysis shares (R23-3, B2).
 ///
@@ -2777,7 +2778,7 @@ pub fn migrate_loaded_recipe(raw: &Path, r: &mut EditRecipe) -> LoadMigration {
 ///
 /// The pre-era repair happens HERE, in the one funnel every library consumer
 /// shares, so no surface can render a washed-frame curve by forgetting to ask.
-fn saved_recipe_snapshot(raw: &Path, d: &crate::diag::Diag) -> Option<EditRecipe> {
+pub(crate) fn saved_recipe_snapshot(raw: &Path, d: &crate::diag::Diag) -> Option<EditRecipe> {
     // A crashed publish's survivor is a save like any other — republish it
     // BEFORE reading, or this snapshot returns None inside the retire window
     // and the caller stamps fresh calibration over the survivor's (the same

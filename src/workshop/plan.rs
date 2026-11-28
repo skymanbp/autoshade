@@ -1,0 +1,205 @@
+//! The PLANNER: one analysis-role call that reads the conversation, the
+//! state and the pictures, and answers what to say and which steps to run.
+
+use base64::Engine;
+use serde_json::Value;
+
+use super::{reply_schema, settable_controls, Cancel, Step, Transcript, TRANSCRIPT_MAX_BYTES};
+use crate::advisor::analysis::AnalysisRole;
+use crate::advisor::{AdvisorError, BoundedUntrustedText, VisionFrame, VisionRequest};
+use crate::config::Config;
+use crate::recipe::EditRecipe;
+
+/// The planner's answer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reply {
+    /// What to tell the user, in the app's language and plain words.
+    pub say: String,
+    /// What to run, in order; empty for an answer only.
+    pub steps: Vec<Step>,
+    /// A question back to the user, instead of steps.
+    pub ask: Option<String>,
+    /// What was asked and is not something v1 can do, said plainly.
+    pub cannot: Option<String>,
+}
+
+/// One photo on the bench: its label ("A" is the one on the canvas), what it
+/// is and its size. The planner is never told a file name.
+#[derive(Debug, Clone)]
+pub struct BenchPhoto {
+    pub label: String,
+    pub raw: bool,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// What the planner is told about the state.
+pub struct View<'a> {
+    /// The app language `say` is written in, as a name ("English",
+    /// "Simplified Chinese").
+    pub language: &'a str,
+    /// The active card's name and its develop.
+    pub card: &'a str,
+    pub recipe: &'a EditRecipe,
+    /// Every card's name, the active one included.
+    pub cards: &'a [String],
+    pub bench: &'a [BenchPhoto],
+    /// The box the user drew on the canvas, if any.
+    pub region: Option<super::Region>,
+    /// How many steps undo and redo can walk.
+    pub undo: usize,
+    pub redo: usize,
+}
+
+/// The bounds on the reply's words.
+const SAY_MAX_BYTES: usize = 4_000;
+
+/// The planner's standing text: the task, the steps, the reply's fields.
+const SYSTEM: &str = "You plan the work of the workshop of a photo editing app. A photographer \
+talks to you about one photograph. You answer what to say back to them and which steps the app \
+runs, in order. The app runs every step with its own tools and reports to the photographer how \
+each one went; you do not run anything yourself.\n\n\
+The steps:\n\
+- adjust: changes the look of the photograph — light, tone, colour, and areas of it such as the \
+sky or the subject — as the photographer describes it. direction: the photographer's own words \
+for the change, as they wrote them. from: current changes the develop as it stands, neutral \
+starts again from the photograph as it opened. refine: false makes one pass; true lets the app \
+check the result against the words and rework it, which takes longer and more paid calls — \
+use it when the photographer asks for that.\n\
+- set: gives values to controls outside the look (detail, noise, lens corrections, vignette, \
+grain and the like), each from the list of CONTROLS.\n\
+- frame: crop (a box, each edge 0..1 of the frame), aspect (W:H), straighten_deg, turn \
+(clockwise quarter turns, negative for counter-clockwise); null for what stays.\n\
+- denoise: AI noise removal into a new card.\n\
+- stack: merges this photograph with other photographs on the bench, named by their labels in \
+frames: hdr (an exposure bracket into one frame that holds the whole range), fuse (a bracket \
+blended), focus (a focus sweep sharp throughout), noise (repeated frames into one with less \
+noise).\n\
+- heal: removes spots and blemishes; auto true finds them itself, false heals the box the \
+photographer drew.\n\
+- fill: the image model regenerates a region — target box (the box the photographer drew), \
+sky, subject, or found (the image model finds the area from the words); prompt says what should \
+be there, null removes what is there.\n\
+- reimagine: a whole new generated rendition of the photograph from prompt.\n\
+- fit: turns the latest generated rendition into the app's controls.\n\
+- export: writes a file; format, long_edge and quality null for the defaults.\n\
+- save: saves the develop.\n\
+- undo and redo walk n steps of the history; use_card switches to the card of that name; reset \
+goes back to the photograph as it opened.\n\n\
+Answer with no steps when the message needs none. When you need to know something from the \
+photographer first, put the question in ask and give no steps. When what is asked is not \
+something these steps can do, say so in cannot, plainly, and offer the nearest thing they can \
+do. say is written to the photographer in plain words, without control names or technical \
+terms: what you are going to do, or your answer.";
+
+/// The planner's request: the state, the controls `set` may change, the
+/// conversation, the pictures and the new message.
+fn request(view: &View<'_>, transcript: &Transcript, user_text: &str, frames: &[Vec<u8>]) -> VisionRequest {
+    let (controls, masks) = crate::advisor::controls_text::describe(view.recipe);
+    let bench = view
+        .bench
+        .iter()
+        .map(|b| format!("{} ({}, {} x {})", b.label, if b.raw { "RAW" } else { "image" }, b.width, b.height))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let settable = settable_controls().into_iter().map(|(n, (lo, hi))| format!("{n} {lo}..{hi}")).collect::<Vec<_>>().join(", ");
+    let region = view.region.map_or_else(
+        || "none".to_string(),
+        |r| format!("left {:.3}, top {:.3}, right {:.3}, bottom {:.3}", r.left, r.top, r.right, r.bottom),
+    );
+    let mut text = format!(
+        "Write say, ask and cannot in {}.\n\nSTATE\nThe photograph on the canvas is A. Bench: {bench}.\n\
+         Active card: \"{}\". Cards: {}.\nUndo can go back {} step(s), redo forward {}.\n\
+         The box the photographer drew: {region}.\nThe active card's controls:\n{controls}\n",
+        view.language,
+        view.card,
+        view.cards.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", "),
+        view.undo,
+        view.redo,
+    );
+    if !masks.is_empty() {
+        text.push_str(&format!("Its masks: {}.\n", masks.join(", ")));
+    }
+    text.push_str(&format!("\nCONTROLS a set step may change: {settable}.\n"));
+    if !transcript.is_empty() {
+        text.push_str(&format!("\nTHE CONVERSATION SO FAR\n{}\n", transcript.render(TRANSCRIPT_MAX_BYTES)));
+    }
+    text.push_str("\nIMAGE 1 is the photograph as the active card shows it now.");
+    if frames.len() > 1 {
+        text.push_str(" IMAGE 2 is the photograph as it opened.");
+    }
+    if user_text.trim().is_empty() {
+        text.push_str(
+            "\n\nA step for the photographer's last message failed, or your reply to it could not be used; the \
+             conversation says how. Answer that message again: take another route, or tell them.",
+        );
+    } else {
+        text.push_str(&format!("\n\nTHE PHOTOGRAPHER NOW SAYS\n{}", user_text.trim()));
+    }
+    let frames = frames
+        .iter()
+        .map(|j| VisionFrame { b64: base64::engine::general_purpose::STANDARD.encode(j), detail: "high" })
+        .collect();
+    VisionRequest { system: Some(SYSTEM.to_string()), instruction: text, frames, schema: Some(("workshop_reply", reply_schema())) }
+}
+
+fn refuse(why: impl Into<String>) -> AdvisorError {
+    AdvisorError::ModelFailure(format!("the workshop reply {}", why.into()))
+}
+
+/// The reply out of the model's text, strictly: the four fields, every step
+/// one of the schema's (an unknown step or field is refused), and every step
+/// runnable ([`Step::refusal`]). Words are bounded and scrubbed of `secrets`.
+pub fn parse_reply(text: &str, secrets: &[&str]) -> Result<Reply, AdvisorError> {
+    let v: Value = serde_json::from_str(crate::advisor::strip_code_fence(text))?;
+    let o = v.as_object().ok_or_else(|| refuse("is not an object"))?;
+    if let Some(k) = o.keys().find(|k| !["say", "steps", "ask", "cannot"].contains(&k.as_str())) {
+        return Err(refuse(format!("has an unknown field \"{}\"", k.chars().take(64).collect::<String>())));
+    }
+    let words = |key: &str| -> Result<Option<String>, AdvisorError> {
+        match o.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) if s.trim().is_empty() => Ok(None),
+            Some(Value::String(s)) => Ok(Some(BoundedUntrustedText::new(s.trim(), SAY_MAX_BYTES, secrets).into_string())),
+            Some(_) => Err(refuse(format!("has a {key} that is not text"))),
+        }
+    };
+    let say = words("say")?.unwrap_or_default();
+    let steps_json = match o.get("steps") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(a)) => a.clone(),
+        Some(_) => return Err(refuse("has steps that are not a list")),
+    };
+    let mut steps = Vec::with_capacity(steps_json.len());
+    for (i, s) in steps_json.into_iter().enumerate() {
+        let step: Step = serde_json::from_value(s).map_err(|e| refuse(format!("step {} is not a step the app has ({e})", i + 1)))?;
+        if let Some(why) = step.refusal() {
+            return Err(refuse(format!("step {} ({}) is refused: {why}", i + 1, step.name())));
+        }
+        steps.push(step);
+    }
+    Ok(Reply { say, steps, ask: words("ask")?, cannot: words("cannot")? })
+}
+
+/// ONE planner call on the analysis role (contract §4). `user_text` is the
+/// photographer's new message; empty, the call is a RE-PLAN of the
+/// conversation's last message after a step of it failed (the transcript
+/// says how). `frames` are JPEGs
+/// at the advisor's preview edge: IMAGE 1 the active card's rendition, IMAGE
+/// 2 (optional) the photograph as it opened. Nothing starts once `cancel` is
+/// raised, and the call watches it while it runs.
+pub fn plan(cfg: &Config, view: &View<'_>, transcript: &Transcript, user_text: &str, frames: &[Vec<u8>], cancel: &Cancel) -> Result<Reply, AdvisorError> {
+    cancel.scope(|| {
+        cancel.check()?;
+        let role = AnalysisRole::from_config(cfg)?;
+        let req = request(view, transcript, user_text, frames);
+        let text = role.vision(&req, crate::advisor::PROPOSE_TIMEOUT_SECS, "could not locate structured output in the workshop reply")?;
+        parse_reply(&text, &role.secrets())
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn request_text(view: &View<'_>, transcript: &Transcript, user_text: &str) -> (String, String) {
+    let r = request(view, transcript, user_text, &[]);
+    (r.system.unwrap_or_default(), r.instruction)
+}

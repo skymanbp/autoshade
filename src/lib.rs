@@ -45,6 +45,7 @@ pub mod serve;
 pub mod stack;
 pub mod store;
 pub mod update;
+pub mod workshop;
 pub mod xmp;
 pub mod xmp_pair;
 
