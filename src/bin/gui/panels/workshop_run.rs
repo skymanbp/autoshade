@@ -173,6 +173,25 @@ fn planner_frames(base: Option<&image::DynamicImage>, source: Option<&image::Dyn
     frames
 }
 
+/// The ONE chat bubble a planner reply shows, or `None` when it has nothing
+/// to say. `cannot` when it says something, else `say`; then `ask`, after a
+/// blank line, unless that text already holds it. A blank field counts as
+/// absent. `say` is dropped beside `cannot` because the reply schema makes
+/// `say` mandatory: a model answering through `cannot` must still fill `say`,
+/// and restates the refusal there (a real run, 2026-11-28, said the same thing
+/// in all three fields). The transcript keeps all three for the planner.
+pub(crate) fn reply_bubble(r: &Reply) -> Option<String> {
+    fn field(t: Option<&str>) -> Option<&str> {
+        t.map(str::trim).filter(|t| !t.is_empty())
+    }
+    let lead = field(r.cannot.as_deref()).or(field(Some(&r.say)));
+    match (lead, field(r.ask.as_deref())) {
+        (Some(lead), Some(ask)) if !lead.contains(ask) => Some(format!("{lead}\n\n{ask}")),
+        (Some(lead), _) => Some(lead.to_string()),
+        (None, ask) => ask.map(str::to_string),
+    }
+}
+
 /// An error's text, bounded for a chat line.
 fn plain(e: &impl std::fmt::Display) -> String {
     let t = e.to_string();
@@ -365,7 +384,7 @@ impl AutoShadeApp {
         match planned.reply {
             Ok(r) => {
                 self.workshop_run.transcript.reply(&r);
-                for t in [Some(r.say.clone()), r.ask.clone(), r.cannot.clone()].into_iter().flatten().filter(|t| !t.trim().is_empty()) {
+                if let Some(t) = reply_bubble(&r) {
                     self.ws_say(t);
                 }
                 if let Some(turn) = self.workshop_run.turn.as_mut() {

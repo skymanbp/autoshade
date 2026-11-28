@@ -1532,6 +1532,64 @@
         assert!(app.workshop.view.lines.iter().any(|l| matches!(l, Line::Step { state: StepState::Failed, .. })));
     }
 
+    /// The bubble a planner reply shows, as the one rule states it: `cannot`
+    /// over `say`, the question once after a blank line, blank fields absent.
+    ///
+    /// MUTATIONS THIS CATCHES: `say` kept beside `cannot` (the first case
+    /// carries the restated `say`); `ask` appended when the text already holds
+    /// it (the third case doubles it); a blank `cannot` winning over `say`
+    /// (the fourth case is empty); an empty bubble for an empty reply (the
+    /// last case is `Some`).
+    #[test]
+    fn one_bubble_per_reply_composes_cannot_say_and_ask() {
+        use crate::panels::workshop_run::reply_bubble;
+        let reply = |say: &str, ask: Option<&str>, cannot: Option<&str>| autoshade::workshop::Reply {
+            say: say.into(),
+            steps: Vec::new(),
+            ask: ask.map(Into::into),
+            cannot: cannot.map(Into::into),
+        };
+        let all = reply("I can't move the sky, but I can paint one.", Some("What does that sky look like?"), Some("Only this photo is open here."));
+        assert_eq!(reply_bubble(&all).as_deref(), Some("Only this photo is open here.\n\nWhat does that sky look like?"));
+        assert_eq!(reply_bubble(&reply("A warmer look?", Some("Warmer, or cooler?"), None)).as_deref(), Some("A warmer look?\n\nWarmer, or cooler?"));
+        assert_eq!(reply_bubble(&reply("Warmer, or cooler?", Some("Warmer, or cooler?"), None)).as_deref(), Some("Warmer, or cooler?"));
+        assert_eq!(reply_bubble(&reply("Sharper.", Some("  "), Some(" \n "))).as_deref(), Some("Sharper."));
+        assert_eq!(reply_bubble(&reply("Sharper.", None, None)).as_deref(), Some("Sharper."));
+        assert_eq!(reply_bubble(&reply(" ", None, Some(""))), None);
+    }
+
+    /// A reply that fills `say`, `ask` and `cannot` (what a real model did,
+    /// 2026-11-28) is ONE workshop bubble in the window, while the next
+    /// planner request still reads all three; a reply with nothing to say and
+    /// no steps draws no bubble and ends the turn.
+    ///
+    /// MUTATION THIS CATCHES: a line pushed per field again (three workshop
+    /// lines); the transcript fed the bubble instead of the reply (the second
+    /// request lacks the dropped `say`); an empty bubble drawn for an empty
+    /// reply.
+    #[test]
+    fn one_bubble_per_reply_in_the_window_and_all_three_in_the_transcript() {
+        let all = ws_responses(serde_json::json!({
+            "say": "I can't move the sky over, but I can paint a new one.",
+            "steps": [],
+            "ask": "What does that sky look like?",
+            "cannot": "I can't take the sky from another photograph."
+        }));
+        let empty = ws_responses(serde_json::json!({"say": " ", "steps": [], "ask": null, "cannot": ""}));
+        let stub = ws_stub(vec![all, empty], |_| {});
+        let (mut app, ctx, _scrub) = ws_photo_app("one-bubble", Lang::En, &stub.url);
+        let mut frame = 0;
+        ws_say(&ctx, &mut app, &mut frame, "put the sky from B into this one");
+        assert_eq!(ws_kinds(&app), ["user", "workshop"]);
+        assert_eq!(ws_last_text(&app), "I can't take the sky from another photograph.\n\nWhat does that sky look like?");
+        ws_say(&ctx, &mut app, &mut frame, "hello?");
+        let bodies = stub.bodies();
+        stub.join();
+        assert!(bodies[1].contains("I can't move the sky over"), "the planner still reads its own say");
+        assert_eq!(ws_kinds(&app), ["user", "workshop", "user"], "no bubble for an empty reply");
+        assert!(!app.workshop_run.in_turn() && app.workshop.view.activity == Activity::Idle);
+    }
+
     /// A Workshop scene made by the REAL driver against a stub: a first
     /// message whose adjust lands (its closing line offers Refine); for
     /// "plan" and "running" a second message — ending on a plan card, or held
