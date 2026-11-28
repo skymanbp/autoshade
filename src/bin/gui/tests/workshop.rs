@@ -594,9 +594,8 @@
         click_at(&ctx, &mut app, size, &mut frame, cross.center());
         assert_eq!(app.workshop.emitted[1..], [Intent::RemovePhoto(1)]);
         assert_eq!(app.workshop.view.bench, vec![BenchPhoto { path: PathBuf::from(WS_OTHER) }]);
-        // Add photo: the intent. The file dialog itself is never opened in a
-        // test: the app is held busy, and the busy guard keeps it shut.
-        app.busy = true;
+        // Add photo: the intent. The Open window itself never opens under
+        // test (`util::photos_dialog`), whatever the app is doing.
         settle(&ctx, &mut app, size, &mut frame, 1);
         let add = drawn_button(tr(Lang::En, "+ Add photo…")).expect("Add photo");
         click_at(&ctx, &mut app, size, &mut frame, add.center());
@@ -744,7 +743,36 @@
             .unwrap();
         app.poll_workers(&ctx);
         assert!(app.base_preview.is_some() && !app.variants.is_empty(), "the photo opened: {}", app.status);
+        let mut frame = 0;
+        ws_canvas_settled(&ctx, &mut app, &mut frame);
         (app, ctx, scrub)
+    }
+
+    /// The After picture as drawn once the canvas is SETTLED, after whole-app
+    /// frames: no develop owed or in flight, at least one of the photo's own
+    /// frames landed, and two frames in a row drawing the picture at one rect
+    /// from one texture size. Until the photo's first develop lands, the
+    /// canvas holds `workshop_ctx`'s 300 x 200 placeholder texture, laid out
+    /// at another size than the photo's own frame (the 96 x 64 photo under
+    /// the 4x magnification cap of `pane_picture`); a test aiming at the
+    /// picture before then aims at a rect that moves when the frame lands.
+    /// Shared by every test that opens the photo (`ws_photo_app`) and every
+    /// one that aims at the picture after changing its frame (`ws_drag_box`).
+    fn ws_canvas_settled(ctx: &egui::Context, app: &mut AutoShadeApp, frame: &mut usize) -> egui::Rect {
+        let drawn = |app: &AutoShadeApp| {
+            let rect = crate::canvas::PANES.with_borrow(|p| p.iter().rev().find(|p| !p.before).and_then(|p| p.image));
+            rect.zip(app.after_tex.as_ref().map(|t| t.size()))
+        };
+        crate::canvas::PANES.with_borrow_mut(Vec::clear);
+        let last = std::cell::Cell::new(None);
+        let settled = ws_until(ctx, app, frame, |a| {
+            let now = drawn(a);
+            crate::canvas::PANES.with_borrow_mut(Vec::clear);
+            let quiet = a.develop_count > 0 && !a.dirty && !a.develop_inflight;
+            quiet && now.is_some() && last.replace(now) == now
+        });
+        assert!(settled, "the canvas did not settle: {}", app.status);
+        last.get().expect("the picture was drawn").0
     }
 
     const WS_SIZE: egui::Vec2 = egui::vec2(1400.0, 900.0);
@@ -1385,24 +1413,7 @@
     /// of the picture as drawn); the box the app keeps.
     fn ws_drag_box(ctx: &egui::Context, app: &mut AutoShadeApp, frame: &mut usize, a: (f32, f32), b: (f32, f32)) -> [f32; 4] {
         app.region = None;
-        // The picture as drawn once it stops moving: a develop still landing
-        // re-lays the canvas, and a drag aimed at the old rect misses.
-        let drawn = |ctx: &egui::Context, app: &mut AutoShadeApp, frame: &mut usize| {
-            crate::canvas::PANES.with_borrow_mut(Vec::clear);
-            app_frame(ctx, app, WS_SIZE, *frame, Vec::new());
-            *frame += 1;
-            crate::canvas::PANES.with_borrow(|p| p.iter().rev().find(|p| !p.before).and_then(|p| p.image))
-        };
-        let mut img = drawn(ctx, app, frame);
-        for _ in 0..200 {
-            std::thread::sleep(std::time::Duration::from_millis(15));
-            let now = drawn(ctx, app, frame);
-            if now == img && img.is_some() && !app.busy {
-                break;
-            }
-            img = now;
-        }
-        let img = img.expect("the picture was drawn");
+        let img = ws_canvas_settled(ctx, app, frame);
         let at = |f: (f32, f32)| egui::pos2(img.left() + f.0 * img.width(), img.top() + f.1 * img.height());
         let (s, e) = (at(a), at(b));
         let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
@@ -1416,7 +1427,7 @@
             app_frame(ctx, app, WS_SIZE, *frame, events);
             *frame += 1;
         }
-        assert_eq!(drawn(ctx, app, frame), Some(img), "the picture stayed where the drag was aimed");
+        assert_eq!(ws_canvas_settled(ctx, app, frame), img, "the picture stayed where the drag was aimed");
         app.region.expect("the drag left a box")
     }
 

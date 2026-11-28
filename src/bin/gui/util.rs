@@ -62,8 +62,21 @@ pub(crate) fn is_photo_path(p: &std::path::Path) -> bool {
     autoshade::pipeline::is_source(p)
 }
 
+/// The native Open window for photos listed as `exts`; `many` allows several.
+/// The one place the three photo doors below open it. Under test it never
+/// opens and answers nothing: a native window blocks the test's thread until
+/// a person closes it, and a guard in the caller (`busy`) is cleared by any
+/// worker that lands between the test setting it and its click.
+fn photos_dialog(exts: &[&'static str], many: bool) -> Option<Vec<PathBuf>> {
+    if cfg!(test) {
+        return None;
+    }
+    let dialog = rfd::FileDialog::new().add_filter("Photos", exts);
+    if many { dialog.pick_files() } else { dialog.pick_file().map(|p| vec![p]) }
+}
+
 pub(crate) fn photo_file_dialog() -> Option<PathBuf> {
-    rfd::FileDialog::new().add_filter("Photos", &photo_exts()).pick_file()
+    photos_dialog(&photo_exts(), false)?.pop()
 }
 
 /// [`photo_exts`] in the order a mode's Open dialog lists them: unchanged
@@ -80,14 +93,14 @@ pub(crate) fn photo_exts_for(mode: Mode) -> Vec<&'static str> {
 
 /// The Open dialog for a photo to edit, in `mode`'s order ([`photo_exts_for`]).
 pub(crate) fn open_photo_dialog(mode: Mode) -> Option<PathBuf> {
-    rfd::FileDialog::new().add_filter("Photos", &photo_exts_for(mode)).pick_file()
+    photos_dialog(&photo_exts_for(mode), false)?.pop()
 }
 
 /// The plural, for the stack's door: several frames of one scene at once.
 /// Beside its singular deliberately, so both offer the one derived extension
 /// list rather than growing a second copy of it.
 pub(crate) fn photo_files_dialog() -> Option<Vec<PathBuf>> {
-    rfd::FileDialog::new().add_filter("Photos", &photo_exts()).pick_files()
+    photos_dialog(&photo_exts(), true)
 }
 
 /// Visualise a mask geometry on the image: linear = the zero→full vector with
