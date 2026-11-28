@@ -147,3 +147,5 @@ pub mod unbuilt {
 mod tests;
 #[cfg(test)]
 mod tests_blocks;
+#[cfg(test)]
+mod tests_edge;

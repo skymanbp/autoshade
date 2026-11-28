@@ -8,15 +8,15 @@ use super::composite::composite_aligned;
 use super::dehaze::{dehaze_in, Removal};
 use super::fixtures::{generate, sample, Spec, SyntheticPair};
 use super::grain::match_grain_in;
-use super::light::{match_light_in, ScaleChoice};
-use super::pixel::{de76, gauss, lab, lin};
+use super::light::match_light_in;
+use super::pixel::{de76, gauss, lab, lin, Outside};
 use super::replace::replace_detail;
 use super::*;
 use crate::render::linear_to_srgb;
 
 /// B on A's frame through the fixture's TRUE transform (bilinear), A's own
 /// pixels where B has none.
-fn aligned_truth(fx: &SyntheticPair) -> Aligned {
+pub(super) fn aligned_truth(fx: &SyntheticPair) -> Aligned {
     let s = &fx.truth.spec;
     let (wa, ha) = s.size_a;
     let mut px = fx.pair.a.px.clone();
@@ -32,17 +32,17 @@ fn aligned_truth(fx: &SyntheticPair) -> Aligned {
     Aligned { b_on_a: Frame { px, w: wa, h: ha, baked: None }, covered, residual_px: vec![f32::NAN; wa * ha] }
 }
 
-fn masks_truth(fx: &SyntheticPair, region: Option<Rect>) -> Masks {
+pub(super) fn masks_truth(fx: &SyntheticPair, region: Option<Rect>) -> Masks {
     let a = &fx.pair.a;
     Masks { w: a.w, h: a.h, sky: Some(fx.truth.sky_a.clone()), subject: None, region }
 }
 
-fn params(area: Area, light: bool, grain: bool, dehaze: bool) -> Params {
+pub(super) fn params(area: Area, light: bool, grain: bool, dehaze: bool) -> Params {
     Params { areas: vec![area], area, light, grain, dehaze, ..Params::default() }
 }
 
 /// The share of the ground (1 − sky) a mask on A covers.
-fn ground_share(fx: &SyntheticPair, m: &[f32]) -> f32 {
+pub(super) fn ground_share(fx: &SyntheticPair, m: &[f32]) -> f32 {
     let g = |k: usize| 1.0 - fx.truth.sky_a.v[k];
     let (num, den) = (0..m.len()).fold((0.0f64, 0.0f64), |(n, d), k| (n + (g(k) * m[k]) as f64, d + g(k) as f64));
     (num / den) as f32
@@ -52,7 +52,7 @@ fn ground_share(fx: &SyntheticPair, m: &[f32]) -> f32 {
 /// the ground lines up in outline only (the parallax patch), with a
 /// viewpoint disagreement over the patch and a content one over the
 /// unrelated patch.
-fn reports_truth(fx: &SyntheticPair, tier: Tier) -> (AlignReport, CheckReport) {
+pub(super) fn reports_truth(fx: &SyntheticPair, tier: Tier) -> (AlignReport, CheckReport) {
     let s = &fx.truth.spec;
     let fit = RegionFit { area: Area::Ground, tier, err_px: 0.0, p90_px: 0.0, covered: 1.0, share: 1.0 - fx.truth.sky_a.share() };
     let align = AlignReport { scale: s.transform.scale, rotation_deg: s.transform.rotation_deg, size_a: fx.pair.a.size(), size_b: fx.pair.b.size(), regions: vec![fit] };
@@ -66,123 +66,19 @@ fn reports_truth(fx: &SyntheticPair, tier: Tier) -> (AlignReport, CheckReport) {
     (align, check)
 }
 
-fn bits(p: [f32; 3]) -> [u32; 3] {
+pub(super) fn bits(p: [f32; 3]) -> [u32; 3] {
     p.map(f32::to_bits)
 }
 
-/// Pixels whose bytes differ from A where nothing of B was placed.
-fn differ_outside(work: &Work, a: &Frame) -> usize {
-    (0..a.px.len()).filter(|&k| work.placed.v[k] <= 0.0 && bits(work.picture.px[k]) != bits(a.px[k])).count()
+/// Pixels whose bytes differ from A outside the region: nothing of B
+/// placed, and not in the fill band (`fill`, where B covers A).
+pub(super) fn differ_outside(work: &Work, a: &Frame, fill: &std::collections::HashMap<usize, [f32; 3]>, covered: &[bool]) -> usize {
+    (0..a.px.len()).filter(|&k| work.placed.v[k] <= 0.0 && !(covered[k] && fill.contains_key(&k)) && bits(work.picture.px[k]) != bits(a.px[k])).count()
 }
 
-/// The output is A's size, and every pixel outside the placed area is A's
-/// bytes — counted, for a cut area, a box and the whole frame, after replace
-/// and after the whole chain.
-#[test]
-fn pair_replace_keeps_a_bytes_outside_the_area() {
-    let fx = generate(&Spec::default());
-    let aligned = aligned_truth(&fx);
-    let r = Rect { left: 0.2, top: 0.5, right: 0.7, bottom: 0.9 };
-    let masks = masks_truth(&fx, Some(r));
-    for area in [Area::Ground, Area::Sky, Area::Box, Area::All] {
-        let (work, rep, det) = replace_detail(&fx.pair, &aligned, &masks, &params(area, false, false, false)).unwrap();
-        assert_eq!((work.picture.w, work.picture.h, work.picture.px.len()), (480, 320, 480 * 320), "{area:?}");
-        let n = differ_outside(&work, &fx.pair.a);
-        let outside = work.placed.v.iter().filter(|&&p| p <= 0.0).count();
-        println!("{area:?}: replaced {:.3}, seam ΔE {:.2}, border {:?}, soft {} unmixed {}, outside {outside} px differing {n}", rep.replaced_share, rep.seam_de, det.border, det.soft_px, det.unmixed_px);
-        assert_eq!((n, det.differ_outside), (0, 0), "{area:?}");
-        assert!(outside > 0, "{area:?}: some of A stays (B does not cover all of A)");
-    }
-    let (align, check) = reports_truth(&fx, Tier::Outline);
-    let (work, _, _) = composite_aligned(&fx.pair, aligned, align, check, &masks, &params(Area::Ground, true, true, true)).unwrap();
-    assert_eq!(differ_outside(&work, &fx.pair.a), 0, "after the whole chain");
-}
-
-/// Mean ΔE to A over the soft edge, the block's unmixed output against a
-/// plain mix of B over A by the same weight; and the soft and unmixed counts.
-fn unmix_against_plain(pair: &PairFrames, aligned: &Aligned, masks: &Masks) -> (f64, f64, usize, super::replace::ReplaceDetail) {
-    let (work, _, det) = replace_detail(pair, aligned, masks, &params(Area::Ground, false, false, false)).unwrap();
-    let (mut unmixed, mut plain, mut n) = (0.0f64, 0.0f64, 0);
-    for k in 0..work.placed.v.len() {
-        let p = work.placed.v[k];
-        if !(p > 0.0 && p < 1.0) {
-            continue;
-        }
-        let (za, zb) = (lin(pair.a.px[k]), lin(aligned.b_on_a.px[k]));
-        let mix: [f32; 3] = std::array::from_fn(|c| linear_to_srgb((1.0 - p) * za[c] + p * zb[c]));
-        unmixed += de76(lab(work.picture.px[k]), lab(pair.a.px[k])) as f64;
-        plain += de76(lab(mix), lab(pair.a.px[k])) as f64;
-        n += 1;
-    }
-    (unmixed / n.max(1) as f64, plain / n.max(1) as f64, n, det)
-}
-
-/// B's soft edge is unmixed: on a ground that is one colour near the edge
-/// (the contract's premise: B's edge pixel is a mixture of its two local
-/// levels), with B's sky red where A's is blue, a plain mix of B's edge
-/// pixels over A drags the red in; the unmixed edge stays near the mix of A
-/// with B's true ground by the same weight, `(1 − p)·z_A + p·ground`.
-#[test]
-fn pair_replace_unmixes_bs_edge() {
-    let (w, h) = (480, 320);
-    let skyline = |x: usize| 150.0 + 20.0 * (x as f32 * 0.02).sin();
-    let mut sky = Vec::new();
-    let (mut a, mut b) = (Vec::new(), Vec::new());
-    for y in 0..h {
-        for x in 0..w {
-            let k = (y * w + x) as u64;
-            // Each pixel's sky share over a 3 px soft edge.
-            let s = ((skyline(x) - y as f32) / 3.0 + 0.5).clamp(0.0, 1.0);
-            let ground = [0.06, 0.04, 0.025];
-            let mixed = |top: [f32; 3], seed: u64| -> [f32; 3] { std::array::from_fn(|c| linear_to_srgb(s * top[c] + (1.0 - s) * ground[c]) + 0.002 * gauss(seed + c as u64, k)) };
-            a.push(mixed([0.20, 0.28, 0.55], 40));
-            b.push(mixed([0.60, 0.05, 0.05], 50));
-            sky.push(s);
-        }
-    }
-    let f = |px| Frame { px, w, h, baked: None };
-    let pair = PairFrames { a: f(a), b: f(b.clone()) };
-    let aligned = Aligned { b_on_a: f(b), covered: vec![true; w * h], residual_px: vec![f32::NAN; w * h] };
-    let masks = Masks { w, h, sky: Some(SoftMask { w, h, v: sky }), subject: None, region: None };
-    let (to_a, plain_to_a, n, det) = unmix_against_plain(&pair, &aligned, &masks);
-    let (work, _, _) = replace_detail(&pair, &aligned, &masks, &params(Area::Ground, false, false, false)).unwrap();
-    let (mut unmixed, mut plain) = (0.0f64, 0.0f64);
-    for k in 0..work.placed.v.len() {
-        let p = work.placed.v[k];
-        if !(p > 0.0 && p < 1.0) {
-            continue;
-        }
-        let (za, zb) = (lin(pair.a.px[k]), lin(aligned.b_on_a.px[k]));
-        let ideal: [f32; 3] = std::array::from_fn(|c| linear_to_srgb((1.0 - p) * za[c] + p * [0.06, 0.04, 0.025][c]));
-        let mix: [f32; 3] = std::array::from_fn(|c| linear_to_srgb((1.0 - p) * za[c] + p * zb[c]));
-        unmixed += de76(lab(work.picture.px[k]), lab(ideal)) as f64;
-        plain += de76(lab(mix), lab(ideal)) as f64;
-    }
-    let (unmixed, plain) = (unmixed / n as f64, plain / n as f64);
-    println!("one-colour ground: soft {n}, unmixed {}; mean ΔE to A: unmixed {to_a:.2}, plain {plain_to_a:.2}; to the ideal mix: unmixed {unmixed:.2}, plain {plain:.2}; border {:?}", det.unmixed_px, det.border);
-    assert!(n > 500 && det.unmixed_px == n, "the soft edge is there and unmixed: {n}");
-    assert!(unmixed < 0.25 * plain, "unmixed {unmixed} against plain {plain}");
-}
-
-/// The same comparison on lane A's fixture, whose ground is textured to the
-/// finest scale: B's luminance opacity reads texture inside the measured
-/// edge band as mixing. Measured and printed for the lane report.
-#[test]
-fn pair_replace_unmix_on_the_textured_fixture_is_measured() {
-    let mut fx = generate(&Spec { airlight: [0.0; 3], noise_a: 0.004, noise_b: 0.004, ..Spec::default() });
-    let mut aligned = aligned_truth(&fx);
-    for (k, px) in aligned.b_on_a.px.iter_mut().enumerate() {
-        let s = fx.truth.sky_a.v[k];
-        let z = lin(*px);
-        // B's sky share of each pixel, recoloured: red light in place of sky.
-        let red = [0.6, 0.05, 0.05];
-        *px = std::array::from_fn(|c| linear_to_srgb(z[c] * (1.0 - s) + s * red[c]));
-    }
-    fx.pair.b = aligned.b_on_a.clone();
-    let masks = masks_truth(&fx, None);
-    let (unmixed, plain, n, det) = unmix_against_plain(&fx.pair, &aligned, &masks);
-    println!("textured fixture: soft {n}, unmixed {}; mean ΔE to A: unmixed {unmixed:.2}, plain mix {plain:.2}; border {:?}", det.unmixed_px, det.border);
-    assert!(n > 100 && det.unmixed_px == n);
+/// The layer the stages mix over for `params` on `pair`.
+pub(super) fn outside_of<'a>(pair: &'a PairFrames, masks: &Masks, params: &Params) -> Outside<'a> {
+    super::edge::outside(&pair.a, masks, params).unwrap().0
 }
 
 /// The fixture's ground replaced: before the grain match B's grain is the
@@ -194,9 +90,10 @@ fn pair_grain_matches_every_band_to_a() {
     let aligned = aligned_truth(&fx);
     let masks = masks_truth(&fx, None);
     let p = params(Area::Ground, false, true, false);
-    let (work, _, _) = replace_detail(&fx.pair, &aligned, &masks, &p).unwrap();
+    let (work, _, _, fill) = replace_detail(&fx.pair, &aligned, &masks, &p).unwrap();
+    let outside = Outside { a: &fx.pair.a, fill };
     let mut out = work.clone();
-    let (rep, det) = match_grain_in(&fx.pair, &mut out, &masks, &p, 11).unwrap();
+    let (rep, det) = match_grain_in(&fx.pair, &outside, &mut out, &masks, &p, 11).unwrap();
     println!("fixture grain ratio {:.3}; report {:?}", fx.truth.grain_ratio, rep);
     let (mut lo, mut hi, mut n) = (f32::INFINITY, 0.0f32, 0);
     for c in 0..3 {
@@ -220,12 +117,12 @@ fn pair_grain_matches_every_band_to_a() {
         }
     }
     assert!(rep.ratio_after > rep.ratio_before);
-    assert_eq!(differ_outside(&out, &fx.pair.a), 0);
+    assert_eq!(differ_outside(&out, &fx.pair.a, &outside.fill, &aligned.covered), 0);
     let mut again = work.clone();
-    match_grain_in(&fx.pair, &mut again, &masks, &p, 11).unwrap();
+    match_grain_in(&fx.pair, &outside, &mut again, &masks, &p, 11).unwrap();
     assert!(again.picture.px.iter().zip(&out.picture.px).all(|(x, y)| bits(*x) == bits(*y)), "one seed, one field");
     let mut other = work.clone();
-    match_grain_in(&fx.pair, &mut other, &masks, &p, 12).unwrap();
+    match_grain_in(&fx.pair, &outside, &mut other, &masks, &p, 12).unwrap();
     assert_ne!(other.picture.px, out.picture.px, "another seed, another field");
 }
 
@@ -237,9 +134,9 @@ fn pair_grain_adds_nothing_where_b_already_exceeds_a() {
     let aligned = aligned_truth(&fx);
     let masks = masks_truth(&fx, None);
     let p = params(Area::Ground, false, true, false);
-    let (work, _, _) = replace_detail(&fx.pair, &aligned, &masks, &p).unwrap();
+    let (work, _, _, fill) = replace_detail(&fx.pair, &aligned, &masks, &p).unwrap();
     let mut out = work.clone();
-    let (_, det) = match_grain_in(&fx.pair, &mut out, &masks, &p, 11).unwrap();
+    let (_, det) = match_grain_in(&fx.pair, &Outside { a: &fx.pair.a, fill }, &mut out, &masks, &p, 11).unwrap();
     println!("held {} of {} cells", det.held.len(), 3 * 5 * det.edges.len().saturating_sub(1));
     assert!(!det.held.is_empty());
     for &(c, k, b) in &det.held {
@@ -314,18 +211,19 @@ fn haze_scene(w: usize, h: usize, hz: usize, buttes: bool) -> (Frame, Frame, Sof
 }
 
 /// The dehaze on `scene` by `removal`, the whole frame B's.
-fn run_dehaze(scene: &(Frame, Frame, SoftMask, Vec<f32>), removal: Removal) -> (Work, HazeReport, super::dehaze::HazeDetail, Option<super::dehaze::HazeField>) {
+fn run_dehaze(scene: &(Frame, Frame, SoftMask, Vec<f32>), removal: Removal) -> (Work, HazeReport, HazeDetail, Option<super::dehaze::HazeField>) {
     let (b, _, sky, _) = scene;
     let masks = Masks { w: b.w, h: b.h, sky: Some(sky.clone()), subject: None, region: None };
     let mut work = Work { picture: b.clone(), placed: SoftMask { w: b.w, h: b.h, v: vec![1.0; b.w * b.h] } };
     let ok = vec![true; b.w * b.h];
-    let (rep, det, field) = dehaze_in(b, &ok, b, &mut work, &masks, &params(Area::All, false, false, true), removal);
+    let outside = Outside { a: b, fill: Default::default() };
+    let (rep, det, field) = dehaze_in(b, &ok, &outside, &mut work, &masks, &params(Area::All, false, false, true), removal);
     (work, rep, det, field)
 }
 
 /// ΔE of `out` to the clean picture over ground cells the floor did not
 /// limit, below the horizon band: (median, p95, max, n).
-fn de_unlimited(out: &Frame, clean: &Frame, det: &super::dehaze::HazeDetail, hz: usize) -> (f32, f32, f32, usize) {
+fn de_unlimited(out: &Frame, clean: &Frame, det: &HazeDetail, hz: usize) -> (f32, f32, f32, usize) {
     let cw = out.w.div_ceil(8);
     let mut v: Vec<f32> = (0..out.px.len())
         .filter(|&k| {
@@ -350,7 +248,7 @@ fn pair_dehaze_subtracts_in_linear_light_and_reports_what_it_left() {
     let (work, rep, det, field) = run_dehaze(&scene, Removal::Subtract);
     println!("report {rep:?}");
     println!("plane {:?}; limited {:.3}, left median {:.3} p90 {:.3}; modelled {:.3} removed {:.3} left share {:.3}", det.plane, det.limited_share, det.left_median, det.left_p90, det.modelled_mean, det.removed_mean, det.left_share);
-    assert_eq!(det.outcome, super::dehaze::HazeOutcome::Removed);
+    assert_eq!(det.outcome, HazeOutcome::Removed);
     assert!(field.is_some());
     for c in 0..3 {
         assert!((rep.airlight[c] / [0.12, 0.13, 0.15][c] - 1.0).abs() < 0.03, "airlight {:?}", rep.airlight);
@@ -385,27 +283,47 @@ fn pair_dehaze_colour_line_on_buttes() {
     assert!(!mixed.clear && mixed.h_b == 0.0, "no clear minimum, none removed: {mixed:?}");
 }
 
-/// Lane A's fixture puts bright blue sky above its horizon, not airlight:
-/// the contract's airlight rule reads that sky. Measured and printed here
-/// (the number goes in the lane report); the block runs and reports.
+/// Lane A's fixture puts bright blue sky above its horizon (not the colour
+/// of its own haze), and its rows hold fewer than the contract's 50 ground
+/// cells: the block removes nothing there, leaves the picture as it was, and
+/// says why — too few rows for the ground plane.
 #[test]
-fn pair_dehaze_on_the_lane_a_fixture_reports_what_it_read() {
+fn pair_dehaze_on_the_lane_a_fixture_removes_nothing_and_says_why() {
     let fx = generate(&Spec::default());
     let aligned = aligned_truth(&fx);
     let masks = masks_truth(&fx, None);
     let p = params(Area::Ground, false, false, true);
-    let (mut work, _, _) = replace_detail(&fx.pair, &aligned, &masks, &p).unwrap();
-    let (rep, det, _) = dehaze_in(&aligned.b_on_a, &aligned.covered, &fx.pair.a, &mut work, &masks, &p, Removal::Subtract);
-    let clean = aligned_truth(&SyntheticPair { pair: PairFrames { a: fx.pair.a.clone(), b: fx.b_clean.clone() }, ..fx.clone() }).b_on_a;
-    let mut de: Vec<f32> = (0..work.placed.v.len()).filter(|&k| work.placed.v[k] >= 1.0).map(|k| de76(lab(work.picture.px[k]), lab(clean.px[k]))).collect();
-    let mut de0: Vec<f32> = (0..work.placed.v.len()).filter(|&k| work.placed.v[k] >= 1.0).map(|k| de76(lab(aligned.b_on_a.px[k]), lab(clean.px[k]))).collect();
-    println!("fixture airlight {:?}, read {:?}; outcome {:?}, plane {:?}", fx.truth.spec.airlight, rep.airlight, det.outcome, det.plane);
-    println!("ΔE to B's clean radiance over placed ground: before median {:.2}, after median {:.2}", super::pixel::quantile(&mut de0, 0.5), super::pixel::quantile(&mut de, 0.5));
+    let (work, _, _, fill) = replace_detail(&fx.pair, &aligned, &masks, &p).unwrap();
+    let outside = Outside { a: &fx.pair.a, fill };
+    let mut out = work.clone();
+    let (rep, det, field) = dehaze_in(&aligned.b_on_a, &aligned.covered, &outside, &mut out, &masks, &p, Removal::Subtract);
+    println!("fixture airlight {:?}, read {:?}; outcome {:?}, plane {:?}", fx.truth.spec.airlight, det.airlight, det.outcome, det.plane);
+    assert_eq!(det.outcome, HazeOutcome::TooFewRows { rows: 0 });
+    assert!(field.is_none() && rep.removed == 0.0 && (rep.t_min, rep.t_max) == (1.0, 1.0));
+    assert!(out.picture.px.iter().zip(&work.picture.px).all(|(x, y)| bits(*x) == bits(*y)), "the picture is unchanged");
+    let read = det.airlight.expect("an airlight is read from the sky above the horizon");
+    assert!(read[2] > 2.0 * fx.truth.spec.airlight[2], "the blue sky is read, not the haze: {read:?}");
+}
+
+/// A ground-plane fit that ends on the edge of its searched range is the
+/// contract's refusal: with no haze laid on the scene, `c` ends on 0 and
+/// nothing is removed.
+#[test]
+fn pair_dehaze_refuses_a_fit_on_its_bound() {
+    let (b, clean, sky, _) = haze_scene(640, 400, 140, false);
+    // The same scene with no haze: B is the clean radiance plus grain.
+    let b = Frame { px: b.px.iter().zip(&clean.px).enumerate().map(|(k, (_, c))| std::array::from_fn(|ch| c[ch] + 0.002 * gauss(9 + ch as u64, k as u64))).collect(), ..b };
+    // Keep B's sky the airlight, as in the hazed scene.
+    let b = Frame { px: b.px.iter().zip(&sky.v).map(|(p, &s)| if s >= 1.0 { [0.12f32, 0.13, 0.15].map(linear_to_srgb) } else { *p }).collect(), ..b };
+    let (_, rep, det, field) = run_dehaze(&(b, clean, sky, Vec::new()), Removal::Subtract);
+    println!("no haze: {:?}, plane {:?}", det.outcome, det.plane);
+    assert!(matches!(det.outcome, HazeOutcome::FitOnBound { .. }), "{:?}", det.outcome);
+    assert!(field.is_none() && rep.removed == 0.0);
 }
 
 /// A light scene for the cross-validation: B a textured picture, A the same
 /// picture under `gain(x, y)` per channel, each with its own grain.
-fn light_scene(gain: &dyn Fn(usize, usize) -> [f32; 3]) -> (PairFrames, Work, Masks) {
+pub(super) fn light_scene(gain: &dyn Fn(usize, usize) -> [f32; 3]) -> (PairFrames, Work, Masks) {
     let (w, h) = (1536, 1024);
     let tex = |x: usize, y: usize| {
         let v = super::pixel::unit(3, ((x / 5) * 10_007 + y / 5) as u64) as f32;
@@ -440,7 +358,7 @@ fn pair_light_picks_its_scale_by_held_out_prediction() {
     };
     let (pair, mut work, masks) = light_scene(&smooth);
     let p = params(Area::All, true, false, false);
-    let (rep, det) = match_light_in(&pair, &mut work, &masks, &p, None).unwrap();
+    let (rep, det) = match_light_in(&pair, &outside_of(&pair, &masks, &p), &mut work, &masks, &p, None, true).unwrap();
     println!("smooth: {rep:?}\n  chose {:?} {:?}, noise carried {:.4}", det.scale_px, det.choice, det.noise_carried);
     for c in &det.cv {
         println!("  cv {:?}: {:.4} ({} aggregates)", c.scale_px, c.rms_log_err, c.n);
@@ -468,7 +386,7 @@ fn pair_light_picks_its_scale_by_held_out_prediction() {
     assert!(after.1 < 0.25 * before.1, "the output follows A's light: p90 {} from {}", after.1, before.1);
 
     let (pair, mut work, masks) = light_scene(&|_, _| [1.2, 1.0, 0.8]);
-    let (rep, det) = match_light_in(&pair, &mut work, &masks, &p, None).unwrap();
+    let (rep, det) = match_light_in(&pair, &outside_of(&pair, &masks, &p), &mut work, &masks, &p, None, true).unwrap();
     println!("flat: {rep:?}\n  chose {:?} {:?}", det.scale_px, det.choice);
     for c in &det.cv {
         println!("  cv {:?}: {:.5} ({} aggregates)", c.scale_px, c.rms_log_err, c.n);
@@ -487,8 +405,8 @@ fn pair_light_on_a_small_frame_is_one_ratio_and_says_why() {
     let aligned = aligned_truth(&fx);
     let masks = masks_truth(&fx, None);
     let p = params(Area::Ground, true, false, false);
-    let (mut work, _, _) = replace_detail(&fx.pair, &aligned, &masks, &p).unwrap();
-    let (_, det) = match_light_in(&fx.pair, &mut work, &masks, &p, None).unwrap();
+    let (mut work, _, _, fill) = replace_detail(&fx.pair, &aligned, &masks, &p).unwrap();
+    let (_, det) = match_light_in(&fx.pair, &Outside { a: &fx.pair.a, fill }, &mut work, &masks, &p, None, true).unwrap();
     assert_eq!((det.choice, det.scale_px, det.cv.len()), (ScaleChoice::TooFewBlocks, None, 0));
 }
 
@@ -503,13 +421,14 @@ fn pair_composite_options_switch_their_stage_off() {
     let (align, check) = reports_truth(&fx, Tier::Outline);
     let by_hand = |light: bool, grain: bool, dehaze: bool| {
         let p = params(Area::Ground, light, grain, dehaze);
-        let (mut work, _, _) = replace_detail(&fx.pair, &aligned, &masks, &p).unwrap();
-        let field = if dehaze { dehaze_in(&aligned.b_on_a, &aligned.covered, &fx.pair.a, &mut work, &masks, &p, Removal::Subtract).2 } else { None };
+        let (mut work, _, _, fill) = replace_detail(&fx.pair, &aligned, &masks, &p).unwrap();
+        let outside = Outside { a: &fx.pair.a, fill };
+        let field = if dehaze { dehaze_in(&aligned.b_on_a, &aligned.covered, &outside, &mut work, &masks, &p, Removal::Subtract).2 } else { None };
         if light {
-            match_light_in(&fx.pair, &mut work, &masks, &p, field.as_ref()).unwrap();
+            match_light_in(&fx.pair, &outside, &mut work, &masks, &p, field.as_ref(), true).unwrap();
         }
         if grain {
-            match_grain_in(&fx.pair, &mut work, &masks, &p, super::grain::SEED).unwrap();
+            match_grain_in(&fx.pair, &outside, &mut work, &masks, &p, super::grain::SEED).unwrap();
         }
         for px in work.picture.px.iter_mut() {
             *px = px.map(|v| v.clamp(0.0, 1.0));
