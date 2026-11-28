@@ -9427,7 +9427,12 @@ the planner on a worker under the turn's `Cancel` and the conversation's
 ([`src/bin/gui/panels/workshop_steps.rs`](../src/bin/gui/panels/workshop_steps.rs)
 — `spawn_analyze` with its judge switch, the retouch panel's starters, the
 reverse-fit, `start_render_with`, `save_xmp`, the undo history and the strip),
-finished by that action's own landing in `poll_workers`. Every model-calling
+finished by that action's own landing in `poll_workers`. The AI edit's judged
+check and the planner's picture render through one function,
+`render::render_any`, for a RAW and a baked file alike. The drawn box is kept
+in the plate's frame (turned, uncropped, not straightened), where the fill and
+heal masks are painted, and the planner is told it mapped into the frame a
+`frame` step's crop is written in. Every model-calling
 worker the steps start runs inside `model_scope`, so Stop reaches it and the
 badge counts it. The CLI's `workshop` command runs the same turn loop
 headlessly through `workshop::run::Session`, the library's functions in place

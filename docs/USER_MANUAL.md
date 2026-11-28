@@ -208,10 +208,10 @@ and settings.
 | "clean up the noise" | AI denoise, into a new ◈ card |
 | "merge it with B as an HDR" | the four stacks — HDR, exposure fusion, focus and noise — with the bench photos you name, into a new ▦ card |
 | "heal the spots", "heal what is in the box" | the heal, found by the AI or in your box, on the card's own pixels |
-| "remove what is in the box", "take the wires out on the left" | generative fill: the box you drew, or the area the image model finds from your words; a layer of the card's develop |
+| "remove what is in the box", "take the wires out on the left", "a clear blue sky" | generative fill: the box you drew, the sky or the main subject (cut out by the segmentation sidecar), or the area the image model finds from your words; a layer of the card's develop |
 | "make it look like a film still" | Generate image, into a new ✨ card |
 | "turn that look into sliders" | reverse-fit of the latest generated card, into a new ◭ card |
-| "export a small jpg", "save" | Export (to the Destination in Settings) and Save develop |
+| "export a small jpg", "save" | Export (to the Destination in Settings — set to ask each time, the save window opens; closing it ends the message there) and Save develop |
 | "undo that", "go back to the original card", "start over" | undo / redo, switching cards, Reset |
 
 It can also simply answer, ask you a question back, or say plainly that
@@ -256,11 +256,8 @@ whole folder; anything painted by hand — brush masks, picked colours, the
 clone stamp; the lens blur and the Portraits panel's face, skin and eye tools;
 renaming or deleting cards, versions, copy / paste of a develop and batch
 work; Normal's one-click looks; building the reference library; reading or
-writing a Lightroom `.xmp`; and the generated image's own AI adjust. In the
-window, a fill picks its area from your box or from your words, not "the sky"
-or "the subject" by name, and an export set to ask where to save each time is
-left to the toolbar's Export. The CLI's `workshop` command runs the same
-conversation without a window ([CLI reference](#cli-reference)).
+writing a Lightroom `.xmp`; and the generated image's own AI adjust. The
+CLI's `workshop` command runs the same conversation without a window ([CLI reference](#cli-reference)).
 
 ## 1. Open and inspect a photo
 
