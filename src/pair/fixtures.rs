@@ -1,0 +1,433 @@
+//! A synthetic pair with its ground truth: the test bench of every pair block.
+//!
+//! Compiled into the library (not `cfg(test)`) because the window's tests
+//! live in the GUI binary, which does not see a dependency's test items. It
+//! makes no file unless [`SyntheticPair::write_pngs`] is called.
+//!
+//! One procedural scene — a sky with faint cloud over a skyline, textured
+//! ground below at several scales — is sampled twice, each pixel the mean of
+//! a 3 × 3 grid over its footprint (a camera, not a point sampler):
+//!
+//! * **A** sees the scene directly, with grain of standard deviation
+//!   [`Spec::noise_a`].
+//! * **B** sees it through a known [`Similarity`] (scale, rotation, shift)
+//!   into a frame of its own size, and differs from it in four known ways: a
+//!   PARALLAX patch whose content sits [`Spec::parallax_shift`] further over
+//!   (so no single transform aligns it pixel for pixel), an UNRELATED patch
+//!   of other content, ADDITIVE haze `I = J + airlight · (1 − t)` in linear
+//!   light with `t` running from [`Spec::t_top`] to [`Spec::t_bottom`] down
+//!   B's frame, and grain of standard deviation [`Spec::noise_b`].
+//!
+//! Coordinates: pixel `k` covers `[k, k + 1)`, its centre is `k + 0.5`, and a
+//! frame's centre is `(w / 2, h / 2)`. (`stack::align::Affine` centres on the
+//! same point but indexes pixels by `k`, half a pixel off this convention.)
+//! Pixels are sRGB-encoded in 0..=1, as [`Frame`] holds them.
+//!
+//! Deterministic: everything random is a hash of [`Spec::seed`], so one seed
+//! is one pair on every machine.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use image::{DynamicImage, GrayImage};
+
+use super::regions::{Cut, Segmenter};
+use super::types::{Frame, PairFrames, Rect, SoftMask};
+use crate::render::{linear_to_srgb, srgb_to_linear};
+
+/// How B sees A: a point `a` of A, in px from A's centre, is seen at
+/// `scale · R(θ) · a + shift` in B, in B px from B's centre, with
+/// `R(θ) = [[cos θ, −sin θ], [sin θ, cos θ]]` in pixel axes (x right, y
+/// down) — a positive angle turns clockwise on screen. The form
+/// [`super::AlignReport`] reports.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Similarity {
+    /// B px per A px.
+    pub scale: f32,
+    /// Degrees, positive clockwise on screen.
+    pub rotation_deg: f32,
+    /// B px.
+    pub shift: [f32; 2],
+}
+
+impl Similarity {
+    /// Where A's point `(x, y)` (absolute A px) is seen in B (absolute B px).
+    pub fn a_to_b(&self, (x, y): (f32, f32), size_a: (usize, usize), size_b: (usize, usize)) -> (f32, f32) {
+        let (ax, ay) = (x - size_a.0 as f32 * 0.5, y - size_a.1 as f32 * 0.5);
+        let (s, c) = self.rotation_deg.to_radians().sin_cos();
+        let bx = self.scale * (c * ax - s * ay) + self.shift[0];
+        let by = self.scale * (s * ax + c * ay) + self.shift[1];
+        (bx + size_b.0 as f32 * 0.5, by + size_b.1 as f32 * 0.5)
+    }
+
+    /// The inverse: B's point `(x, y)` (absolute B px) in A (absolute A px).
+    pub fn b_to_a(&self, (x, y): (f32, f32), size_a: (usize, usize), size_b: (usize, usize)) -> (f32, f32) {
+        let bx = x - size_b.0 as f32 * 0.5 - self.shift[0];
+        let by = y - size_b.1 as f32 * 0.5 - self.shift[1];
+        let (s, c) = self.rotation_deg.to_radians().sin_cos();
+        let ax = (c * bx + s * by) / self.scale;
+        let ay = (-s * bx + c * by) / self.scale;
+        (ax + size_a.0 as f32 * 0.5, ay + size_a.1 as f32 * 0.5)
+    }
+}
+
+/// What to make. [`Spec::default`] is the pair the spec names: ×1.1, 2°, a
+/// shift, B larger than A in pixels and of another aspect.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spec {
+    pub seed: u64,
+    /// (width, height) of A and of B, px.
+    pub size_a: (usize, usize),
+    pub size_b: (usize, usize),
+    pub transform: Similarity,
+    /// The parallax patch on A's frame, and how much further over its
+    /// content sits in B, A px (x right, y down).
+    pub parallax: Rect,
+    pub parallax_shift: [f32; 2],
+    /// The patch of unrelated content on A's frame.
+    pub unrelated: Rect,
+    /// B's haze: the airlight, linear R, G, B, and the transmission at B's
+    /// top and bottom rows (linear in between, 1 = clear).
+    pub airlight: [f32; 3],
+    pub t_top: f32,
+    pub t_bottom: f32,
+    /// Grain: the standard deviation of the Gaussian noise added to each
+    /// channel, sRGB code values (0..1), in A and in B.
+    pub noise_a: f32,
+    pub noise_b: f32,
+}
+
+impl Default for Spec {
+    fn default() -> Self {
+        Spec {
+            seed: 0x5eed_2026_1128,
+            size_a: (480, 320),
+            size_b: (500, 360),
+            transform: Similarity { scale: 1.1, rotation_deg: 2.0, shift: [12.0, -8.0] },
+            parallax: Rect { left: 0.14, top: 0.64, right: 0.34, bottom: 0.86 },
+            parallax_shift: [6.0, 0.0],
+            unrelated: Rect { left: 0.62, top: 0.62, right: 0.82, bottom: 0.84 },
+            airlight: [0.12, 0.13, 0.15],
+            t_top: 0.55,
+            t_bottom: 0.85,
+            noise_a: 0.02,
+            noise_b: 0.005,
+        }
+    }
+}
+
+/// The ground truth a block's test asserts against, beside the spec that
+/// made it ([`Truth::spec`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Truth {
+    pub spec: Spec,
+    /// The sky on A's frame: each pixel's share of its footprint above the
+    /// skyline.
+    pub sky_a: SoftMask,
+    /// The two patches on A's frame (1 where a pixel's centre is inside).
+    pub parallax_a: SoftMask,
+    pub unrelated_a: SoftMask,
+    /// The same patches on B's frame: B pixels whose centre maps into them.
+    pub parallax_b: Vec<bool>,
+    pub unrelated_b: Vec<bool>,
+    /// A pixels whose centre B's frame sees.
+    pub covered_a: Vec<bool>,
+    /// The transmission at each B pixel, 0..=1.
+    pub transmission_b: Vec<f32>,
+    /// B's grain over A's: `noise_b / noise_a`.
+    pub grain_ratio: f32,
+}
+
+/// The pair, the same two frames before haze and grain, and the truth.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SyntheticPair {
+    /// A and B as a photographer would hand them over.
+    pub pair: PairFrames,
+    /// A with no grain.
+    pub a_clean: Frame,
+    /// B's scene radiance `J`: no haze, no grain, the patches in.
+    pub b_clean: Frame,
+    pub truth: Truth,
+}
+
+/// The scene's layout is in units of A's frame scaled to a 480 px width, so
+/// the picture is the same at any A size and its finest texture (about 7
+/// units a period) is resolved at the default size.
+const SCENE_WIDTH: f32 = 480.0;
+
+/// A 64-bit mix (SplitMix64's finaliser).
+fn mix(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+/// A uniform value in (0, 1) from the hash of `seed` and `k`.
+fn unit(seed: u64, k: u64) -> f64 {
+    ((mix(seed ^ mix(k)) >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+}
+
+/// A standard Gaussian sample from the hash of `seed` and `k` (Box–Muller).
+fn gauss(seed: u64, k: u64) -> f32 {
+    let (u1, u2) = (unit(seed, 2 * k), unit(seed, 2 * k + 1));
+    ((-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()) as f32
+}
+
+/// Value noise in [−1, 1]: hashed lattice values every `cell` units,
+/// interpolated with a smoothstep so the field has no kinks.
+fn value_noise(seed: u64, x: f32, y: f32, cell: f32) -> f32 {
+    let (gx, gy) = (x / cell, y / cell);
+    let (ix, iy) = (gx.floor(), gy.floor());
+    let (fx, fy) = (gx - ix, gy - iy);
+    let at = |dx: f32, dy: f32| {
+        let (cx, cy) = ((ix + dx) as i64 as u64, (iy + dy) as i64 as u64);
+        unit(seed, cx.wrapping_mul(0x1_0000_0001) ^ cy.wrapping_mul(0x7fff_ffff)) as f32 * 2.0 - 1.0
+    };
+    let s = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (sx, sy) = (s(fx), s(fy));
+    let top = at(0.0, 0.0) + (at(1.0, 0.0) - at(0.0, 0.0)) * sx;
+    let bottom = at(0.0, 1.0) + (at(1.0, 1.0) - at(0.0, 1.0)) * sx;
+    top + (bottom - top) * sy
+}
+
+/// The skyline's height at scene `x`, as a share of the scene's height.
+fn skyline(x: f32) -> f32 {
+    0.40 + 0.05 * (x * 0.021 + 0.7).sin() + 0.025 * (x * 0.067 + 1.3).sin() + 0.012 * (x * 0.19).sin()
+}
+
+/// The scene's radiance at scene point `(x, y)` of a scene `height` units
+/// tall, sRGB-encoded, kept inside [0.10, 0.88] so haze and grain have room
+/// before anything clips.
+fn scene(seed: u64, x: f32, y: f32, height: f32) -> [f32; 3] {
+    let v = y / height;
+    let out = if v < skyline(x) {
+        let k = (v / 0.45).clamp(0.0, 1.0);
+        let cloud = 0.02 * value_noise(seed ^ 1, x, y, 40.0);
+        [0.35 + 0.25 * k + cloud, 0.45 + 0.20 * k + cloud, 0.70 + 0.08 * k + cloud]
+    } else {
+        let tex = 0.10 * (0.9 * x).sin() * (0.7 * y).sin()
+            + 0.09 * value_noise(seed ^ 2, x, y, 5.0)
+            + 0.06 * (0.21 * x).sin() * (0.13 * y).cos()
+            + 0.05 * value_noise(seed ^ 3, x, y, 23.0);
+        let tint = 0.03 * value_noise(seed ^ 4, x, y, 31.0);
+        [0.36 + tex + tint, 0.31 + tex, 0.23 + 0.8 * tex - tint]
+    };
+    out.map(|c| c.clamp(0.10, 0.88))
+}
+
+/// The unrelated patch's content: stripes of another colour and period.
+fn other_scene(x: f32, y: f32) -> [f32; 3] {
+    let s = (0.45 * (x + 0.6 * y)).sin();
+    [0.55 + 0.25 * s, 0.25 + 0.10 * s, 0.30 - 0.08 * s].map(|c: f32| c.clamp(0.10, 0.88))
+}
+
+fn inside(r: &Rect, u: f32, v: f32) -> bool {
+    u >= r.left && u <= r.right && v >= r.top && v <= r.bottom
+}
+
+/// The 3 × 3 sub-sample offsets over a pixel's footprint.
+const SUB: [f32; 3] = [1.0 / 6.0, 0.5, 5.0 / 6.0];
+
+/// Make the pair `spec` describes.
+pub fn generate(spec: &Spec) -> SyntheticPair {
+    let (wa, ha) = spec.size_a;
+    let (wb, hb) = spec.size_b;
+    let unit_px = SCENE_WIDTH / wa as f32;
+    let height = ha as f32 * unit_px;
+    let seed = spec.seed;
+    // A's continuous point → scene radiance, as A sees it.
+    let at_a = |x: f32, y: f32| scene(seed, x * unit_px, y * unit_px, height);
+    // A's continuous point → radiance as B sees it there: the patches in.
+    let at_b = |x: f32, y: f32| {
+        let (u, v) = (x / wa as f32, y / ha as f32);
+        if inside(&spec.unrelated, u, v) {
+            other_scene(x * unit_px, y * unit_px)
+        } else if inside(&spec.parallax, u, v) {
+            at_a(x + spec.parallax_shift[0], y + spec.parallax_shift[1])
+        } else {
+            at_a(x, y)
+        }
+    };
+    let footprint = |i: usize, j: usize, f: &dyn Fn(f32, f32) -> [f32; 3]| {
+        let mut acc = [0.0f32; 3];
+        for sy in SUB {
+            for sx in SUB {
+                let p = f(i as f32 + sx, j as f32 + sy);
+                for c in 0..3 {
+                    acc[c] += p[c] / 9.0;
+                }
+            }
+        }
+        acc
+    };
+
+    let mut a_clean = Vec::with_capacity(wa * ha);
+    let mut sky = Vec::with_capacity(wa * ha);
+    let (mut par_a, mut unr_a, mut cov_a) = (Vec::new(), Vec::new(), Vec::new());
+    for j in 0..ha {
+        for i in 0..wa {
+            a_clean.push(footprint(i, j, &at_a));
+            let mut above = 0.0;
+            for sy in SUB {
+                for sx in SUB {
+                    let (x, y) = ((i as f32 + sx) * unit_px, (j as f32 + sy) * unit_px);
+                    if y / height < skyline(x) {
+                        above += 1.0 / 9.0;
+                    }
+                }
+            }
+            sky.push(above);
+            let (cx, cy) = (i as f32 + 0.5, j as f32 + 0.5);
+            let (u, v) = (cx / wa as f32, cy / ha as f32);
+            par_a.push(if inside(&spec.parallax, u, v) { 1.0 } else { 0.0 });
+            unr_a.push(if inside(&spec.unrelated, u, v) { 1.0 } else { 0.0 });
+            let (bx, by) = spec.transform.a_to_b((cx, cy), spec.size_a, spec.size_b);
+            cov_a.push(bx >= 0.0 && by >= 0.0 && bx < wb as f32 && by < hb as f32);
+        }
+    }
+
+    let to_a = |x: f32, y: f32| spec.transform.b_to_a((x, y), spec.size_a, spec.size_b);
+    let mut b_clean = Vec::with_capacity(wb * hb);
+    let mut t_b = Vec::with_capacity(wb * hb);
+    let (mut par_b, mut unr_b) = (Vec::new(), Vec::new());
+    for j in 0..hb {
+        let t = spec.t_top + (spec.t_bottom - spec.t_top) * (j as f32 + 0.5) / hb as f32;
+        for i in 0..wb {
+            b_clean.push(footprint(i, j, &|x, y| {
+                let (ax, ay) = to_a(x, y);
+                at_b(ax, ay)
+            }));
+            t_b.push(t);
+            let (ax, ay) = to_a(i as f32 + 0.5, j as f32 + 0.5);
+            let (u, v) = (ax / wa as f32, ay / ha as f32);
+            par_b.push(inside(&spec.parallax, u, v));
+            unr_b.push(inside(&spec.unrelated, u, v));
+        }
+    }
+
+    let grain = |px: &[[f32; 3]], sigma: f32, stream: u64| -> Vec<[f32; 3]> {
+        px.iter()
+            .enumerate()
+            .map(|(k, p)| {
+                let mut q = *p;
+                for (c, v) in q.iter_mut().enumerate() {
+                    let n = gauss(seed ^ mix(stream), (k * 3 + c) as u64);
+                    *v = (*v + sigma * n).clamp(0.0, 1.0);
+                }
+                q
+            })
+            .collect()
+    };
+    let hazed = haze(&b_clean, &t_b, spec.airlight, 1.0);
+    let a = grain(&a_clean, spec.noise_a, 0xa);
+    let b = grain(&hazed, spec.noise_b, 0xb);
+
+    let frame = |px: Vec<[f32; 3]>, w: usize, h: usize| Frame { px, w, h, baked: None };
+    let mask = |v: Vec<f32>| SoftMask { w: wa, h: ha, v };
+    SyntheticPair {
+        pair: PairFrames { a: frame(a, wa, ha), b: frame(b, wb, hb) },
+        a_clean: frame(a_clean, wa, ha),
+        b_clean: frame(b_clean, wb, hb),
+        truth: Truth {
+            spec: spec.clone(),
+            sky_a: mask(sky),
+            parallax_a: mask(par_a),
+            unrelated_a: mask(unr_a),
+            parallax_b: par_b,
+            unrelated_b: unr_b,
+            covered_a: cov_a,
+            transmission_b: t_b,
+            grain_ratio: spec.noise_b / spec.noise_a,
+        },
+    }
+}
+
+/// `airlight · (1 − t)` added to (`sign` 1) or taken from (`sign` −1) each
+/// pixel in linear light, per pixel's transmission `t`; the result floored at
+/// black and re-encoded.
+fn haze(px: &[[f32; 3]], t: &[f32], airlight: [f32; 3], sign: f32) -> Vec<[f32; 3]> {
+    px.iter()
+        .zip(t)
+        .map(|(p, &t)| {
+            let mut q = *p;
+            for (c, v) in q.iter_mut().enumerate() {
+                *v = linear_to_srgb((srgb_to_linear(*v) + sign * airlight[c] * (1.0 - t)).max(0.0));
+            }
+            q
+        })
+        .collect()
+}
+
+/// `frame` read bilinearly at the continuous point `(x, y)` (pixel centres
+/// at `k + 0.5`); `None` outside the span of its pixel centres.
+pub fn sample(frame: &Frame, x: f32, y: f32) -> Option<[f32; 3]> {
+    let (fx, fy) = (x - 0.5, y - 0.5);
+    if fx < 0.0 || fy < 0.0 || fx > (frame.w - 1) as f32 || fy > (frame.h - 1) as f32 {
+        return None;
+    }
+    let (ix, iy) = ((fx as usize).min(frame.w.saturating_sub(2)), (fy as usize).min(frame.h.saturating_sub(2)));
+    let (tx, ty) = (fx - ix as f32, fy - iy as f32);
+    let p = |i: usize, j: usize| frame.px[j * frame.w + i];
+    let (p00, p10, p01, p11) = (p(ix, iy), p(ix + 1, iy), p(ix, iy + 1), p(ix + 1, iy + 1));
+    let mut out = [0.0f32; 3];
+    for c in 0..3 {
+        let top = p00[c] + (p10[c] - p00[c]) * tx;
+        let bottom = p01[c] + (p11[c] - p01[c]) * tx;
+        out[c] = top + (bottom - top) * ty;
+    }
+    Some(out)
+}
+
+impl SyntheticPair {
+    /// `frame` of A resampled into B's frame through the true transform —
+    /// what B would be with no patches, haze or grain when `frame` is
+    /// [`SyntheticPair::a_clean`]. `None` where B sees past A's frame.
+    pub fn a_into_b(&self, frame: &Frame) -> Vec<Option<[f32; 3]>> {
+        let s = &self.truth.spec;
+        let (wb, hb) = s.size_b;
+        (0..wb * hb)
+            .map(|k| {
+                let (x, y) = ((k % wb) as f32 + 0.5, (k / wb) as f32 + 0.5);
+                let (ax, ay) = s.transform.b_to_a((x, y), s.size_a, s.size_b);
+                sample(frame, ax, ay)
+            })
+            .collect()
+    }
+
+    /// B's haze laid on `b` (a frame of B's size) exactly as the generator
+    /// lays it: `I = J + airlight · (1 − t)` in linear light, re-encoded.
+    pub fn hazed_b(&self, b: &Frame) -> Frame {
+        Frame { px: haze(&b.px, &self.truth.transmission_b, self.truth.spec.airlight, 1.0), ..b.clone() }
+    }
+
+    /// The inverse: `J = I − airlight · (1 − t)`, floored at black.
+    pub fn dehazed_b(&self, b: &Frame) -> Frame {
+        Frame { px: haze(&b.px, &self.truth.transmission_b, self.truth.spec.airlight, -1.0), ..b.clone() }
+    }
+
+    /// A fake segmenter that answers the true sky of A (at A's size; the
+    /// caller resizes) and refuses a subject — the scene has none.
+    pub fn segmenter(&self) -> Box<Segmenter<'_>> {
+        Box::new(move |cut, _frame: &DynamicImage| match cut {
+            Cut::Sky => {
+                let m = &self.truth.sky_a;
+                Ok(GrayImage::from_fn(m.w as u32, m.h as u32, |x, y| {
+                    image::Luma([(m.v[y as usize * m.w + x as usize] * 255.0).round() as u8])
+                }))
+            }
+            Cut::Subject => anyhow::bail!("the synthetic scene has no subject"),
+        })
+    }
+
+    /// Write A and B as 16-bit PNGs `pair-a.png` and `pair-b.png` into `dir`
+    /// (which must exist); their paths, A first.
+    pub fn write_pngs(&self, dir: &Path) -> Result<(PathBuf, PathBuf)> {
+        let write = |f: &Frame, name: &str| -> Result<PathBuf> {
+            let path = dir.join(name);
+            f.image().context("the frame does not fit an image")?.save(&path).with_context(|| format!("write {}", path.display()))?;
+            Ok(path)
+        };
+        Ok((write(&self.pair.a, "pair-a.png")?, write(&self.pair.b, "pair-b.png")?))
+    }
+}
