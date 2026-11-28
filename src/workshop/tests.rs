@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 /// The analysis role on the stub at `url`; the image role has no key and a
 /// dead base, so a call that strayed onto it fails instead of being made.
-fn stub_cfg(url: &str) -> crate::config::Config {
+pub(super) fn stub_cfg(url: &str) -> crate::config::Config {
     crate::config::Config {
         // Fixture placeholders, not credentials: the stub only reads bodies.
         openai_api_key: None,
@@ -43,15 +43,15 @@ fn stub_cfg(url: &str) -> crate::config::Config {
 }
 
 /// A Responses-API body carrying `v` as the structured output.
-fn responses(v: Value) -> String {
+pub(super) fn responses(v: Value) -> String {
     json!({ "output": [{ "content": [{ "type": "output_text", "text": v.to_string() }] }] }).to_string()
 }
 
-fn reply(say: &str, steps: Value) -> String {
+pub(super) fn reply(say: &str, steps: Value) -> String {
     responses(json!({"say": say, "steps": steps, "ask": null, "cannot": null}))
 }
 
-fn frame_image() -> image::DynamicImage {
+pub(super) fn frame_image() -> image::DynamicImage {
     image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(96, 64, |x, y| {
         if y < 32 { image::Rgb([90 + (x / 3) as u8, 110, 150]) } else { image::Rgb([40 + (x / 4) as u8, 38, 30]) }
     }))
@@ -78,7 +78,22 @@ fn edit_tools() -> crate::pipeline::edit::EditTools<'static> {
     }
 }
 
-fn tools() -> Tools<'static> {
+/// Two-photo tools that answer nothing: every block refuses as unbuilt,
+/// every stack is compatible, and a bench photo's picture is the frame.
+pub(super) fn pair_tools() -> super::run::pair::PairTools<'static> {
+    super::run::pair::PairTools {
+        measure: Box::new(|_| Err(crate::pair::Refusal::not_built("align").into())),
+        composite: Box::new(|_| Err(crate::pair::Refusal::not_built("composite").into())),
+        stack_check: Box::new(|_, _, _| Ok(())),
+        picture: Box::new(|_| {
+            let mut out = Vec::new();
+            frame_image().to_rgb8().write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg)?;
+            Ok(out)
+        }),
+    }
+}
+
+pub(super) fn tools() -> Tools<'static> {
     Tools {
         frame: Box::new(|_, r| {
             let mut out = Vec::new();
@@ -87,6 +102,7 @@ fn tools() -> Tools<'static> {
         }),
         start: Box::new(|_| Ok(EditRecipe::default())),
         edit: edit_tools(),
+        pair: pair_tools(),
         sink: crate::diag::silent(),
     }
 }
@@ -98,7 +114,9 @@ fn every_step() -> Vec<Step> {
         Step::Set { values: vec![SetValue { control: "sharpening".into(), value: 40.0 }] },
         Step::Frame { crop: Some(Region { left: 0.1, top: 0.1, right: 0.9, bottom: 0.9 }), aspect: None, straighten_deg: Some(1.5), turn: Some(-1) },
         Step::Denoise {},
-        Step::Stack { kind: StackWord::Hdr, frames: vec!["B".into()] },
+        Step::Stack { kind: StackWord::Hdr, frames: vec!["B".into()], tripod: true },
+        Step::Measure { other: "B".into(), areas: vec![Area::Sky, Area::Ground] },
+        Step::Composite { other: "B".into(), area: Area::Ground, light: true, grain: true, dehaze: false },
         Step::Heal { auto: true },
         Step::Fill { target: FillTarget::Box, prompt: None },
         Step::Reimagine { prompt: "as a film still".into() },
@@ -177,12 +195,14 @@ fn the_reply_parser_refuses_unknown_steps_controls_and_out_of_range_values() {
 #[test]
 fn every_step_has_its_weight_decided() {
     use Weight::{Confirm, Direct};
-    let table: [(&str, Weight); 15] = [
+    let table: [(&str, Weight); 17] = [
         ("adjust", Direct),
         ("set", Direct),
         ("frame", Direct),
         ("denoise", Confirm),
         ("stack", Confirm),
+        ("measure", Direct),
+        ("composite", Confirm),
         ("heal", Confirm),
         ("fill", Confirm),
         ("reimagine", Confirm),
@@ -202,6 +222,10 @@ fn every_step_has_its_weight_decided() {
     let refine = Step::Adjust { direction: "warmer".into(), from: Start::Current, refine: true };
     assert_eq!(refine.weight(), Confirm);
     assert_eq!(refine.paid_calls_at_most().analysis, crate::pipeline::EDIT_MAX_CALLS as u64);
+    // The two-photo steps run on this computer: no paid call either way.
+    for step in every_step().iter().filter(|s| matches!(s, Step::Measure { .. } | Step::Composite { .. } | Step::Stack { .. })) {
+        assert_eq!(step.paid_calls_at_most(), Spend::default(), "{}", step.name());
+    }
 }
 
 /// The transcript keeps the newest lines within its bound and says what it

@@ -218,6 +218,7 @@ pub(crate) fn step_words(lang: Lang, step: &Step) -> String {
         Step::Frame { .. } => tr(lang, "Change the framing").into(),
         Step::Denoise {} => tr(lang, "Remove the noise with AI, into a new version card").into(),
         Step::Stack { frames, .. } => trf(lang, "Merge this photo with {frames} into a new version card", &[("frames", &frames.join(", "))]),
+        Step::Measure { .. } | Step::Composite { .. } => step.name().to_string(),
         Step::Heal { auto: true } => tr(lang, "Find and heal spots").into(),
         Step::Heal { auto: false } => tr(lang, "Heal the area in the box").into(),
         Step::Fill { prompt: Some(p), .. } if !p.trim().is_empty() => trf(lang, "Have the image model redraw an area: “{words}”", &[("words", p)]),
@@ -417,7 +418,8 @@ impl AutoShadeApp {
                 self.start_ai_denoise();
                 self.ws_started(Await::Retouched(self.gen_epoch))
             }
-            Step::Stack { kind, frames } => {
+            Step::Measure { .. } | Step::Composite { .. } => refused(step.name()),
+            Step::Stack { kind, frames, tripod } => {
                 let mut extra = Vec::new();
                 for f in frames {
                     let want = f.trim().to_uppercase();
@@ -429,7 +431,7 @@ impl AutoShadeApp {
                     }
                 }
                 let kind = kind.kind();
-                self.ws_with(|a| &mut a.stack_tripod, false, |a| a.ws_with(|a| &mut a.stack_kind, kind, |a| a.start_stack(extra)));
+                self.ws_with(|a| &mut a.stack_tripod, *tripod, |a| a.ws_with(|a| &mut a.stack_kind, kind, |a| a.start_stack(extra)));
                 self.ws_started(Await::Retouched(self.gen_epoch))
             }
             Step::Heal { auto: true } => {

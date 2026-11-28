@@ -19,13 +19,17 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Context, Result};
 use serde_json::json;
 
-use super::{english, keys, plan, BenchPhoto, Cancel, FillTarget, Format, Ledger, Outcome, Region, Reply, Spend, Start, Step, Transcript, View, Weight, TURN_MAX_PLANNER_CALLS};
+use super::{english, keys, plan_with, BenchPhoto, Cancel, Cause, FillTarget, Format, Ledger, Outcome, PictureCache, Region, Reply, Spend, Start, Step, Transcript, View, Weight, TURN_MAX_PLANNER_CALLS};
 use crate::advisor::AdvisorError;
 use crate::config::Config;
 use crate::pipeline::edit::EditTools;
 use crate::pipeline::{GradeRequest, Guide};
 use crate::rationale::Note;
 use crate::recipe::EditRecipe;
+
+#[path = "run_pair.rs"]
+pub mod pair;
+use pair::Again;
 
 /// One card of the session's strip: its name, its develop, and the master
 /// its pixels come from (`None`: the photograph itself).
@@ -50,6 +54,8 @@ pub struct Tools<'a> {
     pub start: StartFn<'a>,
     /// The AI edit's own tools (`adjust`).
     pub edit: EditTools<'a>,
+    /// The two-photo steps' tools.
+    pub pair: pair::PairTools<'a>,
     pub sink: &'a dyn crate::diag::Sink,
 }
 
@@ -60,6 +66,7 @@ impl<'a> Tools<'a> {
             frame: Box::new(move |src, r| jpeg(&frame_of(src, r, sink)?)),
             start: Box::new(|raw| crate::pipeline::fit_source(raw).map(|(_, r)| r)),
             edit: EditTools::production(cfg, sink),
+            pair: pair::PairTools::production(cfg, sink),
             sink,
         }
     }
@@ -85,6 +92,8 @@ pub struct Turn {
     pub replies: Vec<Reply>,
     /// Every step run, with how it ended.
     pub ran: Vec<(Step, Outcome)>,
+    /// The reply each step of `ran` came from, an index into `replies`.
+    pub ran_reply: Vec<usize>,
     /// The CONFIRM steps (and those after them) shown and not run.
     pub waiting: Vec<Step>,
     /// The program's closing line(s) to the user.
@@ -111,13 +120,11 @@ pub struct Session {
     pub transcript: Transcript,
     /// This conversation's requests.
     pub ledger: Ledger,
+    /// The steps the last message left waiting ([`super::typed_continue`]).
+    held: Vec<Step>,
+    pictures: PictureCache,
     undo: Vec<(Vec<Card>, usize)>,
     redo: Vec<(Vec<Card>, usize)>,
-}
-
-/// "A", "B", … for bench position `i` (0 is the photograph itself).
-fn label(i: usize) -> String {
-    char::from(b'A' + (i.min(25) as u8)).to_string()
 }
 
 /// What the planner is told of each bench photo: its label, kind and size.
@@ -125,7 +132,7 @@ fn bench_photos(photo: &Path, bench: &[PathBuf]) -> Vec<BenchPhoto> {
     std::iter::once(photo)
         .chain(bench.iter().map(PathBuf::as_path))
         .enumerate()
-        .map(|(i, p)| BenchPhoto::of(label(i), p))
+        .map(|(i, p)| BenchPhoto::of(super::bench_letter(i), p))
         .collect()
 }
 
@@ -171,6 +178,8 @@ impl Session {
             language: "English".into(),
             transcript: Transcript::new(),
             ledger: Ledger::new(),
+            held: Vec::new(),
+            pictures: PictureCache::default(),
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -201,9 +210,10 @@ impl Session {
 
     /// One user message, the turn loop of contract §1: the planner, the
     /// steps it asks for in order — DIRECT ones at once, CONFIRM ones (and
-    /// everything after the first) only with `yes` — and the planner again
-    /// only when a step fails or its reply could not be used, at most
-    /// [`TURN_MAX_PLANNER_CALLS`] times. The closing line is the program's,
+    /// everything after the first) only with `yes` or a typed continue
+    /// ([`super::typed_continue`]) — and the planner again when a step
+    /// fails, its reply could not be used, or a `measure` ended the reply,
+    /// at most [`TURN_MAX_PLANNER_CALLS`] times. The closing line is the program's,
     /// from the outcomes. `cancel` stops it before the next model call or
     /// step and kills a running child.
     pub fn turn(&mut self, cfg: &Config, tools: &Tools<'_>, user_text: &str, yes: bool, cancel: &Cancel) -> Turn {
@@ -217,10 +227,11 @@ impl Session {
     fn turn_inner(&mut self, cfg: &Config, tools: &Tools<'_>, user_text: &str, yes: bool, cancel: &Cancel) -> Turn {
         let mut turn = Turn::default();
         let message = user_text.trim().to_string();
-        let mut replan = false;
+        let held = std::mem::take(&mut self.held);
+        let mut again: Option<Again> = None;
         loop {
             if turn.planner_calls >= TURN_MAX_PLANNER_CALLS {
-                if replan {
+                if again.is_some() {
                     turn.closing.push(english(&note(keys::CALLS_USED_UP, Vec::new())));
                 }
                 break;
@@ -231,7 +242,12 @@ impl Session {
             }
             // The first call reads the message as new; a re-plan reads it,
             // and what came of it, in the conversation.
-            let asked = self.ask_planner(cfg, tools, if turn.planner_calls == 0 { &message } else { "" }, cancel);
+            let (cause, map) = match again.take() {
+                _ if turn.planner_calls == 0 => (Cause::New(&message), None),
+                Some(Again::Measured(map)) => (Cause::Measured, map),
+                _ => (Cause::Failed, None),
+            };
+            let asked = self.ask_planner(cfg, tools, cause, map, cancel);
             if turn.planner_calls == 0 {
                 self.transcript.user(&message);
             }
@@ -249,7 +265,7 @@ impl Session {
                     let o = refused(crate::advisor::BoundedUntrustedText::diagnostic(&e.to_string(), &[]).into_string());
                     self.transcript.said(&english(&o.note));
                     turn.closing.push(english(&o.note));
-                    replan = true;
+                    again = Some(Again::Failed);
                     continue;
                 }
                 Err(e) => {
@@ -261,41 +277,43 @@ impl Session {
             turn.planner_calls += 1;
             self.transcript.reply(&reply);
             let steps = reply.steps.clone();
+            let confirmed = super::typed_continue(&held, &steps);
             turn.replies.push(reply);
-            replan = false;
             for (i, step) in steps.iter().enumerate() {
                 if cancel.is_cancelled() {
                     turn.stopped = true;
                     break;
                 }
-                if step.weight() == Weight::Confirm && !yes {
-                    turn.waiting = steps[i..].to_vec();
-                    self.transcript.waiting(&turn.waiting);
-                    break;
-                }
-                let o = self.execute(cfg, tools, step);
-                if o.note.key == keys::STOPPED {
-                    turn.stopped = true;
-                }
+                let o = match self.preflight(tools, step) {
+                    Some(refused) => refused,
+                    None if step.weight() == Weight::Confirm && !yes && i >= confirmed => {
+                        turn.waiting = steps[i..].to_vec();
+                        self.transcript.waiting(&turn.waiting);
+                        break;
+                    }
+                    None => self.execute(cfg, tools, step),
+                };
+                turn.stopped = o.note.key == keys::STOPPED;
                 self.transcript.outcome(step, &o);
-                let ok = o.ok;
+                again = if o.ok { Again::after(step, &o) } else { Some(Again::Failed) };
                 turn.ran.push((step.clone(), o));
-                if turn.stopped {
-                    break;
-                }
-                if !ok {
-                    replan = true;
+                turn.ran_reply.push(turn.replies.len() - 1);
+                if turn.stopped || again.is_some() {
+                    // A measure ends its reply: what came after it is said, not run.
+                    if matches!(again, Some(Again::Measured(_))) {
+                        self.transcript.dropped(&steps[i + 1..]);
+                    }
                     break;
                 }
             }
-            if !replan || turn.stopped {
+            if again.is_none() || turn.stopped {
                 break;
             }
         }
         if turn.stopped {
             turn.closing.push(english(&note(keys::STOPPED, Vec::new())));
         }
-        let mut lines: Vec<String> = turn.ran.iter().map(|(_, o)| english(&o.note)).collect();
+        let mut lines: Vec<String> = turn.ran.iter().flat_map(|(_, o)| std::iter::once(&o.note).chain(&o.caveats).map(english)).collect();
         if !turn.waiting.is_empty() {
             let names: Vec<&str> = turn.waiting.iter().map(Step::name).collect();
             lines.push(english(&note(keys::WAITING, vec![("steps", names.join(", "))])));
@@ -305,12 +323,14 @@ impl Session {
         for l in &turn.closing {
             self.transcript.said(l);
         }
+        self.held = turn.waiting.clone();
         turn
     }
 
-    fn ask_planner(&self, cfg: &Config, tools: &Tools<'_>, message: &str, cancel: &Cancel) -> Result<Reply, AdvisorError> {
+    fn ask_planner(&mut self, cfg: &Config, tools: &Tools<'_>, cause: Cause<'_>, map: Option<(String, Vec<u8>)>, cancel: &Cancel) -> Result<Reply, AdvisorError> {
+        let first = matches!(cause, Cause::New(_));
+        let pictures = self.planner_pictures(tools, first, map).map_err(|e| AdvisorError::Missing(format!("the picture for the planner ({e})")))?;
         let card = self.card();
-        let frame = (tools.frame)(&self.source(), &card.recipe).map_err(|e| AdvisorError::Missing(format!("the picture for the planner ({e})")))?;
         let cards: Vec<String> = self.cards.iter().map(|c| c.name.clone()).collect();
         let view = View {
             language: &self.language,
@@ -323,7 +343,7 @@ impl Session {
             undo: self.undo.len(),
             redo: self.redo.len(),
         };
-        plan(cfg, &view, &self.transcript, message, &[frame], cancel)
+        plan_with(cfg, &view, &self.transcript, cause, &pictures, cancel)
     }
 
     /// Run one step; never panics, never fails the turn: what went wrong is
@@ -342,7 +362,7 @@ impl Session {
     }
 
     fn execute_inner(&mut self, cfg: &Config, tools: &Tools<'_>, step: &Step) -> Result<Outcome> {
-        if let Some(why) = step.refusal() {
+        if let Some(why) = self.bench_refusal(step) {
             return Ok(refused(why));
         }
         let part = crate::pipeline::photo_base_part(&self.photo);
@@ -417,25 +437,26 @@ impl Session {
                 let card = self.add_card("Denoised", EditRecipe::default(), Some(out.clone()), false);
                 Ok(Outcome::done(note(keys::DENOISED, vec![("card", card.clone())]), json!({"master": out})).with_card(card))
             }
-            Step::Stack { kind, frames } => {
+            Step::Stack { kind, frames, tripod } => {
                 let mut inputs = vec![self.photo.clone()];
                 for f in frames {
-                    let i = (f.trim().bytes().next().unwrap_or(b'?').to_ascii_uppercase()).wrapping_sub(b'A') as usize;
-                    match self.bench.get(i.wrapping_sub(1)) {
-                        Some(p) if i >= 1 && f.trim().len() == 1 => inputs.push(p.clone()),
-                        _ => return Ok(refused(format!("\"{}\" is not a photo on the bench", f.chars().take(8).collect::<String>()))),
+                    match self.other_path(f) {
+                        Ok(p) => inputs.push(p),
+                        Err(why) => return Ok(refused(why)),
                     }
                 }
                 let out = crate::pipeline::claim_numbered(&crate::pipeline::default_out(&self.photo, crate::store::STACK_MASTER_TAG, "tif"))?;
-                let opts = crate::stack::merge::MergeOptions { kind: kind.kind(), align: Some(crate::stack::align::AlignParams::DEFAULT) };
+                // A tripod's frames are registered already: no alignment.
+                let opts = crate::stack::merge::MergeOptions { kind: kind.kind(), align: (!tripod).then_some(crate::stack::align::AlignParams::DEFAULT) };
                 let done = crate::stack::stack_files(&inputs, &part, &opts, None, &out)?;
                 let card = self.add_card("Stacked", EditRecipe::default(), Some(out.clone()), false);
                 Ok(Outcome::done(
                     note(keys::STACKED, vec![("frames", inputs.len().to_string()), ("card", card.clone())]),
-                    json!({"master": out, "uncovered": done.merged.uncovered, "headroom_ev": done.merged.headroom_ev}),
+                    json!({"master": out, "travel": done.merged.travel, "uncovered": done.merged.uncovered, "headroom_ev": done.merged.headroom_ev}),
                 )
                 .with_card(card))
             }
+            Step::Measure { .. } | Step::Composite { .. } => self.pair_step(tools, step),
             Step::Heal { auto } => {
                 let src = self.source();
                 let mask = if *auto {
@@ -635,7 +656,7 @@ pub fn cli(cfg: &Config, tools: &Tools<'_>, args: &Args<'_>, out: &mut dyn std::
     for (k, said) in args.says.iter().enumerate() {
         writeln!(out, "you: {said}")?;
         let turn = s.turn(cfg, tools, said, args.yes, &cancel);
-        for r in &turn.replies {
+        for (ri, r) in turn.replies.iter().enumerate() {
             if !r.say.is_empty() {
                 writeln!(out, "workshop: {}", r.say)?;
             }
@@ -648,9 +669,10 @@ pub fn cli(cfg: &Config, tools: &Tools<'_>, args: &Args<'_>, out: &mut dyn std::
             for st in &r.steps {
                 writeln!(out, "  step {} [{}] {}", st.name(), if st.weight() == Weight::Direct { "direct" } else { "confirm" }, serde_json::to_string(st)?)?;
             }
-        }
-        for (st, o) in &turn.ran {
-            writeln!(out, "  ran {}: {} — {}", st.name(), if o.ok { "ok" } else { "failed" }, english(&o.note))?;
+            // What this reply's steps came to, before the next reply speaks.
+            for ((st, o), _) in turn.ran.iter().zip(&turn.ran_reply).filter(|(_, k)| **k == ri) {
+                pair::print_ran(out, args.photo, st, o)?;
+            }
         }
         if !turn.waiting.is_empty() {
             let calls = turn.waiting.iter().fold(Spend::default(), |a, st| {

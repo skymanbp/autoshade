@@ -94,7 +94,14 @@ grain and the like), each from the list of CONTROLS.\n\
 - stack: merges this photograph with other photographs on the bench, named by their labels in \
 frames: hdr (an exposure bracket into one frame that holds the whole range), fuse (a bracket \
 blended), focus (a focus sweep sharp throughout), noise (repeated frames into one with less \
-noise).\n\
+noise); tripod true when the frames were taken from a tripod and need no aligning.\n\
+- measure: puts the bench photo named in other onto this photograph and measures how well each \
+of areas (all, sky, ground, subject, box) lines up and where the two disagree, for when the \
+photographer wants something of another photograph; it ends your reply, and its numbers and a \
+map of the disagreement come back to you before anything after it runs.\n\
+- composite: puts area of the bench photo named in other into this photograph as a new card, \
+with its light, grain and haze matched to this photograph where light, grain and dehaze are \
+true, for when the photographer wants that part of this photograph taken from the other.\n\
 - heal: removes spots and blemishes; auto true finds them itself, false heals the box the \
 photographer drew.\n\
 - fill: the image model regenerates a region — target box (the box the photographer drew), \
@@ -112,9 +119,63 @@ something these steps can do, say so in cannot, plainly, and offer the nearest t
 do. say is written to the photographer in plain words, without control names or technical \
 terms: what you are going to do, or your answer.";
 
+/// Why the planner is called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause<'a> {
+    /// The photographer's new message.
+    New(&'a str),
+    /// A step for the last message failed, or the reply to it could not be
+    /// used; the transcript says how.
+    Failed,
+    /// The reply's `measure` step ran; the transcript holds its numbers.
+    Measured,
+}
+
+/// The long edge of a bench photo's picture for the planner, px.
+pub const BENCH_PICTURE_EDGE: u32 = 1024;
+
+/// The captions of the planner's pictures, the PROGRAM's words: the request
+/// reads "IMAGE n is <caption>." for the n-th picture.
+pub mod caption {
+    /// The active card's rendition (always the first picture).
+    pub const CANVAS: &str = "the photograph as the active card shows it now";
+    /// The photograph as it opened.
+    pub const OPENED: &str = "the photograph as it opened";
+
+    /// Bench photo `label` as it opened.
+    pub fn bench(label: &str) -> String {
+        format!("bench photo {label} as it opened")
+    }
+
+    /// A measure's map of `canvas` and `other`.
+    pub fn map(canvas: &str, other: &str) -> String {
+        format!(
+            "the map of where {canvas} and {other} disagree, on {canvas} shown grey: red where {other} sees it from another \
+             viewpoint, yellow where it is lit differently, blue where the content itself differs"
+        )
+    }
+}
+
+/// The bench photos' pictures for the planner, made once per photo and kept
+/// by path.
+#[derive(Debug, Default, Clone)]
+pub struct PictureCache(std::collections::HashMap<std::path::PathBuf, Vec<u8>>);
+
+impl PictureCache {
+    /// The picture of `path`, made by `make` the first time it is asked for.
+    pub fn get(&mut self, path: &std::path::Path, make: impl FnOnce(&std::path::Path) -> anyhow::Result<Vec<u8>>) -> anyhow::Result<Vec<u8>> {
+        if let Some(j) = self.0.get(path) {
+            return Ok(j.clone());
+        }
+        let j = make(path)?;
+        self.0.insert(path.to_path_buf(), j.clone());
+        Ok(j)
+    }
+}
+
 /// The planner's request: the state, the controls `set` may change, the
-/// conversation, the pictures and the new message.
-fn request(view: &View<'_>, transcript: &Transcript, user_text: &str, frames: &[Vec<u8>]) -> VisionRequest {
+/// conversation, the captioned pictures and why it is called.
+fn request(view: &View<'_>, transcript: &Transcript, cause: Cause<'_>, pictures: &[(String, Vec<u8>)]) -> VisionRequest {
     let (controls, masks) = crate::advisor::controls_text::describe(view.recipe);
     let bench = view
         .bench
@@ -145,21 +206,24 @@ fn request(view: &View<'_>, transcript: &Transcript, user_text: &str, frames: &[
     if !transcript.is_empty() {
         text.push_str(&format!("\nTHE CONVERSATION SO FAR\n{}\n", transcript.render(TRANSCRIPT_MAX_BYTES)));
     }
-    text.push_str("\nIMAGE 1 is the photograph as the active card shows it now.");
-    if frames.len() > 1 {
-        text.push_str(" IMAGE 2 is the photograph as it opened.");
+    let captions: Vec<String> = pictures.iter().enumerate().map(|(i, (c, _))| format!("IMAGE {} is {c}.", i + 1)).collect();
+    if !captions.is_empty() {
+        text.push_str(&format!("\n{}", captions.join(" ")));
     }
-    if user_text.trim().is_empty() {
-        text.push_str(
+    match cause {
+        Cause::New(user_text) => text.push_str(&format!("\n\nTHE PHOTOGRAPHER NOW SAYS\n{}", user_text.trim())),
+        Cause::Failed => text.push_str(
             "\n\nA step for the photographer's last message failed, or your reply to it could not be used; the \
              conversation says how. Answer that message again: take another route, or tell them.",
-        );
-    } else {
-        text.push_str(&format!("\n\nTHE PHOTOGRAPHER NOW SAYS\n{}", user_text.trim()));
+        ),
+        Cause::Measured => text.push_str(
+            "\n\nThe measure step of your last reply ran; the conversation has its numbers. Answer the photographer's \
+             last message again with them: the steps to run now, or what to tell them.",
+        ),
     }
-    let frames = frames
+    let frames = pictures
         .iter()
-        .map(|j| VisionFrame { b64: base64::engine::general_purpose::STANDARD.encode(j), detail: "high" })
+        .map(|(_, j)| VisionFrame { b64: base64::engine::general_purpose::STANDARD.encode(j), detail: "high" })
         .collect();
     VisionRequest { system: Some(SYSTEM.to_string()), instruction: text, frames, schema: Some(("workshop_reply", reply_schema())) }
 }
@@ -202,18 +266,34 @@ pub fn parse_reply(text: &str, secrets: &[&str]) -> Result<Reply, AdvisorError> 
     Ok(Reply { say, steps, ask: words("ask")?, cannot: words("cannot")? })
 }
 
-/// ONE planner call on the analysis role (contract §4). `user_text` is the
-/// photographer's new message; empty, the call is a RE-PLAN of the
-/// conversation's last message after a step of it failed (the transcript
-/// says how). `frames` are JPEGs
-/// at the advisor's preview edge: IMAGE 1 the active card's rendition, IMAGE
-/// 2 (optional) the photograph as it opened. Nothing starts once `cancel` is
-/// raised, and the call watches it while it runs.
+/// ONE planner call on the analysis role (contract §4), the phase-1 form.
+/// `user_text` is the photographer's new message; empty, the call is a
+/// RE-PLAN after a failure ([`Cause::Failed`]). `frames` are JPEGs at the
+/// advisor's preview edge: IMAGE 1 the active card's rendition, IMAGE 2
+/// (optional) the photograph as it opened. [`plan_with`] is the whole form.
 pub fn plan(cfg: &Config, view: &View<'_>, transcript: &Transcript, user_text: &str, frames: &[Vec<u8>], cancel: &Cancel) -> Result<Reply, AdvisorError> {
+    let cause = if user_text.trim().is_empty() { Cause::Failed } else { Cause::New(user_text) };
+    let pictures: Vec<(String, Vec<u8>)> = frames.iter().zip([caption::CANVAS, caption::OPENED]).map(|(j, c)| (c.to_string(), j.clone())).collect();
+    plan_with(cfg, view, transcript, cause, &pictures, cancel)
+}
+
+/// ONE planner call on the analysis role, for `cause`. `pictures` are
+/// JPEGs, each with the program's caption ([`caption`]), the active card's
+/// rendition first; the request numbers them IMAGE 1, 2, … in this order.
+/// Nothing starts once `cancel` is raised, and the call watches it while it
+/// runs.
+pub fn plan_with(
+    cfg: &Config,
+    view: &View<'_>,
+    transcript: &Transcript,
+    cause: Cause<'_>,
+    pictures: &[(String, Vec<u8>)],
+    cancel: &Cancel,
+) -> Result<Reply, AdvisorError> {
     cancel.scope(|| {
         cancel.check()?;
         let role = AnalysisRole::from_config(cfg)?;
-        let req = request(view, transcript, user_text, frames);
+        let req = request(view, transcript, cause, pictures);
         let text = role.vision(&req, crate::advisor::PROPOSE_TIMEOUT_SECS, "could not locate structured output in the workshop reply")?;
         parse_reply(&text, &role.secrets())
     })
@@ -221,6 +301,6 @@ pub fn plan(cfg: &Config, view: &View<'_>, transcript: &Transcript, user_text: &
 
 #[cfg(test)]
 pub(crate) fn request_text(view: &View<'_>, transcript: &Transcript, user_text: &str) -> (String, String) {
-    let r = request(view, transcript, user_text, &[]);
+    let r = request(view, transcript, Cause::New(user_text), &[]);
     (r.system.unwrap_or_default(), r.instruction)
 }

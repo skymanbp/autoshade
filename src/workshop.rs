@@ -40,7 +40,7 @@ use crate::rationale::Note;
 
 #[path = "workshop/step.rs"]
 mod step;
-pub use step::{reply_schema, step_schema, FillTarget, Format, Region, SetValue, StackWord, Start, Step, Weight, MAX_HISTORY_STEPS, STEP_NAMES};
+pub use step::{reply_schema, step_schema, Area, FillTarget, Format, Region, SetValue, StackWord, Start, Step, Weight, MAX_HISTORY_STEPS, STEP_NAMES};
 
 #[path = "workshop/transcript.rs"]
 mod transcript;
@@ -48,7 +48,7 @@ pub use transcript::{Transcript, TRANSCRIPT_MAX_BYTES};
 
 #[path = "workshop/plan.rs"]
 mod planner;
-pub use planner::{parse_reply, plan, BenchPhoto, Reply, View};
+pub use planner::{caption, parse_reply, plan, plan_with, BenchPhoto, Cause, PictureCache, Reply, View, BENCH_PICTURE_EDGE};
 
 #[path = "workshop/run.rs"]
 pub mod run;
@@ -69,21 +69,77 @@ pub struct Outcome {
     pub note: Note,
     pub facts: serde_json::Value,
     pub new_card: Option<String>,
+    /// Lines the PROGRAM says itself after the note, each a key of [`keys`]
+    /// filled from measured numbers only — never the model's words.
+    pub caveats: Vec<Note>,
+    /// The step ends its reply: the steps after it do not run and the
+    /// planner is asked again with what it measured (`measure`).
+    pub replan: bool,
+    /// A picture of what the step found, a JPEG (`measure`: the map of where
+    /// the two photos disagree).
+    pub preview: Option<Vec<u8>>,
 }
 
 impl Outcome {
     pub fn done(note: Note, facts: serde_json::Value) -> Self {
-        Self { ok: true, note, facts, new_card: None }
+        Self { ok: true, note, facts, new_card: None, caveats: Vec::new(), replan: false, preview: None }
     }
 
     pub fn failed(note: Note) -> Self {
-        Self { ok: false, note, facts: serde_json::Value::Null, new_card: None }
+        Self { ok: false, note, facts: serde_json::Value::Null, new_card: None, caveats: Vec::new(), replan: false, preview: None }
     }
 
     pub fn with_card(mut self, name: impl Into<String>) -> Self {
         self.new_card = Some(name.into());
         self
     }
+
+    pub fn with_caveats(mut self, caveats: Vec<Note>) -> Self {
+        self.caveats = caveats;
+        self
+    }
+
+    /// The outcome of a step that ends its reply, with its picture.
+    pub fn ending_reply(mut self, preview: Option<Vec<u8>>) -> Self {
+        self.replan = true;
+        self.preview = preview;
+        self
+    }
+}
+
+/// The label of bench position `i`: "A", "B", … "Z", then "A2", "B2", ….
+/// The one rule every step that names a bench photo is resolved through.
+pub fn bench_letter(i: usize) -> String {
+    let c = char::from(b'A' + (i % 26) as u8);
+    match i / 26 {
+        0 => c.to_string(),
+        k => format!("{c}{}", k + 1),
+    }
+}
+
+/// The bench position `label` names under [`bench_letter`] (any case,
+/// trimmed), or `None`.
+pub fn bench_index(label: &str) -> Option<usize> {
+    let want = label.trim().to_uppercase();
+    let mut chars = want.chars();
+    let c = chars.next().filter(char::is_ascii_uppercase)?;
+    let rest = chars.as_str();
+    let round = if rest.is_empty() { 0 } else { rest.parse::<usize>().ok().filter(|k| *k >= 2)? - 1 };
+    let i = round * 26 + (c as u8 - b'A') as usize;
+    (bench_letter(i) == want).then_some(i)
+}
+
+/// Decision 1 of phase 2, a typed "continue". A plan is waiting (`held`),
+/// and the reply to the user's next message starts with exactly the held
+/// steps again, unchanged: those steps count as CONFIRMED — but only when
+/// none of them can make a paid call ([`Step::paid_calls_at_most`]).
+/// Anything that can spend still needs the explicit confirmation (the
+/// window's button, the CLI's `--yes`). Steps the reply adds after the held
+/// ones keep their own weights. Returns how many leading steps of `reply`
+/// count as confirmed: `held.len()`, or 0.
+pub fn typed_continue(held: &[Step], reply: &[Step]) -> usize {
+    let unpaid = held.iter().all(|s| s.paid_calls_at_most().total() == 0);
+    if !held.is_empty() && unpaid && reply.starts_with(held) { held.len() } else { 0 }
 }
 
 /// The keys of the workshop's lines to the user. Each takes the arguments
@@ -118,6 +174,27 @@ pub mod keys {
     pub const REFUSED: &str = "workshop.refused";
     pub const STOPPED: &str = "workshop.stopped";
     pub const CALLS_USED_UP: &str = "workshop.calls_used_up";
+    /// A measure ran: args `other`, `regions` (each area's fit in words),
+    /// `ev`.
+    pub const PAIR_MEASURED: &str = "workshop.pair_measured";
+    /// An area lines up in outline only or not at all: `other`, `area`.
+    pub const PAIR_NO_TEXTURE: &str = "workshop.pair_no_texture";
+    /// Part of an area is seen from another viewpoint: `other`, `area`,
+    /// `share` (per cent of the area).
+    pub const CANNOT_VIEWPOINT: &str = "workshop.cannot_viewpoint";
+    /// Part of an area is lit differently: `other`, `area`, `share`.
+    pub const CANNOT_LIGHT: &str = "workshop.cannot_light";
+    /// Part of an area lies outside the other photo: `other`, `area`,
+    /// `share`.
+    pub const PAIR_UNCOVERED: &str = "workshop.pair_uncovered";
+    /// A composite landed: `other`, `area`, `card`, `share` (per cent of
+    /// the frame).
+    pub const COMPOSITED: &str = "workshop.composited";
+    /// The grain was matched: `area`, `before`, `after` (ratios to the
+    /// surround's grain).
+    pub const GRAIN_MATCHED: &str = "workshop.grain_matched";
+    /// Haze was taken off: `area`, `removed` (per cent of full light).
+    pub const DEHAZED: &str = "workshop.dehazed";
 }
 
 /// The English of a workshop note (the CLI's; the window translates the key).
@@ -149,6 +226,16 @@ pub fn english(n: &Note) -> String {
         keys::REFUSED => format!("That cannot be done as asked: {}.", a("why")),
         keys::STOPPED => "Stopped.".into(),
         keys::CALLS_USED_UP => "I stopped here: this message used all the calls it may make.".into(),
+        keys::PAIR_MEASURED => format!("Measured photo {} on this one: {}; the exposures differ by {} EV.", a("other"), a("regions"), a("ev")),
+        keys::PAIR_NO_TEXTURE => {
+            format!("The {} of photo {} does not line up pixel for pixel, so its detail cannot be borrowed; it can only be put in whole.", a("area"), a("other"))
+        }
+        keys::CANNOT_VIEWPOINT => format!("About {} % of the {} is seen from another viewpoint in photo {}; no step can undo that.", a("share"), a("area"), a("other")),
+        keys::CANNOT_LIGHT => format!("About {} % of the {} is lit differently in photo {}; matching the light cannot fully fix that.", a("share"), a("area"), a("other")),
+        keys::PAIR_UNCOVERED => format!("{} % of the {} lies outside photo {} and keeps this photo's pixels.", a("share"), a("area"), a("other")),
+        keys::COMPOSITED => format!("Put the {} of photo {} into a new card, \"{}\" ({} % of the frame).", a("area"), a("other"), a("card"), a("share")),
+        keys::GRAIN_MATCHED => format!("The grain of the {} now matches its surroundings ({}x before, {}x after).", a("area"), a("before"), a("after")),
+        keys::DEHAZED => format!("Haze taken off the {}: {} % of full light removed.", a("area"), a("removed")),
         other => other.to_string(),
     }
 }
@@ -184,3 +271,7 @@ pub fn parse_aspect(s: &str) -> Option<f32> {
 #[cfg(test)]
 #[path = "workshop/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "workshop/tests_pair.rs"]
+mod tests_pair;

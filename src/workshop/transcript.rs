@@ -16,6 +16,7 @@ enum Line {
     Said(String),
     Ran { step: String, ok: bool, note: String, facts: String },
     Waiting(Vec<String>),
+    Dropped(Vec<String>),
 }
 
 /// The conversation so far.
@@ -68,10 +69,20 @@ impl Transcript {
         }
     }
 
-    /// One step and how it ended.
+    /// One step and how it ended: its note, the program's own lines after
+    /// it, and its facts.
     pub fn outcome(&mut self, step: &Step, o: &Outcome) {
         let facts = if o.facts.is_null() { String::new() } else { cut(&o.facts.to_string(), LINE_MAX_BYTES) };
-        self.lines.push(Line::Ran { step: cut(&step_words(step), LINE_MAX_BYTES), ok: o.ok, note: english(&o.note), facts });
+        let note = std::iter::once(&o.note).chain(&o.caveats).map(english).collect::<Vec<_>>().join(" ");
+        self.lines.push(Line::Ran { step: cut(&step_words(step), LINE_MAX_BYTES), ok: o.ok, note: cut(&note, LINE_MAX_BYTES), facts });
+    }
+
+    /// Steps of a reply that did not run because a step before them ended
+    /// the reply (a `measure`).
+    pub fn dropped(&mut self, steps: &[Step]) {
+        if !steps.is_empty() {
+            self.lines.push(Line::Dropped(steps.iter().map(|s| cut(&step_words(s), LINE_MAX_BYTES)).collect()));
+        }
     }
 
     /// Steps shown to the user and waiting for a confirmation.
@@ -95,6 +106,7 @@ impl Transcript {
                 if facts.is_empty() { format!("step {step}: {end} — {note}") } else { format!("step {step}: {end} — {note} {facts}") }
             }
             Line::Waiting(s) => format!("waiting for the user to confirm: {}", s.join(", ")),
+            Line::Dropped(s) => format!("not run, the reply ended at its measure: {}", s.join(", ")),
         };
         // Room kept for the left-out marker, so the whole stays within `max`.
         let budget = max.saturating_sub(48);

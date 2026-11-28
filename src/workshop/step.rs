@@ -5,6 +5,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+pub use crate::pair::Area;
+
 /// How a step runs: at once (undo covers it), or shown as a plan first and
 /// run only after the user confirms (it spends a paid call, is slow, or
 /// writes a new master).
@@ -115,8 +117,16 @@ pub enum Step {
     Frame { crop: Option<Region>, aspect: Option<String>, straighten_deg: Option<f32>, turn: Option<i8> },
     /// AI denoise into a new master.
     Denoise {},
-    /// One of the four stacks with other bench photos (by label: "B", "C").
-    Stack { kind: StackWord, frames: Vec<String> },
+    /// One of the four stacks with other bench photos (by label: "B", "C");
+    /// `tripod`: the frames are registered already and are not aligned.
+    Stack { kind: StackWord, frames: Vec<String>, tripod: bool },
+    /// Put bench photo `other` on the canvas photo and measure how well each
+    /// of `areas` lines up; the reply ends here and the numbers come back.
+    Measure { other: String, areas: Vec<Area> },
+    /// Put `area` of bench photo `other` into the canvas photo's active card,
+    /// with the light match, the grain match and the dehaze as asked, into
+    /// one new master.
+    Composite { other: String, area: Area, light: bool, grain: bool, dehaze: bool },
     /// Spot / blemish heal (`auto`: the AI finds the spots; else the box).
     Heal { auto: bool },
     /// Generative remove (no prompt) or fill of a region.
@@ -138,8 +148,9 @@ pub enum Step {
 
 /// Every step's tag, in schema order. The schema, the weight table test and
 /// the catalogue the planner reads all walk this list.
-pub const STEP_NAMES: [&str; 15] =
-    ["adjust", "set", "frame", "denoise", "stack", "heal", "fill", "reimagine", "fit", "export", "save", "undo", "redo", "use_card", "reset"];
+pub const STEP_NAMES: [&str; 17] = [
+    "adjust", "set", "frame", "denoise", "stack", "measure", "composite", "heal", "fill", "reimagine", "fit", "export", "save", "undo", "redo", "use_card", "reset",
+];
 
 /// The most an `undo` / `redo` may walk in one step.
 pub const MAX_HISTORY_STEPS: u32 = 50;
@@ -157,6 +168,8 @@ impl Step {
             Step::Frame { .. } => "frame",
             Step::Denoise {} => "denoise",
             Step::Stack { .. } => "stack",
+            Step::Measure { .. } => "measure",
+            Step::Composite { .. } => "composite",
             Step::Heal { .. } => "heal",
             Step::Fill { .. } => "fill",
             Step::Reimagine { .. } => "reimagine",
@@ -183,9 +196,10 @@ impl Step {
                     Weight::Direct
                 }
             }
-            Step::Set { .. } | Step::Frame { .. } | Step::Export { .. } | Step::Save {} => Weight::Direct,
+            Step::Set { .. } | Step::Frame { .. } | Step::Export { .. } | Step::Save {} | Step::Measure { .. } => Weight::Direct,
             Step::Undo { .. } | Step::Redo { .. } | Step::UseCard { .. } | Step::Reset {} => Weight::Direct,
-            Step::Denoise {} | Step::Stack { .. } | Step::Heal { .. } | Step::Fill { .. } | Step::Reimagine { .. } | Step::Fit {} => Weight::Confirm,
+            Step::Denoise {} | Step::Stack { .. } | Step::Composite { .. } => Weight::Confirm,
+            Step::Heal { .. } | Step::Fill { .. } | Step::Reimagine { .. } | Step::Fit {} => Weight::Confirm,
         }
     }
 
@@ -218,6 +232,7 @@ impl Step {
                 None
             }
         };
+        let label = |s: &str| (s.trim().is_empty() || s.len() > NAME_MAX).then(|| "the other photo's label is not a bench label".to_string());
         match self {
             Step::Adjust { direction, .. } => words("the adjust's direction", direction, WORDS_MAX),
             Step::Set { values } => {
@@ -253,6 +268,16 @@ impl Step {
                     frames.iter().find(|f| f.len() > NAME_MAX || f.trim().is_empty()).map(|_| "a stack frame label is not a bench label".into())
                 }
             }
+            Step::Measure { other, areas } => {
+                if areas.is_empty() {
+                    Some("a measure names no area".into())
+                } else if areas.len() > 5 {
+                    Some("a measure names more than the five areas".into())
+                } else {
+                    label(other)
+                }
+            }
+            Step::Composite { other, .. } => label(other),
             Step::Fill { prompt, .. } => prompt.as_deref().and_then(|p| (p.len() > WORDS_MAX).then(|| "the fill's words are too long".into())),
             Step::Reimagine { prompt } => words("the reimagine prompt", prompt, WORDS_MAX),
             Step::Export { long_edge, quality, .. } => {
@@ -267,7 +292,34 @@ impl Step {
             Step::Denoise {} | Step::Heal { .. } | Step::Fit {} | Step::Save {} | Step::Reset {} => None,
         }
     }
+
+    /// The step refused against the bench and the canvas, before anything
+    /// runs: a photo it names that is not among `bench` (the labels, in
+    /// order) or is the `canvas` photo itself, and an area `box` with no box
+    /// drawn. `None` when the bench allows it.
+    pub fn bench_refusal(&self, bench: &[String], canvas: &str, has_box: bool) -> Option<String> {
+        let other = |label: &str| -> Option<String> {
+            let want = label.trim().to_uppercase();
+            if want == canvas.to_uppercase() {
+                Some(crate::pair::Refusal::OtherIsCanvas { other: bounded(&want) }.why())
+            } else if !bench.iter().any(|b| b.to_uppercase() == want) {
+                Some(crate::pair::Refusal::OtherNotOnBench { other: bounded(&want) }.why())
+            } else {
+                None
+            }
+        };
+        let no_box = || (!has_box).then(|| crate::pair::Refusal::NoBox.why());
+        match self {
+            Step::Stack { frames, .. } => frames.iter().find_map(|f| other(f)),
+            Step::Measure { other: o, areas } => other(o).or_else(|| areas.contains(&Area::Box).then(no_box).flatten()),
+            Step::Composite { other: o, area, .. } => other(o).or_else(|| (*area == Area::Box).then(no_box).flatten()),
+            _ => None,
+        }
+    }
 }
+
+/// The areas a pair step names, as the planner writes them.
+const AREAS: [&str; 5] = ["all", "sky", "ground", "subject", "box"];
 
 fn bounded(s: &str) -> String {
     s.chars().take(NAME_MAX).collect()
@@ -297,7 +349,19 @@ pub fn step_schema() -> Value {
                 ("straighten_deg", nullable("number")),
                 ("turn", nullable("integer")),
             ],
-            "stack" => vec![("kind", words(&["hdr", "fuse", "focus", "noise"])), ("frames", json!({"type": "array", "items": {"type": "string"}}))],
+            "stack" => vec![
+                ("kind", words(&["hdr", "fuse", "focus", "noise"])),
+                ("frames", json!({"type": "array", "items": {"type": "string"}})),
+                ("tripod", json!({"type": "boolean"})),
+            ],
+            "measure" => vec![("other", json!({"type": "string"})), ("areas", json!({"type": "array", "items": words(&AREAS)}))],
+            "composite" => vec![
+                ("other", json!({"type": "string"})),
+                ("area", words(&AREAS)),
+                ("light", json!({"type": "boolean"})),
+                ("grain", json!({"type": "boolean"})),
+                ("dehaze", json!({"type": "boolean"})),
+            ],
             "heal" => vec![("auto", json!({"type": "boolean"}))],
             "fill" => vec![("target", words(&["box", "sky", "subject", "found"])), ("prompt", nullable("string"))],
             "reimagine" => vec![("prompt", json!({"type": "string"}))],
