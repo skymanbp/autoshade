@@ -23,7 +23,8 @@
 use std::collections::VecDeque;
 use std::sync::atomic::AtomicBool;
 
-use crate::panels::workshop::{bench_letter, Activity, Line, PlanAnswer, PlanCard, StepState};
+use crate::panels::workshop::{Activity, Line, PlanAnswer, PlanCard, StepState};
+use crate::panels::workshop_pair::{Ask, PairState};
 use crate::panels::workshop_steps::{note_text, step_words, Await, Landed, Started};
 use crate::*;
 use autoshade::advisor::AdvisorError;
@@ -36,6 +37,8 @@ use autoshade::workshop::{self as ws, keys, Cancel, Ledger, Outcome, Reply, Star
 pub(crate) struct Planned {
     pub(crate) reply: Result<Reply, AdvisorError>,
     pub(crate) bench: Vec<(PathBuf, ws::BenchPhoto)>,
+    /// The stacks of the reply whose frames cannot be stacked, with why.
+    pub(crate) pair: Vec<(Step, autoshade::pair::Refusal)>,
 }
 
 /// The adjust a Refine re-runs: its words, where it started, and the develop
@@ -94,6 +97,8 @@ pub(crate) struct Driver {
     turns: u64,
     refine: Option<AdjustRun>,
     bench_info: Vec<(PathBuf, ws::BenchPhoto)>,
+    /// The two-photo steps' state (`workshop_pair.rs`).
+    pub(crate) pair: PairState,
     /// Test seam: the configuration the workshop's workers use instead of the
     /// machine's (both roles on a local stub).
     #[cfg(test)]
@@ -117,6 +122,23 @@ impl Driver {
     /// The requests this conversation has sent.
     pub(crate) fn spent(&self) -> ws::Spend {
         self.ledger.snapshot()
+    }
+
+    pub(crate) fn ledger_handle(&self) -> Ledger {
+        self.ledger.clone()
+    }
+
+    pub(crate) fn transcript_copy(&self) -> Transcript {
+        self.transcript.clone()
+    }
+
+    /// The steps the turn has left to run, taken off its queue.
+    pub(crate) fn take_queue(&mut self) -> Vec<Step> {
+        self.turn.as_mut().map(|t| t.queue.drain(..).collect()).unwrap_or_default()
+    }
+
+    pub(crate) fn transcript_dropped(&mut self, steps: &[Step]) {
+        self.transcript.dropped(steps);
     }
 
     #[cfg(test)]
@@ -150,27 +172,6 @@ impl ModelScope {
             None => f(),
         }
     }
-}
-
-/// The planner's pictures: IMAGE 1 the canvas's rendition, IMAGE 2 the
-/// photograph as it opened (the Before pane), at the advisor's edge.
-fn planner_frames(base: Option<&image::DynamicImage>, source: Option<&image::DynamicImage>, recipe: &EditRecipe, start: &EditRecipe) -> Vec<Vec<u8>> {
-    let edge = autoshade::pipeline::ADVISOR_PREVIEW_EDGE;
-    let small = |img: &image::DynamicImage| {
-        if img.width().max(img.height()) > edge { autoshade::render::thumbnail(img, edge, edge) } else { img.clone() }
-    };
-    let jpeg = |img: image::DynamicImage| {
-        let mut out = Vec::new();
-        img.to_rgb8().write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg).ok().map(|_| out)
-    };
-    let mut frames = Vec::new();
-    if let Some(j) = base.and_then(|b| jpeg(autoshade::render::develop_preview(&small(b), recipe))) {
-        frames.push(j);
-        if let Some(j) = source.and_then(|s| jpeg(autoshade::render::develop_preview(&small(s), start))) {
-            frames.push(j);
-        }
-    }
-    frames
 }
 
 /// The ONE chat bubble a planner reply shows, or `None` when it has nothing
@@ -277,18 +278,21 @@ impl AutoShadeApp {
         self.ws_line(Line::Workshop { text, refine: false });
     }
 
-    /// A new message: a plan still waiting is dropped (the message answers
-    /// it), and a turn starts with the planner.
+    /// A new message: a turn starts with the planner. A plan still waiting
+    /// is answered by the planner's reply to it — a typed "continue"
+    /// (`ws_pair_planned`) — or dropped.
     pub(crate) fn ws_send(&mut self, text: String) {
         let lang = self.lang;
         if self.workshop_run.turn.as_ref().is_some_and(|t| t.held.is_empty()) {
             return; // the composer does not send while a turn runs
         }
+        let held = self.workshop_run.turn.as_mut().map(|t| std::mem::take(&mut t.held)).unwrap_or_default();
         if self.workshop_run.turn.is_some() {
-            self.ws_drop_plan();
             self.ws_finish();
         }
+        self.ws_pair_keep_held(self.workshop_run.turns + 1, held);
         if self.src_path.is_none() {
+            self.ws_pair_drop_held();
             self.ws_line(Line::Error(tr(lang, "Open a photo first — the workshop works on the photo on the canvas.").into()));
             return;
         }
@@ -298,7 +302,7 @@ impl AutoShadeApp {
             }
         }
         self.ws_begin(false);
-        self.ws_plan(text.clone());
+        self.ws_plan(Ask::New(text.clone()));
         self.workshop_run.transcript.user(&text);
     }
 
@@ -322,52 +326,26 @@ impl AutoShadeApp {
         });
     }
 
-    /// Ask the planner, on a worker; `user_text` empty = a re-plan.
-    fn ws_plan(&mut self, user_text: String) {
+    /// Ask the planner, on a worker, for `ask`: with the program's captioned
+    /// pictures (`workshop_pair.rs`).
+    fn ws_plan(&mut self, ask: Ask) {
         let lang = self.lang;
         let Some(turn) = self.workshop_run.turn.as_mut() else { return };
         turn.planning = true;
         turn.planner_calls += 1;
         let (id, cancel) = (turn.id, turn.cancel.clone());
-        let ledger = self.workshop_run.ledger.clone();
-        let transcript = self.workshop_run.transcript.clone();
-        let known = self.workshop_run.bench_info.clone();
-        let language = if lang == Lang::Zh { "Simplified Chinese" } else { "English" };
-        let cards = self.ws_card_names();
-        let card = cards.get(self.active).cloned().unwrap_or_default();
-        let recipe = self.recipe.clone();
-        let start = self.recipe.start_only();
-        let bench: Vec<(String, PathBuf)> = self.workshop.view.bench.iter().enumerate().map(|(i, p)| (bench_letter(i), p.path.clone())).collect();
-        let canvas = self.workshop.view.active.map_or_else(|| bench_letter(0), bench_letter);
-        let region = self.ws_told_box();
-        let (undo, redo) = (self.undo_stack.len(), self.redo_stack.len());
-        let (base, source) = (self.base_preview.clone(), self.source_preview.clone());
+        let job = self.ws_plan_job(ask, self.workshop_run.bench_info.clone());
         let cfg = self.planner_config();
         self.workshop.view.activity = Activity::Running(tr(lang, "Working out what to do…").into());
         self.spawn_worker(
-            move || {
-                let planned = ledger.scope(|| {
-                    let info: Vec<ws::BenchPhoto> = bench
-                        .iter()
-                        .map(|(label, path)| match known.iter().find(|(p, _)| p == path) {
-                            Some((_, b)) => ws::BenchPhoto { label: label.clone(), ..b.clone() },
-                            None => ws::BenchPhoto::of(label.clone(), path),
-                        })
-                        .collect();
-                    let frames = planner_frames(base.as_deref(), source.as_deref(), &recipe, &start);
-                    let view = ws::View { language, card: &card, recipe: &recipe, cards: &cards, bench: &info, canvas: &canvas, region, undo, redo };
-                    let reply = ws::plan(&cfg(), &view, &transcript, &user_text, &frames, &cancel);
-                    Planned { reply, bench: bench.into_iter().map(|(_, p)| p).zip(info).collect() }
-                });
-                Msg::Workshop(id, Box::new(planned))
-            },
-            move |e| Msg::Workshop(id, Box::new(Planned { reply: Err(AdvisorError::Missing(e.to_string())), bench: Vec::new() })),
+            move || Msg::Workshop(id, Box::new(job.run(cfg(), &cancel))),
+            move |e| Msg::Workshop(id, Box::new(Planned { reply: Err(AdvisorError::Missing(e.to_string())), bench: Vec::new(), pair: Vec::new() })),
         );
     }
 
     /// The planner answered (`Msg::Workshop`). A stopped or finished turn's
     /// late answer is discarded.
-    pub(crate) fn on_workshop_planned(&mut self, id: u64, planned: Planned) {
+    pub(crate) fn on_workshop_planned(&mut self, id: u64, mut planned: Planned) {
         let lang = self.lang;
         for (path, b) in planned.bench {
             let info = &mut self.workshop_run.bench_info;
@@ -377,10 +355,12 @@ impl AutoShadeApp {
         let Some(turn) = self.workshop_run.turn.as_mut().filter(|t| t.id == id && t.planning) else { return };
         turn.planning = false;
         if turn.photo != self.src_path {
+            self.ws_pair_planned(id, &Err(AdvisorError::Cancelled), Vec::new());
             self.ws_line(Line::Error(tr(lang, "The photo on the canvas changed while I was working it out — say it again for this one.").into()));
             self.ws_finish();
             return;
         }
+        self.ws_pair_planned(id, &planned.reply, std::mem::take(&mut planned.pair));
         match planned.reply {
             Ok(r) => {
                 self.workshop_run.transcript.reply(&r);
@@ -410,12 +390,18 @@ impl AutoShadeApp {
     /// After a failure: the planner again, within the cap; past it, the line
     /// that says so.
     fn ws_replan_or_give_up(&mut self) {
+        self.ws_replan(Ask::Failed);
+    }
+
+    /// The planner again for `ask`, within the cap; past it, the line that
+    /// says so.
+    pub(crate) fn ws_replan(&mut self, ask: Ask) {
         let lang = self.lang;
         let Some(turn) = self.workshop_run.turn.as_mut() else { return };
         turn.queue.clear();
         let (no_replan, calls) = (turn.no_replan, turn.planner_calls);
         if !no_replan && calls < ws::TURN_MAX_PLANNER_CALLS {
-            self.ws_plan(String::new());
+            self.ws_plan(ask);
         } else {
             if !no_replan {
                 self.ws_line(Line::Error(note_text(lang, &Note::plain(keys::CALLS_USED_UP))));
@@ -437,7 +423,10 @@ impl AutoShadeApp {
                 self.ws_finish();
                 return;
             };
-            if step.weight() == Weight::Confirm && !turn.confirmed {
+            let confirmed = turn.confirmed;
+            let (lead, refused) = self.ws_pair_before(&step);
+            let Some(turn) = self.workshop_run.turn.as_mut() else { return };
+            if refused.is_none() && step.weight() == Weight::Confirm && !confirmed && !lead {
                 let mut held = vec![step];
                 held.extend(turn.queue.drain(..));
                 let paid = held.iter().map(|s| s.paid_calls_at_most().total()).sum::<u64>();
@@ -453,7 +442,7 @@ impl AutoShadeApp {
             self.ws_line(Line::Step { text: step_words(lang, &step), state: StepState::Running });
             let base = adjust_base.clone().unwrap_or_else(|| self.recipe.clone());
             self.commit_now();
-            match self.ws_start(&step, adjust_base) {
+            match refused.map_or_else(|| self.ws_start(&step, adjust_base), Started::Now) {
                 Started::Now(o) => {
                     if !self.ws_step_ended(step, line, base, o) {
                         return;
@@ -487,7 +476,12 @@ impl AutoShadeApp {
         }
         self.workshop_run.transcript.outcome(&step, &o);
         let Some(turn) = self.workshop_run.turn.as_mut() else { return false };
-        turn.ran.push(o.note.clone());
+        // A measure's lines are said at once (`ws_pair_measured`); every
+        // other step's note and the program's lines after it close the turn.
+        if !o.replan {
+            turn.ran.push(o.note.clone());
+            turn.ran.extend(o.caveats.iter().cloned());
+        }
         if let (Step::Adjust { direction, from, refine }, true) = (&step, o.ok) {
             turn.unjudged_adjust = Some(!refine);
             self.workshop_run.refine = Some(AdjustRun { direction: direction.clone(), from: *from, base });
@@ -505,13 +499,17 @@ impl AutoShadeApp {
             }
             return false;
         }
+        if o.replan {
+            self.ws_pair_measured(&o);
+            return false;
+        }
         true
     }
 
     /// Is the running step waiting for this landing?
     pub(crate) fn workshop_awaits(&self, wait: Await) -> bool {
         let epoch_ok = match wait {
-            Await::Analyzed(e) | Await::Retouched(e) => e == self.gen_epoch,
+            Await::Analyzed(e) | Await::Retouched(e) | Await::Pair(e) => e == self.gen_epoch,
             Await::Fitted | Await::Exported => true,
         };
         epoch_ok && self.workshop_run.turn.as_ref().and_then(|t| t.running.as_ref()).is_some_and(|r| r.wait == wait)
@@ -519,8 +517,14 @@ impl AutoShadeApp {
 
     /// The running step's landing came (after the app's own handler ran).
     pub(crate) fn workshop_landed(&mut self, landed: Landed) {
+        let Some(step) = self.workshop_run.turn.as_ref().and_then(|t| t.running.as_ref()).map(|r| r.step.clone()) else { return };
+        let o = self.ws_outcome(&step, landed);
+        self.workshop_landed_outcome(o);
+    }
+
+    /// The running step ended with `o`, its outcome already made.
+    pub(crate) fn workshop_landed_outcome(&mut self, o: Outcome) {
         let Some(r) = self.workshop_run.turn.as_mut().and_then(|t| t.running.take()) else { return };
-        let o = self.ws_outcome(&r.step, landed);
         if self.ws_step_ended(r.step, r.line, r.base, o) {
             self.ws_advance();
         }
@@ -539,16 +543,6 @@ impl AutoShadeApp {
             self.workshop_run.transcript.said("(the photographer cancelled the waiting steps; none of them ran)");
             self.ws_say(tr(lang, "All right — none of that was done.").into());
             self.ws_finish();
-        }
-    }
-
-    /// Mark the waiting plan card dropped, and its steps with it.
-    fn ws_drop_plan(&mut self) {
-        if let Some(p) = self.workshop.view.open_plan_mut() {
-            p.answer = Some(PlanAnswer::Cancelled);
-        }
-        if let Some(t) = self.workshop_run.turn.as_mut() {
-            t.held.clear();
         }
     }
 
@@ -635,5 +629,6 @@ impl AutoShadeApp {
         self.workshop.view.lines.clear();
         self.workshop.view.activity = Activity::Idle;
         self.workshop.view.paid_calls = 0;
+        self.ws_pair_new_conversation();
     }
 }

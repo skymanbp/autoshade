@@ -60,6 +60,9 @@ pub(crate) enum Line {
     Error(String),
     /// A plan waiting for the user's answer.
     Plan(PlanCard),
+    /// A picture the program shows (a measure's map), opened large over the
+    /// canvas by a click (`workshop_picture.rs`).
+    Picture(crate::panels::workshop_picture::ChatPicture),
 }
 
 /// Whether the workshop is busy with a turn. `Running` carries what it is
@@ -95,6 +98,12 @@ pub(crate) struct WorkshopView {
     pub(crate) bench: Vec<BenchPhoto>,
     /// The bench photo on the canvas.
     pub(crate) active: Option<usize>,
+    /// The picture line shown large over the canvas, by its index.
+    pub(crate) shown: Option<usize>,
+    /// The letter position each photo was given in this conversation
+    /// (`workshop_pair::slots`): a photo keeps it while the others come and
+    /// go.
+    pub(crate) letters: Vec<(PathBuf, usize)>,
 }
 
 impl WorkshopView {
@@ -136,6 +145,8 @@ pub(crate) enum Intent {
     RemovePhoto(usize),
     /// Put bench photo `i` on the canvas.
     Activate(usize),
+    /// Open the picture of line `i` large over the canvas, or close it.
+    ShowPicture(usize),
     /// Start the conversation over: its lines, what the planner remembers,
     /// and the spend count. The photo and its cards stay as they are.
     NewConversation,
@@ -155,15 +166,6 @@ pub(crate) struct WorkshopState {
     /// whole app frame.
     #[cfg(test)]
     pub(crate) emitted: Vec<Intent>,
-}
-
-/// A bench photo's letter: A … Z, then A2 … Z2, and so on.
-pub(crate) fn bench_letter(i: usize) -> String {
-    let c = char::from(b'A' + (i % 26) as u8);
-    match i / 26 {
-        0 => c.to_string(),
-        k => format!("{c}{}", k + 1),
-    }
 }
 
 /// The id of the chat's input box, so the app can tell when it has focus.
@@ -297,6 +299,14 @@ fn lines(ui: &mut egui::Ui, lang: Lang, c: &ThemeColors, st: &mut WorkshopState)
                 let _r = plan_card(ui, lang, c, p, open_plan == Some(i) && view.activity == Activity::Idle, &mut st.intents);
                 #[cfg(test)]
                 laid("plan", _r);
+            }
+            Line::Picture(p) => {
+                let (_r, clicked) = crate::panels::workshop_picture::picture_line(ui, lang, c, p, view.shown == Some(i));
+                #[cfg(test)]
+                laid("picture", _r);
+                if clicked {
+                    st.intents.push(Intent::ShowPicture(i));
+                }
             }
         }
     }
@@ -527,7 +537,7 @@ pub(crate) fn bench_panel(ui: &mut egui::Ui, lang: Lang, c: &ThemeColors, st: &m
         row.painter().text(
             chip.center(),
             egui::Align2::CENTER_CENTER,
-            bench_letter(i),
+            crate::panels::workshop_pair::letter(&st.view, i),
             egui::FontId::proportional(12.0),
             PRIMARY_FG,
         );
@@ -586,6 +596,7 @@ impl AutoShadeApp {
         if self.workshop_run.in_turn() {
             self.ws_sync_badge();
         }
+        self.ws_pair_frame(ui.ctx());
         chat_panel(ui, self.lang, self.theme.colors(), &mut self.workshop);
     }
 
@@ -596,6 +607,8 @@ impl AutoShadeApp {
             self.workshop.emitted.push(intent.clone());
             self.on_workshop_intent(intent);
         }
+        // After the side panels: the canvas's area is what is left.
+        self.ws_picture_layer();
     }
 
     /// An intent: what needs no model is done here, the rest goes to the
@@ -633,6 +646,7 @@ impl AutoShadeApp {
                     view.bench.remove(i);
                 }
             }
+            Intent::ShowPicture(i) => view.shown = if view.shown == Some(i) { None } else { Some(i) },
             Intent::Activate(i) => {
                 if let Some(photo) = view.bench.get(i)
                     && self.src_path.as_ref() != Some(&photo.path)

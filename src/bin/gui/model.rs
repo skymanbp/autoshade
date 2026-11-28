@@ -824,6 +824,9 @@ pub(crate) enum Msg {
     /// it belongs to — a stopped turn's late answer is discarded by it — and
     /// the reply.
     Workshop(u64, Box<crate::panels::workshop_run::Planned>),
+    /// A Workshop `measure` or `composite` finished (`panels/workshop_pair.rs`),
+    /// under the cancel epoch it was started with, as `Retouched` is.
+    WorkshopPair(u64, Box<crate::panels::workshop_pair::PairDone>),
     /// A liveness line from a running generative worker (partial-image
     /// heartbeats, negotiation notes) — mirrored into the status bar. Carries
     /// the worker's cancel epoch: an abandoned task's heartbeat must not

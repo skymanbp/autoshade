@@ -812,6 +812,7 @@
                 Line::Step { state, .. } => format!("step:{state:?}"),
                 Line::Error(_) => "error".to_string(),
                 Line::Plan(p) => format!("plan:{:?}", p.answer),
+                Line::Picture(_) => "picture".to_string(),
             })
             .collect()
     }

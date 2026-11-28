@@ -673,6 +673,7 @@ impl AutoShadeApp {
                     }
                 }
                 Msg::Workshop(turn, planned) => self.on_workshop_planned(turn, *planned),
+                Msg::WorkshopPair(epoch, done) => self.on_workshop_pair(ctx, epoch, *done),
                 Msg::OneClickBuildProgress { done, total } => {
                     self.normal.build_progress = Some((done, total));
                 }

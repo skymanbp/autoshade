@@ -8,7 +8,6 @@
 //! A step the window cannot run fails with its reason, in plain words; none
 //! is approximated and none silently succeeds.
 
-use crate::panels::workshop::bench_letter;
 use crate::*;
 use autoshade::rationale::Note;
 use autoshade::workshop::{self as ws, keys, FillTarget, Format, Outcome, Start, Step};
@@ -21,12 +20,14 @@ pub(crate) enum Started {
 }
 
 /// The landing a running step waits for. The two analysis and retouch
-/// landings carry the cancel epoch they were started under; a fit and an
-/// export are the only one of their kind in flight (the app is busy).
+/// landings carry the cancel epoch they were started under, as a two-photo
+/// step's does (`workshop_pair.rs`); a fit and an export are the only one of
+/// their kind in flight (the app is busy).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Await {
     Analyzed(u64),
     Retouched(u64),
+    Pair(u64),
     Fitted,
     Exported,
 }
@@ -44,6 +45,9 @@ pub(crate) struct Facts {
     pub(crate) spots: Option<usize>,
     pub(crate) frames: Option<usize>,
     pub(crate) path: Option<PathBuf>,
+    /// A stack's numbers for the planner: the worst frame's travel, the
+    /// share no source covered, the HDR headroom.
+    pub(crate) json: serde_json::Value,
 }
 
 pub(crate) type Landed = Result<Facts, String>;
@@ -82,6 +86,13 @@ pub(crate) fn retouched_facts(res: &RetouchDone) -> Landed {
                 _ => None,
             },
             path: Some(out.clone()),
+            json: match note {
+                RetouchNote::Stacked { travel, uncovered, headroom_ev, .. } => {
+                    let r = |v: f32| (f64::from(v) * 100.0).round() / 100.0;
+                    serde_json::json!({"travel_px": r(*travel), "uncovered": r(*uncovered), "headroom_ev": r(*headroom_ev)})
+                }
+                _ => serde_json::Value::Null,
+            },
             ..Facts::default()
         }),
         Err(e) => Err(format!("{e:#}")),
@@ -218,7 +229,7 @@ pub(crate) fn step_words(lang: Lang, step: &Step) -> String {
         Step::Frame { .. } => tr(lang, "Change the framing").into(),
         Step::Denoise {} => tr(lang, "Remove the noise with AI, into a new version card").into(),
         Step::Stack { frames, .. } => trf(lang, "Merge this photo with {frames} into a new version card", &[("frames", &frames.join(", "))]),
-        Step::Measure { .. } | Step::Composite { .. } => step.name().to_string(),
+        Step::Measure { .. } | Step::Composite { .. } => crate::panels::workshop_pair::pair_step_words(lang, step),
         Step::Heal { auto: true } => tr(lang, "Find and heal spots").into(),
         Step::Heal { auto: false } => tr(lang, "Heal the area in the box").into(),
         Step::Fill { prompt: Some(p), .. } if !p.trim().is_empty() => trf(lang, "Have the image model redraw an area: “{words}”", &[("words", p)]),
@@ -263,14 +274,17 @@ pub(crate) fn note_text(lang: Lang, n: &Note) -> String {
         keys::CARD => trf(lang, "Now on \"{card}\".", &[("card", a("card"))]),
         keys::RESET => tr(lang, "Back to the photograph as it opened.").into(),
         keys::WAITING => trf(lang, "Waiting for you to confirm: {steps}.", &[("steps", a("steps"))]),
-        keys::FAILED => trf(lang, "That did not work: {why}.", &[("why", a("why"))]),
+        keys::FAILED => match n.args.iter().find(|(k, _)| *k == "shown") {
+            Some((_, shown)) => trf(lang, "That did not work: {why}.", &[("why", shown)]),
+            None => trf(lang, "That did not work: {why}.", &[("why", a("why"))]),
+        },
         keys::REFUSED => match n.args.iter().find(|(k, _)| *k == "shown") {
             Some((_, shown)) => trf(lang, "That cannot be done as asked: {why}.", &[("why", shown)]),
             None => trf(lang, "That cannot be done as asked: {why}.", &[("why", a("why"))]),
         },
         keys::STOPPED => tr(lang, "Stopped.").into(),
         keys::CALLS_USED_UP => tr(lang, "I stopped here: this message used all the calls it may make.").into(),
-        _ => ws::english(n),
+        _ => crate::panels::workshop_pair::pair_note_text(lang, n),
     }
 }
 
@@ -418,12 +432,13 @@ impl AutoShadeApp {
                 self.start_ai_denoise();
                 self.ws_started(Await::Retouched(self.gen_epoch))
             }
-            Step::Measure { .. } | Step::Composite { .. } => refused(step.name()),
+            Step::Measure { .. } | Step::Composite { .. } => self.ws_pair_start(step),
             Step::Stack { kind, frames, tripod } => {
                 let mut extra = Vec::new();
                 for f in frames {
                     let want = f.trim().to_uppercase();
-                    let at = self.workshop.view.bench.iter().enumerate().find(|(i, _)| bench_letter(*i) == want);
+                    let view = &self.workshop.view;
+                    let at = crate::panels::workshop_pair::bench_at(view, &want).map(|i| (i, &view.bench[i]));
                     match at {
                         Some((i, p)) if self.workshop.view.active != Some(i) => extra.push(p.path.clone()),
                         Some(_) => return refused(trf(lang, "\"{label}\" is the photo on the canvas itself", &[("label", &want)])),
@@ -537,6 +552,10 @@ impl AutoShadeApp {
                 for _ in 0..*n {
                     let left = if undo { self.undo_stack.len() } else { self.redo_stack.len() };
                     if left == 0 {
+                        // A composite card goes back to the card it came from.
+                        if undo && self.ws_undo_composite(&ctx) {
+                            walked += 1;
+                        }
                         break;
                     }
                     if undo {
@@ -606,7 +625,7 @@ impl AutoShadeApp {
                 _ => Outcome::done(note(keys::ADJUSTED, Vec::new()), serde_json::Value::Null),
             },
             Step::Denoise {} => with_card(keys::DENOISED, Vec::new()),
-            Step::Stack { .. } => with_card(keys::STACKED, vec![("frames", facts.frames.unwrap_or(0).to_string())]),
+            Step::Stack { .. } => Outcome { facts: facts.json.clone(), ..with_card(keys::STACKED, vec![("frames", facts.frames.unwrap_or(0).to_string())]) },
             // The window heals into the card's own pixels and fills as a
             // layer of the card's develop: no new card for either.
             Step::Heal { .. } => Outcome::done(note(keys::HEALED_IN_PLACE, vec![("spots", facts.spots.unwrap_or(0).to_string()), ("card", card.clone())]), serde_json::Value::Null),
