@@ -1,4 +1,4 @@
-// One part of the GUI's tests (src/bin/gui/tests.rs includes it): brush clearing, zoom and crop geometry, retouch artifacts, the export destination and the sidecar hand-off.
+// One part of the GUI's tests (src/bin/gui/tests.rs includes it): brush clearing, zoom and crop geometry, the canvas panes, retouch artifacts, the export destination and the sidecar hand-off.
 
     /// L15-8: Clear must clear what Apply BAKES (the greyscale weight
     /// buffer), not only what the canvas shows — the session's own contract
@@ -939,4 +939,135 @@
             "{}",
             app.status
         );
+    }
+
+    /// The canvas panes of one whole window — bars, strips, both side
+    /// panels around the canvas, as the app lays them — `size` big, with an
+    /// After texture of `after` px and a Before of `before` px (`None`: not
+    /// there yet). The last of three frames' panes, Before first.
+    fn canvas_panes(
+        app: &mut AutoShadeApp,
+        size: egui::Vec2,
+        after: Option<[usize; 2]>,
+        before: Option<[usize; 2]>,
+    ) -> Vec<crate::canvas::PaneDrawn> {
+        use crate::canvas::PANES;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        crate::theme::install_theme(&ctx, crate::theme::ThemePref::Dark);
+        let tex = |name: &str, [w, h]: [usize; 2]| {
+            let px = vec![egui::Color32::from_rgb(90, 120, 160); w * h];
+            ctx.load_texture(name, egui::ColorImage { size: [w, h], pixels: px }, egui::TextureOptions::LINEAR)
+        };
+        app.after_tex = after.map(|s| tex("after", s));
+        app.before_tex = before.map(|s| tex("before", s));
+        for _ in 0..3 {
+            PANES.with_borrow_mut(Vec::clear);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                app.upd_top_bar(ctx);
+                app.upd_status_bar(ctx);
+                app.upd_strips_and_side_panels(ctx);
+                app.upd_central(ctx);
+            });
+        }
+        let mut panes = PANES.with_borrow(Clone::clone);
+        panes.sort_by_key(|p| !p.before);
+        panes
+    }
+
+    /// Single view: the picture stands in the MIDDLE of its pane — a portrait
+    /// in a wide pane centred left to right, a panorama in a tall one top to
+    /// bottom — in every mode (they share one canvas, `after_view`), and the
+    /// pane is the same box before the first frame lands (the spinner) as
+    /// after, so nothing jumps when it does.
+    ///
+    /// MUTATION THIS CATCHES: the image rect placed at the box's top-left
+    /// (`Rect::from_min_size(pane.image_box.min, disp)` — the old
+    /// `allocate_exact_size` layout, a portrait glued to the left edge with
+    /// the right of the canvas empty) fails the centre checks.
+    #[test]
+    fn a_picture_stands_centred_in_its_pane_in_single_view() {
+        let size = egui::vec2(1400.0, 900.0);
+        for mode in [Mode::Landscape, Mode::Portraits, Mode::Normal] {
+            let mut app = app_with_every_button(Lang::En);
+            app.mode = mode;
+            app.view_mode = ViewMode::AfterOnly;
+            for (what, tex) in [("portrait", [400, 600]), ("panorama", [2000, 200])] {
+                let panes = canvas_panes(&mut app, size, Some(tex), None);
+                let [after] = panes.as_slice() else { panic!("{mode:?} {what}: one pane, got {panes:?}") };
+                let (bx, img) = (after.pane.image_box, after.image.expect("the picture was drawn"));
+                assert!((img.center().x - bx.center().x).abs() <= 0.5, "{mode:?} {what}: {img:?} is not centred across {bx:?}");
+                assert!((img.center().y - bx.center().y).abs() <= 0.5, "{mode:?} {what}: {img:?} is not centred down {bx:?}");
+                assert!(bx.expand(0.5).contains_rect(img), "{mode:?} {what}: {img:?} leaves its box {bx:?}");
+                if what == "portrait" {
+                    assert!(img.width() + 100.0 < bx.width(), "{mode:?}: a portrait leaves room left and right: {img:?} in {bx:?}");
+                } else {
+                    assert!(img.height() + 100.0 < bx.height(), "{mode:?}: a panorama leaves room above and below: {img:?} in {bx:?}");
+                }
+                // The first frame still in flight: the same pane, empty.
+                let waiting = canvas_panes(&mut app, size, None, None);
+                let [w] = waiting.as_slice() else { panic!("{mode:?}: one pane while waiting, got {waiting:?}") };
+                assert_eq!(
+                    (w.pane.caption, w.pane.image_box),
+                    (after.pane.caption, after.pane.image_box),
+                    "{mode:?}: the pane moves when the picture lands"
+                );
+                assert!(w.image.is_none());
+            }
+        }
+    }
+
+    /// Side by side: the Before and the After picture stand at ONE top and
+    /// ONE size — in both languages (the After caption's hint and buttons
+    /// are much longer than the Before's label), at the narrowest window the
+    /// app allows and a wide one, at fit and zoomed in on a texture small
+    /// enough for the 4× fit cap to bite, and while a draft texture stands
+    /// for a larger full frame. Every caption stays inside its own half.
+    ///
+    /// MUTATIONS THIS CATCHES: a caption row whose height follows what it
+    /// holds (the old Before label vs the After's button row — the After
+    /// picture pushed down) fails the top check; the Before sized by
+    /// `fit_in` (cap 4× always) while the After drops the cap past fit, or
+    /// either laid at its texture's size instead of the frame's, fails the
+    /// size check.
+    #[test]
+    fn the_before_and_after_pictures_stand_at_one_top_and_one_size() {
+        // (case, After texture, Before texture, stands for, zoom)
+        let cases: [(&str, [usize; 2], [usize; 2], Option<egui::Vec2>, f32); 3] = [
+            ("fit", [1200, 800], [1200, 800], None, 1.0),
+            ("small, zoomed in", [60, 40], [60, 40], None, 3.0),
+            ("draft", [300, 200], [1200, 800], Some(egui::vec2(1200.0, 800.0)), 1.0),
+        ];
+        for lang in [Lang::En, Lang::Zh] {
+            for size in [egui::vec2(980.0, 620.0), egui::vec2(1800.0, 1100.0)] {
+                for (case, after, before, stands_for, zoom) in cases {
+                    let at = format!("{lang:?} {}px {case}", size.x);
+                    let mut app = app_with_every_button(lang);
+                    app.view_mode = ViewMode::SideBySide;
+                    app.draft.stands_for = stands_for;
+                    (app.zoom, app.zoom_target) = (zoom, zoom);
+                    let panes = canvas_panes(&mut app, size, Some(after), Some(before));
+                    let [b, a] = panes.as_slice() else { panic!("{at}: two panes, got {panes:?}") };
+                    assert!(b.before && !a.before, "{at}: {panes:?}");
+                    let (bi, ai) = (b.image.expect("Before drawn"), a.image.expect("After drawn"));
+                    assert!((bi.top() - ai.top()).abs() <= 0.5, "{at}: Before top {} vs After top {}", bi.top(), ai.top());
+                    assert!((bi.size() - ai.size()).length() <= 0.5, "{at}: Before {:?} vs After {:?}", bi.size(), ai.size());
+                    assert_eq!(b.pane.caption.height(), a.pane.caption.height(), "{at}: one caption height");
+                    for (name, p, img) in [("Before", b, bi), ("After", a, ai)] {
+                        let bx = p.pane.image_box;
+                        assert!(bx.expand(0.5).contains_rect(img), "{at}: the {name} picture {img:?} leaves its box {bx:?}");
+                        assert!((img.center().x - bx.center().x).abs() <= 0.5, "{at}: the {name} picture is not centred in its half");
+                    }
+                    // The halves stand side by side inside the window: no
+                    // caption pushed one into the other or past the edge.
+                    assert!(b.pane.caption.right() < a.pane.caption.left(), "{at}: the halves overlap");
+                    assert!(a.pane.caption.right() <= size.x + 0.5, "{at}: the After half ends past the window: {:?}", a.pane.caption);
+                    assert!((b.pane.caption.width() - a.pane.caption.width()).abs() <= 0.5, "{at}: the halves differ in width");
+                }
+            }
+        }
     }
