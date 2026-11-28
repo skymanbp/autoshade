@@ -24,6 +24,8 @@ use autoshade::pipeline::{
 use autoshade::recipe::{DirectionAdherence, EditRecipe, GradeStrength};
 use autoshade::stack::merge::{MergeOptions, StackKind};
 
+mod cli_pair;
+
 #[derive(Parser)]
 #[command(
     name = "autoshade",
@@ -604,6 +606,13 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// The workshop's two-photo blocks on their own: measure (B on A, and
+    /// where they disagree) or composite (B's area into A as a new master in
+    /// ./out). Prints the blocks' reports, as text or --json.
+    Pair {
+        #[command(subcommand)]
+        action: cli_pair::PairCmd,
+    },
     /// Start the local web UI (open the printed URL in a browser).
     Serve {
         /// Photo folder to browse, scanned recursively for the shared 24 RAW and 8 baked extensions.
@@ -724,6 +733,7 @@ fn main() -> Result<()> {
             let args = autoshade::workshop::run::Args { photo: &photo, says: &says, bench: &bench, yes, region };
             autoshade::workshop::run::cli(&cfg, &tools, &args, &mut std::io::stdout())
         }
+        Command::Pair { action } => cli_pair::run(action),
         Command::RecipeSchema => {
             let template = EditRecipe::default();
             println!("{}", serde_json::to_string_pretty(&template)?);
