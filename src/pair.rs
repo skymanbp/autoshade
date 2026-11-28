@@ -27,6 +27,8 @@
 //! [`Refusal::NotBuilt`]: the stand-ins come in through a glob, and an
 //! explicit `pub use` of the real block shadows its stand-in by name.
 
+pub mod load;
+pub mod regions;
 pub mod types;
 
 pub use types::*;
