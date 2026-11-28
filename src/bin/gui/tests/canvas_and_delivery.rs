@@ -1037,8 +1037,8 @@
     #[test]
     fn the_before_and_after_pictures_stand_at_one_top_and_one_size() {
         // (case, After texture, Before texture, stands for, zoom)
-        let cases: [(&str, [usize; 2], [usize; 2], Option<egui::Vec2>, f32); 3] = [
-            ("fit", [1200, 800], [1200, 800], None, 1.0),
+        let cases = [
+            ("fit", [1200_usize, 800], [1200_usize, 800], None, 1.0_f32),
             ("small, zoomed in", [60, 40], [60, 40], None, 3.0),
             ("draft", [300, 200], [1200, 800], Some(egui::vec2(1200.0, 800.0)), 1.0),
         ];
