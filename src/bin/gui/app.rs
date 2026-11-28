@@ -630,6 +630,9 @@ pub(crate) struct AutoShadeApp {
     pub(crate) normal: crate::panels::normal::NormalState,
     /// The Portraits panel's own state (`panels/portrait.rs`).
     pub(crate) portrait: crate::panels::portrait::PortraitState,
+    /// The Workshop's conversation and bench, and the intents its panels
+    /// emitted (`panels/workshop.rs`).
+    pub(crate) workshop: crate::panels::workshop::WorkshopState,
 }
 
 impl AutoShadeApp {
@@ -985,7 +988,9 @@ impl AutoShadeApp {
                 // Instant: rebuilt from the retained frame, no redevelop (J).
                 self.toggle_clipping(ctx);
             }
-            if nav != 0 && !self.busy && !self.gallery.is_empty() {
+            // The Workshop shows the bench, not the library (`mode::Shell`):
+            // the arrows have no list there to walk.
+            if nav != 0 && !self.busy && !self.gallery.is_empty() && !self.mode.shell().bench {
                 // Nothing selected yet: either arrow ENTERS the gallery at its
                 // first photo (the old Right-arrow default skipped index 0).
                 let next = match self.selected {
@@ -1165,6 +1170,9 @@ impl AutoShadeApp {
                 // Normal (`mode::Shell`) keeps open, undo, redo, compare and
                 // settings; saving is its sidebar's Save group.
                 let full = self.mode.shell().full_toolbar;
+                // Save develop and Export: in the full row, and in the
+                // Workshop's reduced one (it has no sidebar to hold them).
+                let delivery = full || self.mode.shell().toolbar_delivery;
                 let mode_name = self.mode.name(lang);
                 let (open_photo, reset) = (tr(lang, "Open photo…"), tr(lang, "Reset"));
                 let (undo, redo) = (tr(lang, "↶ Undo"), tr(lang, "↷ Redo"));
@@ -1311,7 +1319,7 @@ impl AutoShadeApp {
                 let squares = [Item::Glyph; 2];
                 let squares = if full { &squares[..] } else { &squares[..1] };
                 let mut zone = vec![group_width(ui, &[Item::Segmented(view)], true)];
-                if full {
+                if delivery {
                     zone.push(group_width(ui, &[Item::Text(save), Item::Split(export)], true));
                 }
                 zone.push(group_width(ui, squares, false));
@@ -1348,7 +1356,7 @@ impl AutoShadeApp {
                         }
                     }
                 });
-                if full {
+                if delivery {
                     group(ui, &[Item::Text(save), Item::Split(export)], true, |ui| {
                         // Delivery ACTIONS (their settings live in the Develop panel's
                         // Export section; the hover echoes the current delivery state
@@ -1574,6 +1582,12 @@ impl AutoShadeApp {
     }
 
     pub(crate) fn upd_strips_and_side_panels(&mut self, ctx: &egui::Context) {
+        // The Workshop's chat stands the full height on the right, from the
+        // toolbar to the status bar: registered before the strip, so the
+        // strip ends at its edge (spec-phase1.md §5's sketch).
+        if !self.panels_hidden && self.mode.shell().chat_panel {
+            chat_side_panel(ctx, |ui| self.workshop_chat(ui));
+        }
         // Variant strip — sits directly above the status bar (registered after
         // it so it stacks on top), only when a photo is open. The selector for
         // 原片 / AI 生成 / 反推 renditions. Not drawn where the mode keeps one
@@ -1594,17 +1608,28 @@ impl AutoShadeApp {
         // (LR's panel-hiding grammar); all state lives on, only layout skips.
         // Both are hosted by `side_panel.rs`: only a drag of the edge sets
         // either one's width, between its floor and its cap.
+        // The Workshop (`mode::Shell`) draws the bench in the library's
+        // place and the chat in the controls column's — no sliders at all.
+        let shell = self.mode.shell();
         if !self.panels_hidden {
-            library_side_panel(ctx, |ui| self.gallery_panel(ui));
-
-            let controls = controls_side_panel(ctx, |ui| self.controls_column(ui));
-            // ↑/↓ routing (see upd_shortcuts): over this panel the keys
-            // belong to a hovered slider; anywhere else they walk the
-            // library. One frame stale — panels draw after the shortcuts.
-            self.controls_rect = Some(controls.response.rect);
+            if shell.bench {
+                bench_side_panel(ctx, |ui| self.workshop_bench(ui));
+            } else {
+                library_side_panel(ctx, |ui| self.gallery_panel(ui));
+            }
+            if shell.chat_panel {
+                self.controls_rect = None;
+            } else {
+                let controls = controls_side_panel(ctx, |ui| self.controls_column(ui));
+                // ↑/↓ routing (see upd_shortcuts): over this panel the keys
+                // belong to a hovered slider; anywhere else they walk the
+                // library. One frame stale — panels draw after the shortcuts.
+                self.controls_rect = Some(controls.response.rect);
+            }
         } else {
             self.controls_rect = None;
         }
+        self.workshop_intents();
 
         // Re-develop AFTER the controls are read (so this frame reflects edits).
         // The preview build runs on a SINGLE background worker (latest wins), so
@@ -2091,6 +2116,7 @@ impl Default for AutoShadeApp {
             mode_card_rects: Vec::new(),
             normal: Default::default(),
             portrait: Default::default(),
+            workshop: Default::default(),
         }
     }
 }
@@ -2301,8 +2327,17 @@ impl AutoShadeApp {
         if !self.toasts.is_empty() {
             let mut dismiss: Option<usize> = None;
             let mut fading = false;
+            // In the Workshop the bottom-right corner is the chat's input and
+            // its Send: the toasts stand at the canvas's corner instead, left
+            // of the chat column.
+            let chat_w = if self.mode.shell().chat_panel && !self.panels_hidden {
+                egui::containers::panel::PanelState::load(ctx, egui::Id::new(crate::side_panel::CHAT_ID))
+                    .map_or(0.0, |s| s.rect.width())
+            } else {
+                0.0
+            };
             egui::Area::new(egui::Id::new("toasts"))
-                .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0 + MOTION_TOAST_SLIDE, -40.0))
+                .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0 - chat_w + MOTION_TOAST_SLIDE, -40.0))
                 .constrain(false)
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {

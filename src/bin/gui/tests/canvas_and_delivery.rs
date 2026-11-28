@@ -992,7 +992,7 @@
     #[test]
     fn a_picture_stands_centred_in_its_pane_in_single_view() {
         let size = egui::vec2(1400.0, 900.0);
-        for mode in [Mode::Landscape, Mode::Portraits, Mode::Normal] {
+        for mode in Mode::ALL {
             let mut app = app_with_every_button(Lang::En);
             app.mode = mode;
             app.view_mode = ViewMode::AfterOnly;

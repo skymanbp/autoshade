@@ -30,17 +30,19 @@
 
     /// On a wide window the right zone (view switch, save + export, the two
     /// squares) ends at the row's right limit — just left of the window
-    /// buttons — in both languages and both toolbars (full and Normal's), and
-    /// nothing of the bar reaches the window-button strip.
+    /// buttons — in both languages and all three toolbars (full, Normal's and
+    /// the Workshop's), and nothing of the bar reaches the window-button strip.
     ///
     /// MUTATION THIS CATCHES: the flexible gap before the right zone removed
-    /// (the zone then follows the left one and ends hundreds of px short).
+    /// (the zone then follows the left one and ends hundreds of px short);
+    /// the Workshop's Save develop + Export drawn but left out of the zone's
+    /// measured width (the zone then runs under the window buttons).
     #[test]
     fn the_right_zone_of_the_top_bar_stands_flush_right() {
         let width = 1400.0;
         let limit = width - crate::window_chrome::controls_width() - SPACE_LG;
         for lang in [Lang::En, Lang::Zh] {
-            for mode in [Mode::Landscape, Mode::Normal] {
+            for mode in [Mode::Landscape, Mode::Normal, Mode::Workshop] {
                 let mut app = app_with_every_button(lang);
                 app.mode = mode;
                 let drawn = bar_frame(&mut app, width, Vec::new());

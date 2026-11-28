@@ -586,8 +586,12 @@ impl AutoShadeApp {
         // Normal (`mode::Shell`) has no canvas tools: one plain line in place
         // of the tool hints, and no zoom readout or preview-size box.
         let marks = self.mode.shell().canvas_tool_marks;
+        // The Workshop's one line says what a dragged box is for there: it
+        // points the conversation at an area.
         let hint = if marks || comparing {
             hint
+        } else if self.mode.shell().chat_panel {
+            tr(lang, "Drag a box to point at an area · scroll to zoom · hold B to see the original")
         } else {
             tr(lang, "Scroll to zoom · drag to move when zoomed in · hold B to see the original")
         };
@@ -1409,14 +1413,16 @@ impl AutoShadeApp {
                 }
                 if r - l > 0.02 && b - t > 0.02 {
                     self.region = Some([l, t, r, b]);
-                    self.status = trf(
-                        self.lang,
-                        "region {w}×{h}% — type a direction, then AI Analyze (click to clear)",
-                        &[
-                            ("w", &(((r - l) * 100.0).round() as i32).to_string()),
-                            ("h", &(((b - t) * 100.0).round() as i32).to_string()),
-                        ],
-                    );
+                    let w = (((r - l) * 100.0).round() as i32).to_string();
+                    let h = (((b - t) * 100.0).round() as i32).to_string();
+                    let size = [("w", w.as_str()), ("h", h.as_str())];
+                    // The Workshop has no AI Analyze button: the box is
+                    // what the next sentence is about.
+                    self.status = if self.mode.shell().chat_panel {
+                        trf(self.lang, "box {w}×{h}% — say what to do with this area (click to clear)", &size)
+                    } else {
+                        trf(self.lang, "region {w}×{h}% — type a direction, then AI Analyze (click to clear)", &size)
+                    };
                 } else {
                     self.region = None; // a tiny drag clears the selection
                 }

@@ -416,7 +416,11 @@ impl AutoShadeApp {
             return;
         }
         self.disarm_tools();
-        self.status = self.normal_line_text(self.lang);
+        self.status = if self.mode.shell().chat_panel {
+            tr(self.lang, "Say what you would like done in the box on the right.").into()
+        } else {
+            self.normal_line_text(self.lang)
+        };
     }
 
     /// The jpg the Save group delivers.
