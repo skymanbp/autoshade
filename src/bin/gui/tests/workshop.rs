@@ -725,7 +725,7 @@
         let dir = std::env::temp_dir().join(format!("autoshade-gui-workshop-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let photo = dir.join("_workshop-photo.png");
+        let photo = dir.join("_workshop-photo.jpg");
         ws_picture().save(&photo).unwrap();
         let scrub = Scrub(vec![dir.clone(), autoshade::store::develop_dir(&photo)]);
         let mut app = AutoShadeApp { lang, mode: Mode::Workshop, mode_chosen_this_launch: true, src_path: Some(photo), ..Default::default() };
@@ -824,7 +824,8 @@
             assert!(app.undo_stack.len() >= undo_before + 2, "one undo step per step: {} → {}", undo_before, app.undo_stack.len());
             assert_eq!(ws_kinds(&app), ["user", "workshop", "step:Done", "step:Done", "workshop"], "{lang:?}");
             let closing = ws_last_text(&app);
-            let set = trf(lang, "Changed {what}.", &[("what", "sharpening 40")]);
+            let shown = trf(lang, "{control} to {value}", &[("control", tr(lang, "Sharpening")), ("value", "40")]);
+            let set = trf(lang, "Changed {what}.", &[("what", &shown)]);
             assert!(closing.contains(&set) && closing.contains(tr(lang, "The framing is changed.")), "{lang:?}: {closing}");
             app_frame(&ctx, &mut app, WS_SIZE, frame, Vec::new());
             assert_eq!(app.workshop.view.paid_calls, 1, "the badge counts the one request");
@@ -922,16 +923,16 @@
     /// the judged loop, from the develop the first adjust started from, and
     /// the progress line names its cost.
     ///
-    /// What is NOT verified here: the instruction check's own request. The
-    /// judged loop renders its pictures with a RAW-only render, so on the
-    /// synthetic PNG it records that the check could not be made — which the
-    /// closing line then says — and sends nothing; the RAW case needs a RAW
-    /// fixture this suite does not have.
+    /// The photo is a JPEG: the judged loop renders its pictures with the
+    /// render that reads a RAW or a baked file alike (`render::render_any`),
+    /// so the check is SENT and its score closes the turn. A check that
+    /// really fails (a malformed answer) is said, not passed off as checked.
     ///
     /// MUTATIONS THIS CATCHES: the refine flag not reaching `spawn_analyze`'s
     /// judge switch (the unjudged pass's note on Refine, or the judged loop's
     /// on the plain adjust); Refine offered on a turn whose adjust was judged;
-    /// an unmade check passed off as a checked result.
+    /// the production render RAW-only again (no check request, the closing
+    /// line unchecked); a failed check passed off as a checked result.
     #[test]
     fn an_adjust_is_one_unjudged_pass_and_refine_runs_the_judged_loop() {
         let steps = serde_json::json!([{"step": "adjust", "direction": "brighter", "from": "current", "refine": false}]);
@@ -951,12 +952,8 @@
         assert_eq!(ws_last_text(&app), tr(Lang::En, "Done: the develop follows your words."));
         app_frame(&ctx, &mut app, WS_SIZE, frame, Vec::new());
         assert_eq!(app.workshop.view.paid_calls, 2);
-        // Refine: the judged loop. On this synthetic PNG the loop's check
-        // cannot render its pictures (the edit tools' production render is
-        // RAW-only, `render::render_to_image_in`), so the check is not sent:
-        // what is observable is the judged loop's own note, and the line
-        // that says the check could not be made.
-        let stub = ws_stub(vec![ws_edits()], |_| {});
+        // Refine: the judged loop — the edit, then the check of it.
+        let stub = ws_stub(vec![ws_edits(), ws_check()], |_| {});
         app.workshop_run.cfg = Some(ws_cfg(&stub.url));
         app.workshop.intents.push(Intent::Refine);
         app_frame(&ctx, &mut app, WS_SIZE, frame, Vec::new());
@@ -969,16 +966,25 @@
         assert!(ws_until(&ctx, &mut app, &mut frame, |a| !a.workshop_run.in_turn()));
         let bodies = stub.bodies();
         stub.join();
-        assert_eq!(bodies.len(), 1, "the edit");
-        assert!(bodies[0].contains("control_edits"));
-        assert!(keys(&app).contains(&autoshade::rationale::keys::JUDGE_UNAVAILABLE), "the judged loop ran: {:?}", keys(&app));
-        assert!(!keys(&app).contains(&autoshade::rationale::keys::EDIT_NOT_CHECKED), "…not the unjudged pass");
+        assert_eq!(bodies.len(), 2, "the edit and its check");
+        assert!(bodies[0].contains("control_edits") && bodies[1].contains("instruction_judgement"));
+        assert!(!keys(&app).contains(&autoshade::rationale::keys::JUDGE_UNAVAILABLE), "the check was made: {:?}", keys(&app));
+        assert!(!keys(&app).contains(&autoshade::rationale::keys::EDIT_NOT_CHECKED), "…by the judged loop, not the unjudged pass");
+        assert_eq!(ws_last_text(&app), trf(Lang::En, "Done, and checked against your words ({score}/100).", &[("score", "90")]));
+        assert!(!app.workshop.view.lines.iter().any(|l| matches!(l, Line::Workshop { refine: true, .. })), "no Refine after a judged adjust");
+        app_frame(&ctx, &mut app, WS_SIZE, frame, Vec::new());
+        assert_eq!(app.workshop.view.paid_calls, 4, "the badge counts the conversation's four requests");
+        // A check that fails (its answer is malformed): said as unchecked.
+        let steps = serde_json::json!([{"step": "adjust", "direction": "warmer", "from": "current", "refine": true}]);
+        let stub = ws_stub(vec![ws_reply("Warmer.", steps), ws_edits(), ws_responses(serde_json::json!({}))], |_| {});
+        app.workshop_run.cfg = Some(ws_cfg(&stub.url));
+        ws_say(&ctx, &mut app, &mut frame, "warmer, and check it");
+        app.on_workshop_intent(Intent::ConfirmPlan);
+        assert!(ws_until(&ctx, &mut app, &mut frame, |a| !a.workshop_run.in_turn()), "{:?}", app.workshop.view.lines);
+        stub.join();
         let closing = ws_last_text(&app);
         let unchecked = tr(Lang::En, "Done, but the check against your words could not be made: {why}.");
         assert!(closing.starts_with(unchecked.split("{why}").next().unwrap()), "said, not passed off as checked: {closing}");
-        assert!(!app.workshop.view.lines.iter().any(|l| matches!(l, Line::Workshop { refine: true, .. })), "no Refine after a judged adjust");
-        app_frame(&ctx, &mut app, WS_SIZE, frame, Vec::new());
-        assert_eq!(app.workshop.view.paid_calls, 3, "the badge counts the conversation's three requests");
     }
 
     /// Stop while the planner's request is on the wire: the panel is Idle at
@@ -1224,6 +1230,306 @@
         }
         let out = app_frame(&ctx, &mut app, WS_SIZE, frame, vec![egui::Event::Copy]);
         assert_eq!(out.platform_output.copied_text, text, "the reply was copied");
+    }
+
+    // ── round 2 (lane WIRE): control names, fill by name, Ask every time,
+    // the box's frame, a worker's panic ──
+
+    /// Every control a `set` step may change has a name the app's own slider
+    /// carries, in both languages, and the chat shows that name and the
+    /// value as the slider shows it — never the catalogue identifier.
+    ///
+    /// A value outside the slider's range is refused in the same words.
+    ///
+    /// MUTATION THIS CATCHES: a control added to `settable_controls` with no
+    /// row in `control_label` (its `expect` fails), or `step_words` / the
+    /// refusal line printing `v.control` again (the identifier check fails).
+    #[test]
+    fn every_settable_control_has_a_label_in_both_languages() {
+        use crate::panels::workshop_steps::{control_label, step_words};
+        for (name, _) in autoshade::workshop::settable_controls() {
+            let (en, _) = control_label(Lang::En, name).unwrap_or_else(|| panic!("\"{name}\" has no slider name"));
+            let (zh, _) = control_label(Lang::Zh, name).expect("both languages");
+            assert!(!en.contains('_') && !zh.contains('_'), "{name}: {en:?} / {zh:?}");
+            assert_ne!(en, zh, "{name}: no Chinese for {en:?}");
+        }
+        let step = autoshade::workshop::Step::Set { values: vec![autoshade::workshop::SetValue { control: "sharpening".into(), value: 35.0 }] };
+        for lang in [Lang::En, Lang::Zh] {
+            let words = step_words(lang, &step);
+            let want = trf(lang, "{control} to {value}", &[("control", tr(lang, "Sharpening")), ("value", "35")]);
+            assert!(!words.contains("sharpening") && words.contains(&want), "{lang:?}: {words}");
+        }
+        let (mut app, _ctx, _scrub) = ws_photo_app("set-range", Lang::Zh, "http://127.0.0.1:1");
+        let wild = autoshade::workshop::Step::Set { values: vec![autoshade::workshop::SetValue { control: "sharpening".into(), value: 999.0 }] };
+        let crate::panels::workshop_steps::Started::Now(o) = app.ws_start(&wild, None) else { panic!("a refusal is immediate") };
+        let line = crate::panels::workshop_steps::note_text(Lang::Zh, &o.note);
+        assert!(!o.ok && o.note.args.iter().any(|(k, v)| *k == "why" && v.contains("sharpening")), "the planner still reads the control");
+        assert!(line.contains(tr(Lang::Zh, "Sharpening")) && !line.contains("sharpening"), "{line}");
+    }
+
+    /// What a test's segmenter stand-in cuts: the top half of the picture.
+    fn ws_sky_cut(what: &str, staged: &std::path::Path, cut: &std::path::Path) -> anyhow::Result<()> {
+        assert_eq!(what, "sky");
+        let img = image::open(staged)?;
+        let (w, h) = (img.width(), img.height());
+        image::GrayImage::from_fn(w, h, |_, y| image::Luma([if y < h / 2 { 255 } else { 0 }])).save(cut)?;
+        Ok(())
+    }
+
+    /// A stand-in that finds no sky at all.
+    fn ws_no_sky(_: &str, staged: &std::path::Path, cut: &std::path::Path) -> anyhow::Result<()> {
+        let img = image::open(staged)?;
+        image::GrayImage::new(img.width(), img.height()).save(cut)?;
+        Ok(())
+    }
+
+    /// An image-endpoint answer: a picture at the size the fill asks a
+    /// landscape photo for (1536×1024).
+    fn ws_picture_reply() -> String {
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(1536, 1024, image::Rgb([80, 130, 200]))).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        serde_json::json!({"data": [{"b64_json": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png)}]}).to_string()
+    }
+
+    /// A fill of "the sky" in the window: the fill worker cuts the sky with
+    /// the segmenter, sends the image model that mask, and lands the result
+    /// as a layer of the card; when the segmenter finds no sky, the step
+    /// fails with its reason and no image request is made.
+    ///
+    /// MUTATIONS THIS CATCHES: the window refusing a fill by name again (no
+    /// image request, a failed step); the empty cut passed on as a mask (an
+    /// image request is made for nothing).
+    #[test]
+    fn a_fill_of_the_sky_cuts_it_with_the_segmenter_and_fills_it() {
+        let steps = serde_json::json!([{"step": "fill", "target": "sky", "prompt": "a clear blue sky"}]);
+        let stub = ws_stub(vec![ws_reply("A clearer sky.", steps), ws_picture_reply()], |_| {});
+        let (mut app, ctx, _scrub) = ws_photo_app("fill-sky", Lang::En, &stub.url);
+        if let Some(cfg) = app.workshop_run.cfg.as_mut() {
+            cfg.openai_api_key = Some("test-key".into());
+        }
+        app.workshop_run.segment = Some(ws_sky_cut);
+        let mut frame = 0;
+        ws_say(&ctx, &mut app, &mut frame, "make the sky clear and blue");
+        assert_eq!(ws_kinds(&app), ["user", "workshop", "plan:None"]);
+        let layers = app.recipe.pixel_layers.len();
+        app.on_workshop_intent(Intent::ConfirmPlan);
+        assert!(ws_until(&ctx, &mut app, &mut frame, |a| !a.workshop_run.in_turn()), "{:?}", app.workshop.view.lines);
+        let bodies = stub.bodies();
+        stub.join();
+        assert_eq!(bodies.len(), 2, "the planner and the image request");
+        assert_eq!(ws_kinds(&app), ["user", "workshop", "plan:Some(Continued)", "step:Done", "workshop"], "{:?}", app.workshop.view.lines);
+        assert_eq!(app.recipe.pixel_layers.len(), layers + 1, "the fill landed as a layer of the card");
+        // No sky found: the segmenter's reason, and the planner is asked again.
+        let stub = ws_stub(
+            vec![
+                ws_reply("A clearer sky.", serde_json::json!([{"step": "fill", "target": "sky", "prompt": null}])),
+                ws_reply("There is no sky to change in this photo.", serde_json::json!([])),
+            ],
+            |_| {},
+        );
+        app.workshop_run.cfg = Some(autoshade::config::Config { openai_api_key: Some("test-key".into()), ..ws_cfg(&stub.url) });
+        app.workshop_run.segment = Some(ws_no_sky);
+        ws_say(&ctx, &mut app, &mut frame, "remove the sky");
+        app.on_workshop_intent(Intent::ConfirmPlan);
+        assert!(ws_until(&ctx, &mut app, &mut frame, |a| !a.workshop_run.in_turn()));
+        let bodies = stub.bodies();
+        stub.join();
+        assert_eq!(bodies.len(), 2, "the planner twice, no image request");
+        assert!(bodies[1].contains("found no sky"), "the re-plan reads the segmenter's reason");
+    }
+
+    /// The export with the destination set to 「Ask every time」 asks: the
+    /// save dialog's path receives the file. A closed dialog ends the turn
+    /// with a plain line and spends no planner call on it.
+    ///
+    /// MUTATIONS THIS CATCHES: the step refused under Ask (no file); a closed
+    /// dialog sent back to the planner (a second request on a one-answer
+    /// stub fails, and the turn shows an error line).
+    #[test]
+    fn an_export_set_to_ask_opens_the_save_dialog_and_a_closed_one_ends_the_turn() {
+        fn chosen() -> Option<PathBuf> {
+            Some(std::env::temp_dir().join(format!("autoshade-gui-workshop-asked-to-{}", std::process::id())).join("asked.jpg"))
+        }
+        fn closed() -> Option<PathBuf> {
+            None
+        }
+        let out = chosen().unwrap();
+        let _ = std::fs::create_dir_all(out.parent().unwrap());
+        let _guard = Scrub(vec![out.parent().unwrap().to_path_buf()]);
+        let steps = serde_json::json!([{"step": "export", "format": "jpeg", "long_edge": 48, "quality": null}]);
+        let stub = ws_stub(vec![ws_reply("A small copy.", steps.clone())], |_| {});
+        let (mut app, ctx, _scrub) = ws_photo_app("ask", Lang::En, &stub.url);
+        app.exp_dest = ExportDest::Ask;
+        crate::export::SAVE_DIALOG.with(|d| d.set(Some(chosen)));
+        let mut frame = 0;
+        ws_say(&ctx, &mut app, &mut frame, "export a small copy");
+        assert!(ws_until(&ctx, &mut app, &mut frame, |a| !a.workshop_run.in_turn()));
+        stub.join();
+        let img = image::open(&out).unwrap_or_else(|e| panic!("the file is where the dialog said ({e}): {:?} / {}", app.workshop.view.lines, app.status));
+        assert_eq!(img.width().max(img.height()), 48);
+        // The dialog closed: one line, no re-plan.
+        let stub = ws_stub(vec![ws_reply("A small copy.", steps)], |_| {});
+        app.workshop_run.cfg = Some(ws_cfg(&stub.url));
+        crate::export::SAVE_DIALOG.with(|d| d.set(Some(closed)));
+        ws_say(&ctx, &mut app, &mut frame, "export a small copy");
+        let bodies = stub.bodies();
+        stub.join();
+        crate::export::SAVE_DIALOG.with(|d| d.set(None));
+        assert_eq!(bodies.len(), 1, "no planner call for a closed dialog");
+        assert!(!app.workshop_run.in_turn());
+        assert_eq!(ws_last_text(&app), tr(Lang::En, "You closed the save dialog, so nothing was exported."));
+        assert!(!app.workshop.view.lines.iter().any(|l| matches!(l, Line::Error(_))));
+    }
+
+    /// Drag a box on the canvas of the open photo from `a` to `b` (fractions
+    /// of the picture as drawn); the box the app keeps.
+    fn ws_drag_box(ctx: &egui::Context, app: &mut AutoShadeApp, frame: &mut usize, a: (f32, f32), b: (f32, f32)) -> [f32; 4] {
+        app.region = None;
+        // The picture as drawn once it stops moving: a develop still landing
+        // re-lays the canvas, and a drag aimed at the old rect misses.
+        let drawn = |ctx: &egui::Context, app: &mut AutoShadeApp, frame: &mut usize| {
+            crate::canvas::PANES.with_borrow_mut(Vec::clear);
+            app_frame(ctx, app, WS_SIZE, *frame, Vec::new());
+            *frame += 1;
+            crate::canvas::PANES.with_borrow(|p| p.iter().rev().find(|p| !p.before).and_then(|p| p.image))
+        };
+        let mut img = drawn(ctx, app, frame);
+        for _ in 0..200 {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            let now = drawn(ctx, app, frame);
+            if now == img && img.is_some() && !app.busy {
+                break;
+            }
+            img = now;
+        }
+        let img = img.expect("the picture was drawn");
+        let at = |f: (f32, f32)| egui::pos2(img.left() + f.0 * img.width(), img.top() + f.1 * img.height());
+        let (s, e) = (at(a), at(b));
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [
+            vec![egui::Event::PointerMoved(s)],
+            vec![button(s, true)],
+            vec![egui::Event::PointerMoved(s + (e - s) * 0.5)],
+            vec![egui::Event::PointerMoved(e)],
+            vec![button(e, false)],
+        ] {
+            app_frame(ctx, app, WS_SIZE, *frame, events);
+            *frame += 1;
+        }
+        assert_eq!(drawn(ctx, app, frame), Some(img), "the picture stayed where the drag was aimed");
+        app.region.expect("the drag left a box")
+    }
+
+    /// Is the painted area of `owner` exactly the box `r` of the plate?
+    fn ws_painted_matches(app: &mut AutoShadeApp, r: [f32; 4]) {
+        let m = app.mask_paint.as_ref().expect("a paint canvas");
+        let (w, h) = m.dimensions();
+        let base = app.base_preview.as_ref().unwrap();
+        assert_eq!((w, h), (base.width(), base.height()), "the paint canvas is the plate");
+        for (fx, fy, inside) in [
+            ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0, true),
+            (r[0] - 0.08, (r[1] + r[3]) / 2.0, false),
+            (r[2] + 0.08, (r[1] + r[3]) / 2.0, false),
+            ((r[0] + r[2]) / 2.0, r[1] - 0.08, false),
+        ] {
+            if !(0.0..1.0).contains(&fx) || !(0.0..1.0).contains(&fy) {
+                continue;
+            }
+            let a = m.get_pixel((fx * w as f32) as u32, (fy * h as f32) as u32).0[3];
+            assert_eq!(a > 10, inside, "painted at ({fx:.2}, {fy:.2}) is {a}, box {r:?}");
+        }
+    }
+
+    /// The box against a CROPPED photo and against a TURNED one: the canvas
+    /// shows the crop (or the turned plate), the drag is kept in the plate's
+    /// frame, and the fill/heal area painted from it covers exactly the
+    /// pixels the user boxed. MUTATION THIS CATCHES: the box kept in the
+    /// cropped picture's fractions (the crop case lands on the left half of
+    /// the plate, not inside the crop), or a paint canvas left at the
+    /// un-turned size after a turn.
+    #[test]
+    fn the_box_covers_the_boxed_pixels_on_a_cropped_and_a_turned_photo() {
+        let (mut app, ctx, _scrub) = ws_photo_app("box-frames", Lang::En, "http://127.0.0.1:1");
+        let mut frame = 0;
+        app.view_mode = ViewMode::AfterOnly;
+        app.recipe.crop = Some(autoshade::recipe::Crop { left: 0.5, top: 0.0, right: 1.0, bottom: 1.0 });
+        let r = ws_drag_box(&ctx, &mut app, &mut frame, (0.25, 0.25), (0.75, 0.75));
+        assert!((r[0] - 0.625).abs() < 0.03 && (r[2] - 0.875).abs() < 0.03, "the box is in the plate's frame: {r:?}");
+        assert!((r[1] - 0.25).abs() < 0.03 && (r[3] - 0.75).abs() < 0.03, "{r:?}");
+        assert!(app.ws_paint_box(BrushOwner::Fill));
+        ws_painted_matches(&mut app, r);
+        // A quarter turn: the plate turns, the canvas and the box with it.
+        app.recipe.crop = None;
+        app.region = None;
+        app.rotate_photo(1, &ctx);
+        assert_eq!(app.recipe.quarter_turns, 1, "{}", app.status);
+        let r = ws_drag_box(&ctx, &mut app, &mut frame, (0.1, 0.5), (0.6, 0.9));
+        assert!((r[0] - 0.1).abs() < 0.03 && (r[3] - 0.9).abs() < 0.03, "{r:?}");
+        assert!(app.ws_paint_box(BrushOwner::Heal));
+        ws_painted_matches(&mut app, r);
+    }
+
+    /// A `frame` step that turns and crops to an aspect in one go measures
+    /// the aspect on the TURNED plate: a 3:2 landscape turned a quarter is
+    /// 2:3, and its 1:1 crop is a band across the middle, full width.
+    /// MUTATION THIS CATCHES: the aspect measured on the plate before the
+    /// turn (the crop would be a full-height band, left 1/6).
+    #[test]
+    fn a_frame_step_measures_its_aspect_after_its_turn() {
+        let (mut app, _ctx, _scrub) = ws_photo_app("frame-turn", Lang::En, "http://127.0.0.1:1");
+        let step = autoshade::workshop::Step::Frame { crop: None, aspect: Some("1:1".into()), straighten_deg: None, turn: Some(1) };
+        assert!(matches!(app.ws_start(&step, None), crate::panels::workshop_steps::Started::Now(o) if o.ok));
+        let c = app.recipe.crop.expect("a crop");
+        assert!((c.left, c.right) == (0.0, 1.0), "{c:?}");
+        assert!((c.top - 1.0 / 6.0).abs() < 1e-3 && (c.bottom - 5.0 / 6.0).abs() < 1e-3, "{c:?}");
+    }
+
+    /// The box the planner is told is in the frame its crop is written in
+    /// (turned and straightened, before the crop): on a straightened photo
+    /// it is the drawn box's corners mapped into that frame, and the request
+    /// says exactly that box. MUTATION THIS CATCHES: the plate-frame box sent
+    /// as it is (it would not contain the mapped corners).
+    #[test]
+    fn the_planner_is_told_the_box_in_the_crops_frame() {
+        let stub = ws_stub(vec![ws_reply("Noted.", serde_json::json!([]))], |_| {});
+        let (mut app, ctx, _scrub) = ws_photo_app("told-box", Lang::En, &stub.url);
+        app.recipe.straighten_deg = 10.0;
+        let drawn = [0.2, 0.2, 0.5, 0.6];
+        app.region = Some(drawn);
+        let told = app.ws_told_box().expect("a box");
+        let (dims, deg, dist) = app.geom_ctx();
+        for (x, y) in [(drawn[0], drawn[1]), (drawn[2], drawn[1]), (drawn[0], drawn[3]), (drawn[2], drawn[3])] {
+            let (vx, vy) = orig_norm_to_view(x, y, dims, deg, &dist);
+            assert!(vx >= told.left - 1e-4 && vx <= told.right + 1e-4 && vy >= told.top - 1e-4 && vy <= told.bottom + 1e-4, "{told:?}");
+        }
+        assert!((told.left - drawn[0]).abs() > 1e-3 || (told.top - drawn[1]).abs() > 1e-3, "straightened: the frames differ");
+        let mut frame = 0;
+        ws_say(&ctx, &mut app, &mut frame, "what about this part?");
+        let body = stub.bodies().pop().unwrap();
+        stub.join();
+        let want = format!("left {:.3}, top {:.3}, right {:.3}, bottom {:.3}", told.left, told.top, told.right, told.bottom);
+        assert!(body.contains(&want), "{want} in {body}");
+    }
+
+    /// A step's worker that PANICS still ends the step: the panic's error
+    /// closure sends the step's own message, the step line fails, and the turn
+    /// goes on to the planner and ends — the composer is not left locked.
+    /// MUTATION THIS CATCHES: a landing hook that only reads `Ok` landings
+    /// (the turn would stay running forever).
+    #[test]
+    fn a_panicking_step_worker_ends_the_step_and_frees_the_composer() {
+        fn boom(_: &std::path::Path, _: &autoshade::pipeline::GradeRequest) -> anyhow::Result<(EditRecipe, autoshade::advisor::Verdict, Vec<autoshade::rationale::Note>)> {
+            panic!("a worker panic, on purpose")
+        }
+        let steps = serde_json::json!([{"step": "adjust", "direction": "brighter", "from": "current", "refine": false}]);
+        let stub = ws_stub(vec![ws_reply("Brighter.", steps), ws_reply("That did not work this time.", serde_json::json!([]))], |_| {});
+        let (mut app, ctx, _scrub) = ws_photo_app("panic", Lang::En, &stub.url);
+        app.normal.runner = Some(boom);
+        let mut frame = 0;
+        ws_say(&ctx, &mut app, &mut frame, "make it brighter");
+        stub.join();
+        assert!(!app.workshop_run.in_turn() && !app.busy && app.workshop.view.activity == Activity::Idle);
+        assert!(app.workshop.view.lines.iter().any(|l| matches!(l, Line::Step { state: StepState::Failed, .. })));
     }
 
     /// A Workshop scene made by the REAL driver against a stub: a first

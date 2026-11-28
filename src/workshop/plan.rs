@@ -62,7 +62,9 @@ pub struct View<'a> {
     /// on. The CLI's photograph is always "A"; the window's is whichever the
     /// user put on the canvas.
     pub canvas: &'a str,
-    /// The box the user drew on the canvas, if any.
+    /// The box the user drew on the canvas, if any — in the frame a `frame`
+    /// step's crop is written in (fractions of the photo as turned and
+    /// straightened, before the crop).
     pub region: Option<super::Region>,
     /// How many steps undo and redo can walk.
     pub undo: usize,

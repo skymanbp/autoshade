@@ -100,6 +100,113 @@ fn refused(why: impl Into<String>) -> Started {
     Started::Now(Outcome::failed(note(keys::REFUSED, vec![("why", why.into())])))
 }
 
+/// How a control's slider shows its value: whole numbers, or one decimal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shown {
+    Whole,
+    Tenth,
+}
+
+impl Shown {
+    /// `value` the way the slider shows it.
+    fn of(self, value: f32) -> String {
+        match self {
+            Shown::Whole => format!("{value:.0}"),
+            Shown::Tenth => format!("{value:.1}"),
+        }
+    }
+}
+
+/// The name the app's own slider gives catalogue control `name`, in the app
+/// language — with its section where the slider's label alone is shared by
+/// another (Contrast, Midpoint, Vertical…) — and how that slider shows its
+/// value. `None` for a name with no row here: the test
+/// `every_settable_control_has_a_label_in_both_languages` fails on it, so a
+/// control `set` gains cannot reach the chat as an identifier.
+pub(crate) fn control_label(lang: Lang, name: &str) -> Option<(String, Shown)> {
+    use Shown::{Tenth, Whole};
+    // The catalogue keys reach `tr` as literals at each row, so the i18n
+    // audit sees every one of them.
+    let plain = |l: &str, s: Shown| Some((l.to_string(), s));
+    let within = |section: &str, l: &str, s: Shown| Some((trf(lang, "{section} · {label}", &[("section", section), ("label", l)]), s));
+    match name {
+        "sharpening" => plain(tr(lang, "Sharpening"), Whole),
+        "sharpen_radius" => plain(tr(lang, "Sharpen radius"), Tenth),
+        "sharpen_detail" => plain(tr(lang, "Sharpen detail"), Whole),
+        "sharpen_mask" => plain(tr(lang, "Sharpen masking"), Whole),
+        "noise_reduction" => plain(tr(lang, "Noise Reduction"), Whole),
+        "nr_detail" => plain(tr(lang, "Noise detail"), Whole),
+        "nr_contrast" => plain(tr(lang, "Noise contrast"), Whole),
+        "color_nr" => plain(tr(lang, "Colour noise reduction"), Whole),
+        "color_nr_detail" => plain(tr(lang, "Colour noise detail"), Whole),
+        "color_nr_smooth" => plain(tr(lang, "Colour noise smoothness"), Whole),
+        "lens_vignette" => plain(tr(lang, "Lens vignetting"), Whole),
+        "lens_vignette_mid" => within(tr(lang, "Lens"), tr(lang, "Midpoint"), Whole),
+        "lens_distortion" => within(tr(lang, "Lens"), tr(lang, "Distortion"), Whole),
+        "lens_profile_distortion_scale" => within(tr(lang, "Lens"), tr(lang, "Distortion amount"), Whole),
+        "lens_profile_vignetting_scale" => within(tr(lang, "Lens"), tr(lang, "Vignetting amount"), Whole),
+        "perspective_vertical" => within(tr(lang, "Transform"), tr(lang, "Vertical"), Whole),
+        "perspective_horizontal" => within(tr(lang, "Transform"), tr(lang, "Horizontal"), Whole),
+        "perspective_rotate" => within(tr(lang, "Transform"), tr(lang, "Rotate (°)"), Tenth),
+        "perspective_scale" => within(tr(lang, "Transform"), tr(lang, "Transform scale"), Whole),
+        "perspective_aspect" => within(tr(lang, "Transform"), tr(lang, "Aspect"), Whole),
+        "perspective_x" => within(tr(lang, "Transform"), tr(lang, "X offset"), Tenth),
+        "perspective_y" => within(tr(lang, "Transform"), tr(lang, "Y offset"), Tenth),
+        "ca_r" => within(tr(lang, "Chromatic aberration (manual)"), tr(lang, "Red / cyan"), Whole),
+        "ca_b" => within(tr(lang, "Chromatic aberration (manual)"), tr(lang, "Blue / yellow"), Whole),
+        "defringe_purple" => within(tr(lang, "Defringe"), tr(lang, "Purple amount"), Whole),
+        "defringe_purple_lo" => within(tr(lang, "Defringe"), tr(lang, "Purple hue low"), Whole),
+        "defringe_purple_hi" => within(tr(lang, "Defringe"), tr(lang, "Purple hue high"), Whole),
+        "defringe_green" => within(tr(lang, "Defringe"), tr(lang, "Green amount"), Whole),
+        "defringe_green_lo" => within(tr(lang, "Defringe"), tr(lang, "Green hue low"), Whole),
+        "defringe_green_hi" => within(tr(lang, "Defringe"), tr(lang, "Green hue high"), Whole),
+        "post_crop_vignette_round" => plain(tr(lang, "Vignette roundness"), Whole),
+        "post_crop_vignette_style" => plain(tr(lang, "Vignette style"), Whole),
+        "post_crop_vignette_hl" => plain(tr(lang, "Vignette highlights"), Whole),
+        "grain_size" => plain(tr(lang, "Grain size"), Whole),
+        "grain_rough" => plain(tr(lang, "Grain roughness"), Whole),
+        "sdr_blend" => within(tr(lang, "SDR rendition"), tr(lang, "Blend"), Whole),
+        "sdr_brightness" => within(tr(lang, "SDR rendition"), tr(lang, "Brightness"), Whole),
+        "sdr_contrast" => within(tr(lang, "SDR rendition"), tr(lang, "Contrast"), Whole),
+        "sdr_highlights" => within(tr(lang, "SDR rendition"), tr(lang, "Highlights"), Whole),
+        "sdr_shadows" => within(tr(lang, "SDR rendition"), tr(lang, "Shadows"), Whole),
+        "sdr_whites" => within(tr(lang, "SDR rendition"), tr(lang, "Whites"), Whole),
+        "sdr_clarity" => within(tr(lang, "SDR rendition"), tr(lang, "Clarity"), Whole),
+        "param_shadows" => within(tr(lang, "Parametric curve"), tr(lang, "Shadows"), Whole),
+        "param_darks" => within(tr(lang, "Parametric curve"), tr(lang, "Darks"), Whole),
+        "param_lights" => within(tr(lang, "Parametric curve"), tr(lang, "Lights"), Whole),
+        "param_highlights" => within(tr(lang, "Parametric curve"), tr(lang, "Highlights"), Whole),
+        _ => None,
+    }
+}
+
+/// One `set` value as the user reads it: the slider's name and its value
+/// the way that slider shows it ("Sharpening to 35", 「锐化 设为 35」).
+fn set_words(lang: Lang, values: &[ws::SetValue]) -> String {
+    values
+        .iter()
+        .map(|v| match control_label(lang, &v.control) {
+            Some((label, shown)) => trf(lang, "{control} to {value}", &[("control", &label), ("value", &shown.of(v.value))]),
+            None => format!("{} {}", v.control.replace('_', " "), v.value),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A `set` the library refuses for a value outside its control's range, in
+/// the sliders' words (the refusal itself names the catalogue control, for the
+/// planner). `None` for any other refusal.
+fn set_refusal_words(lang: Lang, values: &[ws::SetValue]) -> Option<String> {
+    values.iter().find_map(|v| {
+        let (lo, hi) = ws::settable(&v.control)?;
+        let (label, shown) = control_label(lang, &v.control)?;
+        (!v.value.is_finite() || v.value < lo || v.value > hi).then(|| {
+            let [value, lo, hi] = [v.value, lo, hi].map(|x| shown.of(x));
+            trf(lang, "{control} cannot be {value}: its slider goes from {lo} to {hi}", &[("control", &label), ("value", &value), ("lo", &lo), ("hi", &hi)])
+        })
+    })
+}
+
 /// A step in plain words, for its progress line and the plan card.
 pub(crate) fn step_words(lang: Lang, step: &Step) -> String {
     match step {
@@ -107,10 +214,7 @@ pub(crate) fn step_words(lang: Lang, step: &Step) -> String {
         Step::Adjust { direction, refine: true, .. } => {
             trf(lang, "Change the look, with the AI checking and reworking it: “{words}”", &[("words", direction)])
         }
-        Step::Set { values } => {
-            let what = values.iter().map(|v| format!("{} {}", v.control.replace('_', " "), v.value)).collect::<Vec<_>>().join(", ");
-            trf(lang, "Set {what}", &[("what", &what)])
-        }
+        Step::Set { values } => trf(lang, "Set {what}", &[("what", &set_words(lang, values))]),
         Step::Frame { .. } => tr(lang, "Change the framing").into(),
         Step::Denoise {} => tr(lang, "Remove the noise with AI, into a new version card").into(),
         Step::Stack { frames, .. } => trf(lang, "Merge this photo with {frames} into a new version card", &[("frames", &frames.join(", "))]),
@@ -137,7 +241,10 @@ pub(crate) fn note_text(lang: Lang, n: &Note) -> String {
         keys::ADJUSTED => tr(lang, "Done: the develop follows your words.").into(),
         keys::ADJUSTED_CHECKED => trf(lang, "Done, and checked against your words ({score}/100).", &[("score", a("score"))]),
         keys::ADJUSTED_UNCHECKED => trf(lang, "Done, but the check against your words could not be made: {why}.", &[("why", a("why"))]),
-        keys::SET => trf(lang, "Changed {what}.", &[("what", a("what"))]),
+        keys::SET => match n.args.iter().find(|(k, _)| *k == "shown") {
+            Some((_, shown)) => trf(lang, "Changed {what}.", &[("what", shown)]),
+            None => trf(lang, "Changed {what}.", &[("what", a("what"))]),
+        },
         keys::FRAMED => tr(lang, "The framing is changed.").into(),
         keys::DENOISED => trf(lang, "Denoised into a new card, \"{card}\".", &[("card", a("card"))]),
         keys::STACKED => trf(lang, "Merged {frames} frames into a new card, \"{card}\".", &[("frames", a("frames")), ("card", a("card"))]),
@@ -148,6 +255,7 @@ pub(crate) fn note_text(lang: Lang, n: &Note) -> String {
         keys::REIMAGINED => trf(lang, "A generated version is ready as a new card, \"{card}\".", &[("card", a("card"))]),
         keys::FITTED => trf(lang, "The generated look is now in the sliders, in a new card, \"{card}\".", &[("card", a("card"))]),
         keys::EXPORTED => trf(lang, "Exported to {path}.", &[("path", a("path"))]),
+        keys::EXPORT_DECLINED => tr(lang, "You closed the save dialog, so nothing was exported.").into(),
         keys::SAVED => tr(lang, "Saved.").into(),
         keys::UNDONE => trf(lang, "Went back {n} step(s).", &[("n", a("n"))]),
         keys::REDONE => trf(lang, "Went forward {n} step(s).", &[("n", a("n"))]),
@@ -155,7 +263,10 @@ pub(crate) fn note_text(lang: Lang, n: &Note) -> String {
         keys::RESET => tr(lang, "Back to the photograph as it opened.").into(),
         keys::WAITING => trf(lang, "Waiting for you to confirm: {steps}.", &[("steps", a("steps"))]),
         keys::FAILED => trf(lang, "That did not work: {why}.", &[("why", a("why"))]),
-        keys::REFUSED => trf(lang, "That cannot be done as asked: {why}.", &[("why", a("why"))]),
+        keys::REFUSED => match n.args.iter().find(|(k, _)| *k == "shown") {
+            Some((_, shown)) => trf(lang, "That cannot be done as asked: {why}.", &[("why", shown)]),
+            None => trf(lang, "That cannot be done as asked: {why}.", &[("why", a("why"))]),
+        },
         keys::STOPPED => tr(lang, "Stopped.").into(),
         keys::CALLS_USED_UP => tr(lang, "I stopped here: this message used all the calls it may make.").into(),
         _ => ws::english(n),
@@ -189,8 +300,12 @@ impl AutoShadeApp {
 
     /// Paint the user's box into `owner`'s area, the way the brush paints
     /// it, so the starter that reads that area finds it. `false` without a
-    /// box (or a canvas to paint on).
-    fn ws_paint_box(&mut self, owner: BrushOwner) -> bool {
+    /// box (or a canvas to paint on). One frame for both: the box (`region`)
+    /// is fractions of the PLATE — the photo as turned, uncropped and not
+    /// straightened (`view_norm_to_orig` maps the drag there) — and
+    /// `mask_paint` is that same plate at its own size (`rebind_paint_canvas`
+    /// follows every turn), which is where the brush paints too.
+    pub(crate) fn ws_paint_box(&mut self, owner: BrushOwner) -> bool {
         let Some([l, t, r, b]) = self.region else { return false };
         self.select_brush_owner(owner);
         let Some(m) = self.mask_paint.as_mut() else { return false };
@@ -218,6 +333,11 @@ impl AutoShadeApp {
     pub(crate) fn ws_start(&mut self, step: &Step, adjust_base: Option<EditRecipe>) -> Started {
         let lang = self.lang;
         if let Some(why) = step.refusal() {
+            if let Step::Set { values } = step
+                && let Some(shown) = set_refusal_words(lang, values)
+            {
+                return Started::Now(Outcome::failed(note(keys::REFUSED, vec![("why", why), ("shown", shown)])));
+            }
             return refused(why);
         }
         if self.src_path.is_none() {
@@ -259,8 +379,12 @@ impl AutoShadeApp {
                     Err(e) => return Started::Now(failed(e.to_string())),
                 };
                 self.ws_write_recipe(recipe);
-                let what = values.iter().map(|s| format!("{} {}", s.control.replace('_', " "), s.value)).collect::<Vec<_>>().join(", ");
-                Started::Now(Outcome::done(note(keys::SET, vec![("what", what)]), serde_json::json!({"set": values.len()})))
+                // The note's argument is the catalogue's words, which the
+                // planner reads in the transcript; the chat line is the
+                // sliders' names (`set_words`, rendered by `note_text`).
+                let what = values.iter().map(|s| format!("{} to {}", s.control, s.value)).collect::<Vec<_>>().join(", ");
+                let o = Outcome::done(note(keys::SET, vec![("what", what), ("shown", set_words(lang, values))]), serde_json::json!({"set": values}));
+                Started::Now(o)
             }
             Step::Frame { crop, aspect, straighten_deg, turn } => {
                 if let Some(t) = turn.filter(|t| t.rem_euclid(4) != 0) {
@@ -334,14 +458,14 @@ impl AutoShadeApp {
                             return refused(tr(lang, "there is no box drawn on the canvas to fill"));
                         }
                     }
-                    FillTarget::Sky | FillTarget::Subject => {
-                        return refused(tr(
-                            lang,
-                            "picking the sky or the main subject by name is not something the window's fill does yet — draw a box over the area, or say what to change and let the image model find it",
-                        ));
-                    }
+                    FillTarget::Sky | FillTarget::Subject => self.clear_area(BrushOwner::Fill),
                 }
-                self.ws_with(|a| &mut a.fill_prompt, words, |a| a.start_fill());
+                let area = match target {
+                    FillTarget::Sky => Some("sky"),
+                    FillTarget::Subject => Some("subject"),
+                    FillTarget::Box | FillTarget::Found => None,
+                };
+                self.ws_with(|a| &mut a.fill_prompt, words, |a| a.start_fill_on(area));
                 self.clear_area(BrushOwner::Fill);
                 self.ws_started(Await::Retouched(self.gen_epoch))
             }
@@ -361,9 +485,6 @@ impl AutoShadeApp {
                 self.ws_started(Await::Fitted)
             }
             Step::Export { format, long_edge, quality } => {
-                let Some(dir) = self.export_dest_dir() else {
-                    return refused(tr(lang, "the export is set to ask where to save each time — use Export in the toolbar for this one"));
-                };
                 let fmt = match format {
                     None => self.exp_format,
                     Some(Format::Jpeg) => ExportFormat::Jpeg,
@@ -378,10 +499,26 @@ impl AutoShadeApp {
                 if let Some(q) = quality {
                     opts.jpeg_quality = *q;
                 }
-                let out = dir.join(self.export_file_name_as(fmt.ext()));
                 let denoise = self.export_denoise_applies().then(|| self.selected_denoise_strength(true));
                 let asked = self.save_denoise;
-                self.start_render_with(out, opts, denoise, asked, OutName::Numbered);
+                match self.export_dest_dir() {
+                    Some(dir) => {
+                        let out = dir.join(self.export_file_name_as(fmt.ext()));
+                        self.start_render_with(out, opts, denoise, asked, OutName::Numbered);
+                    }
+                    // 「Ask every time」: asked, as the toolbar's Export asks.
+                    // A closed dialog is the user's answer, not a failure to
+                    // route around: it ends the turn (`ws_step_ended`).
+                    None => {
+                        let Some(out) = self.pick_export_path(fmt.ext()) else {
+                            return Started::Now(Outcome::failed(note(keys::EXPORT_DECLINED, Vec::new())));
+                        };
+                        let dir = out.parent().map(|d| d.to_path_buf());
+                        if self.start_render_with(out, opts, denoise, asked, OutName::Chosen) {
+                            self.last_export_dir = dir;
+                        }
+                    }
+                }
                 self.ws_started(Await::Exported)
             }
             Step::Save {} => {

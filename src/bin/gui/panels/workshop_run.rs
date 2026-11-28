@@ -98,6 +98,9 @@ pub(crate) struct Driver {
     /// machine's (both roles on a local stub).
     #[cfg(test)]
     pub(crate) cfg: Option<autoshade::config::Config>,
+    /// Test seam: the segmenter a fill of the sky or the subject cuts with.
+    #[cfg(test)]
+    pub(crate) segment: Option<crate::panels::retouch::SegmentRunner>,
 }
 
 impl Driver {
@@ -227,6 +230,26 @@ impl AutoShadeApp {
         self.workshop.view.paid_calls = u32::try_from(self.workshop_run.spent().total()).unwrap_or(u32::MAX);
     }
 
+    /// The box the planner is told, in the frame a `frame` step's crop is
+    /// written in: fractions of the photo as turned and straightened, before
+    /// the crop (the crop is a window onto that frame — `view_uv`). The drawn
+    /// box (`region`) is kept in the plate's own frame — turned, NOT
+    /// straightened (`view_norm_to_orig`) — because that is the frame the
+    /// fill and heal masks are painted in (`ws_paint_box`); its four corners
+    /// are mapped here, as the canvas maps a box for display.
+    pub(crate) fn ws_told_box(&self) -> Option<ws::Region> {
+        let [l, t, r, b] = self.region?;
+        let (dims, deg, dist) = self.geom_ctx();
+        let corners = [(l, t), (r, t), (l, b), (r, b)].map(|(x, y)| orig_norm_to_view(x, y, dims, deg, &dist));
+        let fold = |f: fn(f32, f32) -> f32, init: f32, pick: fn(&(f32, f32)) -> f32| corners.iter().map(pick).fold(init, f).clamp(0.0, 1.0);
+        Some(ws::Region {
+            left: fold(f32::min, f32::MAX, |c| c.0),
+            top: fold(f32::min, f32::MAX, |c| c.1),
+            right: fold(f32::max, f32::MIN, |c| c.0),
+            bottom: fold(f32::max, f32::MIN, |c| c.1),
+        })
+    }
+
     fn ws_line(&mut self, line: Line) {
         self.workshop.view.lines.push(line);
     }
@@ -297,7 +320,7 @@ impl AutoShadeApp {
         let start = self.recipe.start_only();
         let bench: Vec<(String, PathBuf)> = self.workshop.view.bench.iter().enumerate().map(|(i, p)| (bench_letter(i), p.path.clone())).collect();
         let canvas = self.workshop.view.active.map_or_else(|| bench_letter(0), bench_letter);
-        let region = self.region.map(|[left, top, right, bottom]| ws::Region { left, top, right, bottom });
+        let region = self.ws_told_box();
         let (undo, redo) = (self.undo_stack.len(), self.redo_stack.len());
         let (base, source) = (self.base_preview.clone(), self.source_preview.clone());
         let cfg = self.planner_config();
@@ -451,7 +474,16 @@ impl AutoShadeApp {
             self.workshop_run.refine = Some(AdjustRun { direction: direction.clone(), from: *from, base });
         }
         if !o.ok {
-            self.ws_replan_or_give_up();
+            // The user closed the save dialog: their answer, like a declined
+            // plan — the turn ends, and no planner call is spent on it.
+            if o.note.key == keys::EXPORT_DECLINED {
+                if let Some(t) = self.workshop_run.turn.as_mut() {
+                    t.queue.clear();
+                }
+                self.ws_finish();
+            } else {
+                self.ws_replan_or_give_up();
+            }
             return false;
         }
         true

@@ -41,6 +41,39 @@ fn developed_card_pixels(
     autoshade::render::Master::of(image, &frame, &part)
 }
 
+/// What cuts the sky or the main subject out of a picture for a fill: the
+/// segmentation sidecar the CLI's workshop uses (`segment::segment_file`),
+/// or a test's stand-in. Writes a grey mask (white = the area) to `cut`.
+pub(crate) type SegmentRunner = fn(what: &str, staged: &std::path::Path, cut: &std::path::Path) -> anyhow::Result<()>;
+
+/// The fill's area as the segmenter cuts `what` ("sky" or "subject") out of
+/// `picture` — the card's developed pixels, in the frame a painted fill mask
+/// is in — as the fill's RGBA mask, transparent where the area is (the CLI
+/// workshop's rule, `workshop::run`). Fails with the segmenter's own reason,
+/// or when it found none of the area.
+fn segmented_fill_mask(
+    cfg: &autoshade::config::Config,
+    what: &str,
+    picture: &image::DynamicImage,
+    runner: Option<SegmentRunner>,
+) -> anyhow::Result<image::RgbaImage> {
+    let staged = gui_tmp_png("fill-frame");
+    let cut = gui_tmp_png("fill-cut");
+    picture.to_rgb8().save(&staged)?;
+    let ran = match runner {
+        Some(run) => run(what, &staged, &cut),
+        None => autoshade::segment::segment_file(&autoshade::segment::SegmentOpts::from_config(cfg, what), &staged, &cut).map(|_| ()),
+    };
+    let _ = std::fs::remove_file(&staged);
+    let grey = ran.and_then(|()| Ok(autoshade::render::open_mask_bounded(&cut)?.to_luma8()));
+    let _ = std::fs::remove_file(&cut);
+    let grey = grey?;
+    if !grey.pixels().any(|p| p.0[0] > 127) {
+        anyhow::bail!("the segmenter found no {what} in this photo");
+    }
+    Ok(image::RgbaImage::from_fn(grey.width(), grey.height(), |x, y| image::Rgba([0, 0, 0, 255 - grey.get_pixel(x, y).0[0]])))
+}
+
 /// The brush radius range, in After-image display px. The ceiling was 80 —
 /// a 160 px disc, too small to paint a sky on a large screen in one pass.
 pub(crate) const BRUSH_R_MIN: f32 = 4.0;
@@ -263,6 +296,14 @@ impl AutoShadeApp {
     /// content they were never solved for (user, 2026-09-15: 「不是基于当前
     /// 变体生成的，而是原图」). Runs on a worker thread.
     pub(crate) fn start_fill(&mut self) {
+        self.start_fill_on(None);
+    }
+
+    /// [`Self::start_fill`] with the area named instead of painted: `Some`
+    /// ("sky" / "subject") cuts it out of the card's picture inside the
+    /// worker (`segmented_fill_mask`), under the same cancel; `None` is the
+    /// painted area, or the words alone.
+    pub(crate) fn start_fill_on(&mut self, area: Option<&'static str>) {
         // The photo names the artifact (as a reimagine's is named); the
         // card's OWN pixel source (a ✨/✎ card → its raster, ▣/◭ → the
         // negative) is what its recipe develops in the worker below.
@@ -280,8 +321,8 @@ impl AutoShadeApp {
         // finds where (`generative::auto_fill_onto`; user request 2026-10-12,
         // 「跟原先的涂抹后ai生成一个道理，只不过省去了涂抹这一步骤」). Only an empty
         // box over an empty canvas has nothing to go on.
-        let mask_png = self.export_area_png(BrushOwner::Fill);
-        if mask_png.is_none() && prompt.is_empty() {
+        let mask_png = if area.is_some() { None } else { self.export_area_png(BrushOwner::Fill) };
+        if area.is_none() && mask_png.is_none() && prompt.is_empty() {
             self.status = tr(lang, "write what to change (e.g. remove the wires on the left), or paint the area to remove (🖌 Paint area, in this section)").into();
             return;
         }
@@ -305,6 +346,11 @@ impl AutoShadeApp {
         let out_panic = out.clone(); // …and on a worker panic (see the error closure)
         let (epoch, flag) = self.arm_cancel();
         let scope = self.model_scope(Some(&flag));
+        let cfg = self.worker_config();
+        #[cfg(test)]
+        let runner = self.workshop_run.segment;
+        #[cfg(not(test))]
+        let runner: Option<SegmentRunner> = None;
         let ptx = self.tx.clone();
         self.spawn_worker(
             move || {
@@ -318,9 +364,32 @@ impl AutoShadeApp {
                 }));
                 let _mem = crate::budget::heavy_permit(crate::budget::estimate_mb(Some(&path))); // full-frame commit budget (budget.rs)
                 let res = scope.run(|| -> RetouchDone {
-                    let cfg = autoshade::config::Config::load();
+                    let cfg = cfg();
                     let base = || developed_card_pixels(&path, &recipe, full_res);
-                    let note = if let Some(mask_png) = mask_png {
+                    let note = if let Some(what) = area {
+                        // The named area, cut from the very picture the model
+                        // is shown — one develop for both.
+                        let master = base()?;
+                        let mask = segmented_fill_mask(&cfg, what, &master.image, runner)?;
+                        let mask_tmp = gui_tmp_png("fill");
+                        mask.save(&mask_tmp)?;
+                        let r = autoshade::generative::retouch_onto(
+                            &cfg,
+                            &src,
+                            move || Ok(master),
+                            "this card's look",
+                            &autoshade::generative::FillJob {
+                                mask_path: &mask_tmp,
+                                prompt: &prompt,
+                                quality: &quality,
+                                out: &out,
+                                layer: true,
+                            },
+                        );
+                        let _ = std::fs::remove_file(&mask_tmp);
+                        r?;
+                        RetouchNote::Filled(out.clone())
+                    } else if let Some(mask_png) = mask_png {
                         let mask_tmp = gui_tmp_png("fill");
                         std::fs::write(&mask_tmp, &mask_png)?;
                         let r = autoshade::generative::retouch_onto(

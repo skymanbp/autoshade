@@ -306,6 +306,17 @@ pub(crate) fn paste_payload(src: EditRecipe, paste_geometry: bool) -> PastePaylo
     PastePayload { own, foreign, unpastable_masks, colour_field, layers, lens_blur }
 }
 
+/// A test's stand-in for the save dialog: the path picked, `None` = closed.
+#[cfg(test)]
+pub(crate) type SaveDialog = fn() -> Option<PathBuf>;
+
+#[cfg(test)]
+thread_local! {
+    /// Test seam: what the save dialog answers on this thread; unset,
+    /// [`AutoShadeApp::pick_export_path`] answers nothing.
+    pub(crate) static SAVE_DIALOG: std::cell::Cell<Option<SaveDialog>> = const { std::cell::Cell::new(None) };
+}
+
 impl AutoShadeApp {
     /// Does 「🤖 AI Denoise on export」 run for THIS export? Ticked, and the
     /// active card is not a ◈ Denoised card — whose master is already the
@@ -946,21 +957,33 @@ impl AutoShadeApp {
     /// when the render actually started: a target the read-only-library guard
     /// refuses must not become the remembered destination.
     pub(crate) fn export_to_chosen_path(&mut self) {
-        let ext = self.exp_format.ext();
-        let mut dlg =
-            rfd::FileDialog::new().add_filter(ext, &[ext]).set_file_name(self.export_file_name());
-        // Reopen where the last export landed (阶段4) — persisted in Prefs, so
-        // it survives restarts.
-        if let Some(d) = self.last_export_dir.clone().filter(|d| d.is_dir()) {
-            dlg = dlg.set_directory(d);
-        }
-        let Some(p) = dlg.save_file() else { return };
-        // The format dropdown owns the container — the typed name only picks
-        // the stem (normalize_export_target).
-        let p = normalize_export_target(p, ext);
+        let Some(p) = self.pick_export_path(self.exp_format.ext()) else { return };
         let dir = p.parent().map(|d| d.to_path_buf());
         if self.start_render_to(p) {
             self.last_export_dir = dir;
+        }
+    }
+
+    /// The save dialog of an export to a path the user picks, for the
+    /// container `ext` — reopened where the last export landed (阶段4,
+    /// persisted in Prefs) — and the picked path with the container the format
+    /// owns (the typed name only picks the stem, `normalize_export_target`).
+    /// `None` when the dialog was closed. Shared by 「Export to…」, the
+    /// 「Ask every time」 destination and the Workshop's export step. Under
+    /// test no dialog ever opens: [`SAVE_DIALOG`] answers, or nothing does.
+    pub(crate) fn pick_export_path(&self, ext: &str) -> Option<PathBuf> {
+        #[cfg(test)]
+        {
+            let answer = SAVE_DIALOG.with(std::cell::Cell::get)?;
+            answer().map(|p| normalize_export_target(p, ext))
+        }
+        #[cfg(not(test))]
+        {
+            let mut dlg = rfd::FileDialog::new().add_filter(ext, &[ext]).set_file_name(self.export_file_name_as(ext));
+            if let Some(d) = self.last_export_dir.clone().filter(|d| d.is_dir()) {
+                dlg = dlg.set_directory(d);
+            }
+            dlg.save_file().map(|p| normalize_export_target(p, ext))
         }
     }
 

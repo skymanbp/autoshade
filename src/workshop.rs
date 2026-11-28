@@ -106,6 +106,8 @@ pub mod keys {
     pub const REIMAGINED: &str = "workshop.reimagined";
     pub const FITTED: &str = "workshop.fitted";
     pub const EXPORTED: &str = "workshop.exported";
+    /// The user closed the save dialog an export opened: the turn ends there.
+    pub const EXPORT_DECLINED: &str = "workshop.export_declined";
     pub const SAVED: &str = "workshop.saved";
     pub const UNDONE: &str = "workshop.undone";
     pub const REDONE: &str = "workshop.redone";
@@ -136,6 +138,7 @@ pub fn english(n: &Note) -> String {
         keys::REIMAGINED => format!("A generated version is ready as a new card, \"{}\".", a("card")),
         keys::FITTED => format!("The generated look is now in the sliders, in a new card, \"{}\".", a("card")),
         keys::EXPORTED => format!("Exported to {}.", a("path")),
+        keys::EXPORT_DECLINED => "You closed the save dialog, so nothing was exported.".into(),
         keys::SAVED => "Saved.".into(),
         keys::UNDONE => format!("Went back {} step(s).", a("n")),
         keys::REDONE => format!("Went forward {} step(s).", a("n")),
