@@ -256,6 +256,21 @@ fn a_turn_runs_the_direct_steps_and_holds_the_confirm_ones() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The CLI's production picture of a BAKED photo — a PNG here — is made,
+/// at the advisor's edge or under it. Catches: the frame drawn with the
+/// RAW-only render, which refuses every JPEG and PNG, so the command could
+/// not show the planner the photograph at all.
+#[test]
+fn the_production_frame_of_a_baked_photo_is_made() {
+    let (dir, png) = fixture_png("baked-frame");
+    let cfg = stub_cfg("http://127.0.0.1:1");
+    let tools = Tools::production(&cfg, crate::diag::silent());
+    let jpeg = (tools.frame)(&png, &EditRecipe { exposure_ev: 0.5, ..EditRecipe::default() }).expect("the picture of a PNG is made");
+    let img = image::load_from_memory(&jpeg).expect("a JPEG");
+    assert_eq!((img.width(), img.height()), (96, 64), "a small photo is not enlarged");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The edit replies of one adjust: one global exposure change.
 fn edits_reply() -> String {
     responses(json!({
@@ -384,7 +399,7 @@ fn a_cancel_kills_a_slow_claude_child() {
     let bin = crate::write_stand_in(&dir, "claude", "@echo off\r\nping -n 60 127.0.0.1 > nul\r\n", "sleep 60\n");
     let cfg = crate::config::Config { analysis_provider: "oauth".into(), analysis_model: "test-model".into(), analysis_api_key: None, claude_bin: bin, ..stub_cfg("http://127.0.0.1:1") };
     let recipe = EditRecipe::default();
-    let view = View { language: "English", card: "Original", recipe: &recipe, cards: &["Original".to_string()], bench: &[], region: None, undo: 0, redo: 0 };
+    let view = View { language: "English", card: "Original", recipe: &recipe, cards: &["Original".to_string()], bench: &[], canvas: "A", region: None, undo: 0, redo: 0 };
     let cancel = Cancel::new();
     let raise = cancel.clone();
     let stopper = std::thread::spawn(move || {
@@ -405,15 +420,22 @@ fn a_cancel_kills_a_slow_claude_child() {
 /// The planner's texts keep the prompt-hygiene rules (contract §2): the
 /// user's words go in as written, the reply's language is named, and
 /// nothing tells the model to change less or leave it to the program.
-/// Catches: a prompt that grows a restraint sentence, or a request that
-/// drops the user's message or the language.
+/// Catches: a prompt that grows a restraint sentence, a request that drops
+/// the user's message or the language, or one that names A as the canvas
+/// photo whatever the window put there.
 #[test]
 fn the_planner_prompt_carries_the_message_and_no_restraint() {
     let recipe = EditRecipe::default();
     let cards = ["Original".to_string()];
-    let view = View { language: "Simplified Chinese", card: "Original", recipe: &recipe, cards: &cards, bench: &[], region: None, undo: 0, redo: 0 };
+    let bench = [
+        BenchPhoto { label: "A".into(), raw: true, width: 6000, height: 4000 },
+        BenchPhoto { label: "B".into(), raw: false, width: 3000, height: 2000 },
+    ];
+    let view = View { language: "Simplified Chinese", card: "Original", recipe: &recipe, cards: &cards, bench: &bench, canvas: "B", region: None, undo: 0, redo: 0 };
     let (system, text) = super::planner::request_text(&view, &Transcript::new(), "把天空压暗一点");
     assert!(text.contains("把天空压暗一点") && text.contains("Simplified Chinese"));
+    // The label on the canvas is the one the request names, not a fixed A.
+    assert!(text.contains("The photograph on the canvas is B."), "{text}");
     let all = format!("{system}\n{text}").to_lowercase();
     for banned in ["subtle", "less is more", "leave it to", "be conservative", "small change", "restrain"] {
         assert!(!all.contains(banned), "\"{banned}\" in the planner prompt");

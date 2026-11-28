@@ -57,16 +57,29 @@ impl<'a> Tools<'a> {
     /// The production tools.
     pub fn production(cfg: &'a Config, sink: &'a dyn crate::diag::Sink) -> Self {
         Tools {
-            frame: Box::new(move |src, r| {
-                let _permit = crate::decode::DecodePermit::acquire();
-                let img = crate::render::render_to_image_in(src, r, None, Some(crate::pipeline::ADVISOR_PREVIEW_EDGE), crate::render::ExportColorSpace::Srgb, sink)?;
-                jpeg(&img)
-            }),
+            frame: Box::new(move |src, r| jpeg(&frame_of(src, r, sink)?)),
             start: Box::new(|raw| crate::pipeline::fit_source(raw).map(|(_, r)| r)),
             edit: EditTools::production(cfg, sink),
             sink,
         }
     }
+}
+
+/// `recipe` rendered from `source` at the advisor's edge: a RAW as the export
+/// develops it, a baked file (a JPEG, a PNG, a master) as the export renders
+/// one (`render::render_baked_to_image`) — `render_to_image_in` reads RAWs
+/// only, and the planner's picture of a JPEG could not be made at all.
+fn frame_of(source: &Path, recipe: &EditRecipe, sink: &dyn crate::diag::Sink) -> Result<image::DynamicImage> {
+    let edge = Some(crate::pipeline::ADVISOR_PREVIEW_EDGE);
+    let _permit = crate::decode::DecodePermit::acquire();
+    if crate::decode::is_raw(source) {
+        return crate::render::render_to_image_in(source, recipe, None, edge, crate::render::ExportColorSpace::Srgb, sink);
+    }
+    let frame = crate::render::SourceFrame::of(source)?;
+    frame.check(recipe)?;
+    // baked-by-construction: `is_raw` returned above, so this is a baked file.
+    let img = crate::decode::load_image_for_develop(source)?;
+    crate::render::render_baked_to_image(&img, recipe, None, edge, frame.baked(), frame.colour_nr_in_pixels(), &crate::diag::Diag::about(sink, source))
 }
 
 fn jpeg(img: &image::DynamicImage) -> Result<Vec<u8>> {
@@ -122,15 +135,7 @@ fn bench_photos(photo: &Path, bench: &[PathBuf]) -> Vec<BenchPhoto> {
     std::iter::once(photo)
         .chain(bench.iter().map(PathBuf::as_path))
         .enumerate()
-        .map(|(i, p)| {
-            let raw = crate::decode::is_raw(p);
-            let (width, height) = if raw {
-                crate::decode::decode_any(p).map(|d| (d.meta.width as u32, d.meta.height as u32)).unwrap_or((0, 0))
-            } else {
-                image::image_dimensions(p).unwrap_or((0, 0))
-            };
-            BenchPhoto { label: label(i), raw, width, height }
-        })
+        .map(|(i, p)| BenchPhoto::of(label(i), p))
         .collect()
 }
 
@@ -323,6 +328,7 @@ impl Session {
             recipe: &card.recipe,
             cards: &cards,
             bench: &self.bench_info,
+            canvas: "A",
             region: self.region,
             undo: self.undo.len(),
             redo: self.redo.len(),

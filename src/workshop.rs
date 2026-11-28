@@ -91,12 +91,18 @@ impl Outcome {
 pub mod keys {
     pub const ADJUSTED: &str = "workshop.adjusted";
     pub const ADJUSTED_CHECKED: &str = "workshop.adjusted_checked";
+    /// The judged loop ran and its check could not be made.
+    pub const ADJUSTED_UNCHECKED: &str = "workshop.adjusted_unchecked";
     pub const SET: &str = "workshop.set";
     pub const FRAMED: &str = "workshop.framed";
     pub const DENOISED: &str = "workshop.denoised";
     pub const STACKED: &str = "workshop.stacked";
     pub const HEALED: &str = "workshop.healed";
+    /// The desktop app heals into the card's own pixels.
+    pub const HEALED_IN_PLACE: &str = "workshop.healed_in_place";
     pub const FILLED: &str = "workshop.filled";
+    /// The desktop app fills as a layer of the card's own develop.
+    pub const FILLED_IN_PLACE: &str = "workshop.filled_in_place";
     pub const REIMAGINED: &str = "workshop.reimagined";
     pub const FITTED: &str = "workshop.fitted";
     pub const EXPORTED: &str = "workshop.exported";
@@ -118,12 +124,15 @@ pub fn english(n: &Note) -> String {
     match n.key {
         keys::ADJUSTED => "Done: the develop follows your words.".into(),
         keys::ADJUSTED_CHECKED => format!("Done, and checked against your words ({}/100).", a("score")),
+        keys::ADJUSTED_UNCHECKED => format!("Done, but the check against your words could not be made: {}.", a("why")),
         keys::SET => format!("Changed {}.", a("what")),
         keys::FRAMED => "The framing is changed.".into(),
         keys::DENOISED => format!("Denoised into a new card, \"{}\".", a("card")),
         keys::STACKED => format!("Merged {} frames into a new card, \"{}\".", a("frames"), a("card")),
         keys::HEALED => format!("Healed {} spot(s) into a new card, \"{}\".", a("spots"), a("card")),
+        keys::HEALED_IN_PLACE => format!("Healed {} spot(s) on \"{}\".", a("spots"), a("card")),
         keys::FILLED => format!("The area is regenerated in a new card, \"{}\".", a("card")),
+        keys::FILLED_IN_PLACE => format!("The area is regenerated on \"{}\".", a("card")),
         keys::REIMAGINED => format!("A generated version is ready as a new card, \"{}\".", a("card")),
         keys::FITTED => format!("The generated look is now in the sliders, in a new card, \"{}\".", a("card")),
         keys::EXPORTED => format!("Exported to {}.", a("path")),

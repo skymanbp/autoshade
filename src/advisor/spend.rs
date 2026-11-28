@@ -120,6 +120,13 @@ impl Cancel {
         Self::default()
     }
 
+    /// A cancel over a flag the caller already holds — the desktop app's
+    /// status-bar ✕ and its generative workers share one `AtomicBool`, and the
+    /// AI analysis it stops reads it through this.
+    pub fn sharing(flag: Arc<AtomicBool>) -> Self {
+        Self(flag)
+    }
+
     /// Ask the work to stop: no further model call starts, a running child is
     /// killed at its next poll.
     pub fn cancel(&self) {

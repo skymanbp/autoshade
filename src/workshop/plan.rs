@@ -23,14 +23,28 @@ pub struct Reply {
     pub cannot: Option<String>,
 }
 
-/// One photo on the bench: its label ("A" is the one on the canvas), what it
-/// is and its size. The planner is never told a file name.
+/// One photo on the bench: its label ("A", "B", …), what it is and its size.
+/// The planner is never told a file name.
 #[derive(Debug, Clone)]
 pub struct BenchPhoto {
     pub label: String,
     pub raw: bool,
     pub width: u32,
     pub height: u32,
+}
+
+impl BenchPhoto {
+    /// What the planner is told of the photo at `path` under `label`: its
+    /// kind and size, read from the file (a RAW is decoded for its size).
+    pub fn of(label: String, path: &std::path::Path) -> Self {
+        let raw = crate::decode::is_raw(path);
+        let (width, height) = if raw {
+            crate::decode::decode_any(path).map(|d| (d.meta.width as u32, d.meta.height as u32)).unwrap_or((0, 0))
+        } else {
+            image::image_dimensions(path).unwrap_or((0, 0))
+        };
+        BenchPhoto { label, raw, width, height }
+    }
 }
 
 /// What the planner is told about the state.
@@ -44,6 +58,10 @@ pub struct View<'a> {
     /// Every card's name, the active one included.
     pub cards: &'a [String],
     pub bench: &'a [BenchPhoto],
+    /// The label of the bench photo on the canvas — the one every step works
+    /// on. The CLI's photograph is always "A"; the window's is whichever the
+    /// user put on the canvas.
+    pub canvas: &'a str,
     /// The box the user drew on the canvas, if any.
     pub region: Option<super::Region>,
     /// How many steps undo and redo can walk.
@@ -108,10 +126,11 @@ fn request(view: &View<'_>, transcript: &Transcript, user_text: &str, frames: &[
         |r| format!("left {:.3}, top {:.3}, right {:.3}, bottom {:.3}", r.left, r.top, r.right, r.bottom),
     );
     let mut text = format!(
-        "Write say, ask and cannot in {}.\n\nSTATE\nThe photograph on the canvas is A. Bench: {bench}.\n\
+        "Write say, ask and cannot in {}.\n\nSTATE\nThe photograph on the canvas is {}. Bench: {bench}.\n\
          Active card: \"{}\". Cards: {}.\nUndo can go back {} step(s), redo forward {}.\n\
          The box the photographer drew: {region}.\nThe active card's controls:\n{controls}\n",
         view.language,
+        view.canvas,
         view.card,
         view.cards.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", "),
         view.undo,

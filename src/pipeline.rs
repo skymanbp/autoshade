@@ -182,7 +182,7 @@ impl Guide {
 /// The long edge of the JPEG preview handed to the vision proposer. Named
 /// since R23-2 so the opt-in REFERENCE photos go through the same sizing as
 /// the photo being developed instead of a second hand-typed number.
-pub(crate) const ADVISOR_PREVIEW_EDGE: u32 = 1568;
+pub const ADVISOR_PREVIEW_EDGE: u32 = 1568;
 
 /// The intent every downstream reviewer of one analysis shares (R23-3, B2).
 ///
