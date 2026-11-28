@@ -120,7 +120,9 @@
                 tr(lang, "Vividness"),
                 tr(lang, "AI denoise"),
             ];
-            for mode in Mode::ALL {
+            // The Workshop draws its own screen, checked by
+            // `the_workshop_screen_is_bench_canvas_chat_and_strip_with_no_controls_column`.
+            for mode in [Mode::Landscape, Mode::Portraits, Mode::Normal] {
                 let mut app = app_in(mode, lang);
                 let (texts, drawn, img) = window_frame(&mut app, size);
                 let labels: Vec<&str> = drawn.iter().map(|d| d.label.as_str()).collect();

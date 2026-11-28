@@ -61,16 +61,30 @@
         }
     }
 
-    /// The page, wide and narrow: three cards side by side on a wide window
-    /// (one row, equal heights, left to right in the design's order), stacked
-    /// on a narrow one, the remembered card marked, and nothing of the
-    /// workspace drawn behind it. Rendered through the CPU rasteriser, which
-    /// writes the pictures when `AUTOSHADE_SHOT_DIR` is set.
+    /// The page at every width: the four cards in one row on a wide window
+    /// AND at the app's narrowest (980 px), two by two on a narrower screen,
+    /// one column on a phone-narrow one — equal sizes, the design's order
+    /// read row by row, no two cards overlapping, every card inside the
+    /// window (and, at 980 × 620, inside its height too: the page needs no
+    /// scrolling at the size the window opens no smaller than) — the
+    /// remembered card marked, and nothing of the workspace drawn behind it.
+    /// Rendered through the CPU rasteriser, which writes the pictures when
+    /// `AUTOSHADE_SHOT_DIR` is set.
+    ///
+    /// MUTATIONS THIS CATCHES: the old hard-coded three (`3.0 *
+    /// MODE_CARD_W_MIN`, `/ 3.0`) puts the fourth card on a row of its own at
+    /// 980 px — the one-row check fails; `card_grid` without its balancing
+    /// step lays three over one at 600 px — the row count fails.
     #[test]
-    fn the_mode_page_lays_three_cards_wide_and_stacks_them_narrow() {
+    fn the_mode_page_lays_its_cards_in_balanced_rows_at_every_width() {
         let shots = std::env::var_os("AUTOSHADE_SHOT_DIR").map(PathBuf::from);
         for lang in [Lang::En, Lang::Zh] {
-            for (size, wide) in [(egui::vec2(1400.0, 880.0), true), (egui::vec2(600.0, 1400.0), false)] {
+            for (size, rows, kind) in [
+                (egui::vec2(1400.0, 880.0), 1, "wide"),
+                (egui::vec2(980.0, 620.0), 1, "980"),
+                (egui::vec2(600.0, 1400.0), 2, "narrow"),
+                (egui::vec2(380.0, 1800.0), 4, "phone"),
+            ] {
                 let mut app = AutoShadeApp { lang, mode: Mode::Normal, ..Default::default() };
                 let ctx = egui::Context::default();
                 crate::theme::install_fonts(&ctx);
@@ -87,17 +101,25 @@
                 assert_eq!(rects.iter().map(|(m, _)| *m).collect::<Vec<_>>(), Mode::ALL.to_vec());
                 for w in rects.windows(2) {
                     let (a, b) = (w[0].1, w[1].1);
-                    assert_eq!(a.size(), b.size(), "{lang:?}: one card size");
-                    if wide {
-                        assert_eq!(a.top(), b.top(), "{lang:?}: one row");
-                        assert!(b.left() > a.right(), "{lang:?}: side by side, apart");
-                    } else {
-                        assert_eq!(a.left(), b.left(), "{lang:?}: one column");
-                        assert!(b.top() > a.bottom(), "{lang:?}: stacked, apart");
+                    assert_eq!(a.size(), b.size(), "{lang:?} {kind}: one card size");
+                    // Read row by row: the next card stands to the right on
+                    // the same row, or starts the row below.
+                    let same_row = a.top() == b.top() && b.left() > a.right();
+                    assert!(same_row || b.top() > a.bottom(), "{lang:?} {kind}: {a:?} then {b:?} out of reading order");
+                }
+                for (i, (_, a)) in rects.iter().enumerate() {
+                    for (_, b) in &rects[i + 1..] {
+                        assert!(!a.intersects(*b), "{lang:?} {kind}: {a:?} overlaps {b:?}");
                     }
                 }
+                let mut tops: Vec<f32> = rects.iter().map(|(_, r)| r.top()).collect();
+                tops.dedup();
+                assert_eq!(tops.len(), rows, "{lang:?} {kind}: {rows} row(s) of cards, got {rects:?}");
                 for (_, r) in &rects {
-                    assert!(r.left() >= 0.0 && r.right() <= size.x, "{lang:?}: {r:?} inside the window");
+                    assert!(r.left() >= 0.0 && r.right() <= size.x, "{lang:?} {kind}: {r:?} inside the window");
+                    if kind == "980" {
+                        assert!(r.bottom() <= size.y, "{lang:?}: {r:?} needs scrolling at the narrowest window");
+                    }
                 }
                 let texts = drawn_texts(&out.shapes);
                 for m in Mode::ALL {
@@ -128,7 +150,6 @@
                 assert!(!edge_has_ring(rects[0].1), "{lang:?}: Landscape does not");
                 if let Some(dir) = &shots {
                     std::fs::create_dir_all(dir).unwrap();
-                    let kind = if wide { "wide" } else { "narrow" };
                     img.save(dir.join(format!("mode-page-{lang:?}-{kind}.png"))).unwrap();
                 }
             }

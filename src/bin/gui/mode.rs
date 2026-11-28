@@ -1,9 +1,9 @@
-//! The mode-select page and the three modes' shells (design 2026-10-22, the
-//! user's rulings of 2026-10-23).
+//! The mode-select page and the four modes' shells (design 2026-10-22, the
+//! user's rulings of 2026-10-23; the Workshop, 2026-11-28).
 //!
-//! Every launch opens on this page, before the workspace: three cards —
-//! Landscape, Portraits, Normal — and a click enters the workspace in that
-//! mode. There is no "skip next time" switch (ruling 1); the remembered mode
+//! Every launch opens on this page, before the workspace: four cards —
+//! Landscape, Portraits, Normal, Workshop — and a click enters the workspace
+//! in that mode. There is no "skip next time" switch (ruling 1); the remembered mode
 //! only decides which card is highlighted. Inside the workspace the mode's
 //! name sits at the left of the toolbar and returns here, with the open photo,
 //! its edits and the library untouched.
@@ -14,13 +14,16 @@
 //! ([`Shell`]): Landscape draws everything exactly as before this page
 //! existed; Portraits is the full workspace with its own panel at the top of
 //! the sidebar (`panels/portrait.rs`, v1.14.0); Normal draws its own four-group sidebar (`panels/normal.rs`) in place of
-//! the shared panels, and hides the workspace's tools (design §4).
+//! the shared panels, and hides the workspace's tools (design §4); the
+//! Workshop draws the bench and the chat (`panels/workshop.rs`) around the
+//! shared canvas and strip, with no controls column at all
+//! (spec-phase1.md §5).
 
 use super::*;
 
-/// The three modes. The variant names are the persisted spelling in
+/// The four modes. The variant names are the persisted spelling in
 /// `gui-prefs.ron` and the i18n keys (ruling 4): Landscape / Portraits /
-/// Normal, 风景 / 人像 / 普通. A prefs file written before this field
+/// Normal / Workshop, 风景 / 人像 / 普通 / 工坊. A prefs file written before this field
 /// existed decodes to [`Mode::Landscape`] through `Prefs`'s struct-level
 /// `#[serde(default)]`, which is what every user had before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -29,6 +32,9 @@ pub(crate) enum Mode {
     Landscape,
     Portraits,
     Normal,
+    /// Chat-driven (spec-phase1.md, 2026-11-28): the user says what to do and
+    /// the program does it with the app's own functions.
+    Workshop,
 }
 
 /// What a mode draws and how its verbs default — display switches only. The
@@ -43,6 +49,9 @@ pub(crate) struct Shell {
     /// The toolbar's whole row. Off = mode, open, undo, redo, compare and
     /// settings only (Normal): saving lives in the sidebar's Save group.
     pub(crate) full_toolbar: bool,
+    /// Save develop and Export on the toolbar, when the row is not the full
+    /// one (the Workshop: it has no sidebar for them to live in).
+    pub(crate) toolbar_delivery: bool,
     /// The library panel's copy / paste / render rows. Off = open-folder and
     /// the thumbnails only; the batch runs from the Save group.
     pub(crate) library_batch_rows: bool,
@@ -56,10 +65,17 @@ pub(crate) struct Shell {
     /// background) at the top of the sidebar, above the shared panels
     /// (Portraits).
     pub(crate) portrait_panel: bool,
+    /// The left column is the bench — the photos in play, A, B, C… — in
+    /// place of the library, and the library's walking keys are off
+    /// (Workshop, `panels/workshop.rs`).
+    pub(crate) bench: bool,
+    /// The right column is the chat in place of the controls column — no
+    /// sliders, no histogram (Workshop, `panels/workshop.rs`).
+    pub(crate) chat_panel: bool,
 }
 
 impl Mode {
-    pub(crate) const ALL: [Mode; 3] = [Mode::Landscape, Mode::Portraits, Mode::Normal];
+    pub(crate) const ALL: [Mode; 4] = [Mode::Landscape, Mode::Portraits, Mode::Normal, Mode::Workshop];
 
     /// The switch table — the design's §4, one row per mode.
     pub(crate) fn shell(self) -> Shell {
@@ -68,28 +84,49 @@ impl Mode {
                 baked_first: false,
                 one_click_sidebar: false,
                 full_toolbar: true,
+                toolbar_delivery: false,
                 library_batch_rows: true,
                 canvas_tool_marks: true,
                 variant_strip: true,
                 portrait_panel: false,
+                bench: false,
+                chat_panel: false,
             },
             Mode::Portraits => Shell {
                 baked_first: false,
                 one_click_sidebar: false,
                 full_toolbar: true,
+                toolbar_delivery: false,
                 library_batch_rows: true,
                 canvas_tool_marks: true,
                 variant_strip: true,
                 portrait_panel: true,
+                bench: false,
+                chat_panel: false,
             },
             Mode::Normal => Shell {
                 baked_first: true,
                 one_click_sidebar: true,
                 full_toolbar: false,
+                toolbar_delivery: false,
                 library_batch_rows: false,
                 canvas_tool_marks: false,
                 variant_strip: false,
                 portrait_panel: false,
+                bench: false,
+                chat_panel: false,
+            },
+            Mode::Workshop => Shell {
+                baked_first: false,
+                one_click_sidebar: false,
+                full_toolbar: false,
+                toolbar_delivery: true,
+                library_batch_rows: false,
+                canvas_tool_marks: false,
+                variant_strip: true,
+                portrait_panel: false,
+                bench: true,
+                chat_panel: true,
             },
         }
     }
@@ -100,6 +137,7 @@ impl Mode {
             Mode::Landscape => tr(lang, "Landscape"),
             Mode::Portraits => tr(lang, "Portraits"),
             Mode::Normal => tr(lang, "Normal"),
+            Mode::Workshop => tr(lang, "Workshop"),
         }
     }
 
@@ -109,6 +147,7 @@ impl Mode {
             Mode::Landscape => tr(lang, "RAW first, the full reverse-fit: zones, sky, denoise, the Lightroom sidecar"),
             Mode::Portraits => tr(lang, "Faces first: skin tones, eyes, background blur, skin kept natural"),
             Mode::Normal => tr(lang, "Phone or jpg snapshots, a one-click reference look, no jargon"),
+            Mode::Workshop => tr(lang, "Say what you want in your own words, and the AI does it with the app's own tools"),
         }
     }
 
@@ -118,6 +157,7 @@ impl Mode {
             Mode::Landscape => tr(lang, "For: current users"),
             Mode::Portraits => tr(lang, "For: people who photograph people"),
             Mode::Normal => tr(lang, "For: anyone who does not shoot RAW"),
+            Mode::Workshop => tr(lang, "For: anyone who would rather talk than move sliders"),
         }
     }
 
@@ -140,9 +180,10 @@ type LaidCard = (
     Option<std::sync::Arc<egui::Galley>>,
 );
 
-/// The narrowest a card is laid side by side; below three of these the cards
-/// stack.
-pub(crate) const MODE_CARD_W_MIN: f32 = 240.0;
+/// The narrowest a card is laid side by side: a row holds as many cards as
+/// fit at this width ([`card_grid`]). At 208 the four cards stand in one row
+/// down to the 980 px window minimum (`main.rs` `with_min_inner_size`).
+pub(crate) const MODE_CARD_W_MIN: f32 = 208.0;
 /// The widest a card grows on a wide window.
 const MODE_CARD_W_MAX: f32 = 360.0;
 /// The schematic's height inside a card.
@@ -152,7 +193,7 @@ const CARD_GAP: f32 = 24.0;
 
 impl AutoShadeApp {
     /// The mode-select page: a title bar (on Windows the window has no other),
-    /// then the three cards on the canvas bed. A click enters the workspace.
+    /// then the four cards on the canvas bed. A click enters the workspace.
     pub(crate) fn mode_page(&mut self, ctx: &egui::Context) {
         let lang = self.lang;
         window_chrome::edge_resize(ctx);
@@ -214,6 +255,10 @@ impl AutoShadeApp {
             if mode.shell().one_click_sidebar {
                 self.status = tr(self.lang, "Pick a look, or match your own reference photos.").into();
             }
+            // The Workshop starts on its own words too.
+            if mode.shell().chat_panel {
+                self.status = tr(self.lang, "Say what you would like done in the box on the right.").into();
+            }
         }
         self.mode = mode;
         self.mode_chosen_this_launch = true;
@@ -250,24 +295,20 @@ impl AutoShadeApp {
         self.mode_chosen_this_launch = false;
     }
 
-    /// The heading and the three cards; the card clicked this frame.
+    /// The heading and the cards; the card clicked this frame.
     fn mode_cards(&mut self, ui: &mut egui::Ui) -> Option<Mode> {
         let lang = self.lang;
         let avail = ui.available_width();
-        let side_by_side = avail >= 3.0 * MODE_CARD_W_MIN + 2.0 * CARD_GAP;
-        let card_w = if side_by_side {
-            ((avail - 2.0 * CARD_GAP) / 3.0).min(MODE_CARD_W_MAX)
-        } else {
-            avail.min(MODE_CARD_W_MAX)
-        }
-        .floor();
+        let cols = card_grid(avail, Mode::ALL.len());
+        let gaps = (cols - 1) as f32 * CARD_GAP;
+        let card_w = ((avail - gaps) / cols as f32).min(MODE_CARD_W_MAX).floor();
         let pad = SPACE_LG + SPACE_MD;
         let wrap = (card_w - 2.0 * pad).max(1.0);
         let strong = ui.visuals().strong_text_color();
         let body = ui.visuals().text_color();
         let weak = ui.visuals().weak_text_color();
         let accent = self.theme.colors().accent_text;
-        // Lay every card's text first, so the three share one height.
+        // Lay every card's text first, so the cards share one height.
         let laid: Vec<LaidCard> = Mode::ALL
             .iter()
             .map(|&m| {
@@ -352,32 +393,42 @@ impl AutoShadeApp {
                 picked = Some(m);
             }
         };
-        if side_by_side {
+        // Row by row, each row centred: the last row of an uneven grid is
+        // centred under the full ones.
+        let mut laid = laid.into_iter().peekable();
+        while laid.peek().is_some() {
+            let row: Vec<LaidCard> = laid.by_ref().take(cols).collect();
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = CARD_GAP;
-                let total = 3.0 * card_w + 2.0 * CARD_GAP;
+                let total = row.len() as f32 * card_w + (row.len() - 1) as f32 * CARD_GAP;
                 ui.add_space(((avail - total) * 0.5).max(0.0));
-                for l in laid {
+                for l in row {
                     draw(ui, l);
                 }
             });
-        } else {
-            ui.vertical_centered(|ui| {
-                ui.spacing_mut().item_spacing.y = CARD_GAP;
-                for l in laid {
-                    draw(ui, l);
-                }
-            });
+            ui.add_space(CARD_GAP - ui.spacing().item_spacing.y);
         }
         ui.add_space(SPACE_LG * 2.0);
         picked
     }
 }
 
+/// How many cards stand in one row of the mode page, `avail` points wide:
+/// as many as fit at [`MODE_CARD_W_MIN`] — then balanced, so the rows that
+/// number makes are as even as they can be (four cards that fit three to a
+/// row stand two by two, not three over one). At least one, at most `n`.
+pub(crate) fn card_grid(avail: f32, n: usize) -> usize {
+    let fit = ((avail + CARD_GAP) / (MODE_CARD_W_MIN + CARD_GAP)).floor().max(1.0) as usize;
+    let fit = fit.clamp(1, n.max(1));
+    let rows = n.max(1).div_ceil(fit);
+    n.max(1).div_ceil(rows)
+}
+
 /// A small drawing per mode, from shapes alone (no image assets): mountains
 /// under a sun with the sky/land zone line for Landscape, a head and
 /// shoulders against soft background discs for Portraits, a phone with a
-/// picture and a one-click dot for Normal.
+/// picture and a one-click dot for Normal, a picture with two speech
+/// bubbles beside it for the Workshop.
 fn schematic(p: &egui::Painter, mode: Mode, r: egui::Rect, accent: egui::Color32, ink: egui::Color32) {
     let line = egui::Stroke::new(1.5, ink.gamma_multiply(0.7));
     let soft = accent.gamma_multiply(0.25);
@@ -429,6 +480,29 @@ fn schematic(p: &egui::Painter, mode: Mode, r: egui::Rect, accent: egui::Color32
             ));
             // The one-click dot beside the phone.
             p.circle_filled(egui::pos2(phone.right() + r.height() * 0.22, phone.center().y), r.height() * 0.09, accent);
+        }
+        Mode::Workshop => {
+            // The picture on the left, a mountain on it.
+            let pic = egui::Rect::from_min_max(at(0.08, 0.18), at(0.50, 0.82));
+            p.rect(pic, RADIUS_SM, ink.gamma_multiply(0.08), line);
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    egui::pos2(pic.left(), pic.bottom()),
+                    egui::pos2(pic.left() + pic.width() * 0.45, pic.top() + pic.height() * 0.35),
+                    egui::pos2(pic.right(), pic.bottom()),
+                ],
+                soft,
+                egui::Stroke::NONE,
+            ));
+            // The conversation on the right: the user's line (accent), the
+            // answer under it (ink), and three dots of the next one.
+            let you = egui::Rect::from_min_max(at(0.62, 0.20), at(0.92, 0.38));
+            p.rect_filled(you, RADIUS_MD, accent.gamma_multiply(0.7));
+            let reply = egui::Rect::from_min_max(at(0.56, 0.46), at(0.88, 0.64));
+            p.rect(reply, RADIUS_MD, ink.gamma_multiply(0.12), line);
+            for k in 0..3 {
+                p.circle_filled(at(0.62 + 0.06 * k as f32, 0.76), r.height() * 0.03, ink.gamma_multiply(0.5));
+            }
         }
     }
 }
