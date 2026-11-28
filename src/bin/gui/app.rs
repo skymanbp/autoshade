@@ -548,13 +548,14 @@ pub(crate) struct AutoShadeApp {
     pub(crate) gen_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// An `Analyze` worker is still on the wire, cancelled or not.
     ///
-    /// Cancelling an analyze is ABANDON-only — `produce_recipe` takes no
-    /// cancel flag, so nothing stops the HTTP call — and ✕ clears `busy`,
-    /// whose only other job was to gate `start_analyze`. Without this the ✕
-    /// became a "start another one" button: each press spawned a fresh
-    /// high-detail vision request that ran to its stall deadline and was
-    /// BILLED, N deep. The flag is cleared when the worker's message lands,
-    /// whatever its epoch.
+    /// ✕ clears `busy`, whose only other job was to gate `start_analyze`, and
+    /// a request the analysis had already sent over HTTP runs to its end
+    /// (since 2026-11-28 no FURTHER call of it starts and a `claude` child is
+    /// killed — `spawn_analyze`; until then nothing stopped it at all).
+    /// Without this the ✕ became a "start another one" button: each press
+    /// spawned a fresh high-detail vision request that was BILLED, N deep.
+    /// The flag is cleared when the worker's message lands, whatever its
+    /// epoch.
     pub(crate) analyze_inflight: bool,
     // --- variants (版本/变体): parallel renditions of the open photo ---
     // Original + any AI-generated / reverse-fitted versions. The active one
@@ -633,6 +634,9 @@ pub(crate) struct AutoShadeApp {
     /// The Workshop's conversation and bench, and the intents its panels
     /// emitted (`panels/workshop.rs`).
     pub(crate) workshop: crate::panels::workshop::WorkshopState,
+    /// The Workshop's driver: the conversation's transcript and ledger, and
+    /// the turn in flight (`panels/workshop_run.rs`).
+    pub(crate) workshop_run: crate::panels::workshop_run::Driver,
 }
 
 impl AutoShadeApp {
@@ -1206,46 +1210,7 @@ impl AutoShadeApp {
                         .on_hover_text(tr(lang, "Back to this photo's fresh-open look: sliders neutral on the camera's own default colour and tone, like the in-camera JPEG (one undo brings it back)"))
                         .clicked()
                     {
-                        // Reset = the fresh-open look: sliders neutral on this
-                        // photo's camera-matched base. RE-STAMP the open knots
-                        // rather than keeping the canvas curve — a legacy save
-                        // deliberately carries none, and preserving that emptiness
-                        // made Reset stay dark on every previously-edited photo.
-                        // Only a GENERATED variant keeps no curve (its pixels
-                        // carry the look); an InPlace retouch master is a NEUTRAL
-                        // develop that still needs the calibration on top —
-                        // stripping there turned Reset into "go dark".
-                        let generated = self.active_on_ai_pixels();
-                        // The fresh START (v1.17.0): the canvas profile and
-                        // Look, or the camera curve where they cannot render.
-                        let start =
-                            if generated { Default::default() } else { self.photo_start.clone() };
-                        // The lens profile is the same kind of calibration: Reset
-                        // re-stamps the photo's own (a Generated master's pixels
-                        // already carry the corrections — none re-applied).
-                        let lens_profile =
-                            if generated { Default::default() } else { self.photo_lens.clone() };
-                        // The as-shot anchor follows the SAME generated strip:
-                        // baked pixels carry their WB, so an absolute-Kelvin
-                        // claim over them would be false.
-                        let (as_shot_k, as_shot_tint) = match self.photo_as_shot {
-                            Some((k, t)) if !generated => (Some(k), Some(t)),
-                            _ => (None, None),
-                        };
-                        let mut fresh = EditRecipe {
-                            lens_profile,
-                            as_shot_k,
-                            as_shot_tint,
-                            ..EditRecipe::default()
-                        };
-                        let start: autoshade::pipeline::CanvasStart = start;
-                        start.stamp(&mut fresh);
-                        self.recipe = fresh;
-                        self.region = None;
-                        self.dirty = true;
-                        // The old AI rationale/verdict describe the recipe Reset
-                        // just discarded — showing them under neutral sliders lies.
-                        self.resync_recipe_display();
+                        self.reset_develop();
                     }
                 });
                 // The last group of Normal's left zone (no Turn group there),
@@ -1430,15 +1395,15 @@ impl AutoShadeApp {
                 if self.busy {
                     ui.spinner();
                     // Armed by every cancellable long-run: retouch/generative
-                    // workers (which poll the flag and really stop), local
-                    // compute, and AI analyze — the last two are ABANDON-only,
-                    // which the hover text says rather than promising a
-                    // checkpoint they do not have.
+                    // workers (which poll the flag and really stop), the AI
+                    // analysis (no further model call starts, a `claude` child
+                    // is killed — `spawn_analyze`), and local compute, which
+                    // is ABANDON-only — the hover text says which is which.
                     if self.gen_cancel.is_some()
                         && action(ui, true, tr(self.lang, "✕ Cancel"))
                             .on_hover_text(tr(
                                 self.lang,
-                                "Stop waiting: the app unblocks now and the late result is discarded. A generative call halts at its next checkpoint; an AI analyze keeps running (and billing) until it finishes or times out",
+                                "Stop: the app unblocks now and the late result is discarded. No further AI call starts — a request already on its way may still finish; local work runs out in the background",
                             ))
                             .clicked()
                     {
@@ -2117,6 +2082,7 @@ impl Default for AutoShadeApp {
             normal: Default::default(),
             portrait: Default::default(),
             workshop: Default::default(),
+            workshop_run: Default::default(),
         }
     }
 }

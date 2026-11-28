@@ -1,0 +1,588 @@
+//! The Workshop's DRIVER (lane WIRE, 2026-11-28; spec-phase1.md §1–§3): it
+//! connects the chat (`workshop.rs`, a view over plain data) to the library's
+//! planner (`autoshade::workshop::plan`) and runs the planner's steps through
+//! the app's own actions (`workshop_steps.rs`).
+//!
+//! One user message is one TURN: the planner is asked on a worker (under the
+//! turn's [`Cancel`] and the conversation's [`Ledger`]); its words are shown;
+//! its steps run IN ORDER — the DIRECT ones before the first CONFIRM one at
+//! once, and from the first CONFIRM one on only after the user's yes on ONE
+//! plan card. A step's worker reports through the app's own landing (the
+//! analysis, retouch, fit and export messages), which finishes the step and
+//! advances the queue. A failed step, or a reply the parser refuses, asks
+//! the planner again with an empty message, at most
+//! [`ws::TURN_MAX_PLANNER_CALLS`] times. The closing line is the PROGRAM's,
+//! from the outcomes' notes.
+//!
+//! STOP raises the turn's cancel (the planner's call and every model call a
+//! step's worker makes watch it; a running `claude` child is killed), frees
+//! the app through the status bar's own ✕ when a step's worker is armed,
+//! drops the queue and the plan, and says so. A late result of a stopped turn
+//! is discarded by its turn id.
+
+use std::collections::VecDeque;
+use std::sync::atomic::AtomicBool;
+
+use crate::panels::workshop::{bench_letter, Activity, Line, PlanAnswer, PlanCard, StepState};
+use crate::panels::workshop_steps::{note_text, step_words, Await, Landed, Started};
+use crate::*;
+use autoshade::advisor::AdvisorError;
+use autoshade::rationale::Note;
+use autoshade::workshop::{self as ws, keys, Cancel, Ledger, Outcome, Reply, Start, Step, Transcript, Weight};
+
+/// What the planner's worker hands back: the reply, and what it read of the
+/// bench photos (their kind and size), kept so the next call need not read
+/// them again.
+pub(crate) struct Planned {
+    pub(crate) reply: Result<Reply, AdvisorError>,
+    pub(crate) bench: Vec<(PathBuf, ws::BenchPhoto)>,
+}
+
+/// The adjust a Refine re-runs: its words, where it started, and the develop
+/// it started from.
+#[derive(Clone)]
+struct AdjustRun {
+    direction: String,
+    from: Start,
+    base: EditRecipe,
+}
+
+/// The step a worker is running: which landing ends it, its progress line,
+/// and the develop it started from.
+struct Running {
+    step: Step,
+    wait: Await,
+    line: usize,
+    base: EditRecipe,
+}
+
+/// One user message (or one Refine click) and everything it set going.
+struct Turn {
+    id: u64,
+    /// The photo the turn works on; a reply that lands after the canvas
+    /// moved to another is not run.
+    photo: Option<PathBuf>,
+    cancel: Cancel,
+    planner_calls: usize,
+    /// A planner call is in flight.
+    planning: bool,
+    /// The user said yes to the plan card: every step left runs.
+    confirmed: bool,
+    /// A Refine click: a failure ends the turn, it asks no planner.
+    no_replan: bool,
+    queue: VecDeque<Step>,
+    /// The steps the plan card shows, waiting for the yes.
+    held: Vec<Step>,
+    running: Option<Running>,
+    /// The notes of the steps that ran, for the closing line.
+    ran: Vec<Note>,
+    /// How this turn's last adjust ran: un-judged (`Some(true)`) is what
+    /// offers Refine on the closing line.
+    unjudged_adjust: Option<bool>,
+    /// The develop a Refine's adjust starts from.
+    adjust_base: Option<EditRecipe>,
+}
+
+/// The conversation the driver holds: the transcript the planner reads, the
+/// ledger the spend badge shows, the turn in flight, the last adjust (for
+/// Refine), and what is known of the bench photos.
+#[derive(Default)]
+pub(crate) struct Driver {
+    transcript: Transcript,
+    ledger: Ledger,
+    turn: Option<Turn>,
+    turns: u64,
+    refine: Option<AdjustRun>,
+    bench_info: Vec<(PathBuf, ws::BenchPhoto)>,
+    /// Test seam: the configuration the workshop's workers use instead of the
+    /// machine's (both roles on a local stub).
+    #[cfg(test)]
+    pub(crate) cfg: Option<autoshade::config::Config>,
+}
+
+impl Driver {
+    /// A turn is going: planning, running a step, or a plan waiting.
+    pub(crate) fn in_turn(&self) -> bool {
+        self.turn.is_some()
+    }
+
+    /// A step of the turn is running on a worker.
+    pub(crate) fn step_running(&self) -> bool {
+        self.turn.as_ref().is_some_and(|t| t.running.is_some())
+    }
+
+    /// The requests this conversation has sent.
+    pub(crate) fn spent(&self) -> ws::Spend {
+        self.ledger.snapshot()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn transcript_text(&self) -> String {
+        self.transcript.render(usize::MAX)
+    }
+}
+
+/// Where a worker's model calls answer to: the status bar's ✕ (its flag),
+/// the Workshop turn's Stop, and the conversation's ledger. Moved into the
+/// worker and run around its body ([`ModelScope::run`]).
+pub(crate) struct ModelScope {
+    flag: Option<Cancel>,
+    turn: Option<Cancel>,
+    ledger: Option<Ledger>,
+}
+
+impl ModelScope {
+    pub(crate) fn run<T>(self, f: impl FnOnce() -> T) -> T {
+        let ModelScope { flag, turn, ledger } = self;
+        let f = move || match turn {
+            Some(t) => t.scope(f),
+            None => f(),
+        };
+        let f = move || match flag {
+            Some(c) => c.scope(f),
+            None => f(),
+        };
+        match ledger {
+            Some(l) => l.scope(f),
+            None => f(),
+        }
+    }
+}
+
+/// The planner's pictures: IMAGE 1 the canvas's rendition, IMAGE 2 the
+/// photograph as it opened (the Before pane), at the advisor's edge.
+fn planner_frames(base: Option<&image::DynamicImage>, source: Option<&image::DynamicImage>, recipe: &EditRecipe, start: &EditRecipe) -> Vec<Vec<u8>> {
+    let edge = autoshade::pipeline::ADVISOR_PREVIEW_EDGE;
+    let small = |img: &image::DynamicImage| {
+        if img.width().max(img.height()) > edge { autoshade::render::thumbnail(img, edge, edge) } else { img.clone() }
+    };
+    let jpeg = |img: image::DynamicImage| {
+        let mut out = Vec::new();
+        img.to_rgb8().write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg).ok().map(|_| out)
+    };
+    let mut frames = Vec::new();
+    if let Some(j) = base.and_then(|b| jpeg(autoshade::render::develop_preview(&small(b), recipe))) {
+        frames.push(j);
+        if let Some(j) = source.and_then(|s| jpeg(autoshade::render::develop_preview(&small(s), start))) {
+            frames.push(j);
+        }
+    }
+    frames
+}
+
+/// An error's text, bounded for a chat line.
+fn plain(e: &impl std::fmt::Display) -> String {
+    let t = e.to_string();
+    if t.chars().count() > 300 { format!("{}…", t.chars().take(300).collect::<String>()) } else { t }
+}
+
+impl AutoShadeApp {
+    /// The scope a model-calling worker runs in (see [`ModelScope`]):
+    /// `flag` is the status bar's cancel the starter armed; the turn's cancel
+    /// and the ledger join while a Workshop turn is going.
+    pub(crate) fn model_scope(&self, flag: Option<&Arc<AtomicBool>>) -> ModelScope {
+        let turn = self.workshop_run.turn.as_ref();
+        ModelScope {
+            flag: flag.map(|f| Cancel::sharing(f.clone())),
+            turn: turn.map(|t| t.cancel.clone()),
+            ledger: turn.map(|_| self.workshop_run.ledger.clone()),
+        }
+    }
+
+    /// The configuration a worker loads (the test seam's, under test).
+    pub(crate) fn worker_config(&self) -> impl FnOnce() -> autoshade::config::Config + Send + 'static {
+        #[cfg(test)]
+        {
+            let fixed = self.workshop_run.cfg.clone();
+            move || fixed.unwrap_or_else(autoshade::config::Config::load)
+        }
+        #[cfg(not(test))]
+        autoshade::config::Config::load
+    }
+
+    /// The planner's configuration. Under test without the seam's, the
+    /// analysis role points at a closed loopback port with no key, so a test
+    /// that sends a line can never reach a real model.
+    fn planner_config(&self) -> impl FnOnce() -> autoshade::config::Config + Send + 'static {
+        #[cfg(test)]
+        {
+            let fixed = self.workshop_run.cfg.clone();
+            move || {
+                fixed.unwrap_or_else(|| autoshade::config::Config {
+                    analysis_provider: "api".into(),
+                    analysis_api_key: None,
+                    analysis_base_url: "http://127.0.0.1:1".into(),
+                    openai_api_key: None,
+                    openai_base_url: "http://127.0.0.1:1".into(),
+                    ..autoshade::config::Config::load()
+                })
+            }
+        }
+        #[cfg(not(test))]
+        self.worker_config()
+    }
+
+    /// The spend badge from the conversation's ledger.
+    pub(crate) fn ws_sync_badge(&mut self) {
+        self.workshop.view.paid_calls = u32::try_from(self.workshop_run.spent().total()).unwrap_or(u32::MAX);
+    }
+
+    fn ws_line(&mut self, line: Line) {
+        self.workshop.view.lines.push(line);
+    }
+
+    fn ws_say(&mut self, text: String) {
+        self.ws_line(Line::Workshop { text, refine: false });
+    }
+
+    /// A new message: a plan still waiting is dropped (the message answers
+    /// it), and a turn starts with the planner.
+    pub(crate) fn ws_send(&mut self, text: String) {
+        let lang = self.lang;
+        if self.workshop_run.turn.as_ref().is_some_and(|t| t.held.is_empty()) {
+            return; // the composer does not send while a turn runs
+        }
+        if self.workshop_run.turn.is_some() {
+            self.ws_drop_plan();
+            self.ws_finish();
+        }
+        if self.src_path.is_none() {
+            self.ws_line(Line::Error(tr(lang, "Open a photo first — the workshop works on the photo on the canvas.").into()));
+            return;
+        }
+        for l in &mut self.workshop.view.lines {
+            if let Line::Workshop { refine, .. } = l {
+                *refine = false;
+            }
+        }
+        self.ws_begin(false);
+        self.ws_plan(text.clone());
+        self.workshop_run.transcript.user(&text);
+    }
+
+    fn ws_begin(&mut self, refine_click: bool) {
+        let d = &mut self.workshop_run;
+        d.turns += 1;
+        d.turn = Some(Turn {
+            id: d.turns,
+            photo: self.src_path.clone(),
+            cancel: Cancel::new(),
+            planner_calls: 0,
+            planning: false,
+            confirmed: refine_click,
+            no_replan: refine_click,
+            queue: VecDeque::new(),
+            held: Vec::new(),
+            running: None,
+            ran: Vec::new(),
+            unjudged_adjust: None,
+            adjust_base: None,
+        });
+    }
+
+    /// Ask the planner, on a worker; `user_text` empty = a re-plan.
+    fn ws_plan(&mut self, user_text: String) {
+        let lang = self.lang;
+        let Some(turn) = self.workshop_run.turn.as_mut() else { return };
+        turn.planning = true;
+        turn.planner_calls += 1;
+        let (id, cancel) = (turn.id, turn.cancel.clone());
+        let ledger = self.workshop_run.ledger.clone();
+        let transcript = self.workshop_run.transcript.clone();
+        let known = self.workshop_run.bench_info.clone();
+        let language = if lang == Lang::Zh { "Simplified Chinese" } else { "English" };
+        let cards = self.ws_card_names();
+        let card = cards.get(self.active).cloned().unwrap_or_default();
+        let recipe = self.recipe.clone();
+        let start = self.recipe.start_only();
+        let bench: Vec<(String, PathBuf)> = self.workshop.view.bench.iter().enumerate().map(|(i, p)| (bench_letter(i), p.path.clone())).collect();
+        let canvas = self.workshop.view.active.map_or_else(|| bench_letter(0), bench_letter);
+        let region = self.region.map(|[left, top, right, bottom]| ws::Region { left, top, right, bottom });
+        let (undo, redo) = (self.undo_stack.len(), self.redo_stack.len());
+        let (base, source) = (self.base_preview.clone(), self.source_preview.clone());
+        let cfg = self.planner_config();
+        self.workshop.view.activity = Activity::Running(tr(lang, "Working out what to do…").into());
+        self.spawn_worker(
+            move || {
+                let planned = ledger.scope(|| {
+                    let info: Vec<ws::BenchPhoto> = bench
+                        .iter()
+                        .map(|(label, path)| match known.iter().find(|(p, _)| p == path) {
+                            Some((_, b)) => ws::BenchPhoto { label: label.clone(), ..b.clone() },
+                            None => ws::BenchPhoto::of(label.clone(), path),
+                        })
+                        .collect();
+                    let frames = planner_frames(base.as_deref(), source.as_deref(), &recipe, &start);
+                    let view = ws::View { language, card: &card, recipe: &recipe, cards: &cards, bench: &info, canvas: &canvas, region, undo, redo };
+                    let reply = ws::plan(&cfg(), &view, &transcript, &user_text, &frames, &cancel);
+                    Planned { reply, bench: bench.into_iter().map(|(_, p)| p).zip(info).collect() }
+                });
+                Msg::Workshop(id, Box::new(planned))
+            },
+            move |e| Msg::Workshop(id, Box::new(Planned { reply: Err(AdvisorError::Missing(e.to_string())), bench: Vec::new() })),
+        );
+    }
+
+    /// The planner answered (`Msg::Workshop`). A stopped or finished turn's
+    /// late answer is discarded.
+    pub(crate) fn on_workshop_planned(&mut self, id: u64, planned: Planned) {
+        let lang = self.lang;
+        for (path, b) in planned.bench {
+            let info = &mut self.workshop_run.bench_info;
+            info.retain(|(p, _)| *p != path);
+            info.push((path, b));
+        }
+        let Some(turn) = self.workshop_run.turn.as_mut().filter(|t| t.id == id && t.planning) else { return };
+        turn.planning = false;
+        if turn.photo != self.src_path {
+            self.ws_line(Line::Error(tr(lang, "The photo on the canvas changed while I was working it out — say it again for this one.").into()));
+            self.ws_finish();
+            return;
+        }
+        match planned.reply {
+            Ok(r) => {
+                self.workshop_run.transcript.reply(&r);
+                for t in [Some(r.say.clone()), r.ask.clone(), r.cannot.clone()].into_iter().flatten().filter(|t| !t.trim().is_empty()) {
+                    self.ws_say(t);
+                }
+                if let Some(turn) = self.workshop_run.turn.as_mut() {
+                    turn.queue = r.steps.into();
+                }
+                self.ws_advance();
+            }
+            Err(AdvisorError::Cancelled) => self.workshop_halt(),
+            Err(e @ (AdvisorError::ModelFailure(_) | AdvisorError::Json(_))) => {
+                // A reply the program cannot use: said in the transcript, and
+                // the planner asked again within the cap.
+                let n = Note::new(keys::REFUSED, vec![("why", plain(&e))]);
+                self.workshop_run.transcript.said(&ws::english(&n));
+                self.ws_replan_or_give_up();
+            }
+            Err(e) => {
+                self.ws_line(Line::Error(trf(lang, "The AI could not answer: {why}", &[("why", &plain(&e))])));
+                self.ws_finish();
+            }
+        }
+    }
+
+    /// After a failure: the planner again, within the cap; past it, the line
+    /// that says so.
+    fn ws_replan_or_give_up(&mut self) {
+        let lang = self.lang;
+        let Some(turn) = self.workshop_run.turn.as_mut() else { return };
+        turn.queue.clear();
+        let (no_replan, calls) = (turn.no_replan, turn.planner_calls);
+        if !no_replan && calls < ws::TURN_MAX_PLANNER_CALLS {
+            self.ws_plan(String::new());
+        } else {
+            if !no_replan {
+                self.ws_line(Line::Error(note_text(lang, &Note::plain(keys::CALLS_USED_UP))));
+            }
+            self.ws_finish();
+        }
+    }
+
+    /// Run the queue: each step in order while nothing waits — a CONFIRM step
+    /// (unless confirmed) holds it and everything after it on one plan card.
+    fn ws_advance(&mut self) {
+        let lang = self.lang;
+        loop {
+            let Some(turn) = self.workshop_run.turn.as_mut() else { return };
+            if turn.planning || turn.running.is_some() || turn.cancel.is_cancelled() || !turn.held.is_empty() {
+                return;
+            }
+            let Some(step) = turn.queue.pop_front() else {
+                self.ws_finish();
+                return;
+            };
+            if step.weight() == Weight::Confirm && !turn.confirmed {
+                let mut held = vec![step];
+                held.extend(turn.queue.drain(..));
+                let paid = held.iter().map(|s| s.paid_calls_at_most().total()).sum::<u64>();
+                let steps = held.iter().map(|s| step_words(lang, s)).collect();
+                turn.held = held.clone();
+                self.workshop_run.transcript.waiting(&held);
+                self.ws_line(Line::Plan(PlanCard { steps, paid_calls: paid as u32, answer: None }));
+                self.workshop.view.activity = Activity::Idle;
+                return;
+            }
+            let adjust_base = turn.adjust_base.take();
+            let line = self.workshop.view.lines.len();
+            self.ws_line(Line::Step { text: step_words(lang, &step), state: StepState::Running });
+            let base = adjust_base.clone().unwrap_or_else(|| self.recipe.clone());
+            self.commit_now();
+            match self.ws_start(&step, adjust_base) {
+                Started::Now(o) => {
+                    if !self.ws_step_ended(step, line, base, o) {
+                        return;
+                    }
+                }
+                Started::Awaiting(wait) => {
+                    let progress = match &step {
+                        Step::Adjust { refine: true, .. } => trf(
+                            lang,
+                            "Refining with the AI's check — at most {n} paid calls",
+                            &[("n", &autoshade::pipeline::EDIT_MAX_CALLS.to_string())],
+                        ),
+                        s => step_words(lang, s),
+                    };
+                    self.workshop.view.activity = Activity::Running(progress);
+                    if let Some(turn) = self.workshop_run.turn.as_mut() {
+                        turn.running = Some(Running { step, wait, line, base });
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    /// A step ended with `o`: its line, the transcript, the closing notes,
+    /// and Refine's record. `false` when the turn does not go on (a failure
+    /// went back to the planner, or the turn ended).
+    fn ws_step_ended(&mut self, step: Step, line: usize, base: EditRecipe, o: Outcome) -> bool {
+        if let Some(Line::Step { state, .. }) = self.workshop.view.lines.get_mut(line) {
+            *state = if o.ok { StepState::Done } else { StepState::Failed };
+        }
+        self.workshop_run.transcript.outcome(&step, &o);
+        let Some(turn) = self.workshop_run.turn.as_mut() else { return false };
+        turn.ran.push(o.note.clone());
+        if let (Step::Adjust { direction, from, refine }, true) = (&step, o.ok) {
+            turn.unjudged_adjust = Some(!refine);
+            self.workshop_run.refine = Some(AdjustRun { direction: direction.clone(), from: *from, base });
+        }
+        if !o.ok {
+            self.ws_replan_or_give_up();
+            return false;
+        }
+        true
+    }
+
+    /// Is the running step waiting for this landing?
+    pub(crate) fn workshop_awaits(&self, wait: Await) -> bool {
+        let epoch_ok = match wait {
+            Await::Analyzed(e) | Await::Retouched(e) => e == self.gen_epoch,
+            Await::Fitted | Await::Exported => true,
+        };
+        epoch_ok && self.workshop_run.turn.as_ref().and_then(|t| t.running.as_ref()).is_some_and(|r| r.wait == wait)
+    }
+
+    /// The running step's landing came (after the app's own handler ran).
+    pub(crate) fn workshop_landed(&mut self, landed: Landed) {
+        let Some(r) = self.workshop_run.turn.as_mut().and_then(|t| t.running.take()) else { return };
+        let o = self.ws_outcome(&r.step, landed);
+        if self.ws_step_ended(r.step, r.line, r.base, o) {
+            self.ws_advance();
+        }
+    }
+
+    /// The plan card's answer: run the held steps, or drop them.
+    pub(crate) fn ws_answer_plan(&mut self, yes: bool) {
+        let lang = self.lang;
+        let Some(turn) = self.workshop_run.turn.as_mut().filter(|t| !t.held.is_empty()) else { return };
+        let held = std::mem::take(&mut turn.held);
+        if yes {
+            turn.queue = held.into();
+            turn.confirmed = true;
+            self.ws_advance();
+        } else {
+            self.workshop_run.transcript.said("(the photographer cancelled the waiting steps; none of them ran)");
+            self.ws_say(tr(lang, "All right — none of that was done.").into());
+            self.ws_finish();
+        }
+    }
+
+    /// Mark the waiting plan card dropped, and its steps with it.
+    fn ws_drop_plan(&mut self) {
+        if let Some(p) = self.workshop.view.open_plan_mut() {
+            p.answer = Some(PlanAnswer::Cancelled);
+        }
+        if let Some(t) = self.workshop_run.turn.as_mut() {
+            t.held.clear();
+        }
+    }
+
+    /// The turn is over: the program's closing line, from the notes of the
+    /// steps that ran — offering Refine when its last adjust ran un-judged.
+    fn ws_finish(&mut self) {
+        let lang = self.lang;
+        let Some(turn) = self.workshop_run.turn.take() else { return };
+        if !turn.ran.is_empty() {
+            let text = turn.ran.iter().map(|n| note_text(lang, n)).collect::<Vec<_>>().join(" ");
+            let english = turn.ran.iter().map(ws::english).collect::<Vec<_>>().join(" ");
+            self.workshop_run.transcript.said(&english);
+            let refine = turn.unjudged_adjust == Some(true) && self.workshop_run.refine.is_some();
+            self.ws_line(Line::Workshop { text, refine });
+        }
+        self.workshop.view.activity = Activity::Idle;
+        self.ws_sync_badge();
+    }
+
+    /// Refine: the last adjust again, with the judged loop. The click is the
+    /// confirmation; the progress line names the cost.
+    pub(crate) fn ws_refine(&mut self) {
+        if self.workshop_run.turn.is_some() {
+            return;
+        }
+        let Some(run) = self.workshop_run.refine.clone() else { return };
+        for l in &mut self.workshop.view.lines {
+            if let Line::Workshop { refine, .. } = l {
+                *refine = false;
+            }
+        }
+        self.workshop_run.transcript.user("(the photographer asked to refine the last change with the app's check)");
+        self.ws_begin(true);
+        if let Some(t) = self.workshop_run.turn.as_mut() {
+            t.adjust_base = (run.from == Start::Current).then_some(run.base);
+            t.queue.push_back(Step::Adjust { direction: run.direction, from: run.from, refine: true });
+        }
+        self.ws_advance();
+    }
+
+    /// STOP: no further model call starts — the turn's cancel is raised, a
+    /// step's armed worker is cancelled through the status bar's own ✕ (which
+    /// also frees the app), and the turn ends with a plain line.
+    pub(crate) fn workshop_stop(&mut self) {
+        let Some(turn) = self.workshop_run.turn.as_ref() else { return };
+        turn.cancel.cancel();
+        let running = turn.running.is_some();
+        if running && self.gen_cancel.is_some() {
+            self.cancel_generative(); // ends the turn too (`workshop_halt`)
+        }
+        self.workshop_halt();
+    }
+
+    /// End the turn as stopped — from Stop, or from the status bar's ✕ while
+    /// one of its steps ran.
+    pub(crate) fn workshop_halt(&mut self) {
+        let lang = self.lang;
+        let Some(turn) = self.workshop_run.turn.take() else { return };
+        turn.cancel.cancel();
+        if let Some(Line::Step { state, .. }) = turn.running.as_ref().and_then(|r| self.workshop.view.lines.get_mut(r.line)) {
+            *state = StepState::Failed;
+        }
+        if let Some(p) = self.workshop.view.open_plan_mut() {
+            p.answer = Some(PlanAnswer::Cancelled);
+        }
+        let stopped = Note::plain(keys::STOPPED);
+        self.workshop_run.transcript.said(&ws::english(&stopped));
+        self.ws_say(note_text(lang, &stopped));
+        self.workshop.view.activity = Activity::Idle;
+        self.ws_sync_badge();
+    }
+
+    /// A new conversation: the lines, the transcript and the count start
+    /// over. The photo, its develop and its cards are not touched; nothing
+    /// happens while a turn runs.
+    pub(crate) fn ws_new_conversation(&mut self) {
+        if self.workshop_run.turn.as_ref().is_some_and(|t| t.held.is_empty()) {
+            return;
+        }
+        self.workshop_run.turn = None;
+        self.workshop_run.transcript = Transcript::new();
+        self.workshop_run.ledger = Ledger::new();
+        self.workshop_run.refine = None;
+        self.workshop.view.lines.clear();
+        self.workshop.view.activity = Activity::Idle;
+        self.workshop.view.paid_calls = 0;
+    }
+}

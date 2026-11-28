@@ -401,18 +401,19 @@ impl AutoShadeApp {
             // fold with its own request box — `ai_adjust_edit` below.
             //
             // `analyze_inflight` too, or ✕ leaves this ENABLED while
-            // `start_analyze` silently refuses (it must refuse — the
-            // cancelled call is still on the wire and still billing).
-            // A button that looks live and does nothing, for up to the
-            // 600 s stall budget, with the status line saying the app
-            // is free, is worse than one that says why it is greyed.
+            // `start_analyze` silently refuses (it must refuse — a request
+            // the cancelled analysis had already sent may still be on the
+            // wire; since 2026-11-28 no further one starts after ✕). A
+            // button that looks live and does nothing, with the status
+            // line saying the app is free, is worse than one that says why
+            // it is greyed.
             let ready = self.src_path.is_some() && !self.busy && !self.analyze_inflight;
             let waiting = self.analyze_inflight && !self.busy;
             let why = |ui: egui::Response| {
                 if waiting {
                     ui.on_hover_text(tr(
                         lang,
-                        "the cancelled AI call is still running (and still billed) — this re-arms when it finishes or times out",
+                        "the cancelled AI analysis is still finishing the request it had already sent — this re-arms when that ends",
                     ))
                 } else {
                     ui

@@ -7,23 +7,19 @@
 //! said, one line per step as it runs, errors), a plan card waiting for a
 //! yes, whether something is running, the paid calls this conversation has
 //! spent, and the bench. Nothing here knows the library: the driver that
-//! talks to the planner and runs the steps (lane WIRE) fills the view and
-//! reads the [`Intent`]s the panels emit — Send, Continue / Cancel on a plan,
-//! Refine, Stop, and the bench's add / remove / activate.
+//! talks to the planner and runs the steps (`workshop_run.rs`) fills the view
+//! and reads the [`Intent`]s the panels emit — Send, Continue / Cancel on a
+//! plan, Refine, Stop, New conversation, and the bench's add / remove /
+//! activate.
 //!
-//! What the app does with an intent ON ITS OWN, before any driver exists
-//! ([`AutoShadeApp::on_workshop_intent`]), is only what needs no model and no
-//! library: the user's own line is added to the conversation when it is
-//! sent, a plan card is marked answered when one of its buttons is pressed
-//! (so a second press cannot answer it twice), and the bench opens, adds and
-//! drops photos through the app's own open-photo path. Everything else is the
-//! driver's.
+//! [`AutoShadeApp::on_workshop_intent`] does what needs no model itself — the
+//! user's own line is added when it is sent, a plan card is marked answered
+//! when one of its buttons is pressed (so a second press cannot answer it
+//! twice), the bench opens, adds and drops photos through the app's own
+//! open-photo path — and hands the rest to the driver.
 
 use crate::*;
 
-// Built by the driver lane WIRE adds (and by the tests); until it lands
-// nothing in the app constructs these, which is all the allow covers.
-#[cfg_attr(not(test), allow(dead_code))]
 /// How a step's progress line stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StepState {
@@ -49,9 +45,6 @@ pub(crate) struct PlanCard {
     pub(crate) answer: Option<PlanAnswer>,
 }
 
-// Built by the driver lane WIRE adds (and by the tests); until it lands
-// nothing in the app constructs these, which is all the allow covers.
-#[cfg_attr(not(test), allow(dead_code))]
 /// One line of the conversation. Every text is already in the app's
 /// language: the driver translates, the panel only lays it out.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,9 +62,6 @@ pub(crate) enum Line {
     Plan(PlanCard),
 }
 
-// Built by the driver lane WIRE adds (and by the tests); until it lands
-// nothing in the app constructs these, which is all the allow covers.
-#[cfg_attr(not(test), allow(dead_code))]
 /// Whether the workshop is busy with a turn. `Running` carries what it is
 /// doing, in plain words; empty = a generic "working" line.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -146,6 +136,9 @@ pub(crate) enum Intent {
     RemovePhoto(usize),
     /// Put bench photo `i` on the canvas.
     Activate(usize),
+    /// Start the conversation over: its lines, what the planner remembers,
+    /// and the spend count. The photo and its cards stay as they are.
+    NewConversation,
 }
 
 /// The Workshop's state on the app: the view, the input box's text, and the
@@ -155,6 +148,9 @@ pub(crate) struct WorkshopState {
     pub(crate) view: WorkshopView,
     pub(crate) input: String,
     pub(crate) intents: Vec<Intent>,
+    /// An input-method composition is in progress in the input box (between
+    /// egui's `ImeEvent::Enabled` and `Disabled`): Enter belongs to it.
+    pub(crate) composing: bool,
     /// Every intent drained so far, in order — what the tests read after a
     /// whole app frame.
     #[cfg(test)]
@@ -200,7 +196,24 @@ const BUBBLE_PAD: egui::Vec2 = egui::vec2(10.0, 7.0);
 pub(crate) fn chat_panel(ui: &mut egui::Ui, lang: Lang, c: &ThemeColors, st: &mut WorkshopState) {
     #[cfg(test)]
     CHAT_LAID.with_borrow_mut(Vec::clear);
-    panel_heading(ui, tr(lang, "Conversation"), false, |_| {});
+    // The title shares its row with New conversation, as the library's
+    // title does with its verb (`panels/gallery.rs`). Not while a turn
+    // runs; a waiting plan is dropped with the rest.
+    let row = ui.horizontal(|ui| {
+        let title = egui::RichText::new(tr(lang, "Conversation")).heading().strong();
+        let left = ui.add(egui::Label::new(title).truncate()).rect.left();
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let can = st.view.activity == Activity::Idle && !st.view.lines.is_empty();
+            if action(ui, can, tr(lang, "New conversation"))
+                .on_hover_text(tr(lang, "Start the conversation over — the photo, its edits and its cards stay as they are"))
+                .clicked()
+            {
+                st.intents.push(Intent::NewConversation);
+            }
+        });
+        left
+    });
+    title_rule(ui, row.inner, row.response.rect.bottom());
     egui::TopBottomPanel::bottom("workshop-composer")
         .frame(egui::Frame::none().inner_margin(egui::Margin { top: SPACE_MD, ..Default::default() }))
         .show_separator_line(false)
@@ -297,7 +310,8 @@ fn lines(ui: &mut egui::Ui, lang: Lang, c: &ThemeColors, st: &mut WorkshopState)
 }
 
 /// A rounded bubble of wrapped text, at the list's left or (`right`) right
-/// edge, at most [`BUBBLE_FRAC`] of its width; the bubble's rect.
+/// edge, at most [`BUBBLE_FRAC`] of its width; the bubble's rect. The text is
+/// a selectable label: it can be selected and copied like any text.
 fn bubble(
     ui: &mut egui::Ui,
     text: &str,
@@ -315,7 +329,11 @@ fn bubble(
     let left = if right { row.right() - size.x } else { row.left() };
     let rect = egui::Rect::from_min_size(egui::pos2(left, row.top()), size);
     ui.painter().rect(rect, RADIUS_LG, fill, stroke);
-    ui.painter().galley(rect.min + BUBBLE_PAD, galley, fg);
+    // In a child over the allocated row, so the parent's cursor stays where
+    // the row left it.
+    let text = egui::Rect::from_min_size(rect.min + BUBBLE_PAD, galley.size());
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(text));
+    child.add(egui::Label::new(egui::WidgetText::Galley(galley)).selectable(true));
     rect
 }
 
@@ -392,19 +410,42 @@ fn plan_card(
 fn composer(ui: &mut egui::Ui, lang: Lang, st: &mut WorkshopState) {
     let id = input_id();
     let running = st.view.activity != Activity::Idle;
+    let focused = ui.memory(|m| m.has_focus(id));
+    // An input method's composition owns Enter: it picks the candidate (or
+    // commits the letters typed), and must not send the half-written line.
+    // egui marks a composition with `ImeEvent::Enabled` … `Disabled` (and
+    // keeps its own flag private), so the box's state is followed here: an
+    // Enter while one is open, or in a frame that carries any IME event (the
+    // Enter that confirms a candidate arrives beside its Commit), does not
+    // send.
+    let composing = focused && (st.composing || ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Ime(_)))));
+    if focused {
+        ui.input(|i| {
+            for e in &i.events {
+                match e {
+                    egui::Event::Ime(egui::ImeEvent::Enabled | egui::ImeEvent::Preedit(_)) => st.composing = true,
+                    egui::Event::Ime(egui::ImeEvent::Commit(_) | egui::ImeEvent::Disabled) => st.composing = false,
+                    _ => {}
+                }
+            }
+        });
+    } else {
+        st.composing = false;
+    }
     // Plain Enter is taken off the input before the box sees it: the box
     // breaks the line on Shift+Enter only (its `return_key` below), and an
-    // Enter that cannot send (running, empty) is still not a new line. Matched
-    // EXACTLY, with no modifier at all: egui's `consume_key` ignores an extra
-    // Shift, so it would take Shift+Enter for a send too.
-    let enter = ui.memory(|m| m.has_focus(id))
+    // Enter that cannot send (running, empty, composing) is still not a new
+    // line. Matched EXACTLY, with no modifier at all: egui's `consume_key`
+    // ignores an extra Shift, so it would take Shift+Enter for a send too.
+    let enter = focused
         && ui.input_mut(|i| {
             let n = i.events.len();
             i.events.retain(|e| {
                 !matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. } if modifiers.is_none())
             });
             i.events.len() < n
-        });
+        })
+        && !composing;
     let edit = egui::TextEdit::multiline(&mut st.input)
         .id(id)
         .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter))
@@ -537,8 +578,14 @@ impl AutoShadeApp {
         bench_panel(ui, self.lang, self.theme.colors(), &mut self.workshop);
     }
 
-    /// The chat column, in the app.
+    /// The chat column, in the app. While a turn runs, the spend badge reads
+    /// the conversation's ledger every frame — the model requests its turns
+    /// actually sent, as they are sent; a turn's end sets it once more
+    /// (`workshop_run.rs`).
     pub(crate) fn workshop_chat(&mut self, ui: &mut egui::Ui) {
+        if self.workshop_run.in_turn() {
+            self.ws_sync_badge();
+        }
         chat_panel(ui, self.lang, self.theme.colors(), &mut self.workshop);
     }
 
@@ -551,24 +598,27 @@ impl AutoShadeApp {
         }
     }
 
-    /// What the app does with an intent on its own — nothing that needs a
-    /// model or the library. Lane WIRE adds the driver here: the Send goes to
-    /// the planner, the plan's answer runs or drops its steps, Refine and
-    /// Stop reach the turn.
+    /// An intent: what needs no model is done here, the rest goes to the
+    /// driver (`workshop_run.rs`) — the Send to the planner, the plan's
+    /// answer to its held steps, Refine, Stop and New conversation to the
+    /// turn.
     pub(crate) fn on_workshop_intent(&mut self, intent: Intent) {
         let view = &mut self.workshop.view;
         match intent {
-            Intent::Send(text) => view.lines.push(Line::User(text)),
+            Intent::Send(text) => {
+                view.lines.push(Line::User(text.clone()));
+                self.ws_send(text);
+            }
             Intent::ConfirmPlan | Intent::CancelPlan => {
+                let yes = intent == Intent::ConfirmPlan;
                 if let Some(plan) = view.open_plan_mut() {
-                    plan.answer = Some(if intent == Intent::ConfirmPlan {
-                        PlanAnswer::Continued
-                    } else {
-                        PlanAnswer::Cancelled
-                    });
+                    plan.answer = Some(if yes { PlanAnswer::Continued } else { PlanAnswer::Cancelled });
+                    self.ws_answer_plan(yes);
                 }
             }
-            Intent::Refine | Intent::Stop => {}
+            Intent::Refine => self.ws_refine(),
+            Intent::Stop => self.workshop_stop(),
+            Intent::NewConversation => self.ws_new_conversation(),
             Intent::AddPhoto => {
                 if !self.busy
                     && let Some(path) = open_photo_dialog(self.mode)

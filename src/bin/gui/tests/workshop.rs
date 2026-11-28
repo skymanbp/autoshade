@@ -392,6 +392,9 @@
             assert_eq!(app.workshop.emitted, vec![Intent::Send("warmer\nplease".into())], "{lang:?}");
             assert_eq!(app.workshop.input, "", "{lang:?}: the box is cleared");
             assert_eq!(app.workshop.view.lines, vec![Line::User("warmer\nplease".into())], "{lang:?}: the user's line");
+            // The Send started a turn (its planner has no endpoint under
+            // test): Send comes back when it is over.
+            assert!(ws_until(&ctx, &mut app, &mut frame, |a| !a.workshop_run.in_turn()), "{lang:?}: the turn ended");
             // Blank text: nothing goes out, by Enter or by the button.
             type_(&mut app, &mut frame, vec![egui::Event::Text("   ".into())]);
             type_(&mut app, &mut frame, vec![key(egui::Key::Enter, egui::Modifiers::SHIFT, true)]);
@@ -600,14 +603,686 @@
         assert_eq!(app.workshop.emitted.last(), Some(&Intent::AddPhoto));
     }
 
-    /// One scene of the Workshop camera: what it puts in the conversation.
-    type SceneFill = Box<dyn Fn(&mut AutoShadeApp)>;
+    // ── the driver end to end (lane WIRE): the real `workshop_run.rs` over a
+    // synthetic photo on disk, both model roles on a loopback stub. No real
+    // model is ever called: the stub is the only endpoint the config names,
+    // and its listener closes when its script is used up. ──
+
+    /// A Responses-API body carrying `v` as the structured output.
+    fn ws_responses(v: serde_json::Value) -> String {
+        serde_json::json!({ "output": [{ "content": [{ "type": "output_text", "text": v.to_string() }] }] }).to_string()
+    }
+
+    /// The planner's reply: `say` and `steps`.
+    fn ws_reply(say: &str, steps: serde_json::Value) -> String {
+        ws_responses(serde_json::json!({"say": say, "steps": steps, "ask": null, "cannot": null}))
+    }
+
+    /// One AI edit's answer: one global exposure change.
+    fn ws_edits() -> String {
+        ws_responses(serde_json::json!({
+            "look": "a brighter evening", "guides": [], "global": [{"control": "exposure_ev", "value": 0.5}],
+            "curves": [], "masks": [], "expect": [], "departures": []
+        }))
+    }
+
+    /// The instruction check's answer: accepted.
+    fn ws_check() -> String {
+        ws_responses(serde_json::json!({
+            "carried_out": 90, "technical_ok": true, "defects": null, "score": 90, "decision": "accept",
+            "critique": "the evening is brighter", "hint": null, "hint_points": [], "better_than_first": null
+        }))
+    }
+
+    /// A scripted loopback endpoint: answers `script` in order, recording each
+    /// body first; `hook(i)` runs after request `i` is recorded and before it
+    /// is answered (a test holds a request there, or raises a cancel).
+    struct WsStub {
+        url: String,
+        seen: Arc<std::sync::Mutex<Vec<String>>>,
+        handle: std::thread::JoinHandle<()>,
+    }
+
+    fn ws_stub(script: Vec<String>, hook: impl Fn(usize) + Send + 'static) -> WsStub {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap_or_else(|e| panic!("bind the loopback stub: {e}"));
+        let url = format!("http://{}", server.server_addr().to_ip().expect("a loopback address"));
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let record = Arc::clone(&seen);
+        let handle = std::thread::spawn(move || {
+            for (i, body) in script.into_iter().enumerate() {
+                let Ok(mut req) = server.recv() else { return };
+                let mut raw = Vec::new();
+                let _ = std::io::Read::read_to_end(req.as_reader(), &mut raw);
+                record.lock().unwrap().push(String::from_utf8_lossy(&raw).into_owned());
+                hook(i);
+                let header = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap();
+                let _ = req.respond(tiny_http::Response::from_string(body).with_header(header));
+            }
+        });
+        WsStub { url, seen, handle }
+    }
+
+    impl WsStub {
+        fn bodies(&self) -> Vec<String> {
+            self.seen.lock().unwrap().clone()
+        }
+
+        /// The whole script was used, within a bounded wait.
+        fn join(self) {
+            let t = std::time::Instant::now();
+            while !self.handle.is_finished() && t.elapsed() < std::time::Duration::from_secs(5) {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert!(self.handle.is_finished(), "the stub's script was not used up: {} request(s)", self.seen.lock().unwrap().len());
+        }
+    }
+
+    /// Both roles on `url` (the analysis role with a placeholder key the stub
+    /// never reads; the image role keyless), every sidecar absent.
+    fn ws_cfg(url: &str) -> autoshade::config::Config {
+        autoshade::config::Config {
+            openai_api_key: None,
+            openai_base_url: url.to_string(),
+            openai_image_model: "test-image".into(),
+            openai_image_quality: "auto".into(),
+            openai_image_max_px: 4_000_000,
+            image_provider: "api".into(),
+            image_gen_endpoint: None,
+            analysis_provider: "api".into(),
+            analysis_model: "test-vision".into(),
+            analysis_effort: None,
+            analysis_api_family: "auto".into(),
+            claude_bin: "claude".into(),
+            analysis_api_key: Some("test-key".into()),
+            analysis_base_url: url.to_string(),
+            python_bin: "python".into(),
+            denoise_model: "scunet_color_real_psnr".into(),
+            denoise_script: String::new(),
+            denoise_raw_script: String::new(),
+            weights_dir: String::new(),
+            segment_script: String::new(),
+            depth_script: String::new(),
+            face_script: String::new(),
+            embed_script: String::new(),
+            correspond_script: String::new(),
+            describe_script: String::new(),
+            style_strength: 0.5,
+            send_reference_image: false,
+        }
+    }
+
+    /// A sky over a ground, standing in for a photograph.
+    fn ws_picture() -> image::DynamicImage {
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(96, 64, |x, y| {
+            if y < 32 { image::Rgb([90 + (x / 3) as u8, 110, 150]) } else { image::Rgb([40 + (x / 4) as u8, 38, 30]) }
+        }))
+    }
+
+    /// The Workshop on a synthetic photo written to disk, opened through the
+    /// app's own landing, the driver's workers on `url`. Also returns the
+    /// guard that removes the photo and its develop folder.
+    fn ws_photo_app(tag: &str, lang: Lang, url: &str) -> (AutoShadeApp, egui::Context, Scrub) {
+        let dir = std::env::temp_dir().join(format!("autoshade-gui-workshop-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let photo = dir.join("_workshop-photo.png");
+        ws_picture().save(&photo).unwrap();
+        let scrub = Scrub(vec![dir.clone(), autoshade::store::develop_dir(&photo)]);
+        let mut app = AutoShadeApp { lang, mode: Mode::Workshop, mode_chosen_this_launch: true, src_path: Some(photo), ..Default::default() };
+        app.workshop_run.cfg = Some(ws_cfg(url));
+        let ctx = workshop_ctx(&mut app);
+        app.tx
+            .send(Msg::Opened(Box::new(Ok((
+                Arc::new(ws_picture()),
+                Default::default(),
+                Default::default(),
+                None,
+                None,
+                (1280, None, None),
+                None,
+            )))))
+            .unwrap();
+        app.poll_workers(&ctx);
+        assert!(app.base_preview.is_some() && !app.variants.is_empty(), "the photo opened: {}", app.status);
+        (app, ctx, scrub)
+    }
+
+    const WS_SIZE: egui::Vec2 = egui::vec2(1400.0, 900.0);
+
+    /// Whole-app frames until `done` holds (or 30 s pass); whether it held.
+    fn ws_until(ctx: &egui::Context, app: &mut AutoShadeApp, frame: &mut usize, done: impl Fn(&AutoShadeApp) -> bool) -> bool {
+        let t = std::time::Instant::now();
+        while t.elapsed() < std::time::Duration::from_secs(30) {
+            app_frame(ctx, app, WS_SIZE, *frame, Vec::new());
+            *frame += 1;
+            if done(app) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        false
+    }
+
+    /// Send `text` as the composer does, and run frames until the turn is
+    /// over (or waits on a plan).
+    fn ws_say(ctx: &egui::Context, app: &mut AutoShadeApp, frame: &mut usize, text: &str) {
+        app.workshop.intents.push(Intent::Send(text.into()));
+        app_frame(ctx, app, WS_SIZE, *frame, Vec::new());
+        *frame += 1;
+        assert!(ws_until(ctx, app, frame, |a| a.workshop.view.activity == Activity::Idle), "the turn did not settle: {:?}", app.workshop.view.lines);
+    }
+
+    fn ws_kinds(app: &AutoShadeApp) -> Vec<String> {
+        app.workshop
+            .view
+            .lines
+            .iter()
+            .map(|l| match l {
+                Line::User(_) => "user".to_string(),
+                Line::Workshop { refine: true, .. } => "workshop+refine".to_string(),
+                Line::Workshop { .. } => "workshop".to_string(),
+                Line::Step { state, .. } => format!("step:{state:?}"),
+                Line::Error(_) => "error".to_string(),
+                Line::Plan(p) => format!("plan:{:?}", p.answer),
+            })
+            .collect()
+    }
+
+    fn ws_last_text(app: &AutoShadeApp) -> String {
+        match app.workshop.view.lines.last() {
+            Some(Line::Workshop { text, .. } | Line::Error(text) | Line::User(text) | Line::Step { text, .. }) => text.clone(),
+            other => format!("{other:?}"),
+        }
+    }
+
+    /// A message whose reply holds two DIRECT steps — a `set` and a `frame` —
+    /// runs both at once through the app's own recipe writes: the develop
+    /// changes, each lands as its own undo step, each step line ends Done,
+    /// the program's closing line follows, and the spend badge counts exactly
+    /// the one request the stub received. In both languages.
+    ///
+    /// MUTATIONS THIS CATCHES: the steps not run (the recipe stays); a step
+    /// written without `commit_now` (no undo step); the closing line from the
+    /// model instead of the outcomes (it would be absent, the reply has one
+    /// `say`); the badge reading anything but the conversation's ledger.
+    #[test]
+    fn a_message_with_direct_steps_changes_the_develop_and_closes_with_the_outcomes() {
+        for lang in [Lang::En, Lang::Zh] {
+            let steps = serde_json::json!([
+                {"step": "set", "values": [{"control": "sharpening", "value": 40}]},
+                {"step": "frame", "crop": {"left": 0.1, "top": 0.1, "right": 0.9, "bottom": 0.9}, "aspect": null, "straighten_deg": 2.0, "turn": null}
+            ]);
+            let stub = ws_stub(vec![ws_reply("Sharper, and a little tighter.", steps)], |_| {});
+            let (mut app, ctx, _scrub) = ws_photo_app(&format!("direct-{lang:?}"), lang, &stub.url);
+            let mut frame = 0;
+            let undo_before = app.undo_stack.len();
+            ws_say(&ctx, &mut app, &mut frame, "sharpen it and crop it a little");
+            stub.join();
+            assert_eq!(app.recipe.sharpening, 40.0, "{lang:?}");
+            assert_eq!(app.recipe.straighten_deg, 2.0);
+            assert!(app.recipe.crop.is_some_and(|c| (c.left - 0.1).abs() < 1e-6 && (c.right - 0.9).abs() < 1e-6));
+            assert!(app.undo_stack.len() >= undo_before + 2, "one undo step per step: {} → {}", undo_before, app.undo_stack.len());
+            assert_eq!(ws_kinds(&app), ["user", "workshop", "step:Done", "step:Done", "workshop"], "{lang:?}");
+            let closing = ws_last_text(&app);
+            let set = trf(lang, "Changed {what}.", &[("what", "sharpening 40")]);
+            assert!(closing.contains(&set) && closing.contains(tr(lang, "The framing is changed.")), "{lang:?}: {closing}");
+            app_frame(&ctx, &mut app, WS_SIZE, frame, Vec::new());
+            assert_eq!(app.workshop.view.paid_calls, 1, "the badge counts the one request");
+            // Ctrl+Z walks the steps back one at a time.
+            app.undo(&ctx);
+            assert_eq!(app.recipe.straighten_deg, 0.0, "the frame step undone first");
+            assert_eq!(app.recipe.sharpening, 40.0, "…and the set step still there");
+        }
+    }
+
+    /// A CONFIRM step holds itself and everything after it on ONE plan card —
+    /// its steps in plain words and the paid calls they may make — and
+    /// nothing of it runs until Continue; Cancel drops it and says so. The
+    /// DIRECT step before it ran at once.
+    ///
+    /// MUTATIONS THIS CATCHES: `Step::weight` not consulted (the denoise starts
+    /// at once — the app goes busy and a step line appears); the steps after
+    /// the first CONFIRM one run before the yes; CancelPlan running the held
+    /// steps anyway.
+    #[test]
+    fn a_confirm_step_waits_on_one_plan_card_and_cancel_runs_none_of_it() {
+        let steps = serde_json::json!([
+            {"step": "set", "values": [{"control": "sharpening", "value": 30}]},
+            {"step": "denoise"},
+            {"step": "save"}
+        ]);
+        let stub = ws_stub(vec![ws_reply("Sharper first, then a cleaner card.", steps)], |_| {});
+        let (mut app, ctx, _scrub) = ws_photo_app("confirm", Lang::En, &stub.url);
+        let mut frame = 0;
+        ws_say(&ctx, &mut app, &mut frame, "sharpen it, clean the noise, and save");
+        stub.join();
+        assert_eq!(ws_kinds(&app), ["user", "workshop", "step:Done", "plan:None"]);
+        let Some(Line::Plan(plan)) = app.workshop.view.lines.last().cloned() else { unreachable!() };
+        assert_eq!(plan.steps, [tr(Lang::En, "Remove the noise with AI, into a new version card"), tr(Lang::En, "Save the develop")]);
+        assert_eq!(plan.paid_calls, 0, "denoise and save make no paid call");
+        assert_eq!(app.recipe.sharpening, 30.0, "the DIRECT step before the card ran");
+        let cards = app.variants.len();
+        settle(&ctx, &mut app, WS_SIZE, &mut frame, 3);
+        assert!(!app.busy && app.variants.len() == cards, "nothing of the plan ran before the answer");
+        assert!(app.unsaved_marker_dirty(), "…not even the save");
+        app.on_workshop_intent(Intent::CancelPlan);
+        settle(&ctx, &mut app, WS_SIZE, &mut frame, 3);
+        assert_eq!(ws_kinds(&app), ["user", "workshop", "step:Done", "plan:Some(Cancelled)", "workshop", "workshop"]);
+        assert!(app.workshop.view.lines.iter().any(|l| matches!(l, Line::Workshop { text, .. } if text == tr(Lang::En, "All right — none of that was done."))));
+        assert!(!app.busy && app.variants.len() == cards && app.unsaved_marker_dirty(), "Cancel ran nothing");
+        assert!(!app.workshop_run.in_turn());
+    }
+
+    /// Continue runs the held steps; a step that fails sends the turn back to
+    /// the planner (whose next request reads the failure), and a reply that
+    /// keeps failing stops at the cap with an error line in plain words.
+    ///
+    /// MUTATIONS THIS CATCHES: Continue not reaching the held steps (no step
+    /// line); a failure that ends the turn without asking again (one request,
+    /// not two); the cap not applied (the stub's closed listener fails a
+    /// fourth request, and no error line is drawn).
+    #[test]
+    fn continue_runs_the_plan_and_a_failing_step_replans_up_to_the_cap() {
+        // The denoise sidecar is absent: the step fails, the planner is asked
+        // again and answers in words.
+        let stub = ws_stub(
+            vec![
+                ws_reply("A cleaner card.", serde_json::json!([{"step": "denoise"}])),
+                ws_reply("The noise removal is not available here.", serde_json::json!([])),
+            ],
+            |_| {},
+        );
+        let (mut app, ctx, _scrub) = ws_photo_app("replan", Lang::En, &stub.url);
+        let mut frame = 0;
+        ws_say(&ctx, &mut app, &mut frame, "clean the noise");
+        assert_eq!(ws_kinds(&app), ["user", "workshop", "plan:None"]);
+        app.on_workshop_intent(Intent::ConfirmPlan);
+        assert!(ws_until(&ctx, &mut app, &mut frame, |a| !a.workshop_run.in_turn()), "{:?}", app.workshop.view.lines);
+        let bodies = stub.bodies();
+        stub.join();
+        assert_eq!(bodies.len(), 2, "the failure was planned again");
+        assert!(bodies[1].contains("failed") && bodies[1].contains("denoise"), "the re-plan reads the failed step");
+        assert_eq!(ws_kinds(&app), ["user", "workshop", "plan:Some(Continued)", "step:Failed", "workshop", "workshop"]);
+        // A step that fails every time: the cap.
+        let bad = || ws_reply("Switching.", serde_json::json!([{"step": "use_card", "name": "Nowhere"}]));
+        let stub = ws_stub((0..autoshade::workshop::TURN_MAX_PLANNER_CALLS).map(|_| bad()).collect(), |_| {});
+        app.workshop_run.cfg = Some(ws_cfg(&stub.url));
+        ws_say(&ctx, &mut app, &mut frame, "go to the other card");
+        assert_eq!(stub.bodies().len(), autoshade::workshop::TURN_MAX_PLANNER_CALLS);
+        stub.join();
+        let failed = app.workshop.view.lines.iter().filter(|l| matches!(l, Line::Step { state: StepState::Failed, .. })).count();
+        assert_eq!(failed, 1 + autoshade::workshop::TURN_MAX_PLANNER_CALLS, "each try's step failed");
+        assert!(matches!(app.workshop.view.lines.last(), Some(Line::Workshop { .. })), "the closing line");
+        let cap = tr(Lang::En, "I stopped here: this message used all the calls it may make.");
+        assert!(app.workshop.view.lines.iter().any(|l| *l == Line::Error(cap.into())), "{:?}", app.workshop.view.lines);
+    }
+
+    /// `adjust` with refine false is ONE edit request and no check, and its
+    /// closing line offers Refine; Refine runs the same words again through
+    /// the judged loop, from the develop the first adjust started from, and
+    /// the progress line names its cost.
+    ///
+    /// What is NOT verified here: the instruction check's own request. The
+    /// judged loop renders its pictures with a RAW-only render, so on the
+    /// synthetic PNG it records that the check could not be made — which the
+    /// closing line then says — and sends nothing; the RAW case needs a RAW
+    /// fixture this suite does not have.
+    ///
+    /// MUTATIONS THIS CATCHES: the refine flag not reaching `spawn_analyze`'s
+    /// judge switch (the unjudged pass's note on Refine, or the judged loop's
+    /// on the plain adjust); Refine offered on a turn whose adjust was judged;
+    /// an unmade check passed off as a checked result.
+    #[test]
+    fn an_adjust_is_one_unjudged_pass_and_refine_runs_the_judged_loop() {
+        let steps = serde_json::json!([{"step": "adjust", "direction": "brighter", "from": "current", "refine": false}]);
+        let stub = ws_stub(vec![ws_reply("Brighter.", steps), ws_edits()], |_| {});
+        let (mut app, ctx, _scrub) = ws_photo_app("adjust", Lang::En, &stub.url);
+        let mut frame = 0;
+        let start = app.recipe.clone();
+        ws_say(&ctx, &mut app, &mut frame, "make it brighter");
+        let bodies = stub.bodies();
+        stub.join();
+        assert_eq!(bodies.len(), 2, "the planner and ONE edit request");
+        assert!(bodies[1].contains("control_edits") && !bodies.iter().any(|b| b.contains("instruction_judgement")), "no check");
+        assert!(app.recipe.exposure_ev > start.exposure_ev, "the edit landed on the canvas");
+        let keys = |a: &AutoShadeApp| a.rationale_notes.iter().map(|n| n.key).collect::<Vec<_>>();
+        assert!(keys(&app).contains(&autoshade::rationale::keys::EDIT_NOT_CHECKED), "the unjudged pass says it was not checked");
+        assert_eq!(ws_kinds(&app), ["user", "workshop", "step:Done", "workshop+refine"]);
+        assert_eq!(ws_last_text(&app), tr(Lang::En, "Done: the develop follows your words."));
+        app_frame(&ctx, &mut app, WS_SIZE, frame, Vec::new());
+        assert_eq!(app.workshop.view.paid_calls, 2);
+        // Refine: the judged loop. On this synthetic PNG the loop's check
+        // cannot render its pictures (the edit tools' production render is
+        // RAW-only, `render::render_to_image_in`), so the check is not sent:
+        // what is observable is the judged loop's own note, and the line
+        // that says the check could not be made.
+        let stub = ws_stub(vec![ws_edits()], |_| {});
+        app.workshop_run.cfg = Some(ws_cfg(&stub.url));
+        app.workshop.intents.push(Intent::Refine);
+        app_frame(&ctx, &mut app, WS_SIZE, frame, Vec::new());
+        frame += 1;
+        assert!(
+            matches!(&app.workshop.view.activity, Activity::Running(t) if t.contains(&autoshade::pipeline::EDIT_MAX_CALLS.to_string())),
+            "the progress line names the cost: {:?}",
+            app.workshop.view.activity
+        );
+        assert!(ws_until(&ctx, &mut app, &mut frame, |a| !a.workshop_run.in_turn()));
+        let bodies = stub.bodies();
+        stub.join();
+        assert_eq!(bodies.len(), 1, "the edit");
+        assert!(bodies[0].contains("control_edits"));
+        assert!(keys(&app).contains(&autoshade::rationale::keys::JUDGE_UNAVAILABLE), "the judged loop ran: {:?}", keys(&app));
+        assert!(!keys(&app).contains(&autoshade::rationale::keys::EDIT_NOT_CHECKED), "…not the unjudged pass");
+        let closing = ws_last_text(&app);
+        let unchecked = tr(Lang::En, "Done, but the check against your words could not be made: {why}.");
+        assert!(closing.starts_with(unchecked.split("{why}").next().unwrap()), "said, not passed off as checked: {closing}");
+        assert!(!app.workshop.view.lines.iter().any(|l| matches!(l, Line::Workshop { refine: true, .. })), "no Refine after a judged adjust");
+        app_frame(&ctx, &mut app, WS_SIZE, frame, Vec::new());
+        assert_eq!(app.workshop.view.paid_calls, 3, "the badge counts the conversation's three requests");
+    }
+
+    /// Stop while the planner's request is on the wire: the panel is Idle at
+    /// once with a plain "stopped" line, and the reply that arrives after it
+    /// starts nothing — no adjust request ever reaches the stub, the develop
+    /// stays, and the badge counts the one request.
+    ///
+    /// MUTATION THIS CATCHES: the late reply not discarded by its turn (the
+    /// adjust runs and its edit request reaches the stub's second slot); Stop
+    /// leaving the activity Running.
+    #[test]
+    fn stop_between_calls_starts_no_further_request_and_returns_to_idle() {
+        let got = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (g, r) = (Arc::clone(&got), Arc::clone(&release));
+        let steps = serde_json::json!([{"step": "adjust", "direction": "brighter", "from": "current", "refine": false}]);
+        let stub = ws_stub(vec![ws_reply("Brighter.", steps), ws_edits()], move |i| {
+            if i == 0 {
+                g.store(true, std::sync::atomic::Ordering::SeqCst);
+                let t = std::time::Instant::now();
+                while !r.load(std::sync::atomic::Ordering::SeqCst) && t.elapsed() < std::time::Duration::from_secs(20) {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+        });
+        let (mut app, ctx, _scrub) = ws_photo_app("stop", Lang::Zh, &stub.url);
+        let mut frame = 0;
+        let start = app.recipe.clone();
+        app.workshop.intents.push(Intent::Send("亮一点".into()));
+        assert!(ws_until(&ctx, &mut app, &mut frame, |_| got.load(std::sync::atomic::Ordering::SeqCst)), "the planner's request reached the stub");
+        assert!(matches!(app.workshop.view.activity, Activity::Running(_)));
+        app.on_workshop_intent(Intent::Stop);
+        assert_eq!(app.workshop.view.activity, Activity::Idle, "Idle at once");
+        assert_eq!(ws_last_text(&app), tr(Lang::Zh, "Stopped."));
+        release.store(true, std::sync::atomic::Ordering::SeqCst);
+        let t = std::time::Instant::now();
+        while t.elapsed() < std::time::Duration::from_millis(1500) {
+            app_frame(&ctx, &mut app, WS_SIZE, frame, Vec::new());
+            frame += 1;
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(stub.bodies().len(), 1, "no request after the Stop");
+        assert_eq!(app.recipe, start, "the late reply ran nothing");
+        assert_eq!(ws_kinds(&app), ["user", "workshop"]);
+        assert_eq!(app.workshop.view.paid_calls, 1);
+        assert!(!app.busy && !app.workshop_run.in_turn());
+    }
+
+    /// Stop while the planner runs on the subscription route KILLS its
+    /// `claude` child: the worker answers `Cancelled` long before the slow
+    /// stand-in would have finished, its one spawn is counted, and its late
+    /// answer adds nothing to the conversation.
+    ///
+    /// MUTATION THIS CATCHES: the planner's worker run outside the turn's
+    /// cancel scope (the child is waited out: the answer takes the stand-in's
+    /// full minute and is not `Cancelled`).
+    #[test]
+    fn stop_kills_the_planners_slow_claude_child() {
+        let (mut app, ctx, scrub) = ws_photo_app("slow-claude", Lang::En, "http://127.0.0.1:1");
+        let dir = scrub.0[0].clone();
+        #[cfg(windows)]
+        let bin = {
+            let p = dir.join("claude.bat");
+            std::fs::write(&p, "@echo off\r\nping -n 60 127.0.0.1 > nul\r\n").unwrap();
+            p
+        };
+        #[cfg(not(windows))]
+        let bin = {
+            use std::os::unix::fs::PermissionsExt;
+            let p = dir.join("claude.sh");
+            std::fs::write(&p, "#!/bin/sh\nsleep 60\n").unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        app.workshop_run.cfg = Some(autoshade::config::Config {
+            analysis_provider: "oauth".into(),
+            analysis_model: "test-model".into(),
+            analysis_api_key: None,
+            claude_bin: bin.to_string_lossy().into_owned(),
+            ..ws_cfg("http://127.0.0.1:1")
+        });
+        app.on_workshop_intent(Intent::Send("brighter".into()));
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let stopped = std::time::Instant::now();
+        app.on_workshop_intent(Intent::Stop);
+        // Other workers' messages (the open's develop) are passed over.
+        let (turn, planned) = loop {
+            let left = std::time::Duration::from_secs(40).saturating_sub(stopped.elapsed());
+            match app.rx.as_ref().unwrap().recv_timeout(left).expect("the planner's worker answered") {
+                Msg::Workshop(turn, planned) => break (turn, planned),
+                _ => continue,
+            }
+        };
+        let took = stopped.elapsed();
+        assert!(matches!(planned.reply, Err(autoshade::advisor::AdvisorError::Cancelled)), "{:?}", planned.reply);
+        assert!(took < std::time::Duration::from_secs(20), "the child was killed, not waited out: {took:?}");
+        assert_eq!(app.workshop_run.spent().total(), 1, "the one spawn is counted");
+        let lines = app.workshop.view.lines.clone();
+        app.on_workshop_planned(turn, *planned);
+        assert_eq!(app.workshop.view.lines, lines, "the late answer adds nothing");
+        let _ = ctx;
+    }
+
+    /// The planner is told which label stands on the canvas: with another
+    /// photo first on the bench, the open one is B, and the request says so
+    /// and lists both.
+    ///
+    /// MUTATION THIS CATCHES: the driver passing a fixed "A" (or the CLI's
+    /// prompt sentence) — the request would name A while B is on the canvas.
+    #[test]
+    fn the_planner_is_told_the_canvas_label_when_b_is_on_it() {
+        let stub = ws_stub(vec![ws_reply("Nothing to do.", serde_json::json!([]))], |_| {});
+        let (mut app, ctx, _scrub) = ws_photo_app("label", Lang::En, &stub.url);
+        app.workshop.view.bench = vec![BenchPhoto { path: PathBuf::from(WS_OTHER) }];
+        let mut frame = 0;
+        ws_say(&ctx, &mut app, &mut frame, "what can you do with this one?");
+        assert_eq!(app.workshop.view.active, Some(1));
+        let body = stub.bodies().pop().expect("the planner's request");
+        stub.join();
+        assert!(body.contains("The photograph on the canvas is B."), "{body}");
+        assert!(body.contains("Bench: A (") && body.contains("; B (image, 96 x 64)"), "{body}");
+    }
+
+    /// The AI analysis in the Landscape mode stops for real: with ✕'s flag
+    /// raised after its first request, the judged loop sends no second one.
+    /// Until 2026-11-28 ✕ only abandoned it — the check was still sent, and
+    /// billed.
+    ///
+    /// MUTATION THIS CATCHES: `spawn_analyze`'s body run outside the flag's
+    /// `Cancel` scope — the instruction check reaches the stub (two requests).
+    #[test]
+    fn cancelling_an_ai_analysis_in_landscape_starts_no_further_request() {
+        let flag: Arc<std::sync::Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>> = Arc::default();
+        let slot = Arc::clone(&flag);
+        let stub = ws_stub(vec![ws_edits(), ws_check()], move |i| {
+            if i == 0 {
+                let t = std::time::Instant::now();
+                while t.elapsed() < std::time::Duration::from_secs(10) {
+                    if let Some(f) = slot.lock().unwrap().as_ref() {
+                        f.store(true, std::sync::atomic::Ordering::SeqCst);
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        });
+        let (mut app, ctx, _scrub) = ws_photo_app("landscape-cancel", Lang::En, &stub.url);
+        app.mode = Mode::Landscape;
+        app.start_analyze(Some("brighter".into()));
+        assert!(app.busy && app.analyze_inflight);
+        *flag.lock().unwrap() = app.gen_cancel.clone();
+        let mut frame = 0;
+        assert!(ws_until(&ctx, &mut app, &mut frame, |a| !a.analyze_inflight), "the analysis landed");
+        assert_eq!(stub.bodies().len(), 1, "no request after the cancel");
+        assert!(!app.busy);
+    }
+
+    /// New conversation clears the lines, what the planner remembers and the
+    /// spend count — and leaves the develop and the cards as they are.
+    ///
+    /// MUTATIONS THIS CATCHES: the transcript kept (the next planner request
+    /// would still carry the old lines); the ledger kept (the badge would
+    /// still show 1); the develop reset with the conversation.
+    #[test]
+    fn a_new_conversation_clears_the_talk_and_keeps_the_photo() {
+        let steps = serde_json::json!([{"step": "set", "values": [{"control": "sharpening", "value": 25}]}]);
+        let stub = ws_stub(vec![ws_reply("Sharper.", steps)], |_| {});
+        let (mut app, ctx, _scrub) = ws_photo_app("new", Lang::En, &stub.url);
+        let mut frame = 0;
+        ws_say(&ctx, &mut app, &mut frame, "sharpen it");
+        stub.join();
+        assert!(app.workshop_run.transcript_text().contains("sharpen it"));
+        let (recipe, cards) = (app.recipe.clone(), app.variants.len());
+        settle(&ctx, &mut app, WS_SIZE, &mut frame, 1);
+        let new = drawn_button(tr(Lang::En, "New conversation")).expect("New conversation is drawn");
+        click_at(&ctx, &mut app, WS_SIZE, &mut frame, new.center());
+        settle(&ctx, &mut app, WS_SIZE, &mut frame, 1);
+        assert!(app.workshop.view.lines.is_empty());
+        assert_eq!(app.workshop_run.transcript_text(), "");
+        assert_eq!((app.workshop.view.paid_calls, app.workshop_run.spent().total()), (0, 0));
+        assert_eq!((app.recipe.clone(), app.variants.len()), (recipe, cards), "the photo is untouched");
+        assert_eq!(app.recipe.sharpening, 25.0);
+    }
+
+    /// While an input method composes, Enter belongs to it: an Enter during
+    /// the composition, or beside the Commit that ends it, sends nothing; the
+    /// next Enter sends the committed text.
+    ///
+    /// Headless, egui's own events are fed as `egui-winit` makes them
+    /// (Enabled, Preedit, Commit, Disabled). What a given platform's IME
+    /// sends around its Enter — whether a key event arrives at all, and in
+    /// which frame — cannot be observed without a real window and IME.
+    ///
+    /// MUTATION THIS CATCHES: the composing guard dropped — the Enter during
+    /// the composition sends the half-typed "ni".
+    #[test]
+    fn enter_during_an_ime_composition_does_not_send() {
+        let mut app = workshop_app(Lang::Zh);
+        let ctx = workshop_ctx(&mut app);
+        let mut frame = 0;
+        settle(&ctx, &mut app, WS_SIZE, &mut frame, 3);
+        focus_input(&ctx, &mut app, WS_SIZE, &mut frame);
+        let mut type_ = |app: &mut AutoShadeApp, events: Vec<egui::Event>| {
+            app_frame(&ctx, app, WS_SIZE, frame, events);
+            frame += 1;
+        };
+        let ime = |e: egui::ImeEvent| egui::Event::Ime(e);
+        type_(&mut app, vec![ime(egui::ImeEvent::Enabled), ime(egui::ImeEvent::Preedit("ni".into()))]);
+        type_(&mut app, vec![key(egui::Key::Enter, egui::Modifiers::NONE, true)]);
+        assert!(app.workshop.emitted.is_empty(), "Enter sent while composing: {:?}", app.workshop.emitted);
+        type_(&mut app, vec![ime(egui::ImeEvent::Commit("你".into())), ime(egui::ImeEvent::Disabled), key(egui::Key::Enter, egui::Modifiers::NONE, true)]);
+        assert!(app.workshop.emitted.is_empty(), "the Enter beside the Commit sent: {:?}", app.workshop.emitted);
+        assert_eq!(app.workshop.input, "你", "the composition committed into the box");
+        type_(&mut app, vec![key(egui::Key::Enter, egui::Modifiers::NONE, true)]);
+        assert_eq!(app.workshop.emitted, vec![Intent::Send("你".into())], "the next Enter sends");
+    }
+
+    /// The conversation's text can be selected and copied: a drag across a
+    /// reply selects it, and Copy hands its text to the clipboard.
+    ///
+    /// MUTATION THIS CATCHES: the bubble's text painted as a bare galley (no
+    /// label to select) — nothing is copied.
+    #[test]
+    fn a_reply_can_be_selected_and_copied() {
+        let mut app = workshop_app(Lang::En);
+        let text = "Done: the develop follows your words.";
+        app.workshop.view.lines = vec![Line::User("brighter".into()), Line::Workshop { text: text.into(), refine: false }];
+        let ctx = workshop_ctx(&mut app);
+        let mut frame = 0;
+        settle(&ctx, &mut app, WS_SIZE, &mut frame, 3);
+        let r = chat_laid("workshop")[0];
+        let (from, to) = (r.left_top() + egui::vec2(12.0, 10.0), r.right_bottom() - egui::vec2(2.0, 4.0));
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [
+            vec![egui::Event::PointerMoved(from)],
+            vec![button(from, true)],
+            vec![egui::Event::PointerMoved(from + (to - from) * 0.5)],
+            vec![egui::Event::PointerMoved(to)],
+            vec![button(to, false)],
+        ] {
+            app_frame(&ctx, &mut app, WS_SIZE, frame, events);
+            frame += 1;
+        }
+        let out = app_frame(&ctx, &mut app, WS_SIZE, frame, vec![egui::Event::Copy]);
+        assert_eq!(out.platform_output.copied_text, text, "the reply was copied");
+    }
+
+    /// A Workshop scene made by the REAL driver against a stub: a first
+    /// message whose adjust lands (its closing line offers Refine); for
+    /// "plan" and "running" a second message — ending on a plan card, or held
+    /// while the planner's request is on the wire (`release` lets it go).
+    /// The app, the photo's guard, the stubs, and the release flag.
+    fn ws_scene(scene: &str, lang: Lang) -> (AutoShadeApp, Scrub, Vec<WsStub>, Arc<std::sync::atomic::AtomicBool>) {
+        let zh = lang == Lang::Zh;
+        let t = |en: &'static str, zh_text: &'static str| if zh { zh_text } else { en };
+        let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let adjust = serde_json::json!([{"step": "adjust", "direction": t("warmer, and the sky a little darker", "暖一点，天空暗一些"), "from": "current", "refine": false}]);
+        let first = ws_stub(vec![ws_reply(t("I'll warm it up and bring the sky down a touch.", "我把整体调暖一点，天空压暗一些。"), adjust), ws_edits()], |_| {});
+        let (mut app, ctx, scrub) = ws_photo_app(&format!("shot-{scene}-{lang:?}"), lang, &first.url);
+        app.workshop.view.bench = vec![BenchPhoto { path: PathBuf::from(WS_OTHER) }];
+        // The camera loads the After picture only: single view, or Before
+        // stands empty beside it.
+        app.view_mode = ViewMode::AfterOnly;
+        let mut frame = 0;
+        ws_say(&ctx, &mut app, &mut frame, t("Make it a little warmer and the sky a bit darker.", "暖一点，天空再暗一些。"));
+        let mut stubs = vec![first];
+        let second = serde_json::json!([
+            {"step": "set", "values": [{"control": "sharpening", "value": 35}]},
+            {"step": "denoise"}
+        ]);
+        let say2 = t("I'll sharpen it now; the noise clean-up makes a new card, so I'll ask first.", "先锐化；降噪会生成一张新卡片，所以先问你。");
+        match scene {
+            "plan" => {
+                let s = ws_stub(vec![ws_reply(say2, second)], |_| {});
+                app.workshop_run.cfg = Some(ws_cfg(&s.url));
+                ws_say(&ctx, &mut app, &mut frame, t("Sharpen it and clean up the noise.", "锐化一下，再降个噪。"));
+                stubs.push(s);
+            }
+            "running" => {
+                let (got, r) = (Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::clone(&release));
+                let g = Arc::clone(&got);
+                let s = ws_stub(vec![ws_reply(say2, second)], move |_| {
+                    g.store(true, std::sync::atomic::Ordering::SeqCst);
+                    let t = std::time::Instant::now();
+                    while !r.load(std::sync::atomic::Ordering::SeqCst) && t.elapsed() < std::time::Duration::from_secs(60) {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                });
+                app.workshop_run.cfg = Some(ws_cfg(&s.url));
+                app.workshop.intents.push(Intent::Send(t("Sharpen it and clean up the noise.", "锐化一下，再降个噪。").into()));
+                assert!(ws_until(&ctx, &mut app, &mut frame, |_| got.load(std::sync::atomic::Ordering::SeqCst)));
+                app.workshop.input = t("and then a little warmer", "然后再暖一点").into();
+                stubs.push(s);
+            }
+            _ => {}
+        }
+        (app, scrub, stubs, release)
+    }
 
     /// Not a check — the camera for the mode page and the Workshop:
     /// `AUTOSHADE_SHOT_DIR=<dir> cargo test … workshop_screenshots -- --ignored`.
-    /// Both languages, the Dark and Light themes; the Workshop with a
-    /// realistic conversation ending in a plan, one ending in a result that
-    /// can be refined, and one with a turn running.
+    /// Both languages, the Dark and Light themes; the Workshop in the states
+    /// the real driver leaves it in against a stub (`ws_scene`): a result
+    /// that can be refined, a plan waiting, and a turn running.
     #[test]
     #[ignore = "writes PNGs for a person to look at"]
     fn workshop_screenshots() {
@@ -639,38 +1314,15 @@
                         .save(dir.join(format!("ws-mode-page-{lang:?}-{theme:?}-{kind}.png")))
                         .unwrap();
                 }
-                let scenes: [(&str, SceneFill); 3] = [
-                    ("plan", Box::new(|app: &mut AutoShadeApp| {
-                        app.workshop.view.lines = fake_conversation(app.lang);
-                        app.workshop.view.paid_calls = 3;
-                    })),
-                    ("refine", Box::new(|app: &mut AutoShadeApp| {
-                        app.workshop.view.lines = fake_conversation(app.lang)[..4].to_vec();
-                        app.workshop.view.paid_calls = 1;
-                    })),
-                    ("running", Box::new(|app: &mut AutoShadeApp| {
-                        let mut lines = fake_conversation(app.lang);
-                        if let Some(Line::Plan(p)) = lines.last_mut() {
-                            p.answer = Some(PlanAnswer::Continued);
-                        }
-                        lines.push(Line::Step {
-                            text: if app.lang == Lang::Zh { "正在重画那一条天空".into() } else { "Redrawing the strip of sky".into() },
-                            state: StepState::Running,
-                        });
-                        app.workshop.view.lines = lines;
-                        app.workshop.view.activity = Activity::Running(String::new());
-                        app.workshop.view.paid_calls = 4;
-                        app.workshop.input = if app.lang == Lang::Zh { "然后再暖一点".into() } else { "and then a little warmer".into() };
-                    })),
-                ];
-                for (scene, fill) in &scenes {
+                for scene in ["refine", "plan", "running"] {
                     for (size, kind) in [(egui::vec2(1400.0, 880.0), "wide"), (egui::vec2(980.0, 620.0), "980")] {
-                        let mut app = workshop_app(lang);
-                        app.workshop.view.bench = vec![BenchPhoto { path: PathBuf::from(WS_OTHER) }];
-                        fill(&mut app);
+                        let (mut app, _scrub, stubs, release) = ws_scene(scene, lang);
                         full_window_shot(&mut app, theme, size)
                             .save(dir.join(format!("ws-{scene}-{lang:?}-{theme:?}-{kind}.png")))
                             .unwrap();
+                        release.store(true, std::sync::atomic::Ordering::SeqCst);
+                        app.on_workshop_intent(Intent::Stop);
+                        drop(stubs);
                     }
                 }
             }

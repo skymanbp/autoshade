@@ -12,3 +12,5 @@ pub(crate) mod portrait;
 pub(crate) mod retouch;
 pub(crate) mod settings;
 pub(crate) mod workshop;
+pub(crate) mod workshop_run;
+pub(crate) mod workshop_steps;

@@ -304,6 +304,7 @@ impl AutoShadeApp {
         let out_claim = out.clone(); // release the claim on failure (worker tail)
         let out_panic = out.clone(); // …and on a worker panic (see the error closure)
         let (epoch, flag) = self.arm_cancel();
+        let scope = self.model_scope(Some(&flag));
         let ptx = self.tx.clone();
         self.spawn_worker(
             move || {
@@ -316,7 +317,7 @@ impl AutoShadeApp {
                     cancel: flag,
                 }));
                 let _mem = crate::budget::heavy_permit(crate::budget::estimate_mb(Some(&path))); // full-frame commit budget (budget.rs)
-                let res = (|| -> RetouchDone {
+                let res = scope.run(|| -> RetouchDone {
                     let cfg = autoshade::config::Config::load();
                     let base = || developed_card_pixels(&path, &recipe, full_res);
                     let note = if let Some(mask_png) = mask_png {
@@ -356,7 +357,7 @@ impl AutoShadeApp {
                     // landing renders these with the language live when the
                     // result lands.
                     Ok((img, note, out, RetouchKind::Layer))
-                })();
+                });
                 if res.is_err() {
                     release_empty_claim(&out_claim);
                 }
@@ -502,11 +503,14 @@ impl AutoShadeApp {
         // recipe's camera profile and Look table, which the card's preview
         // develop cannot add afterwards.
         let part = autoshade::render::BasePart::of(&self.recipe);
-        let (epoch, _flag) = self.arm_cancel(); // local compute: Cancel = abandon (epoch discard)
+        // Local compute: Cancel = abandon (epoch discard); the spot finder's
+        // model call answers to the flag (`model_scope`).
+        let (epoch, flag) = self.arm_cancel();
+        let scope = self.model_scope(Some(&flag));
         self.spawn_worker(
             move || {
                 let _mem = crate::budget::heavy_permit(crate::budget::estimate_mb(Some(&path))); // full-frame commit budget (budget.rs)
-                let res = (|| -> RetouchDone {
+                let res = scope.run(|| -> RetouchDone {
                     let cfg = autoshade::config::Config::load();
                     let mask_tmp = match mask_png {
                         Some(bytes) => {
@@ -545,7 +549,7 @@ impl AutoShadeApp {
                         out,
                         RetouchKind::InPlace,
                     ))
-                })();
+                });
                 if res.is_err() {
                     release_empty_claim(&out_claim);
                 }
@@ -597,11 +601,14 @@ impl AutoShadeApp {
         // recipe's camera profile and Look table, which the card's preview
         // develop cannot add afterwards.
         let part = autoshade::render::BasePart::of(&self.recipe);
-        let (epoch, _flag) = self.arm_cancel(); // sidecar compute: Cancel = abandon (epoch discard)
+        // Sidecar compute: Cancel discards the late result by epoch, and the
+        // sidecar child is killed at its next poll (`model_scope`).
+        let (epoch, flag) = self.arm_cancel();
+        let scope = self.model_scope(Some(&flag));
         self.spawn_worker(
             move || {
                 let _mem = crate::budget::heavy_permit(crate::budget::estimate_mb(Some(&path))); // full-frame commit budget (budget.rs)
-                let res = (|| -> RetouchDone {
+                let res = scope.run(|| -> RetouchDone {
                     let cfg = autoshade::config::Config::load();
                     let opts =
                         autoshade::denoise::DenoiseOpts::from_config(&cfg, None, strength);
@@ -610,7 +617,7 @@ impl AutoShadeApp {
                     let img = autoshade::render::thumbnail(&autoshade::decode::load_image(&out)?, edge, edge);
                     // NewDenoised: a new ◈ card hangs off the master.
                     Ok((img, RetouchNote::Denoised { out: out.clone(), on_mosaic }, out, RetouchKind::NewDenoised))
-                })();
+                });
                 if res.is_err() {
                     release_empty_claim(&out_claim);
                 }
@@ -667,13 +674,14 @@ impl AutoShadeApp {
         // develop cannot add afterwards.
         let part = autoshade::render::BasePart::of(&self.recipe);
         let (epoch, _flag) = self.arm_cancel(); // local compute: Cancel = abandon (epoch discard)
+        let scope = self.model_scope(None);
         self.spawn_worker(
             move || {
                 // Every frame is held decoded at once, so the commit is the
                 // one-frame estimate times the number of them.
                 let each = crate::budget::estimate_mb(Some(&path));
                 let _mem = crate::budget::heavy_permit(each.saturating_mul(frames as u64));
-                let res = (|| -> RetouchDone {
+                let res = scope.run(|| -> RetouchDone {
                     let opts = autoshade::stack::merge::MergeOptions {
                         kind,
                         // A tripod's frames are registered already, and on
@@ -701,7 +709,7 @@ impl AutoShadeApp {
                         out,
                         RetouchKind::NewStacked,
                     ))
-                })();
+                });
                 if res.is_err() {
                     release_empty_claim(&out_claim);
                 }
@@ -848,6 +856,7 @@ impl AutoShadeApp {
         let out_claim = out.clone(); // release the claim on failure (worker tail)
         let out_panic = out.clone(); // …and on a worker panic (see the error closure)
         let (epoch, flag) = self.arm_cancel();
+        let scope = self.model_scope(Some(&flag));
         let ptx = self.tx.clone();
         self.spawn_worker(
             move || {
@@ -860,7 +869,7 @@ impl AutoShadeApp {
                     cancel: flag,
                 }));
                 let _mem = crate::budget::heavy_permit(crate::budget::estimate_mb(Some(&negative))); // full-frame commit budget (budget.rs)
-                let res = (|| -> RetouchDone {
+                let res = scope.run(|| -> RetouchDone {
                     let cfg = autoshade::config::Config::load();
                     // fidelity "high": the library composes the faithfulness
                     // scaffold onto the prompt and measures D afterwards.
@@ -880,7 +889,7 @@ impl AutoShadeApp {
                         out,
                         RetouchKind::NewGenerated,
                     ))
-                })();
+                });
                 if res.is_err() {
                     release_empty_claim(&out_claim);
                 }

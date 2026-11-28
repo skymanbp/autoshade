@@ -411,7 +411,7 @@ impl AutoShadeApp {
         self.busy = true;
         self.portrait.line = PortraitLine::Looking;
         self.status = tr(self.lang, "Making the portrait look…").into();
-        let epoch = self.spawn_analyze(path, None, guidance, None, req, autoshade::library::DEFAULT_NAME);
+        let epoch = self.spawn_analyze(path, None, guidance, None, req, autoshade::library::DEFAULT_NAME, true);
         self.portrait.look = Some((epoch, kept, blur));
     }
 

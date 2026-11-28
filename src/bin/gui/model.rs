@@ -820,6 +820,10 @@ pub(crate) enum Msg {
     /// the app's epoch, so a cancelled worker's late result arrives with a
     /// stale epoch and is discarded instead of mutating the canvas.
     Retouched(u64, Box<RetouchDone>),
+    /// The Workshop's planner answered (`panels/workshop_run.rs`): the turn
+    /// it belongs to — a stopped turn's late answer is discarded by it — and
+    /// the reply.
+    Workshop(u64, Box<crate::panels::workshop_run::Planned>),
     /// A liveness line from a running generative worker (partial-image
     /// heartbeats, negotiation notes) — mirrored into the status bar. Carries
     /// the worker's cancel epoch: an abandoned task's heartbeat must not

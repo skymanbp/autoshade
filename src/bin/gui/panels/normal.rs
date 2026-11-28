@@ -280,7 +280,7 @@ impl AutoShadeApp {
         self.busy = true;
         self.status = tr(self.lang, "Making the look…").into();
         self.normal.line = NormalLine::Working;
-        let epoch = self.spawn_analyze(path, None, guidance, None, req, autoshade::library::NORMAL_NAME);
+        let epoch = self.spawn_analyze(path, None, guidance, None, req, autoshade::library::NORMAL_NAME, true);
         self.normal.analyze_epoch = Some(epoch);
     }
 

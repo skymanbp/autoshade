@@ -1,6 +1,7 @@
 //! Background workers: spawn, master loads, the Msg pump.
 
 use super::*;
+use crate::panels::workshop_steps::{analyzed_facts, retouched_facts, Await, Facts};
 
 /// The status line a folder scan of `n` photos rests on. One function for
 /// the scan's landing and `set_language`, which re-says this line in the new
@@ -644,6 +645,9 @@ impl AutoShadeApp {
                 Msg::Developed(boxed) => self.finish_redevelop(ctx, *boxed),
                 Msg::DraftDeveloped(boxed) => self.finish_draft_at(ctx, *boxed, Instant::now()),
                 Msg::Analyzed(epoch, mut boxed) => {
+                    // A Workshop step waiting for this analysis reads what it
+                    // came to before the landing takes it (`workshop_run.rs`).
+                    let workshop = self.workshop_awaits(Await::Analyzed(epoch)).then(|| analyzed_facts(&boxed));
                     // Normal's one-click look lands through the same door,
                     // then says what happened in plain words (`normal.rs`).
                     let one_click = self.one_click_landing(epoch, &boxed);
@@ -664,13 +668,21 @@ impl AutoShadeApp {
                     if portrait.is_some() {
                         self.after_portrait_look(landed);
                     }
+                    if let Some(landed) = workshop {
+                        self.workshop_landed(landed);
+                    }
                 }
+                Msg::Workshop(turn, planned) => self.on_workshop_planned(turn, *planned),
                 Msg::OneClickBuildProgress { done, total } => {
                     self.normal.build_progress = Some((done, total));
                 }
                 Msg::OneClickBuilt(res) => self.on_one_click_built(lang, res),
                 Msg::PortraitFound(found) => self.on_portrait_found(lang, *found),
                 Msg::Exported(Ok(outcome)) => {
+                    let workshop = self.workshop_awaits(Await::Exported).then(|| match &outcome {
+                        ExportOutcome::Single { out, .. } => Ok(Facts { path: Some(out.clone()), ..Default::default() }),
+                        ExportOutcome::Batch { .. } => Err("a batch export landed instead".to_string()),
+                    });
                     // Normal's Save group words its own landing (`normal.rs`).
                     let plain = self.normal_delivery_words(lang, &outcome);
                     self.batch_progress = None; // the bar belongs to ONE batch run
@@ -802,12 +814,19 @@ impl AutoShadeApp {
                     if let Some(plain) = plain {
                         self.reword_landing(plain);
                     }
+                    if let Some(landed) = workshop {
+                        self.workshop_landed(landed);
+                    }
                 }
                 Msg::Exported(Err(e)) => {
+                    let workshop = self.workshop_awaits(Await::Exported).then(|| Err(format!("{e:#}")));
                     self.batch_progress = None;
                     self.normal.delivering = false;
                     self.normal.saving = None;
                     self.fail(tr(lang, "export failed"), e);
+                    if let Some(landed) = workshop {
+                        self.workshop_landed(landed);
+                    }
                 }
                 Msg::BatchProgress { done, total } => {
                     self.batch_progress = Some((done, total));
@@ -867,13 +886,26 @@ impl AutoShadeApp {
                     }
                 }
                 Msg::Retouched(epoch, boxed) => {
+                    let workshop = self.workshop_awaits(Await::Retouched(epoch)).then(|| retouched_facts(&boxed));
                     // Normal's noise switch lands through the same door —
                     // with the look's undo history kept across its card.
                     let history = self.normal_denoise_history();
                     self.on_retouched(ctx, lang, epoch, *boxed);
                     self.after_normal_denoise(lang, history);
+                    if let Some(landed) = workshop {
+                        self.workshop_landed(landed);
+                    }
                 }
-                Msg::Fitted(boxed) => self.on_fitted(ctx, lang, boxed),
+                Msg::Fitted(boxed) => {
+                    let workshop = self.workshop_awaits(Await::Fitted).then(|| match &*boxed {
+                        Ok(_) => Ok(Facts::default()),
+                        Err(e) => Err(format!("{e:#}")),
+                    });
+                    self.on_fitted(ctx, lang, boxed);
+                    if let Some(landed) = workshop {
+                        self.workshop_landed(landed);
+                    }
+                }
                 Msg::Styled(boxed) => match *boxed {
                     Ok((prompt, note)) => {
                         // Into the Reimagine prompt: ready to restyle OTHER photos.

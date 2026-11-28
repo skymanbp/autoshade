@@ -293,8 +293,10 @@ impl AutoShadeApp {
     /// Arm the cancellable-worker state for a retouch/generative task: a fresh
     /// cancel flag (this shows the status-bar ✕) and the epoch its result must
     /// present to be applied. Streaming generative workers also hand the flag
-    /// to the lib so the download itself stops at the next event; local
-    /// compute is abandon-only (its late result is discarded by epoch).
+    /// to the lib so the download itself stops at the next event; the AI
+    /// analysis and the sidecar workers run under it as the library's
+    /// `Cancel` (`model_scope`); other local compute is abandon-only (its late
+    /// result is discarded by epoch).
     pub(crate) fn arm_cancel(&mut self) -> (u64, Arc<std::sync::atomic::AtomicBool>) {
         let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.gen_cancel = Some(flag.clone());
@@ -309,18 +311,22 @@ impl AutoShadeApp {
             flag.store(true, std::sync::atomic::Ordering::Relaxed);
             self.gen_epoch = self.gen_epoch.wrapping_add(1);
             self.busy = false;
-            // Honest about BOTH shapes. A generative worker polls the flag
-            // between stream events and really does stop; `produce_recipe`
-            // takes no flag at all, so an Analyze keeps running — and keeps
-            // billing — until it answers or hits its deadline. Claiming a
-            // checkpoint that does not exist for the path the user is most
-            // likely cancelling is the kind of false status this project
-            // treats as a defect.
+            // What stops, said as it is. A generative worker polls the flag
+            // between stream events; an AI analysis runs under it as the
+            // library's `Cancel` (`spawn_analyze`), so no further model call
+            // of it starts and a running `claude` child is killed. Until the
+            // Workshop (2026-11-28) the analysis took no flag at all and kept
+            // running — and billing — after ✕, and this line said so. One
+            // request already streaming over HTTP still runs to its end.
             self.status = tr(
                 self.lang,
-                "cancelled — the app is free again and the late result is discarded; a generative call stops at its next checkpoint, while an AI analyze keeps running (and billing) until it finishes or times out",
+                "cancelled — the app is free again and the late result is discarded; no further AI call starts (one already on its way may still finish)",
             )
             .into();
+            // A Workshop step was the running work: its turn ends here too.
+            if self.workshop_run.step_running() {
+                self.workshop_halt();
+            }
         }
     }
 
@@ -2818,6 +2824,52 @@ impl AutoShadeApp {
         }
     }
 
+    /// Reset = back to this photo's fresh-open look — the toolbar's Reset
+    /// (and the Workshop's `reset` step): sliders neutral on the photo's
+    /// camera-matched base, the box cleared. One undo brings it back.
+    pub(crate) fn reset_develop(&mut self) {
+        // Reset = the fresh-open look: sliders neutral on this
+        // photo's camera-matched base. RE-STAMP the open knots
+        // rather than keeping the canvas curve — a legacy save
+        // deliberately carries none, and preserving that emptiness
+        // made Reset stay dark on every previously-edited photo.
+        // Only a GENERATED variant keeps no curve (its pixels
+        // carry the look); an InPlace retouch master is a NEUTRAL
+        // develop that still needs the calibration on top —
+        // stripping there turned Reset into "go dark".
+        let generated = self.active_on_ai_pixels();
+        // The fresh START (v1.17.0): the canvas profile and
+        // Look, or the camera curve where they cannot render.
+        let start =
+            if generated { Default::default() } else { self.photo_start.clone() };
+        // The lens profile is the same kind of calibration: Reset
+        // re-stamps the photo's own (a Generated master's pixels
+        // already carry the corrections — none re-applied).
+        let lens_profile =
+            if generated { Default::default() } else { self.photo_lens.clone() };
+        // The as-shot anchor follows the SAME generated strip:
+        // baked pixels carry their WB, so an absolute-Kelvin
+        // claim over them would be false.
+        let (as_shot_k, as_shot_tint) = match self.photo_as_shot {
+            Some((k, t)) if !generated => (Some(k), Some(t)),
+            _ => (None, None),
+        };
+        let mut fresh = EditRecipe {
+            lens_profile,
+            as_shot_k,
+            as_shot_tint,
+            ..EditRecipe::default()
+        };
+        let start: autoshade::pipeline::CanvasStart = start;
+        start.stamp(&mut fresh);
+        self.recipe = fresh;
+        self.region = None;
+        self.dirty = true;
+        // The old AI rationale/verdict describe the recipe Reset
+        // just discarded — showing them under neutral sliders lies.
+        self.resync_recipe_display();
+    }
+
     /// A modal layer is up — the quit confirm, the fit prompt or the .xmp
     /// question — and owns the keyboard and the pointer (D13).
     pub(crate) fn modal_up(&self) -> bool {
@@ -2833,6 +2885,9 @@ impl AutoShadeApp {
         if self.busy
             || !self.ask_fit_after_generate
             || self.mode.shell().one_click_sidebar
+            // The Workshop asks through its own plan, and its planner decides
+            // whether a fit follows a generation.
+            || self.mode.shell().bench
             || self.source_preview.is_none()
         {
             return;
@@ -3786,8 +3841,8 @@ impl AutoShadeApp {
     pub(crate) fn start_analyze(&mut self, adjust: Option<String>) {
         let Some(path) = self.src_path.clone() else { return };
         // `busy` alone stopped guarding this the moment Analyze became
-        // cancellable: ✕ clears it while the request is still on the wire and
-        // still billing. See `analyze_inflight`.
+        // cancellable: ✕ clears it while a request it had sent may still be
+        // on the wire. See `analyze_inflight`.
         if self.busy || self.analyze_inflight {
             return;
         }
@@ -3816,7 +3871,37 @@ impl AutoShadeApp {
         } else {
             self.guide
         };
-        let req = autoshade::pipeline::GradeRequest {
+        let req = self.grade_request(guide);
+        let typed: String = match &adjust {
+            Some(request) => request.trim().to_string(),
+            None => self.guidance.trim().to_string(),
+        };
+        let guidance = self.analysis_guidance(&typed, guide);
+        let base = adjusting.then(|| {
+            // UNSTRIPPED: produce_recipe strips the base look + lens profile
+            // from its PROMPT copy itself now, and carry_over_unrepresentable
+            // needs the user's REAL profile to preserve unsaved lens toggles
+            // — the pre-strip here made Refine revert them to the saved
+            // profile (the same defect the web caller had, fixed in B48).
+            self.recipe.clone()
+        });
+        // The frame the model sees and the render uses: a card on
+        // AI-generated pixels adjusts ITS raster (the look is baked into it),
+        // every other card the photo itself (`None`).
+        let pixels: Option<PathBuf> = (adjusting && self.active_on_ai_pixels())
+            .then(|| self.active_variant().and_then(|v| v.origin.clone()))
+            .flatten();
+        // Interactive single-photo analyze: the visual closed loop IS the R20
+        // strengthening (cost disclosed in the button's hover text; batch
+        // surfaces pass false).
+        self.spawn_analyze(path, pixels, guidance, base, req, autoshade::library::DEFAULT_NAME, true);
+    }
+
+    /// The request every analysis starter sends under `guide`: the style
+    /// inputs, the strength and the switches, read HERE, on the UI thread,
+    /// so the worker cannot pick up a toggle flipped after the call started.
+    pub(crate) fn grade_request(&self, guide: autoshade::pipeline::Guide) -> autoshade::pipeline::GradeRequest {
+        autoshade::pipeline::GradeRequest {
             guide,
             style: self.style_strength,
             send_reference_image: self.send_style_ref_image,
@@ -3832,43 +3917,26 @@ impl AutoShadeApp {
             // The GUI's own 「search the library」 preference, read on the UI
             // thread like every other field above.
             embed: autoshade::library::EmbeddingSwitch::resolve(None, self.style_embed),
-        };
-        // Free-text direction ("warmer, moodier") steers the proposal — only
-        // when the direction guides (library OR direction); an adjust's
-        // request is the direction, and the AI ADJUSTS the current recipe
-        // instead of starting from scratch. A box-selected region (if any)
-        // folds into the text so the AI masks exactly there — same prompt the
-        // web UI sends.
-        let typed: String = match &adjust {
-            Some(request) => request.trim().to_string(),
-            None => self.guidance.trim().to_string(),
-        };
-        let guidance = match self.region {
+        }
+    }
+
+    /// Free-text direction ("warmer, moodier") steers the proposal — only
+    /// when the direction guides (library OR direction); an adjust's request
+    /// is the direction, and the AI ADJUSTS the current recipe instead of
+    /// starting from scratch. A box-selected region (if any) folds into the
+    /// text so the AI masks exactly there — same prompt the web UI sends.
+    pub(crate) fn analysis_guidance(&self, typed: &str, guide: autoshade::pipeline::Guide) -> Option<String> {
+        match self.region {
             Some([l, t, r, b]) => Some(format!(
                 "The user SELECTED a target region (normalized 0..1 frame coords): \
                  left={l:.3} top={t:.3} right={r:.3} bottom={b:.3}. Apply the direction ONLY to \
                  that region — emit a mask covering it (a radial mask with those exact \
                  left/top/right/bottom bounds and feather ~0.4 is ideal, or a linear gradient \
                  for a thin edge band). Direction: {}",
-                if typed.is_empty() { "make a tasteful local improvement" } else { &typed }
+                if typed.is_empty() { "make a tasteful local improvement" } else { typed }
             )),
-            None => (guide == autoshade::pipeline::Guide::Direction && !typed.is_empty()).then(|| typed.clone()),
-        };
-        let base = adjusting.then(|| {
-            // UNSTRIPPED: produce_recipe strips the base look + lens profile
-            // from its PROMPT copy itself now, and carry_over_unrepresentable
-            // needs the user's REAL profile to preserve unsaved lens toggles
-            // — the pre-strip here made Refine revert them to the saved
-            // profile (the same defect the web caller had, fixed in B48).
-            self.recipe.clone()
-        });
-        // The frame the model sees and the render uses: a card on
-        // AI-generated pixels adjusts ITS raster (the look is baked into it),
-        // every other card the photo itself (`None`).
-        let pixels: Option<PathBuf> = (adjusting && self.active_on_ai_pixels())
-            .then(|| self.active_variant().and_then(|v| v.origin.clone()))
-            .flatten();
-        self.spawn_analyze(path, pixels, guidance, base, req, autoshade::library::DEFAULT_NAME);
+            None => (guide == autoshade::pipeline::Guide::Direction && !typed.is_empty()).then(|| typed.to_string()),
+        }
     }
 
     /// The analyze worker every analysis starter shares — 「AI Analyze」,
@@ -3876,7 +3944,10 @@ impl AutoShadeApp {
     /// the cancel, marks the wire busy and runs `produce_recipe` on a worker
     /// thread inside `library`'s scope (`library::with_library`), landing as
     /// `Msg::Analyzed` under the returned epoch. The caller has already set
-    /// `busy` and its status line.
+    /// `busy` and its status line. `judge` is `produce_develop`'s own switch:
+    /// the judged closed loop, or ONE pass with no instruction check — the
+    /// Workshop's adjust before its Refine.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn spawn_analyze(
         &mut self,
         path: PathBuf,
@@ -3885,6 +3956,7 @@ impl AutoShadeApp {
         base: Option<EditRecipe>,
         req: autoshade::pipeline::GradeRequest,
         library: &'static str,
+        judge: bool,
     ) -> u64 {
         #[cfg(test)]
         {
@@ -3894,11 +3966,16 @@ impl AutoShadeApp {
         let runner = self.normal.runner;
         // Every other network starter arms this; Analyze — the one a stalled
         // endpoint holds the longest — did not, so a hung stream left no ✕
-        // and only killing the process recovered. Abandon semantics (like the
-        // local-compute starters): the advisor has no cancel checkpoints, so
-        // ✕ frees the UI immediately, the call dies at its stall/progress
-        // deadline, and the stale-epoch result is discarded on arrival.
-        let (epoch, _flag) = self.arm_cancel();
+        // and only killing the process recovered. ✕ frees the UI at once and
+        // the stale-epoch result is discarded on arrival; and since the
+        // Workshop (2026-11-28) the flag is the library's `Cancel` too
+        // (`model_scope`): every model call of the analysis checks it before
+        // it starts and a running `claude` child is killed, so no further
+        // paid call starts after ✕. (A request already streaming over HTTP
+        // runs to its end; its answer is thrown away.)
+        let (epoch, flag) = self.arm_cancel();
+        let scope = self.model_scope(Some(&flag));
+        let cfg = self.worker_config();
         self.analyze_inflight = true;
         self.spawn_worker(
             move || {
@@ -3908,23 +3985,22 @@ impl AutoShadeApp {
                     return Msg::Analyzed(epoch, Box::new(run(&path, &req)));
                 }
                 let _mem = crate::budget::heavy_permit(crate::budget::estimate_mb(Some(&path))); // full-frame commit budget (budget.rs)
-                // Config is reloaded in-thread (cheap) so we don't need it to be Clone.
-                let cfg = autoshade::config::Config::load();
-                let res = autoshade::library::with_library(library, || {
-                    autoshade::pipeline::produce_develop(
-                        &path,
-                        pixels.as_deref(),
-                        &cfg,
-                        false,
-                        guidance.as_deref(),
-                        base.as_ref(),
-                        req,
-                        // Interactive single-photo analyze: the visual closed
-                        // loop IS the R20 strengthening (cost disclosed in the
-                        // button's hover text; batch surfaces pass false).
-                        true,
-                        autoshade::diag::stderr(),
-                    )
+                // Config is reloaded in-thread (cheap).
+                let cfg = cfg();
+                let res = scope.run(|| {
+                    autoshade::library::with_library(library, || {
+                        autoshade::pipeline::produce_develop(
+                            &path,
+                            pixels.as_deref(),
+                            &cfg,
+                            false,
+                            guidance.as_deref(),
+                            base.as_ref(),
+                            req,
+                            judge,
+                            autoshade::diag::stderr(),
+                        )
+                    })
                 });
                 Msg::Analyzed(epoch, Box::new(res))
             },
@@ -3983,12 +4059,15 @@ impl AutoShadeApp {
             running.push_str(tr(lang, " · then AI review (vision call)"));
         }
         self.status = running;
+        // The fit's AI review answers to a Workshop turn's Stop and counts
+        // on its ledger (`model_scope`); the fit itself is local.
+        let scope = self.model_scope(None);
         self.spawn_worker(
             move || {
                 // Full-frame commit budget (budget.rs); the reference's own
                 // header raises the floor when it is the bigger file.
                 let _mem = crate::budget::heavy_permit(crate::budget::estimate_mb(Some(&tgt)));
-                let res = (|| -> anyhow::Result<FitOutcome> {
+                let res = scope.run(|| -> anyhow::Result<FitOutcome> {
                     // THE raw-vs-baked dispatch (R22-1): the reference may now
                     // be any file the user picked, including a RAW, which
                     // `decode::load_image` refuses by name. `source_pixels`
@@ -4514,7 +4593,7 @@ impl AutoShadeApp {
                         persisted,
                         negative,
                     })
-                })();
+                });
                 Msg::Fitted(Box::new(res))
             },
             |e| Msg::Fitted(Box::new(Err(e))),
