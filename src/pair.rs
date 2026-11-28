@@ -35,11 +35,13 @@ pub mod types;
 pub use types::*;
 pub use unbuilt::*;
 
+mod composite;
 mod dehaze;
 mod grain;
 mod light;
 mod pixel;
 mod replace;
+pub use composite::composite;
 pub use dehaze::dehaze;
 pub use grain::match_grain;
 pub use light::match_light;
