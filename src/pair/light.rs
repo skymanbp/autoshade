@@ -17,17 +17,29 @@
 //! light A's noise carries into `G` is reported (the relative noise of the
 //! blurred A at s*, from A's own noise measured on A).
 //!
-//! Departures: luminance is Rec. 709 of linear sRGB (the prototype weighed
-//! camera RGB 1:2:1); the prototype's held-out far-plain test band is an
-//! acceptance device of that pair and is not held out; lights are not
-//! masked (the prototype's list of lights was a hand-made round-2 product).
+//! **A's own lights** (`r2_relight.py`, the list `r4_haze_relight.py` masks)
+//! are left out of every cell: B relit by a first gain at 150 px is compared
+//! with A, both blurred at 3 px, in the contract's luminance; a candidate
+//! pixel is over B's relit level by 8 × the noise of that blur and over twice
+//! it; its compact components (8–320 px) are lights when their peak
+//! signal-to-noise exceeds twice the 90th percentile of all compact
+//! candidates (the night's own lit patches form a continuum, lights are its
+//! outliers); each is masked as a disc of twice `max(2, ⌊√(area/π)⌋ + 3)` px.
+//! A's hot pixels (over their 5 × 5 median by 8 σ) are left out too.
+//!
+//! Luminance is the contract's `0.25·R + 0.5·G + 0.25·B` (of linear sRGB;
+//! the prototype's was of camera RGB) wherever the prototype read one: the
+//! held-out error, the noise carried, the light test. The prototype's
+//! far-plain band (rows hz … hz + 150) was held out only so its own
+//! acceptance number would be a prediction; it is that pair's check, not
+//! part of the block.
 
 use rayon::prelude::*;
-use serde::Serialize;
 
-use super::dehaze::{HazeField, CELL};
+use super::dehaze::{components, HazeField, CELL};
+use super::detail::{CvPoint, LightDetail, ScaleChoice};
 use super::grain::{noise_model, NoiseModel};
-use super::pixel::{apply_all, blur, cell_bilinear, lin, luma, quantile, seam_de, unit, REC709};
+use super::pixel::{apply_all, blur, cell_bilinear, lin, lum121, luma, quantile, reach, seam_de, strips, unit, Outside, LUM121};
 use super::types::{LightReport, Masks, PairFrames, Params, Refusal, Work};
 
 /// The candidate scales, px (Gaussian σ); `None` is FLAT.
@@ -41,41 +53,6 @@ const FOLDS: usize = 5;
 const ITERS: usize = 4;
 /// A's hot pixel: over its 5 × 5 median by this many σ.
 const HOT_SIGMA: f32 = 8.0;
-
-/// Why the scale is what it is.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ScaleChoice {
-    /// A scale won the cross-validation.
-    Chosen,
-    /// FLAT won: one ratio per channel.
-    FlatWon,
-    /// Too few 512 px blocks with data to fold five ways: one ratio per channel.
-    TooFewBlocks,
-}
-
-/// One candidate's held-out error.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct CvPoint {
-    /// px; `None` = FLAT.
-    pub scale_px: Option<f32>,
-    pub rms_log_err: f32,
-    pub n: usize,
-}
-
-/// What the light match chose and carried.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct LightDetail {
-    /// s*, px; `None` = FLAT.
-    pub scale_px: Option<f32>,
-    pub choice: ScaleChoice,
-    pub cv: Vec<CvPoint>,
-    /// A's own haze light, the range and the middle used (linear R, G, B).
-    pub haze_light_range: [[f32; 3]; 2],
-    pub haze_light_used: [f32; 3],
-    /// A's noise carried into the gain: median relative luminance noise.
-    pub noise_carried: f32,
-}
 
 /// The cell grid the fits run on.
 struct Grid {
@@ -102,7 +79,7 @@ fn median5(a: &super::types::Frame, x: usize, y: usize, c: usize) -> f32 {
     v[12]
 }
 
-fn grid(pair: &PairFrames, work: &Work, region: &[f32], haze: Option<&HazeField>, noise: &NoiseModel) -> Grid {
+fn grid(pair: &PairFrames, work: &Work, region: &[f32], haze: Option<&HazeField>, noise: &NoiseModel, lights: &[bool]) -> Grid {
     let (a, w, h) = (&pair.a, work.picture.w, work.picture.h);
     let (cw, ch) = (w.div_ceil(CELL), h.div_ceil(CELL));
     let cells: Vec<(f32, [f32; 3], [f32; 3], f32)> = (0..cw * ch)
@@ -113,7 +90,7 @@ fn grid(pair: &PairFrames, work: &Work, region: &[f32], haze: Option<&HazeField>
             for y in j * CELL..((j + 1) * CELL).min(h) {
                 for x in i * CELL..((i + 1) * CELL).min(w) {
                     let k = y * w + x;
-                    if work.placed.v[k] < 1.0 || region[k] < 0.999 {
+                    if work.placed.v[k] < 1.0 || region[k] < 0.999 || lights.get(k).copied().unwrap_or(false) {
                         continue;
                     }
                     let na = lin(a.px[k]);
@@ -136,7 +113,7 @@ fn grid(pair: &PairFrames, work: &Work, region: &[f32], haze: Option<&HazeField>
             let mean = |s: [f32; 3]| if cnt > 0.0 { s.map(|v| v / cnt) } else { [0.0; 3] };
             let (nm, bm) = (mean(sn), mean(sb));
             // The luminance noise variance of the cell's mean of A.
-            let var_l = if cnt > 0.0 { (0..3).map(|c| (REC709[c] * noise.sigma(c, nm[c])).powi(2)).sum::<f32>() / cnt } else { 0.0 };
+            let var_l = if cnt > 0.0 { (0..3).map(|c| (LUM121[c] * noise.sigma(c, nm[c])).powi(2)).sum::<f32>() / cnt } else { 0.0 };
             (cnt, nm, bm, var_l)
         })
         .collect();
@@ -225,19 +202,98 @@ fn permutation(n: usize) -> Vec<usize> {
     v
 }
 
-/// The light match on `work` in place; `haze` the dehaze's removed haze, if
-/// it ran.
-pub(super) fn match_light_in(pair: &PairFrames, work: &mut Work, masks: &Masks, params: &Params, haze: Option<&HazeField>) -> Result<(LightReport, LightDetail), Refusal> {
+/// The blur the light test compares A and relit B at, px (the prototype's
+/// 1.5 half-resolution px).
+const LIGHT_SIGMA: f32 = 3.0;
+/// The first gain's scale for the light test, px.
+const LIGHT_GAIN_PX: f32 = 150.0;
+
+/// A's own lights (module docs): the masked pixels and how many lights.
+fn find_lights(pair: &PairFrames, work: &Work, noise: &NoiseModel, g0: &Grid, mq0: &[f32]) -> (Vec<bool>, usize) {
+    let (a, w, h) = (&pair.a, work.picture.w, work.picture.h);
+    let gain = g0.gain(Some(LIGHT_GAIN_PX / CELL as f32), [0.0; 3], mq0);
+    let planes: [Vec<f32>; 3] = std::array::from_fn(|c| gain.iter().map(|v| v[c]).collect());
+    let mut cand = vec![false; w * h];
+    let mut snr = std::collections::HashMap::new();
+    let norm = (4.0 * std::f32::consts::PI).sqrt() * LIGHT_SIGMA;
+    for (lo, y0, y1, hi) in strips(h, 256, reach(LIGHT_SIGMA)) {
+        if !work.placed.v[y0 * w..y1 * w].iter().any(|&p| p > 0.0) {
+            continue;
+        }
+        let n = hi - lo;
+        let relit: Vec<[f32; 3]> = (lo * w..hi * w)
+            .map(|k| {
+                let z = lin(work.picture.px[k]);
+                std::array::from_fn(|c| z[c] * cell_bilinear(&planes[c], g0.cw, g0.ch, CELL as f32, k % w, k / w))
+            })
+            .collect();
+        let ln = blur(&(lo * w..hi * w).map(|k| lum121(lin(a.px[k]))).collect::<Vec<_>>(), w, n, LIGHT_SIGMA);
+        let lo_ = blur(&relit.iter().map(|&z| lum121(z)).collect::<Vec<_>>(), w, n, LIGHT_SIGMA);
+        for y in y0..y1 {
+            for x in 0..w {
+                let k = y * w + x;
+                if work.placed.v[k] <= 0.0 {
+                    continue;
+                }
+                let i = (y - lo) * w + x;
+                let z = relit[i];
+                let sig = (0..3).map(|c| (LUM121[c] * noise.sigma(c, z[c])).powi(2)).sum::<f32>().sqrt() / norm;
+                let excess = ln[i] - lo_[i];
+                if sig > 0.0 && excess > 8.0 * sig && ln[i] > 2.0 * lo_[i].max(1.0 / 65535.0) {
+                    cand[k] = true;
+                    snr.insert(k, excess / sig);
+                }
+            }
+        }
+    }
+    let compact: Vec<(f32, f32, usize, f32)> = components(&cand, w, h)
+        .into_iter()
+        .filter(|c| (8..=320).contains(&c.len()))
+        .map(|c| {
+            let (sx, sy) = c.iter().fold((0.0f64, 0.0f64), |(sx, sy), &k| (sx + (k % w) as f64, sy + (k / w) as f64));
+            let peak = c.iter().map(|k| snr[k]).fold(0.0f32, f32::max);
+            ((sx / c.len() as f64) as f32, (sy / c.len() as f64) as f32, c.len(), peak)
+        })
+        .collect();
+    if compact.is_empty() {
+        return (Vec::new(), 0);
+    }
+    let thr = 2.0 * quantile(&mut compact.iter().map(|c| c.3).collect::<Vec<_>>(), 0.9);
+    let mut mask = vec![false; w * h];
+    let mut n = 0;
+    for &(cx, cy, area, _) in compact.iter().filter(|c| c.3 > thr) {
+        n += 1;
+        let r = 2.0 * ((area as f32 / std::f32::consts::PI).sqrt().floor() + 3.0).max(2.0);
+        let ri = r.ceil() as i64;
+        for dy in -ri..=ri {
+            for dx in -ri..=ri {
+                let (x, y) = (cx.round() as i64 + dx, cy.round() as i64 + dy);
+                if x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h && ((dx * dx + dy * dy) as f32) <= r * r {
+                    mask[y as usize * w + x as usize] = true;
+                }
+            }
+        }
+    }
+    (mask, n)
+}
+
+/// The light match on `work` in place, mixed over `outside`; `haze` the
+/// dehaze's removed haze, if it ran. `mask_lights` is the block's own rule
+/// (always on); a test turns it off to show what A's lights would do.
+pub(super) fn match_light_in(pair: &PairFrames, outside: &Outside<'_>, work: &mut Work, masks: &Masks, params: &Params, haze: Option<&HazeField>, mask_lights: bool) -> Result<(LightReport, LightDetail), Refusal> {
     let (w, h) = (work.picture.w, work.picture.h);
     super::replace::check_size(&pair.a, w, h)?;
     let region = masks.get(params.area)?;
     let a = &pair.a;
     let rows_a = |lo: usize, hi: usize| a.px[lo * w..hi * w].iter().map(|&p| lin(p)).collect::<Vec<_>>();
     let noise = noise_model(w, h, &rows_a, &|k| region.v[k] >= 0.999);
-    let g = grid(pair, work, &region.v, haze, &noise);
-    let nc = g.cnt.len();
     let full = (CELL * CELL) as f32;
-    let mq: Vec<f32> = (0..nc).map(|q| if g.cnt[q] > 0.5 * full && g.b[q].iter().all(|&v| v > 0.0) { 1.0 } else { 0.0 }).collect();
+    let usable = |g: &Grid| -> Vec<f32> { (0..g.cnt.len()).map(|q| if g.cnt[q] > 0.5 * full && g.b[q].iter().all(|&v| v > 0.0) { 1.0 } else { 0.0 }).collect() };
+    let g0 = grid(pair, work, &region.v, haze, &noise, &[]);
+    let (lights, n_lights) = if mask_lights { find_lights(pair, work, &noise, &g0, &usable(&g0)) } else { (Vec::new(), 0) };
+    let g = if n_lights > 0 { grid(pair, work, &region.v, haze, &noise, &lights) } else { g0 };
+    let nc = g.cnt.len();
+    let mq = usable(&g);
     let a_fit = g.regression(&mq);
     // Folds over 512 px blocks.
     let bc = BLOCK / CELL;
@@ -247,7 +303,7 @@ pub(super) fn match_light_in(pair: &PairFrames, work: &mut Work, masks: &Masks, 
     let fold: Vec<usize> = bid.iter().map(|&b| perm[b] % FOLDS).collect();
     let ac = AGG / CELL;
     let (aw, ah) = (g.cw / ac, g.ch / ac);
-    let nl: Vec<f32> = g.n.iter().map(|&v| luma(v)).collect();
+    let nl: Vec<f32> = g.n.iter().map(|&v| lum121(v)).collect();
     let mut cv = Vec::new();
     let mut feasible = aw > 0 && ah > 0;
     for &sc in &SCALES {
@@ -275,7 +331,7 @@ pub(super) fn match_light_in(pair: &PairFrames, work: &mut Work, masks: &Masks, 
                                 continue;
                             }
                             let pred: [f32; 3] = std::array::from_fn(|c| gg[q][c] * g.b[q][c] + aa[c] * g.h[q]);
-                            pa += (luma(pred) * g.cnt[q]) as f64;
+                            pa += (lum121(pred) * g.cnt[q]) as f64;
                             na += (nl[q] * g.cnt[q]) as f64;
                             ca += g.cnt[q] as f64;
                         }
@@ -314,7 +370,7 @@ pub(super) fn match_light_in(pair: &PairFrames, work: &mut Work, masks: &Masks, 
     let gain = g.gain(sig, a_mid, &mq);
     // A's noise carried into G: relative noise of the gain's numerator.
     let wts: Vec<f32> = (0..nc).map(|q| mq[q] * g.cnt[q]).collect();
-    let lnn: Vec<f32> = (0..nc).map(|q| luma(std::array::from_fn(|c| g.n[q][c] - a_mid[c] * g.h[q]))).collect();
+    let lnn: Vec<f32> = (0..nc).map(|q| lum121(std::array::from_fn(|c| g.n[q][c] - a_mid[c] * g.h[q]))).collect();
     let noise_carried = match sig {
         Some(s) => {
             let var: Vec<f32> = (0..nc).map(|q| wts[q] * g.cnt[q] * g.var_l[q]).collect();
@@ -348,7 +404,7 @@ pub(super) fn match_light_in(pair: &PairFrames, work: &mut Work, masks: &Masks, 
     let planes: [Vec<f32>; 3] = std::array::from_fn(|c| gain.iter().map(|v| v[c]).collect());
     let (cw, ch) = (g.cw, g.ch);
     // Applied in LINEAR light: z_B → G·z_B + a·h.
-    apply_all(work, a, |x, y| {
+    apply_all(work, outside, |x, y| {
         let gx: [f32; 3] = std::array::from_fn(|c| cell_bilinear(&planes[c], cw, ch, CELL as f32, x, y));
         let hh = haze.map_or(0.0, |f| f.at(x, y));
         (gx, a_mid.map(|v| v * hh))
@@ -361,15 +417,29 @@ pub(super) fn match_light_in(pair: &PairFrames, work: &mut Work, masks: &Masks, 
         de_before,
         de_after,
     };
-    let detail = LightDetail { scale_px, choice, cv, haze_light_range: [lo, hi], haze_light_used: a_mid, noise_carried };
+    let detail = LightDetail { scale_px, choice, cv, haze_light_range: [lo, hi], haze_light_used: a_mid, noise_carried, lights: n_lights, light_px: lights.iter().filter(|&&v| v).count() };
     Ok((report, detail))
 }
 
-/// The placed area's light and colour moved to match A's ([`match_light_in`]
-/// on a copy, with no haze term: alone, the block has no dehaze to read `h`
-/// from).
+/// The placed area's light and colour moved to match A's
+/// ([`match_light_in`] on a copy).
+///
+/// [`Params::dehaze`] says whether `work` was dehazed (by
+/// [`super::dehaze`] with the same pair, masks and params). If it was, A's own
+/// haze light is added back with the haze that was removed, which the block
+/// re-estimates from B aligned on A ([`super::align`], whose refusal it
+/// returns); if not, nothing was removed and the gain alone is fitted, as the
+/// contract's model has it with `h = 0`.
 pub fn match_light(pair: &PairFrames, work: &Work, masks: &Masks, params: &Params) -> Result<(Work, LightReport), Refusal> {
+    super::replace::check_size(&pair.a, work.picture.w, work.picture.h)?;
+    let haze = if params.dehaze {
+        let (aligned, _) = super::align(pair, masks, params)?;
+        super::dehaze::estimate(&aligned.b_on_a, &aligned.covered, masks, &work.placed.v).0
+    } else {
+        None
+    };
+    let (outside, _, _) = super::edge::outside(&pair.a, masks, params)?;
     let mut out = work.clone();
-    let (report, _) = match_light_in(pair, &mut out, masks, params, None)?;
+    let (report, _) = match_light_in(pair, &outside, &mut out, masks, params, haze.as_ref(), true)?;
     Ok((out, report))
 }

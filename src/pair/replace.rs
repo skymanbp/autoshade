@@ -6,240 +6,77 @@
 //! * `all` — 1 wherever B covers A.
 //! * `box` — a box has no content edge, so its border is a linear ramp
 //!   [`Params::feather_px`] wide inside the box's edge.
-//! * `sky`, `ground`, `subject` — a cut area: soft ONLY inside B's own
-//!   measured edge. The 10–90 % width of B's edge is measured on profiles
-//!   along the edge normal at the area's border (the prototype's
-//!   `edge_width`); within `p90 / 2 + 0.5` px of the border, `p` is B's own
-//!   linear mixing between its local levels on the two sides (41 × 41 box
-//!   means); elsewhere it is the hard area. When B's edge cannot be measured
-//!   (under [`MIN_PROFILES`] profiles), the half-width is `feather_px / 2`
-//!   and the report says so.
+//! * `sky`, `ground`, `subject` — a cut area: B's own silhouette and opacity
+//!   ([`super::edge`]), soft only within `p90 / 2 + 0.5` px of B's measured
+//!   10–90 % edge width (`feather_px / 2` when fewer than
+//!   [`super::edge::MIN_PROFILES`] profiles can be measured, which the
+//!   detail says), mixed over A with the fill band.
 //!
-//! **Unmixing**: a B pixel on its own soft edge is `p·inside + (1 − p)·outside`;
-//! the inside is solved for, `inside = (D − (1 − p)·outside_local) / p`, with
-//! `outside_local` the normalised 8 px blur of B over `p = 0`, so no rim of
-//! B's other side comes along. Where `p < 0.1` the division would amplify B's
-//! noise over 10×, so the local inside level (normalised blur over `p = 1`)
-//! is used instead.
+//! **The soft edge: unmixed, plain, or between — by expected error.** B's
+//! pixel there is `D = p·I + (1 − p)·O`, its inside `I` and outside `O`;
+//! the composite should be `T = (1 − p)·z_O + p·I` over the outside layer
+//! `z_O`. With `p̂ = p + δ`, `Var δ = V(p)` ([`super::edge`]), and the local
+//! levels `Ī`, `Ō` (8 px normalised blurs of B over `p = 1` and `p = 0`)
+//! with texture `I = Ī + ε_I`, `O = Ō + ε_O`, per-channel variances summed
+//! to `S_I`, `S_O`:
+//! * the contract's UNMIXED estimate `U = (1 − p̂)·z_O + D − (1 − p̂)·Ō`
+//!   (`p̂·inside` with `inside = (D − (1 − p̂)·Ō) / p̂`) has the error
+//!   `U − T = −δ·(z_O − Ō) + (1 − p)·ε_O`; where `p̂ < 0.1` the contract takes
+//!   the inside level instead, `U = (1 − p̂)·z_O + p̂·Ī`, error
+//!   `−δ·(z_O − Ī) − p̂·ε_I`;
+//! * the PLAIN mix `P = (1 − p̂)·z_O + p̂·D` has the error
+//!   `P − T = −δ·(z_O − D) − p(1 − p)·(I − O)`: the foreign fraction of B's
+//!   other side it lets through.
 //!
-//! **Mix** in LINEAR light ([`lin`]): `z = (1 − p)·z_A + p·z_B`. Where `p = 0`
-//! A's encoded value is kept byte for byte; where `p = 1` (and B was not
-//! unmixed) B's encoded value is copied.
+//! The errors depend on the TRUE `p`, which the pixel does not give; the
+//! block takes their expectation over `p` given `p̂`: the likelihood
+//! `p̂ ~ N(p, V(p))` (the raw, unclamped ratio) times the prior of the true
+//! mixing along this stretch of the border, estimated from the band's
+//! readings within its 3 × 3 tiles of 64 px ([`super::edge`], nonparametric
+//! maximum likelihood on a grid of 101 values). Plugging `p̂` in for `p`, or a uniform prior, fails exactly where
+//! it matters: on a sharp edge across a textured ground most pixels of the
+//! band are pure (`p` = 0 or 1) while texture moves `p̂` off them, and only
+//! the border's own distribution of readings says so.
+//! Taking the texture of the local levels' boxes as independent of the
+//! pixel's own texture, each estimator's expected squared error is
+//! `M_U = E[δ²]·|z_O − Ō|² + E[(1 − p)²]·S_O` (the `p̂ < 0.1` branch:
+//! `E[δ²]·|z_O − Ī|² + p̂²·S_I`) and
+//! `M_P = E[δ²]·|z_O − D|² + E[(p(1 − p))²]·(|Ī − Ō|² + S_I + S_O)`. The block
+//! writes, per pixel, the estimator with the smaller expected error. It does
+//! not blend the two: the variance-optimal blend needs their cross-moment,
+//! and `δ` is read from the pixel's own luminance, the same texture as the
+//! pixel's `ε` terms, so the independence that cross-moment would rest on
+//! does not hold (measured: the blend came out worse than the plain mix on a
+//! textured ground, the choice does not).
+//!
+//! **Mix** in LINEAR light ([`lin`]). Where `p = 0` outside the fill band A's
+//! encoded value is kept byte for byte; where `p = 1` B's encoded value is
+//! copied.
+
+use std::collections::HashMap;
 
 use rayon::prelude::*;
-use serde::Serialize;
 
-use super::pixel::{blur, enc, lin, luma, mad_sigma, near_other, quantile, seam_de, strips};
+use super::detail::{Border, ReplaceDetail};
+use super::edge::{cut_weight, edge_widths, fill_layer, is_cut, Priors, Reading, GRID, MIN_PROFILES, PRIOR_TILE};
+use super::pixel::{blur, enc, lin, quantile, reach, seam_de, strips, Outside};
 use super::regions::MIN_SHARE;
 use super::types::{Aligned, Area, Frame, Masks, PairFrames, Params, Refusal, ReplaceReport, SoftMask, Work};
 
-/// Edge profiles sampled, at most (the prototype's `nmax`).
-const PROFILES: usize = 3000;
-/// The fewest profiles a 90th percentile is read from: below ten samples it
-/// is the largest one.
-pub const MIN_PROFILES: usize = 10;
-/// Where `p` is under this, the inside comes from the local level rather
+/// Where `p̂` is under this, the inside comes from the local level rather
 /// than the division (the contract's `a > 0.9`).
 const UNMIX_MIN: f32 = 0.1;
 /// The unmixing blur, px.
 const UNMIX_SIGMA: f32 = 8.0;
-/// The local-level box, px (41 × 41).
-const LEVEL_BOX: usize = 20;
 
-/// How the placed area's border was made.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(tag = "border", rename_all = "snake_case")]
-pub enum Border {
-    /// The whole frame: no border.
-    None,
-    /// The box: a ramp `px` wide inside its edge.
-    Feather { px: f32 },
-    /// A cut area, soft inside B's measured edge: `half_width = p90 / 2 + 0.5`.
-    Measured { half_width: f32, p90: f32, profiles: usize },
-    /// A cut area whose edge on B could not be measured: `feather_px / 2`.
-    Fallback { half_width: f32, profiles: usize },
-}
-
-/// The counts the contract asks of a replace, beside [`ReplaceReport`].
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct ReplaceDetail {
-    pub border: Border,
-    /// Pixels whose bytes differ from A where `p = 0`: the contract's
-    /// refusal count, which must be 0.
-    pub differ_outside: usize,
-    /// Pixels with `0 < p < 1`, and those of them unmixed.
-    pub soft_px: usize,
-    pub unmixed_px: usize,
-    /// Pixels with `p > 0`.
-    pub placed_px: usize,
-    /// The share of the area (its mask weight) that B does not cover.
-    pub uncovered: f32,
-}
-
-/// Bilinear linear luminance of `b` at index-space point `(x, y)`.
-fn lum_at(b: &Frame, x: f32, y: f32) -> f32 {
-    let (ix, iy) = (x.floor() as usize, y.floor() as usize);
-    let (tx, ty) = (x - ix as f32, y - iy as f32);
-    let l = |i: usize, j: usize| luma(lin(b.px[j.min(b.h - 1) * b.w + i.min(b.w - 1)]));
-    let top = l(ix, iy) + (l(ix + 1, iy) - l(ix, iy)) * tx;
-    let bottom = l(ix, iy + 1) + (l(ix + 1, iy + 1) - l(ix, iy + 1)) * tx;
-    top + (bottom - top) * ty
-}
-
-/// B's luminance blurred at 2 px, at pixel `(x, y)` (a local 17 × 17 window).
-fn lum_blur2(b: &Frame, x: usize, y: usize) -> f32 {
-    let k: Vec<f32> = (-8..=8).map(|d: i32| (-0.5 * (d as f32 / 2.0).powi(2)).exp()).collect();
-    let (mut s, mut ws) = (0.0, 0.0);
-    for (j, kj) in k.iter().enumerate() {
-        for (i, ki) in k.iter().enumerate() {
-            let (xx, yy) = ((x + i).saturating_sub(8).min(b.w - 1), (y + j).saturating_sub(8).min(b.h - 1));
-            s += kj * ki * luma(lin(b.px[yy * b.w + xx]));
-            ws += kj * ki;
-        }
-    }
-    s / ws
-}
-
-/// The pixel noise of B's luminance: 1.4826 MAD of `L − G3(L)` over each
-/// side's covered pixels away from the border, the flatter side's (the
-/// prototype read it on a flat sky band).
-fn flat_noise(b: &Frame, covered: &[bool], hard: &[bool]) -> f32 {
-    let (w, h) = (b.w, b.h);
-    let (mut side_in, mut side_out) = (Vec::new(), Vec::new());
-    for (lo, y0, y1, hi) in strips(h, 256, 12) {
-        let l: Vec<f32> = b.px[lo * w..hi * w].iter().map(|&p| luma(lin(p))).collect();
-        let g = blur(&l, w, hi - lo, 3.0);
-        for y in y0..y1 {
-            for x in (0..w).step_by(3) {
-                let k = y * w + x;
-                if covered[k] {
-                    let v = l[(y - lo) * w + x] - g[(y - lo) * w + x];
-                    if hard[k] { side_in.push(v) } else { side_out.push(v) }
-                }
-            }
-        }
-    }
-    let a = if side_in.is_empty() { f32::INFINITY } else { mad_sigma(&mut side_in) };
-    let b = if side_out.is_empty() { f32::INFINITY } else { mad_sigma(&mut side_out) };
-    a.min(b)
-}
-
-/// The 10–90 % widths of B's edge at the hard area's border: profiles along
-/// the normal of B's 2 px-blurred luminance gradient, ±16 px at 0.25 px,
-/// plateaus the medians beyond 10 px on each side, only profiles with a
-/// contrast over 4 × the pixel noise.
-fn edge_widths(b: &Frame, covered: &[bool], hard: &[bool]) -> Vec<f32> {
-    let (w, h) = (b.w, b.h);
-    let mut border = Vec::new();
-    for y in 20..h.saturating_sub(20) {
-        for x in 20..w.saturating_sub(20) {
-            let k = y * w + x;
-            if hard[k] && covered[k] && (!hard[k - 1] || !hard[k + 1] || !hard[k - w] || !hard[k + w]) {
-                border.push((x, y));
-            }
-        }
-    }
-    if border.is_empty() {
-        return Vec::new();
-    }
-    let noise = flat_noise(b, covered, hard);
-    let step = border.len().div_ceil(PROFILES).max(1);
-    let t: Vec<f32> = (0..=128).map(|i| -16.0 + 0.25 * i as f32).collect();
-    let centre = 64;
-    border
-        .par_iter()
-        .step_by(step)
-        .filter_map(|&(x, y)| {
-            let gx = (lum_blur2(b, x + 1, y) - lum_blur2(b, x - 1, y)) * 0.5;
-            let gy = (lum_blur2(b, x, y + 1) - lum_blur2(b, x, y - 1)) * 0.5;
-            let gn = gx.hypot(gy);
-            if gn == 0.0 {
-                return None;
-            }
-            let (dx, dy) = (gx / gn, gy / gn);
-            let pts: Vec<(f32, f32)> = t.iter().map(|&s| (x as f32 + s * dx, y as f32 + s * dy)).collect();
-            if pts.iter().any(|&(px, py)| px < 0.0 || py < 0.0 || px > (w - 2) as f32 || py > (h - 2) as f32) {
-                return None;
-            }
-            let prof: Vec<f32> = pts.iter().map(|&(px, py)| lum_at(b, px, py)).collect();
-            let mut low: Vec<f32> = prof.iter().zip(&t).filter(|(_, s)| **s <= -10.0).map(|(v, _)| *v).collect();
-            let mut high: Vec<f32> = prof.iter().zip(&t).filter(|(_, s)| **s >= 10.0).map(|(v, _)| *v).collect();
-            let (lo, hi) = (quantile(&mut low, 0.5), quantile(&mut high, 0.5));
-            if hi - lo < 4.0 * noise {
-                return None;
-            }
-            let f: Vec<f32> = prof.iter().map(|v| (v - lo) / (hi - lo)).collect();
-            let i10 = (0..=centre).rev().find(|&i| f[i] <= 0.1)?;
-            let i90 = (centre..f.len()).find(|&i| f[i] >= 0.9)?;
-            Some(t[i90] - t[i10])
-        })
-        .collect()
-}
-
-/// `p` of a cut area: the hard area, soft within `half` px of its border
-/// where both sides' local levels exist (B's own mixing there).
-fn cut_weight(b: &Frame, covered: &[bool], hard: &[bool], half: f32) -> Vec<f32> {
-    let (w, h) = (b.w, b.h);
-    let not_hard: Vec<bool> = hard.iter().map(|&v| !v).collect();
-    let near_in = near_other(hard, w, h, half.max(1.0));
-    let near_out = near_other(&not_hard, w, h, half.max(1.0));
-    let near: Vec<bool> = near_in.iter().zip(&near_out).map(|(a, b)| *a || *b).collect();
-    let mut p: Vec<f32> = (0..w * h).map(|k| if hard[k] && covered[k] { 1.0 } else { 0.0 }).collect();
-    let r = LEVEL_BOX;
-    for (lo, y0, y1, hi) in strips(h, 256, r) {
-        if !near[y0 * w..y1 * w].iter().any(|&v| v) {
-            continue;
-        }
-        let n = hi - lo;
-        // Prefix sums (rows lo..hi) of luminance and counts on each side.
-        let mut sums = vec![[0.0f64; 4]; (n + 1) * (w + 1)];
-        for j in 0..n {
-            let mut row = [0.0f64; 4];
-            for x in 0..w {
-                let k = (lo + j) * w + x;
-                if covered[k] && !near[k] {
-                    let l = luma(lin(b.px[k])) as f64;
-                    if hard[k] { row[0] += l; row[1] += 1.0 } else { row[2] += l; row[3] += 1.0 }
-                }
-                for q in 0..4 {
-                    sums[(j + 1) * (w + 1) + x + 1][q] = sums[j * (w + 1) + x + 1][q] + row[q];
-                }
-            }
-        }
-        let rows: Vec<(usize, Vec<(usize, f32)>)> = (y0..y1)
-            .into_par_iter()
-            .map(|y| {
-                let mut out = Vec::new();
-                for x in 0..w {
-                    let k = y * w + x;
-                    if !near[k] || !covered[k] {
-                        continue;
-                    }
-                    let (ya, yb) = (y.saturating_sub(r) - lo, (y + r + 1).min(hi) - lo);
-                    let (xa, xb) = (x.saturating_sub(r), (x + r + 1).min(w));
-                    let box_sum = |q: usize| sums[yb * (w + 1) + xb][q] - sums[ya * (w + 1) + xb][q] - sums[yb * (w + 1) + xa][q] + sums[ya * (w + 1) + xa][q];
-                    let full = ((2 * r + 1) * (2 * r + 1)) as f64;
-                    let (din, dout) = (box_sum(1) / full, box_sum(3) / full);
-                    if din <= 0.05 || dout <= 0.05 {
-                        continue;
-                    }
-                    let (lin_, lout) = (box_sum(0) / box_sum(1), box_sum(2) / box_sum(3));
-                    if (lin_ - lout).abs() <= 1e-12 {
-                        continue;
-                    }
-                    let l = luma(lin(b.px[k])) as f64;
-                    out.push((x, ((l - lout) / (lin_ - lout)).clamp(0.0, 1.0) as f32));
-                }
-                (y, out)
-            })
-            .collect();
-        for (y, vals) in rows {
-            for (x, v) in vals {
-                p[y * w + x] = v;
-            }
-        }
-    }
-    p
+/// Which estimate the soft edge writes. Only [`Unmix::Choose`] is the block;
+/// the other two let a test compare it with each pure estimator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) enum Unmix {
+    Choose,
+    Unmixed,
+    Plain,
 }
 
 /// `p` of a box: a ramp `feather` px wide inside the box's edges that have
@@ -274,29 +111,77 @@ fn box_weight(mask: &SoftMask, covered: &[bool], feather: f32) -> Vec<f32> {
         .collect()
 }
 
-/// Solve B's soft-edge pixels for their inside, in LINEAR light, and mix them
-/// over A: the picture's pixels with `0 < p < 1`. Returns how many were
-/// unmixed.
-fn unmix_soft(b: &Frame, a: &Frame, covered: &[bool], p: &[f32], picture: &mut Frame) -> usize {
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+/// The moments of the true `p` given the reading `r` and the border's
+/// `prior` (module docs), about the clamped `ph` the picture uses:
+/// `E[(p̂ − p)²]`, `E[(1 − p)²]`, `E[(p(1 − p))²]`.
+fn posterior(ph: f32, r: &Reading, prior: &[f64]) -> [f32; 3] {
+    let mut acc = [0.0f64; 4];
+    for (j, &pj) in prior.iter().enumerate() {
+        let p = j as f64 / GRID as f64;
+        let wt = pj * r.likelihood(p);
+        let q = p * (1.0 - p);
+        for (a, v) in acc.iter_mut().zip([(ph as f64 - p).powi(2), (1.0 - p).powi(2), q * q]) {
+            *a += wt * v;
+        }
+        acc[3] += wt;
+    }
+    if acc[3] <= 0.0 {
+        return plugged(ph);
+    }
+    std::array::from_fn(|i| (acc[i] / acc[3]) as f32)
+}
+
+/// The same moments with `p̂` taken for `p`: where no reading exists.
+fn plugged(ph: f32) -> [f32; 3] {
+    [0.0, (1.0 - ph).powi(2), (ph * (1.0 - ph)).powi(2)]
+}
+
+/// The weight on the unmixed estimate at one soft pixel, 1 or 0: whichever
+/// estimator has the smaller expected error (module docs).
+fn choose(p: f32, post: [f32; 3], zo: [f32; 3], d: [f32; 3], ib: [f32; 3], ob: [f32; 3], (s_in, s_out): (f32, f32)) -> f32 {
+    let [d2, q1, q2] = post;
+    let (a, ex_u) = if p >= UNMIX_MIN { (sub(zo, ob), q1 * s_out) } else { (sub(zo, ib), p * p * s_in) };
+    let b = sub(zo, d);
+    let f = sub(ib, ob);
+    let mu = d2 * dot(a, a) + ex_u;
+    let mp = d2 * dot(b, b) + q2 * (dot(f, f) + s_in + s_out);
+    if mu <= mp { 1.0 } else { 0.0 }
+}
+
+/// Write B's soft-edge pixels (`0 < p < 1`) over the outside layer, by
+/// `rule`, in LINEAR light. Returns the sum of the unmixing weights and how
+/// many were at least one half.
+fn soft_edge(b: &Frame, outside: &Outside<'_>, covered: &[bool], p: &[f32], (readings, priors): (&HashMap<usize, Reading>, &Priors), picture: &mut Frame, rule: Unmix) -> (f64, usize) {
     let (w, h) = (b.w, b.h);
-    let halo = super::pixel::reach(UNMIX_SIGMA);
-    let mut count = 0;
-    for (lo, y0, y1, hi) in strips(h, 256, halo) {
+    let (mut wsum, mut half) = (0.0f64, 0usize);
+    for (lo, y0, y1, hi) in strips(h, 256, reach(UNMIX_SIGMA)) {
         if !p[y0 * w..y1 * w].iter().any(|&v| v > 0.0 && v < 1.0) {
             continue;
         }
         let n = hi - lo;
-        let side = |want_full: bool| -> ([Vec<f32>; 3], Vec<f32>) {
-            let m: Vec<f32> = (lo * w..hi * w).map(|k| if covered[k] && (if want_full { p[k] >= 1.0 } else { p[k] <= 0.0 }) { 1.0 } else { 0.0 }).collect();
+        // One side's normalised blur: per channel the mean and the second
+        // moment, over B's pixels wholly on that side.
+        let side = |inside: bool| -> ([Vec<f32>; 3], [Vec<f32>; 3], Vec<f32>) {
+            let m: Vec<f32> = (lo * w..hi * w).map(|k| if covered[k] && (if inside { p[k] >= 1.0 } else { p[k] <= 0.0 }) { 1.0 } else { 0.0 }).collect();
             let den = blur(&m, w, n, UNMIX_SIGMA);
-            let num = std::array::from_fn(|c| {
-                let v: Vec<f32> = (lo * w..hi * w).zip(&m).map(|(k, &mk)| lin(b.px[k])[c] * mk).collect();
-                blur(&v, w, n, UNMIX_SIGMA)
-            });
-            (num, den)
+            let moment = |pow: i32| -> [Vec<f32>; 3] {
+                std::array::from_fn(|c| {
+                    let v: Vec<f32> = (lo * w..hi * w).zip(&m).map(|(k, &mk)| lin(b.px[k])[c].powi(pow) * mk).collect();
+                    blur(&v, w, n, UNMIX_SIGMA)
+                })
+            };
+            (moment(1), moment(2), den)
         };
-        let (in_num, in_den) = side(true);
-        let (out_num, out_den) = side(false);
+        let (in1, in2, in_den) = side(true);
+        let (out1, out2, out_den) = side(false);
         for y in y0..y1 {
             for x in 0..w {
                 let k = y * w + x;
@@ -305,22 +190,42 @@ fn unmix_soft(b: &Frame, a: &Frame, covered: &[bool], p: &[f32], picture: &mut F
                     continue;
                 }
                 let i = (y - lo) * w + x;
+                let mean = |m1: &[Vec<f32>; 3], den: &[f32]| -> [f32; 3] { std::array::from_fn(|c| m1[c][i] / den[i].max(1e-6)) };
+                let (ib, ob) = (mean(&in1, &in_den), mean(&out1, &out_den));
+                let spread = |m2: &[Vec<f32>; 3], den: &[f32], mu: [f32; 3]| (0..3).map(|c| (m2[c][i] / den[i].max(1e-6) - mu[c] * mu[c]).max(0.0)).sum::<f32>();
+                let (s_in, s_out) = (spread(&in2, &in_den, ib), spread(&out2, &out_den, ob));
                 let d = lin(b.px[k]);
-                let inside: [f32; 3] = std::array::from_fn(|c| {
-                    if pk < UNMIX_MIN {
-                        in_num[c][i] / in_den[i].max(1e-6)
-                    } else {
-                        (d[c] - (1.0 - pk) * out_num[c][i] / out_den[i].max(1e-6)) / pk
-                    }
-                });
-                let za = lin(a.px[k]);
-                picture.px[k] = enc(std::array::from_fn(|c| (1.0 - pk) * za[c] + pk * inside[c]));
-                count += 1;
+                let zo = lin(outside.at(k));
+                let plain: [f32; 3] = std::array::from_fn(|c| (1.0 - pk) * zo[c] + pk * d[c]);
+                let unmixed: [f32; 3] = std::array::from_fn(|c| if pk >= UNMIX_MIN { (1.0 - pk) * zo[c] + d[c] - (1.0 - pk) * ob[c] } else { (1.0 - pk) * zo[c] + pk * ib[c] });
+                let wt = match rule {
+                    Unmix::Choose => {
+                        let post = match readings.get(&k) {
+                            Some(r) => match priors.get(&(x / PRIOR_TILE, y / PRIOR_TILE)) {
+                                Some(prior) => posterior(pk, r, prior),
+                                None => plugged(pk),
+                            },
+                            None => plugged(pk),
+                        };
+                        choose(pk, post, zo, d, ib, ob, (s_in, s_out))
+                    },
+                    Unmix::Unmixed => 1.0,
+                    Unmix::Plain => 0.0,
+                };
+                picture.px[k] = enc(std::array::from_fn(|c| plain[c] + wt * (unmixed[c] - plain[c])));
+                wsum += wt as f64;
+                if wt >= 0.5 {
+                    half += 1;
+                }
             }
         }
     }
-    count
+    (wsum, half)
 }
+
+/// A replace's picture, report, counts, and the fill band's layer (encoded
+/// pixels by index).
+pub(super) type Replaced = (Work, ReplaceReport, ReplaceDetail, HashMap<usize, [f32; 3]>);
 
 /// The size check every block makes: B on A and the masks at A's size.
 pub(super) fn check_size(a: &Frame, w: usize, h: usize) -> Result<(), Refusal> {
@@ -331,19 +236,25 @@ pub(super) fn check_size(a: &Frame, w: usize, h: usize) -> Result<(), Refusal> {
     }
 }
 
-/// [`replace`] with the contract's counts.
-pub(super) fn replace_detail(pair: &PairFrames, aligned: &Aligned, masks: &Masks, params: &Params) -> Result<(Work, ReplaceReport, ReplaceDetail), Refusal> {
+/// [`replace`] with the contract's counts and the fill band's layer, the
+/// soft edge written by `rule`.
+pub(super) fn replace_with(pair: &PairFrames, aligned: &Aligned, masks: &Masks, params: &Params, rule: Unmix) -> Result<Replaced, Refusal> {
     let a = &pair.a;
     let b = &aligned.b_on_a;
     let (w, h) = (a.w, a.h);
     check_size(a, b.w, b.h)?;
     check_size(a, masks.w, masks.h)?;
-    check_size(a, aligned.covered.len() / h.max(1), h)?;
+    if aligned.covered.len() != w * h {
+        return Err(Refusal::Unreadable { photo: "B".to_string(), why: "the alignment's coverage is not A's size".to_string() });
+    }
     let mask = masks.get(params.area)?;
     let covered = &aligned.covered;
-    let (mut p, border) = match params.area {
-        Area::All => (covered.iter().map(|&c| if c { 1.0 } else { 0.0 }).collect(), Border::None),
-        Area::Box => (box_weight(&mask, covered, params.feather_px), Border::Feather { px: params.feather_px }),
+    let mut readings = HashMap::new();
+    let mut priors = HashMap::new();
+    let mut moved = 0;
+    let (p, border, fill, margin) = match params.area {
+        Area::All => (covered.iter().map(|&c| if c { 1.0 } else { 0.0 }).collect::<Vec<f32>>(), Border::None, HashMap::new(), None),
+        Area::Box => (box_weight(&mask, covered, params.feather_px), Border::Feather { px: params.feather_px }, HashMap::new(), None),
         Area::Sky | Area::Ground | Area::Subject => {
             let hard: Vec<bool> = mask.v.iter().map(|&v| v >= 0.5).collect();
             let mut widths = edge_widths(b, covered, &hard);
@@ -357,33 +268,38 @@ pub(super) fn replace_detail(pair: &PairFrames, aligned: &Aligned, masks: &Masks
                 Border::Measured { half_width, .. } | Border::Fallback { half_width, .. } => half_width,
                 _ => unreachable!("a cut area's border is measured or falls back"),
             };
-            (cut_weight(b, covered, &hard, half), border)
+            let wt = cut_weight(b, covered, &hard, half);
+            readings = wt.readings;
+            priors = wt.priors;
+            moved = wt.moved;
+            let (fill, margin) = fill_layer(a, &hard);
+            (wt.p, border, fill, margin)
         }
     };
-    for (pk, &c) in p.iter_mut().zip(covered) {
-        if !c {
-            *pk = 0.0;
-        }
-    }
     let placed = SoftMask { w, h, v: p };
     let share = placed.share();
     if share < MIN_SHARE {
         let cov = covered.iter().filter(|&&c| c).count() as f32 / (w * h).max(1) as f32;
         return Err(Refusal::NoOverlap { share: cov });
     }
+    let outside = Outside { a, fill };
+    let in_fill = |k: usize| covered[k] && placed.v[k] < 1.0 && outside.fill.contains_key(&k);
     let mut picture = a.clone();
     picture.px.par_iter_mut().enumerate().for_each(|(k, px)| {
         let pk = placed.v[k];
         if pk >= 1.0 {
             *px = b.px[k];
         } else if pk > 0.0 {
-            let (za, zb) = (lin(a.px[k]), lin(b.px[k]));
-            *px = enc(std::array::from_fn(|c| (1.0 - pk) * za[c] + pk * zb[c]));
+            let (zo, zb) = (lin(outside.at(k)), lin(b.px[k]));
+            *px = enc(std::array::from_fn(|c| (1.0 - pk) * zo[c] + pk * zb[c]));
+        } else if covered[k] && outside.fill.contains_key(&k) {
+            *px = outside.at(k);
         }
     });
-    let unmixed_px = if matches!(border, Border::Measured { .. } | Border::Fallback { .. }) { unmix_soft(b, a, covered, &placed.v, &mut picture) } else { 0 };
-    let differ_outside = (0..w * h).filter(|&k| placed.v[k] <= 0.0 && picture.px[k].map(f32::to_bits) != a.px[k].map(f32::to_bits)).count();
     let soft_px = placed.v.iter().filter(|&&v| v > 0.0 && v < 1.0).count();
+    let (wsum, unmixed_px) = if is_cut(params.area) { soft_edge(b, &outside, covered, &placed.v, (&readings, &priors), &mut picture, rule) } else { (0.0, 0) };
+    let fill_px = (0..w * h).filter(|&k| in_fill(k)).count();
+    let differ_outside = (0..w * h).filter(|&k| placed.v[k] <= 0.0 && !in_fill(k) && picture.px[k].map(f32::to_bits) != a.px[k].map(f32::to_bits)).count();
     let placed_px = placed.v.iter().filter(|&&v| v > 0.0).count();
     let (mut mw, mut mu) = (0.0f64, 0.0f64);
     for (k, &m) in mask.v.iter().enumerate() {
@@ -395,12 +311,29 @@ pub(super) fn replace_detail(pair: &PairFrames, aligned: &Aligned, masks: &Masks
     let uncovered = if mw > 0.0 { (mu / mw) as f32 } else { 0.0 };
     let seam = seam_de(&picture, &placed);
     let report = ReplaceReport { area: params.area, replaced_share: share, seam_de: seam };
-    let detail = ReplaceDetail { border, differ_outside, soft_px, unmixed_px, placed_px, uncovered };
-    Ok((Work { picture, placed }, report, detail))
+    let detail = ReplaceDetail {
+        border,
+        differ_outside,
+        soft_px,
+        unmixed_share: if soft_px > 0 { (wsum / soft_px as f64) as f32 } else { 0.0 },
+        unmixed_px,
+        placed_px,
+        fill_px,
+        safe_margin: margin,
+        silhouette_moved_px: moved,
+        uncovered,
+    };
+    Ok((Work { picture, placed }, report, detail, outside.fill))
+}
+
+/// [`replace`] with the contract's counts and the fill band's layer.
+pub(super) fn replace_detail(pair: &PairFrames, aligned: &Aligned, masks: &Masks, params: &Params) -> Result<Replaced, Refusal> {
+    replace_with(pair, aligned, masks, params, Unmix::Choose)
 }
 
 /// A with aligned B's pixels in [`Params::area`] along the area's border
-/// (module docs). Pixels where nothing of B was placed stay A's bytes.
+/// (module docs). Pixels outside the region — nothing of B placed, and not
+/// in the fill band — stay A's bytes.
 pub fn replace(pair: &PairFrames, aligned: &Aligned, masks: &Masks, params: &Params) -> Result<(Work, ReplaceReport), Refusal> {
-    replace_detail(pair, aligned, masks, params).map(|(w, r, _)| (w, r))
+    replace_detail(pair, aligned, masks, params).map(|(w, r, _, _)| (w, r))
 }

@@ -9,6 +9,8 @@
 //! (the crate's `render::srgb_to_linear`) before it computes and with [`enc`]
 //! (`render::linear_to_srgb`) when it writes, and says so where it does.
 
+use std::collections::HashMap;
+
 use rayon::prelude::*;
 
 use super::types::{Frame, SoftMask, Work};
@@ -30,9 +32,19 @@ pub(super) fn enc(z: [f32; 3]) -> [f32; 3] {
 /// Rec. 709 luminance weights of linear sRGB.
 pub(super) const REC709: [f32; 3] = [0.2126, 0.7152, 0.0722];
 
-/// Linear luminance of a linear pixel.
+/// Linear Rec. 709 luminance of a linear pixel (the shared types' EV and the
+/// grain report's luma).
 pub(super) fn luma(z: [f32; 3]) -> f32 {
     REC709[0] * z[0] + REC709[1] * z[1] + REC709[2] * z[2]
+}
+
+/// The contract's luminance, `0.25·R + 0.5·G + 0.25·B` of linear light: what
+/// B's opacity, the edge widths, A's lights and the light match's held-out
+/// error are read from, so those numbers are the prototype's quantities.
+pub(super) const LUM121: [f32; 3] = [0.25, 0.5, 0.25];
+
+pub(super) fn lum121(z: [f32; 3]) -> f32 {
+    LUM121[0] * z[0] + LUM121[1] * z[1] + LUM121[2] * z[2]
 }
 
 /// A Gaussian blur of one plane (`render::gauss_blur_plane`, borders
@@ -140,15 +152,31 @@ pub(super) fn near_other(class: &[bool], w: usize, h: usize, r: f32) -> Vec<bool
     out
 }
 
+/// The layer a placed pixel is mixed over: A's own pixel, or in the fill band
+/// A's other side reflected inward (`edge::outside` builds it; the same
+/// layer for the replace and for every stage after it).
+pub(super) struct Outside<'a> {
+    pub a: &'a Frame,
+    /// Encoded pixels by index, where the layer is not A's own.
+    pub fill: HashMap<usize, [f32; 3]>,
+}
+
+impl Outside<'_> {
+    /// The layer's encoded pixel `k`.
+    pub fn at(&self, k: usize) -> [f32; 3] {
+        self.fill.get(&k).copied().unwrap_or(self.a.px[k])
+    }
+}
+
 /// The one way a stage writes B's placed layer, in LINEAR light.
 ///
-/// [`super::replace`] mixed `z = (1 − p)·z_A + p·z_B`. A stage maps B's own
-/// pixel `z_B → g·z_B + c` (per channel, per pixel: `map(x, y)` gives
-/// `(g, c)`), and the mix stays the replace's:
-/// `z' = (1 − p)·z_A + g·(z − (1 − p)·z_A) + p·c`, which is exact and never
-/// divides by `p`. Pixels with `p = 0` are not touched, so they stay A's
-/// bytes. Only rows `y0..y1` are written.
-pub(super) fn apply_rows(work: &mut Work, a: &Frame, y0: usize, y1: usize, map: impl Fn(usize, usize) -> ([f32; 3], [f32; 3]) + Sync) {
+/// [`super::replace`] mixed `z = (1 − p)·z_O + p·z_B`, `z_O` the outside
+/// layer ([`Outside`]). A stage maps B's own pixel `z_B → g·z_B + c` (per
+/// channel, per pixel: `map(x, y)` gives `(g, c)`), and the mix stays the
+/// replace's: `z' = (1 − p)·z_O + g·(z − (1 − p)·z_O) + p·c`, which is exact
+/// and never divides by `p`. Pixels with `p = 0` are not touched, so they
+/// keep the replace's bytes. Only rows `y0..y1` are written.
+pub(super) fn apply_rows(work: &mut Work, outside: &Outside<'_>, y0: usize, y1: usize, map: impl Fn(usize, usize) -> ([f32; 3], [f32; 3]) + Sync) {
     let w = work.picture.w;
     let rows = &mut work.picture.px[y0 * w..y1 * w];
     let placed = &work.placed.v[y0 * w..y1 * w];
@@ -160,7 +188,7 @@ pub(super) fn apply_rows(work: &mut Work, a: &Frame, y0: usize, y1: usize, map: 
                 continue;
             }
             let (g, c) = map(x, y);
-            let za = lin(a.px[y * w + x]);
+            let za = lin(outside.at(y * w + x));
             let z = lin(row[x]);
             let mut o = [0.0f32; 3];
             for ch in 0..3 {
@@ -173,9 +201,9 @@ pub(super) fn apply_rows(work: &mut Work, a: &Frame, y0: usize, y1: usize, map: 
 }
 
 /// [`apply_rows`] over the whole frame.
-pub(super) fn apply_all(work: &mut Work, a: &Frame, map: impl Fn(usize, usize) -> ([f32; 3], [f32; 3]) + Sync) {
+pub(super) fn apply_all(work: &mut Work, outside: &Outside<'_>, map: impl Fn(usize, usize) -> ([f32; 3], [f32; 3]) + Sync) {
     let h = work.picture.h;
-    apply_rows(work, a, 0, h, map);
+    apply_rows(work, outside, 0, h, map);
 }
 
 /// The median ΔE across the placed area's border: per 32 px tile, the mean

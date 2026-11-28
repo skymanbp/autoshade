@@ -27,9 +27,9 @@
 use std::sync::OnceLock;
 
 use rayon::prelude::*;
-use serde::Serialize;
 
-use super::pixel::{apply_rows, blur, cholesky3, gauss, lin, luma, mad_sigma, nnls, quantile};
+use super::detail::{GrainDetail, Table};
+use super::pixel::{apply_rows, blur, cholesky3, gauss, lin, luma, mad_sigma, nnls, quantile, Outside};
 use super::types::{GrainReport, Masks, PairFrames, Params, Refusal, Work};
 use crate::render::linear_to_srgb;
 
@@ -138,16 +138,6 @@ pub(super) fn measure(w: usize, h: usize, rows: &Rows<'_>, valid_px: &(dyn Fn(us
         }
     }
     out
-}
-
-/// One channel's table: per brightness bin, the tile count, the bins' median
-/// brightness and per band the 10th-percentile amplitude (`None` under
-/// [`MIN_TILES`] tiles).
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Table {
-    pub n: Vec<usize>,
-    pub level_median: Vec<Option<f32>>,
-    pub amp: [Vec<Option<f32>>; 5],
 }
 
 fn table(t: &Tiles, c: usize, edges: &[f32]) -> Table {
@@ -314,26 +304,6 @@ pub(super) fn noise_model(w: usize, h: usize, rows: &Rows<'_>, valid_px: &(dyn F
     NoiseModel { pts }
 }
 
-/// What the grain match measured and did, per channel (R, G, B), band and
-/// brightness bin.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct GrainDetail {
-    /// The brightness bins' edges, linear G.
-    pub edges: Vec<f32>,
-    /// A's own region of the same kind: the target.
-    pub target: Vec<Table>,
-    pub before: Vec<Table>,
-    pub after: Vec<Table>,
-    /// Placed ÷ target per channel, band, bin; `None` where either is unmeasured.
-    pub ratio_before: Vec<Vec<Vec<Option<f32>>>>,
-    pub ratio_after: Vec<Vec<Vec<Option<f32>>>>,
-    /// The (channel, band, bin) cells where the placed grain already met A's
-    /// and nothing was added (the contract's refusal rule).
-    pub held: Vec<(usize, usize, usize)>,
-    /// The band variance synthesised per channel, band and bin.
-    pub added: Vec<Vec<Vec<f32>>>,
-}
-
 /// The variance-per-band plan the synthesis follows.
 struct Synth {
     /// Per brightness point (A's bin medians), the variance per channel and band.
@@ -464,8 +434,9 @@ fn luma_grain(t: &Tiles) -> f32 {
 /// The seed the public block synthesises with.
 pub(super) const SEED: u64 = 0x6a2a_1e5d_2026_1128;
 
-/// The grain match on `work` in place, the field drawn from `seed`.
-pub(super) fn match_grain_in(pair: &PairFrames, work: &mut Work, masks: &Masks, params: &Params, seed: u64) -> Result<(GrainReport, GrainDetail), Refusal> {
+/// The grain match on `work` in place, mixed over `outside`, the field drawn
+/// from `seed`.
+pub(super) fn match_grain_in(pair: &PairFrames, outside: &Outside<'_>, work: &mut Work, masks: &Masks, params: &Params, seed: u64) -> Result<(GrainReport, GrainDetail), Refusal> {
     let (w, h) = (work.picture.w, work.picture.h);
     let region = masks.get(params.area)?;
     let a = &pair.a;
@@ -555,7 +526,7 @@ pub(super) fn match_grain_in(pair: &PairFrames, work: &mut Work, masks: &Masks, 
         }
         let f = synth.field(w, h, &level, y0, y1);
         // Grain is added in LINEAR light: z_B → z_B + n.
-        apply_rows(work, a, y0, y1, |x, y| ([1.0; 3], f[(y - y0) * w + x]));
+        apply_rows(work, outside, y0, y1, |x, y| ([1.0; 3], f[(y - y0) * w + x]));
     }
     let (pic, placed_now) = (&work.picture.px, &work.placed.v);
     let rows_after = |lo: usize, hi: usize| pic[lo * w..hi * w].iter().map(|&p| lin(p)).collect::<Vec<_>>();
@@ -575,7 +546,9 @@ pub(super) fn match_grain_in(pair: &PairFrames, work: &mut Work, masks: &Masks, 
 /// The placed area's grain matched to A's own region of the same kind
 /// ([`match_grain_in`] on a copy, drawn from [`SEED`]).
 pub fn match_grain(pair: &PairFrames, work: &Work, masks: &Masks, params: &Params) -> Result<(Work, GrainReport), Refusal> {
+    super::replace::check_size(&pair.a, work.picture.w, work.picture.h)?;
+    let (outside, _, _) = super::edge::outside(&pair.a, masks, params)?;
     let mut out = work.clone();
-    let (report, _) = match_grain_in(pair, &mut out, masks, params, SEED)?;
+    let (report, _) = match_grain_in(pair, &outside, &mut out, masks, params, SEED)?;
     Ok((out, report))
 }

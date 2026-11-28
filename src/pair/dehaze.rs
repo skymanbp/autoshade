@@ -11,7 +11,9 @@
 //! 2. **Ground plane**: on 8 px cells, the per-row 5th percentile of the dark
 //!    channel `min_c(I_c / A_c)` below the horizon (butte columns excluded)
 //!    is fitted by `D(y) = h + (1 − h)·δ`, `h(y) = 1 − exp(−c / (y − y0))`.
-//!    A fit rms over 0.05 removes nothing (the contract's stated rule).
+//!    A fit rms over 0.05 removes nothing (the contract's stated rule), and
+//!    so does a fit whose `c`, `y0` or `δ` ends on the edge of its searched
+//!    range (the contract's rule for every search range).
 //! 3. **Buttes**: each rock component above the horizon gets `h_b` from its
 //!    COLOUR LINE — `argmin_h` over `[0, h_plane(horizon)]` (0.005 steps) of
 //!    the squared distances of `{I − A·h}` to their best line through the
@@ -27,10 +29,9 @@
 //! nothing on B), and no haze is removed from sky cells (A's sky share ≥ 0.5),
 //! whose plane value above the horizon would be the whole airlight.
 
-use serde::Serialize;
-
+use super::detail::{Component, HazeDetail, HazeOutcome, PlaneFit};
 use super::grain::noise_model;
-use super::pixel::{apply_all, blur, cell_bilinear, eig_max3, fit_bounded, lin, quantile};
+use super::pixel::{apply_all, blur, cell_bilinear, eig_max3, fit_bounded, lin, quantile, Outside};
 use super::types::{Frame, HazeReport, Masks, PairFrames, Params, Refusal, Work};
 use crate::render::linear_to_srgb;
 
@@ -60,80 +61,12 @@ impl HazeField {
     }
 }
 
-/// How the dehaze ended.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(tag = "outcome", rename_all = "snake_case")]
-pub enum HazeOutcome {
-    /// Haze was measured and removed (as far as the noise floor allows).
-    Removed,
-    /// No sky mask was cut on A: no horizon, no airlight; nothing removed.
-    NoSky,
-    /// No column has B's sky just above the far horizon; nothing removed.
-    NoAirlight,
-    /// The ground-plane fit failed or its rms exceeds 0.05; nothing removed.
-    NoGroundFit { rms: f32 },
-    /// Every cell's modelled haze is 0.
-    NoHaze,
-}
-
-/// The ground plane fitted to B.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct PlaneFit {
-    pub c_px: f32,
-    /// The plane's vanishing row, A px.
-    pub y0: f32,
-    pub delta: f32,
-    pub rms: f32,
-    pub rows: usize,
-    /// Whether a parameter ended on its bound.
-    pub at_bound: bool,
-}
-
-/// One rock component above the horizon and its colour line.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct Component {
-    /// Its column and row span, A px.
-    pub x: [usize; 2],
-    pub y: [usize; 2],
-    pub cells: usize,
-    /// The haze removed on it (0 when the minimum is not clear).
-    pub h_b: f32,
-    pub clear: bool,
-    pub resid_at_0: f32,
-    pub resid_at_min: f32,
-    pub h_at_min: f32,
-}
-
-/// What the dehaze measured, removed and left.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct HazeDetail {
-    pub outcome: HazeOutcome,
-    /// A's horizon row, px.
-    pub horizon_row: Option<usize>,
-    /// The airlight's column spread, p10 and p90 over the median, R, G, B.
-    pub airlight_spread: Option<[[f32; 3]; 2]>,
-    pub plane: Option<PlaneFit>,
-    pub components: Vec<Component>,
-    /// The share of ground cells the noise floor limited.
-    pub limited_share: f32,
-    /// The haze left in limited cells, median and p90 (fraction of airlight).
-    pub left_median: f32,
-    pub left_p90: f32,
-    /// The mean modelled and removed haze fraction over the placed ground
-    /// cells, and the share of the modelled haze left in place.
-    pub modelled_mean: f32,
-    pub removed_mean: f32,
-    pub left_share: f32,
-    /// Per 8 px cell, whether the noise floor limited it (row-major).
-    #[serde(skip)]
-    pub limited: Vec<bool>,
-}
-
 impl HazeDetail {
     fn none(outcome: HazeOutcome) -> Self {
         HazeDetail {
             outcome,
             horizon_row: None,
+            airlight: None,
             airlight_spread: None,
             plane: None,
             components: Vec::new(),
@@ -166,7 +99,7 @@ fn hmodel(y: f64, c: f64, y0: f64) -> f64 {
 }
 
 /// The 4-connected components of `on` on a `cw × ch` grid.
-fn components(on: &[bool], cw: usize, ch: usize) -> Vec<Vec<usize>> {
+pub(super) fn components(on: &[bool], cw: usize, ch: usize) -> Vec<Vec<usize>> {
     let mut seen = vec![false; on.len()];
     let mut out = Vec::new();
     for s in 0..on.len() {
@@ -233,6 +166,7 @@ pub(super) fn estimate(b: &Frame, b_ok: &[bool], masks: &Masks, placed: &[f32]) 
         return (None, HazeDetail { outcome: HazeOutcome::NoAirlight, ..detail }, [0.0; 3]);
     }
     let airlight_med: [f32; 3] = std::array::from_fn(|c| quantile(&mut vals.iter().map(|v| v[c]).collect::<Vec<_>>(), 0.5));
+    detail.airlight = Some(airlight_med);
     let spread = |q: f32| std::array::from_fn(|c| quantile(&mut vals.iter().map(|v| v[c]).collect::<Vec<_>>(), q) / airlight_med[c]);
     detail.airlight_spread = Some([spread(0.1), spread(0.9)]);
     let col: [Vec<f32>; 3] = std::array::from_fn(|c| {
@@ -328,7 +262,7 @@ pub(super) fn estimate(b: &Frame, b_ok: &[bool], masks: &Masks, placed: &[f32]) 
         pd.push(quantile(&mut sel, 0.05) as f64);
     }
     if py.len() < 3 {
-        return (None, HazeDetail { outcome: HazeOutcome::NoGroundFit { rms: f32::NAN }, ..detail }, airlight_med);
+        return (None, HazeDetail { outcome: HazeOutcome::TooFewRows { rows: py.len() }, ..detail }, airlight_med);
     }
     let res = |p: &[f64]| -> Vec<f64> { py.iter().zip(&pd).map(|(&y, &d)| { let hh = hmodel(y, p[0], p[1]); hh + (1.0 - hh) * p[2] - d }).collect() };
     let hzf = hz as f64;
@@ -336,10 +270,13 @@ pub(super) fn estimate(b: &Frame, b_ok: &[bool], masks: &Masks, placed: &[f32]) 
     let sol = fit_bounded(&res, &[50.0, hzf - 20.0, 0.1], &lo, &hi);
     let rr = res(&sol);
     let rms = (rr.iter().map(|r| r * r).sum::<f64>() / rr.len() as f64).sqrt() as f32;
-    let at_bound = (0..3).any(|i| (sol[i] - lo[i]).abs() < 1e-9 || (sol[i] - hi[i]).abs() < 1e-9);
-    detail.plane = Some(PlaneFit { c_px: sol[0] as f32, y0: sol[1] as f32, delta: sol[2] as f32, rms, rows: py.len(), at_bound });
+    let on_bound = (0..3).find(|&i| (sol[i] - lo[i]).abs() <= 1e-6 * (hi[i] - lo[i]) || (hi[i] - sol[i]).abs() <= 1e-6 * (hi[i] - lo[i]));
+    detail.plane = Some(PlaneFit { c_px: sol[0] as f32, y0: sol[1] as f32, delta: sol[2] as f32, rms, rows: py.len() });
+    if let Some(i) = on_bound {
+        return (None, HazeDetail { outcome: HazeOutcome::FitOnBound { parameter: ["c", "y0", "delta"][i] }, ..detail }, airlight_med);
+    }
     if rms.is_nan() || rms > MAX_FIT_RMS {
-        return (None, HazeDetail { outcome: HazeOutcome::NoGroundFit { rms }, ..detail }, airlight_med);
+        return (None, HazeDetail { outcome: HazeOutcome::PoorGroundFit { rms }, ..detail }, airlight_med);
     }
     let (c_f, y0_f) = (sol[0], sol[1]);
     // 5. The colour line of each component.
@@ -438,14 +375,14 @@ pub(super) fn estimate(b: &Frame, b_ok: &[bool], masks: &Masks, placed: &[f32]) 
 }
 
 /// Take `field`'s haze out of the placed layer of `work` by `removal`.
-pub(super) fn remove(work: &mut Work, a: &Frame, field: &HazeField, removal: Removal) {
+pub(super) fn remove(work: &mut Work, outside: &Outside<'_>, field: &HazeField, removal: Removal) {
     match removal {
         // Subtracted in LINEAR light: z_B → z_B − A(x)·h.
-        Removal::Subtract => apply_all(work, a, |x, y| {
+        Removal::Subtract => apply_all(work, outside, |x, y| {
             let hh = field.at(x, y);
             ([1.0; 3], field.airlight[x].map(|v| -v * hh))
         }),
-        Removal::Divide => apply_all(work, a, |x, y| {
+        Removal::Divide => apply_all(work, outside, |x, y| {
             let hh = field.at(x, y).min(0.999);
             let t = 1.0 - hh;
             ([1.0 / t; 3], field.airlight[x].map(|v| -v * hh / t))
@@ -490,24 +427,32 @@ pub(super) fn report(params: &Params, field: Option<&HazeField>, airlight: [f32;
 }
 
 /// [`dehaze`] with what it measured and left, on `work` in place, B read
-/// from `b` where `b_ok`.
-pub(super) fn dehaze_in(b: &Frame, b_ok: &[bool], a: &Frame, work: &mut Work, masks: &Masks, params: &Params, removal: Removal) -> (HazeReport, HazeDetail, Option<HazeField>) {
+/// from `b` where `b_ok`, mixed over `outside`.
+pub(super) fn dehaze_in(b: &Frame, b_ok: &[bool], outside: &Outside<'_>, work: &mut Work, masks: &Masks, params: &Params, removal: Removal) -> (HazeReport, HazeDetail, Option<HazeField>) {
     let (field, detail, airlight) = estimate(b, b_ok, masks, &work.placed.v);
     if let Some(f) = &field {
-        remove(work, a, f, removal);
+        remove(work, outside, f, removal);
     }
     let rep = report(params, field.as_ref(), airlight, &work.placed.v, work.picture.w);
     (rep, detail, field)
 }
 
-/// The haze in the placed area removed ADDITIVELY (module docs). B is read
-/// from `work` itself where it is wholly placed, so B's own sky reaches the
-/// airlight only when the sky was placed too; otherwise the block says no
-/// airlight was found and removes nothing ([`HazeDetail`] in a composite).
+/// The haze in the placed area removed ADDITIVELY (module docs).
+///
+/// The estimate needs B as a whole on A's frame — its own sky above the
+/// horizon, which the placed picture holds only when the sky was placed — so
+/// the block aligns B itself ([`super::align`]) and refuses with the
+/// alignment's refusal when it cannot; and it needs A's sky mask
+/// ([`Refusal::NoSegmenter`] without it). `work` is the replace's picture of
+/// the same pair and masks.
 pub fn dehaze(pair: &PairFrames, work: &Work, masks: &Masks, params: &Params) -> Result<(Work, HazeReport), Refusal> {
     super::replace::check_size(&pair.a, work.picture.w, work.picture.h)?;
-    let ok: Vec<bool> = work.placed.v.iter().map(|&p| p >= 1.0).collect();
+    if masks.sky.is_none() {
+        return Err(Refusal::NoSegmenter { area: super::types::Area::Sky });
+    }
+    let (aligned, _) = super::align(pair, masks, params)?;
+    let (outside, _, _) = super::edge::outside(&pair.a, masks, params)?;
     let mut out = work.clone();
-    let (rep, _, _) = dehaze_in(&work.picture, &ok, &pair.a, &mut out, masks, params, Removal::Subtract);
+    let (rep, _, _) = dehaze_in(&aligned.b_on_a, &aligned.covered, &outside, &mut out, masks, params, Removal::Subtract);
     Ok((out, rep))
 }
