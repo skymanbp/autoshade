@@ -215,16 +215,15 @@ fn pair_measure_facts_stay_under_600_bytes() {
 }
 
 /// Every stand-in refuses with its block's name, and refusals and reports
-/// serialise as the workshop reads them.
+/// serialise as the workshop reads them. (`align` and `check` are built:
+/// their own tests are in `tests_align`.)
 #[test]
 fn pair_unbuilt_blocks_refuse_not_built() {
     let fx = fixture();
     let masks = Masks { w: fx.pair.a.w, h: fx.pair.a.h, ..Masks::default() };
     let p = Params::default();
-    assert_eq!(align(&fx.pair, &masks, &p).unwrap_err(), Refusal::not_built("align"));
     assert_eq!(composite(&fx.pair, &masks, &p).unwrap_err(), Refusal::not_built("composite"));
     let aligned = Aligned { b_on_a: fx.pair.a.clone(), covered: Vec::new(), residual_px: Vec::new() };
-    assert_eq!(check(&fx.pair, &aligned, &masks, &p).unwrap_err(), Refusal::not_built("check"));
     let work = Work { picture: fx.pair.a.clone(), placed: SoftMask { w: 0, h: 0, v: Vec::new() } };
     assert_eq!(replace(&fx.pair, &aligned, &masks, &p).unwrap_err(), Refusal::not_built("replace"));
     assert_eq!(match_light(&fx.pair, &work, &masks, &p).unwrap_err(), Refusal::not_built("light"));

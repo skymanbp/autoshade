@@ -541,14 +541,16 @@
         assert_eq!(p.image.size, [48, 64], "the map is turned with the photo");
     }
 
-    /// With the REAL stand-in blocks (no fake), a measure ends as an ordinary
-    /// failed step whose words say, in the user's language, that the tool is
-    /// not built yet; the planner is asked again and the composer is free.
+    /// With the REAL blocks (no fake), a measure of two photos that cannot be
+    /// aligned (B, a gradient, has no outline to slide against A's straight
+    /// one, so no placement overlaps) ends as an ordinary failed step whose
+    /// words say, in the user's language, that the other photo covers none of
+    /// this one; the planner is asked again and the composer is free.
     ///
     /// MUTATIONS THIS CATCHES: the block's refusal read as a panic or left the
     /// turn running; the line in English in the Chinese UI.
     #[test]
-    fn ws_pair_with_the_stand_in_blocks_a_measure_fails_as_not_built() {
+    fn ws_pair_with_the_real_blocks_a_measure_that_cannot_align_fails_cleanly() {
         for lang in [Lang::En, Lang::Zh] {
             let measure = serde_json::json!([{"step": "measure", "other": "B", "areas": ["all"]}]);
             let stub = ws_stub(vec![ws_reply("Measuring.", measure), ws_reply("That is not available yet.", serde_json::json!([]))], |_| {});
@@ -559,8 +561,9 @@
             stub.join();
             assert!(!app.workshop_run.in_turn() && !app.busy && app.workshop.view.activity == Activity::Idle);
             assert_eq!(ws_kinds(&app), ["user", "workshop", "step:Failed", "workshop", "workshop"], "{lang:?}");
-            assert!(bodies[1].contains("block is not built yet"), "the planner reads the refusal");
-            let words = crate::panels::workshop_pair::refusal_words(lang, &wsp::Refusal::not_built("align"));
+            let refusal = wsp::Refusal::NoOverlap { share: 0.0 };
+            assert!(bodies[1].contains(&refusal.why()), "the planner reads the refusal");
+            let words = crate::panels::workshop_pair::refusal_words(lang, &refusal);
             let closing = ws_last_text(&app);
             assert!(closing.contains(&trf(lang, "That did not work: {why}.", &[("why", &words)])), "{lang:?}: {closing}");
         }

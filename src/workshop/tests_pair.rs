@@ -255,9 +255,10 @@ fn the_bench_and_the_stack_preflight_refuse_before_anything_runs() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// With the production tools and today's stand-in blocks, measure and
-/// composite fail as clean steps with the block's own sentence. Catches: a
-/// panic, or an error that hides which block is missing.
+/// With the production tools, measure runs the built align and check blocks
+/// on the synthetic pair, and composite (still a stand-in) fails as a clean
+/// step with the block's own sentence. Catches: a panic, or an error that
+/// hides which block is missing.
 #[test]
 fn the_stand_in_blocks_fail_a_pair_step_cleanly() {
     let (dir, a, b) = synthetic("stand-in");
@@ -265,7 +266,7 @@ fn the_stand_in_blocks_fail_a_pair_step_cleanly() {
     let tl = Tools { pair: PairTools::production(&cfg, crate::diag::silent()), ..tools() };
     let mut s = Session::with(&a, vec![b], EditRecipe::default());
     let o = s.execute(&cfg, &tl, &Step::Measure { other: "B".into(), areas: vec![Area::All] });
-    assert!(!o.ok && english(&o.note) == "That did not work: the align block is not built yet.", "{}", english(&o.note));
+    assert!(o.ok && english(&o.note).starts_with("Measured photo B"), "{}", english(&o.note));
     let o = s.execute(&cfg, &tl, &Step::Composite { other: "B".into(), area: Area::All, light: true, grain: true, dehaze: true });
     assert!(!o.ok && english(&o.note) == "That did not work: the composite block is not built yet.", "{}", english(&o.note));
     assert_eq!(s.cards.len(), 1, "no card");
