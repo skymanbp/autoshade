@@ -15,7 +15,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use super::types::{Frame, PairFrames, Refusal};
+use super::types::{Frame, Optics, PairFrames, Refusal};
 use crate::render::BasePart;
 
 /// One photo through `part`, its long edge capped at `cap` (`None`: its own
@@ -34,7 +34,34 @@ pub fn frame(path: &Path, part: &BasePart, cap: Option<u32>) -> Result<Frame> {
 pub fn load(a: &Path, b: &Path, part: &BasePart, cap: Option<u32>) -> Result<PairFrames> {
     let fa = frame(a, part, cap).with_context(|| format!("read photo A ({})", a.display()))?;
     let fb = frame(b, part, cap).with_context(|| format!("read photo B ({})", b.display()))?;
-    Ok(PairFrames { a: fa, b: fb })
+    Ok(PairFrames { a: fa, b: fb, optics: [optics(a), optics(b)] })
+}
+
+/// What a photo's metadata says about its lens: a RAW's EXIF FocalLength
+/// and LensModel (or LensMake), read from its metadata alone — no sensor
+/// decode. A baked file answers nothing: the crate reads a baked file's EXIF
+/// only inside a decode that loads the whole picture, which a lens prior is
+/// not worth. Nothing here fails: a file that will not say is `Optics`'s
+/// default, and the aligner works without a focal prior (its planar form).
+pub fn optics(path: &Path) -> Optics {
+    let read = || -> Option<Optics> {
+        if !crate::decode::is_raw(path) {
+            return None;
+        }
+        crate::decode::guard_tiff_chain(path).ok()?;
+        let src = rawler::rawsource::RawSource::new(path).ok()?;
+        let decoder = crate::decode::decoder_for(path, &src).ok()?;
+        let md = crate::decode::guard_parser_panic(path, "raw_metadata", || {
+            decoder
+                .raw_metadata(&src, &rawler::decoders::RawDecodeParams { image_index: 0 })
+                .map_err(|e| anyhow::anyhow!("raw_metadata: {e}"))
+        })
+        .ok()?;
+        let focal_mm = md.exif.focal_length.as_ref().filter(|r| r.d != 0).map(|r| r.n as f32 / r.d as f32).filter(|v| v.is_finite() && *v > 0.0);
+        let lens = md.exif.lens_model.clone().or_else(|| md.exif.lens_make.clone()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        Some(Optics { focal_mm, lens })
+    };
+    read().unwrap_or_default()
 }
 
 /// The working-size form: each long edge capped at `long_edge` px.

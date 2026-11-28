@@ -323,6 +323,15 @@ impl Frame {
     }
 }
 
+/// What a photo's metadata says about its lens ([`super::load::optics`]):
+/// the focal length, mm, and the lens's name; `None` where it says nothing.
+/// The aligner's automatic start takes its focal prior from here.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Optics {
+    pub focal_mm: Option<f32>,
+    pub lens: Option<String>,
+}
+
 /// Photo A (the canvas photo, whose frame every output is in) and photo B
 /// (the other one), both through A's base settings ([`super::load`]). The two
 /// may differ in size and lens.
@@ -330,6 +339,8 @@ impl Frame {
 pub struct PairFrames {
     pub a: Frame,
     pub b: Frame,
+    /// A's and B's [`Optics`], A first.
+    pub optics: [Optics; 2],
 }
 
 /// A soft mask on A's frame: one weight in 0..=1 per pixel, row-major.

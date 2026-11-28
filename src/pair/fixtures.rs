@@ -32,7 +32,7 @@ use anyhow::{Context, Result};
 use image::{DynamicImage, GrayImage};
 
 use super::regions::{Cut, Segmenter};
-use super::types::{Frame, PairFrames, Rect, SoftMask};
+use super::types::{Frame, Optics, PairFrames, Rect, SoftMask};
 use crate::render::{linear_to_srgb, srgb_to_linear};
 
 /// How B sees A: a point `a` of A, in px from A's centre, is seen at
@@ -71,6 +71,60 @@ impl Similarity {
     }
 }
 
+/// B seen through a camera turned about its entrance pupil instead of a
+/// [`Similarity`] — the aligner's rotation form, for a test that needs the
+/// focal lengths: A's point `(x, y)` is the ray `(x − w/2, y − h/2, f_a)`,
+/// turned by the rotation vector `rotation_deg` (degrees; x tilts, y pans,
+/// z rolls) and projected at `f_b` about B's centre. No lens distortion.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Camera {
+    /// The focal lengths, px of A and of B.
+    pub f_a: f32,
+    pub f_b: f32,
+    pub rotation_deg: [f32; 3],
+}
+
+impl Camera {
+    fn matrix(&self) -> [[f64; 3]; 3] {
+        let r = self.rotation_deg.map(|d| (d as f64).to_radians());
+        let th = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
+        if th == 0.0 {
+            return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        }
+        let (x, y, z) = (r[0] / th, r[1] / th, r[2] / th);
+        let (s, c) = th.sin_cos();
+        let t = 1.0 - c;
+        [
+            [c + x * x * t, x * y * t - z * s, x * z * t + y * s],
+            [y * x * t + z * s, c + y * y * t, y * z * t - x * s],
+            [z * x * t - y * s, z * y * t + x * s, c + z * z * t],
+        ]
+    }
+
+    /// Where A's point `(x, y)` is seen in B; `None` behind B's camera.
+    pub fn a_to_b(&self, (x, y): (f32, f32), size_a: (usize, usize), size_b: (usize, usize)) -> Option<(f32, f32)> {
+        let m = self.matrix();
+        let ray = [(x - size_a.0 as f32 * 0.5) as f64, (y - size_a.1 as f32 * 0.5) as f64, self.f_a as f64];
+        let r: Vec<f64> = (0..3).map(|i| m[i][0] * ray[0] + m[i][1] * ray[1] + m[i][2] * ray[2]).collect();
+        (r[2] > 0.0).then(|| ((size_b.0 as f64 * 0.5 + self.f_b as f64 * r[0] / r[2]) as f32, (size_b.1 as f64 * 0.5 + self.f_b as f64 * r[1] / r[2]) as f32))
+    }
+
+    /// The inverse: B's point in A; `None` behind A's camera.
+    pub fn b_to_a(&self, (x, y): (f32, f32), size_a: (usize, usize), size_b: (usize, usize)) -> Option<(f32, f32)> {
+        let m = self.matrix();
+        let ray = [(x - size_b.0 as f32 * 0.5) as f64, (y - size_b.1 as f32 * 0.5) as f64, self.f_b as f64];
+        let r: Vec<f64> = (0..3).map(|i| m[0][i] * ray[0] + m[1][i] * ray[1] + m[2][i] * ray[2]).collect();
+        (r[2] > 0.0).then(|| ((size_a.0 as f64 * 0.5 + self.f_a as f64 * r[0] / r[2]) as f32, (size_a.1 as f64 * 0.5 + self.f_a as f64 * r[1] / r[2]) as f32))
+    }
+
+    /// The focal lengths as metadata would state them, mm, on the 36 mm
+    /// long sensor edge the aligner assumes.
+    pub fn optics(&self, size_a: (usize, usize), size_b: (usize, usize)) -> [Optics; 2] {
+        let mm = |f: f32, (w, h): (usize, usize)| Optics { focal_mm: Some(f * 36.0 / w.max(h) as f32), lens: None };
+        [mm(self.f_a, size_a), mm(self.f_b, size_b)]
+    }
+}
+
 /// What to make. [`Spec::default`] is the pair the spec names: ×1.1, 2°, a
 /// shift, B larger than A in pixels and of another aspect.
 #[derive(Debug, Clone, PartialEq)]
@@ -95,6 +149,27 @@ pub struct Spec {
     /// channel, sRGB code values (0..1), in A and in B.
     pub noise_a: f32,
     pub noise_b: f32,
+    /// When set, B is seen through this camera instead of `transform`, and
+    /// the pair carries the focal lengths ([`Camera::optics`]).
+    pub camera: Option<Camera>,
+}
+
+impl Spec {
+    /// Where A's point is seen in B, through the camera when there is one.
+    pub fn a_to_b(&self, p: (f32, f32)) -> Option<(f32, f32)> {
+        match &self.camera {
+            Some(c) => c.a_to_b(p, self.size_a, self.size_b),
+            None => Some(self.transform.a_to_b(p, self.size_a, self.size_b)),
+        }
+    }
+
+    /// B's point in A.
+    pub fn b_to_a(&self, p: (f32, f32)) -> Option<(f32, f32)> {
+        match &self.camera {
+            Some(c) => c.b_to_a(p, self.size_a, self.size_b),
+            None => Some(self.transform.b_to_a(p, self.size_a, self.size_b)),
+        }
+    }
 }
 
 impl Default for Spec {
@@ -112,6 +187,7 @@ impl Default for Spec {
             t_bottom: 0.85,
             noise_a: 0.02,
             noise_b: 0.005,
+            camera: None,
         }
     }
 }
@@ -282,12 +358,13 @@ pub fn generate(spec: &Spec) -> SyntheticPair {
             let (u, v) = (cx / wa as f32, cy / ha as f32);
             par_a.push(if inside(&spec.parallax, u, v) { 1.0 } else { 0.0 });
             unr_a.push(if inside(&spec.unrelated, u, v) { 1.0 } else { 0.0 });
-            let (bx, by) = spec.transform.a_to_b((cx, cy), spec.size_a, spec.size_b);
-            cov_a.push(bx >= 0.0 && by >= 0.0 && bx < wb as f32 && by < hb as f32);
+            cov_a.push(spec.a_to_b((cx, cy)).is_some_and(|(bx, by)| bx >= 0.0 && by >= 0.0 && bx < wb as f32 && by < hb as f32));
         }
     }
 
-    let to_a = |x: f32, y: f32| spec.transform.b_to_a((x, y), spec.size_a, spec.size_b);
+    // A point behind A's camera (a camera pair turned past 90°) reads the
+    // scene far outside A's frame.
+    let to_a = |x: f32, y: f32| spec.b_to_a((x, y)).unwrap_or((-1e6, -1e6));
     let mut b_clean = Vec::with_capacity(wb * hb);
     let mut t_b = Vec::with_capacity(wb * hb);
     let (mut par_b, mut unr_b) = (Vec::new(), Vec::new());
@@ -326,7 +403,11 @@ pub fn generate(spec: &Spec) -> SyntheticPair {
     let frame = |px: Vec<[f32; 3]>, w: usize, h: usize| Frame { px, w, h, baked: None };
     let mask = |v: Vec<f32>| SoftMask { w: wa, h: ha, v };
     SyntheticPair {
-        pair: PairFrames { a: frame(a, wa, ha), b: frame(b, wb, hb) },
+        pair: PairFrames {
+            a: frame(a, wa, ha),
+            b: frame(b, wb, hb),
+            optics: spec.camera.map_or_else(Default::default, |c| c.optics(spec.size_a, spec.size_b)),
+        },
         a_clean: frame(a_clean, wa, ha),
         b_clean: frame(b_clean, wb, hb),
         truth: Truth {
@@ -389,7 +470,7 @@ impl SyntheticPair {
         (0..wb * hb)
             .map(|k| {
                 let (x, y) = ((k % wb) as f32 + 0.5, (k / wb) as f32 + 0.5);
-                let (ax, ay) = s.transform.b_to_a((x, y), s.size_a, s.size_b);
+                let (ax, ay) = s.b_to_a((x, y))?;
                 sample(frame, ax, ay)
             })
             .collect()
