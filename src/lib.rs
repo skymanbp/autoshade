@@ -33,6 +33,7 @@ pub mod lensmeta;
 pub mod library;
 pub(crate) mod mask_refine;
 pub mod openai_models;
+pub mod pair;
 pub mod panic_guard;
 pub mod pipeline;
 pub mod rationale;
