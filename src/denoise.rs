@@ -190,6 +190,18 @@ pub(crate) fn bounded_child_output(
                     budget.as_secs_f32()
                 );
             }
+            // A cancel in scope on this thread (`advisor::spend::Cancel`)
+            // kills the tree at the next poll, as the deadline does.
+            Ok(None) if crate::advisor::spend::cancelled() => {
+                if let Some(g) = &group {
+                    g.kill_tree();
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = join_bounded(stdout_thread, "stdout");
+                let _ = join_bounded(stderr_thread, "stderr");
+                bail!("{who} was stopped: the run was cancelled");
+            }
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(200)),
             Err(error) => {
                 if let Some(g) = &group {

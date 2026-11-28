@@ -1846,6 +1846,10 @@ fn call_images_edit(
                 std::time::Duration::from_secs(IMAGES_EDIT_TIMEOUT_SECS),
             )
         };
+        // The send point of the image role: checked against a cancel in
+        // scope, and counted, on every attempt this loop posts.
+        crate::advisor::spend::check()?;
+        crate::advisor::spend::record(crate::advisor::spend::Role::Image);
         let started = std::time::Instant::now();
         let resp = req
             .set("Authorization", &format!("Bearer {key}"))
@@ -2095,6 +2099,9 @@ fn call_custom_edit(
         image_png: &image_png,
         mask_png: mask_png.as_deref(),
     })?;
+    // The custom image endpoint's send point (see the images/edits one).
+    crate::advisor::spend::check()?;
+    crate::advisor::spend::record(crate::advisor::spend::Role::Image);
     let resp = crate::advisor::post_with_timeout(
         &ep.url(&cfg.openai_base_url),
         std::time::Duration::from_secs(IMAGES_EDIT_TIMEOUT_SECS),

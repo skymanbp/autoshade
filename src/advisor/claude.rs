@@ -309,7 +309,11 @@ impl ClaudeProvider {
         cmd.stderr(std::process::Stdio::piped());
         // Tree-wide kill on timeout, like both python sidecars (L11#7b).
         crate::arm_kill_group(&mut cmd);
+        // The send point of the subscription route: no child starts once a
+        // cancel in scope is raised, and each one that does is counted.
+        super::spend::check()?;
         let mut child = crate::spawn_child(&mut cmd)?;
+        super::spend::record(super::spend::Role::Analysis);
         let group = crate::assign_kill_group(&child);
         // The prompt writer is a DEDICATED thread, not an inline write_all:
         // the prompt routinely exceeds the ~64 KiB pipe buffer, so an inline
@@ -358,7 +362,9 @@ impl ClaudeProvider {
         } else {
             eprintln!("⚠ a descendant still holds the {who}'s stdin — abandoning the prompt writer");
         }
-        outcome.map_err(|e| AdvisorError::ClaudeError(e.to_string()))
+        // A child killed because the cancel in scope was raised is a stop,
+        // not the CLI's failure.
+        outcome.map_err(|e| if super::spend::cancelled() { AdvisorError::Cancelled } else { AdvisorError::ClaudeError(e.to_string()) })
     }
 }
 
