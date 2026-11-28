@@ -13,6 +13,7 @@ algorithms in [TECH_STACK.md](TECH_STACK.md).
 - [Choosing a mode](#choosing-a-mode)
 - [Normal mode](#normal-mode)
 - [Portraits mode](#portraits-mode)
+- [Workshop mode](#workshop-mode)
 - [1. Open and inspect a photo](#1-open-and-inspect-a-photo)
 - [2. Develop the image](#2-develop-the-image)
 - [3. Add local masks](#3-add-local-masks)
@@ -27,7 +28,7 @@ algorithms in [TECH_STACK.md](TECH_STACK.md).
 
 ## Choosing a mode
 
-The desktop app opens on a mode page every time it starts: three cards, and a
+The desktop app opens on a mode page every time it starts: four cards, and a
 click on one enters the workspace. The card you chose last is marked
 **Last used**. Inside the workspace the mode's name is the first button of the
 toolbar; it brings the page back, and the open photo, its edits and the
@@ -40,6 +41,7 @@ always shown in their own script.
 | **Landscape** | Everything — the workspace as it was before modes existed. |
 | **Portraits** | Everything, with a **Portraits** panel of its own at the top of the side panel — the people, the skin, the eyes and the background; see [Portraits mode](#portraits-mode). |
 | **Normal** | A short panel of its own for phone and jpg photos — one-click looks, four sliders, a noise switch and saving as jpg; see [Normal mode](#normal-mode). The Open dialog lists jpg and other rendered images before RAWs. |
+| **Workshop** | The canvas between a bench of photos and a conversation: you say what you want and the AI does it with the app's own tools; see [Workshop mode](#workshop-mode). |
 
 A mode changes only which controls are drawn. Recipes do not record it, every
 photo opens in every mode, and the CLI and the web UI do not have modes.
@@ -174,6 +176,91 @@ and **Fade background colour** work on everything but the person; they need
 only the person to have been found, not a face. Like the Lens Blur, the blur
 is drawn here and in every export from this app, and a Lightroom sidecar
 cannot carry it.
+
+## Workshop mode
+
+The Workshop is a conversation about one photo. You type what you would like
+done, in your own words; the AI works out which of the app's own tools to use
+and in what order, and the app runs them on the photo on the canvas. Nothing
+in it is a black box: every change is an ordinary edit you can undo, or an
+ordinary version card in the strip, and any card can be opened in the
+Landscape mode and taken further with the sliders.
+
+**The screen.** On the left, the **Bench**: the photos this conversation can
+use, called A, B, C… — the open photo stands on it, **+ Add photo…** adds
+another, a click puts one on the canvas, ✕ takes one off. In the middle, the
+same canvas and version strip as every mode; drag a box on the canvas to point
+at an area ("make this part brighter", "remove what is in the box"). On the
+right, the **Conversation**: your lines, the workshop's answers, one line per
+step as it runs (◌ running, ✓ done, ✕ did not work), and the box you type in —
+Enter sends, Shift+Enter starts a new line, and while an input method is
+composing, its Enter stays with it. The text of the conversation can be
+selected and copied. The toolbar keeps open, undo, redo, compare, save, export
+and settings.
+
+**What you can ask.**
+
+| You say, for example | The workshop uses |
+|---|---|
+| "a little warmer, and the sky darker" — light, tone, colour, the sky, the subject | the AI edit of AI adjust (from the develop as it stands) or AI Analyze (from the photo as it opened), one pass |
+| "more sharpening", "less grain", "turn off the vignette" | the develop's own controls: detail, noise, lens corrections, effects |
+| "crop it to 3:2", "straighten it", "turn it right" | crop, aspect, straighten, quarter turns |
+| "clean up the noise" | AI denoise, into a new ◈ card |
+| "merge it with B as an HDR" | the four stacks — HDR, exposure fusion, focus and noise — with the bench photos you name, into a new ▦ card |
+| "heal the spots", "heal what is in the box" | the heal, found by the AI or in your box, on the card's own pixels |
+| "remove what is in the box", "take the wires out on the left" | generative fill: the box you drew, or the area the image model finds from your words; a layer of the card's develop |
+| "make it look like a film still" | Generate image, into a new ✨ card |
+| "turn that look into sliders" | reverse-fit of the latest generated card, into a new ◭ card |
+| "export a small jpg", "save" | Export (to the Destination in Settings) and Save develop |
+| "undo that", "go back to the original card", "start over" | undo / redo, switching cards, Reset |
+
+It can also simply answer, ask you a question back, or say plainly that
+something is not one of the things it can do, and offer the nearest thing it
+can.
+
+**What asks first.** Anything that spends paid calls beyond the one sentence,
+takes long, or makes a new card waits for you: AI denoise, the stacks, heal,
+generative fill, Generate image and reverse-fit. The workshop shows them on one
+plan card — the steps in plain words and the most paid calls they may make —
+with **Continue** and **Cancel**; nothing of it runs before you answer, and
+Cancel runs none of it. Everything else runs at once, and undo covers it. A new
+message while a plan waits drops the plan.
+
+**Refine.** A change of the look runs once, with no AI check, because in a
+conversation you are the judge — say "darker still" and it goes again. When
+you want the AI to check the result against your words and rework it,
+**Refine** under the answer runs the same words again with the AI's check and
+up to three rounds of rework: at most 8 analysis calls, which the line shows
+while it runs.
+
+**When a step does not work.** The workshop tells the AI what went wrong and
+lets it try another way or tell you; one message makes at most three planning
+calls, and past that it says it stopped there.
+
+**Stop.** While something runs, **Stop** stands where Send was. After Stop no
+further AI call starts; a call through the Claude subscription is ended at
+once, and a request already sent to an API endpoint is left to finish on its
+own and its answer is thrown away. The status bar's **✕ Cancel** in the other
+modes stops an AI analysis the same way.
+
+**What it spends.** Under the box, "This conversation: N paid calls" counts the
+AI requests this conversation has actually sent — the workshop's own planning
+and every AI step — calls, not money. **New conversation** starts the talk and
+the count over; the photo, its edits and its cards stay as they are. A
+conversation is not kept when the app closes.
+
+**What it cannot do yet.** Operations across two photos other than the four
+stacks (aligning two different shots, putting a part of one into another,
+borrowing light, colour, grain or texture, removing haze); working through a
+whole folder; anything painted by hand — brush masks, picked colours, the
+clone stamp; the lens blur and the Portraits panel's face, skin and eye tools;
+renaming or deleting cards, versions, copy / paste of a develop and batch
+work; Normal's one-click looks; building the reference library; reading or
+writing a Lightroom `.xmp`; and the generated image's own AI adjust. In the
+window, a fill picks its area from your box or from your words, not "the sky"
+or "the subject" by name, and an export set to ask where to save each time is
+left to the toolbar's Export. The CLI's `workshop` command runs the same
+conversation without a window ([CLI reference](#cli-reference)).
 
 ## 1. Open and inspect a photo
 
@@ -1169,6 +1256,7 @@ autoshade correspond <source> <target> [-o|--out FILE]
 autoshade retouch <src> --mask FILE [--prompt TEXT] [--quality low|medium|high|auto] [--full-res] [-o|--out FILE]
 autoshade heal <src> [--mask FILE] [--no-auto] [--full-res] [-o|--out FILE]
 autoshade stack <frame1> <frame2> [frame3 ...] [--kind hdr|fuse|focus|noise] [--no-align] [--long-edge N] [-o|--out FILE]
+autoshade workshop <photo> --say TEXT [--say TEXT ...] [--bench FILE ...] [--box L,T,R,B] [--yes]
 autoshade serve <dir> [-p|--port N]
 autoshade recipe-schema
 ```
@@ -1214,6 +1302,14 @@ writes a recipe named after the master (`<master name>.recipe.json`) into the
 Delivery folder (`./out` unless you moved it), even when `-o` puts the master
 elsewhere, with the SDR rendition switched on and the recovered stops filled
 in, because that is the only way to reach them.
+`workshop` holds the Workshop's conversation without a window: each `--say`
+is one message, the photo is A and each `--bench` photo B, C, … in order, and
+`--box` is the area a heal or a fill works on, as fractions of the frame. It
+prints what the workshop said, the steps it chose and how each ended, and the
+requests the conversation sent. The steps that would wait for a confirmation in
+the window are listed and not run unless `--yes` is given. New masters and
+exports go to the Delivery folder; the develop is written to the store only by
+a `save` step.
 A 16-bit TIFF or PNG master from `stack`, `heal` or `denoise` carries the sRGB
 profile an sRGB export carries (v1.6.3): another editor reads its colours as
 they are, and reading it back raises no untagged-16-bit warning.

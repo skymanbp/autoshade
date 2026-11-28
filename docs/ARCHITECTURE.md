@@ -9390,13 +9390,48 @@ panics on an unparseable one, so font loading degrades safely.
 
 **The GUI's modes.** The desktop app opens on a mode page
 ([`src/bin/gui/mode.rs`](../src/bin/gui/mode.rs)) on every launch — Landscape,
-Portraits, Normal — and the choice is a GUI-layer preference only: `Prefs.mode`
+Portraits, Normal, Workshop — and the choice is a GUI-layer preference only: `Prefs.mode`
 in `gui-prefs.ron`, read back just to mark the last card. A mode is a table of
 display switches (`Mode::shell`) that the shared panel code reads at the one
 place each switch governs — which sections are drawn, the Open dialog's
 extension order. The
 library, the CLI, the web UI and the recipe format know nothing of it, so no battery, gate or saved develop forks
 on a mode.
+
+**The Workshop (2026-11-28).** A conversation over one photo, in three
+layers. The library half is [`src/workshop.rs`](../src/workshop.rs): ONE
+analysis-role call, `workshop::plan`, reads a `View` of the state (the active
+card and its controls, the cards, the bench by label and the label on the
+canvas, the box the user drew, the undo depth), a bounded `Transcript` and the
+pictures, and answers a strict-JSON `Reply` — what to say, and an ordered list
+of `Step`s from a closed set whose schema refuses anything else. The model
+never runs code; the PROGRAM gives each step its `Weight` (DIRECT, or CONFIRM
+for a paid, slow or new-master step) and composes the closing line from the
+steps' `Outcome` notes, and the planner is asked again only when a step fails
+or a reply is refused, at most `TURN_MAX_PLANNER_CALLS` times per message. The
+module's head carries the coverage table: every verb of the three other modes,
+and the step that covers it or why none does. Spend and stop are
+[`src/advisor/spend.rs`](../src/advisor/spend.rs): a `Ledger` counts the
+requests actually sent at the send points (`post_ai_json_with`, the `claude`
+spawn, the image endpoints) and a `Cancel` is checked before every model call
+and kills a running `claude` child or sidecar; both are thread-scoped, so a
+scope installed around a worker reaches every send point under it. The
+desktop app's ✕ shares its flag with the library's `Cancel`
+(`Cancel::sharing`): the AI analysis stops for real, where before
+2026-11-28 it ran on — and billed — after ✕.
+The window half is [`src/bin/gui/panels/workshop.rs`](../src/bin/gui/panels/workshop.rs),
+a view over plain data that emits intents, and the driver between them is
+[`src/bin/gui/panels/workshop_run.rs`](../src/bin/gui/panels/workshop_run.rs):
+the planner on a worker under the turn's `Cancel` and the conversation's
+`Ledger`, then each step through the app's OWN action
+([`src/bin/gui/panels/workshop_steps.rs`](../src/bin/gui/panels/workshop_steps.rs)
+— `spawn_analyze` with its judge switch, the retouch panel's starters, the
+reverse-fit, `start_render_with`, `save_xmp`, the undo history and the strip),
+finished by that action's own landing in `poll_workers`. Every model-calling
+worker the steps start runs inside `model_scope`, so Stop reaches it and the
+badge counts it. The CLI's `workshop` command runs the same turn loop
+headlessly through `workshop::run::Session`, the library's functions in place
+of the window's actions.
 
 **Normal mode's panel.** Normal is the same table of switches, not a second
 workspace: `Shell::one_click_sidebar` draws
