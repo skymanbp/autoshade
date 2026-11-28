@@ -1658,10 +1658,11 @@ impl AutoShadeApp {
                 return;
             }
 
-            // Fit BOTH dimensions (max_width alone lets a portrait overflow the
-            // panel). The displayed rect is what paint/box-select map against,
-            // so sizing here never changes their coordinate math.
-            let avail = ui.available_size() - egui::vec2(0.0, 22.0); // room for the caption row
+            // Each pane takes its whole share of the panel — caption row and
+            // image box — and centres its picture in the box (`canvas_pane`).
+            // The displayed rect is what paint/box-select map against, so
+            // sizing here never changes their coordinate math.
+            let avail = ui.available_size();
             // Hold B to flash the source in place — the Lightroom compare
             // gesture (\ latches it until pressed again, D13). Focus-gated
             // like every other shortcut: typing a "b" into Direction must
@@ -1672,25 +1673,14 @@ impl AutoShadeApp {
 
             match self.view_mode {
                 ViewMode::SideBySide => {
-                    let half = (avail.x - 16.0) * 0.5;
-                    let uv = self.view_uv(); // same window for both panes (synced zoom)
+                    // The divider and the item spacing either side of it come
+                    // out of the width first, so the two halves end at the
+                    // panel's edge instead of past it.
+                    const DIVIDER: f32 = 6.0;
+                    let half = ((avail.x - DIVIDER - 2.0 * ui.spacing().item_spacing.x) * 0.5).max(0.0);
                     ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.label(
-                                egui::RichText::new(tr(self.lang, "Before (source)"))
-                                    .weak()
-                                    .small(),
-                            );
-                            if let Some(t) = &self.before_tex {
-                                let size = t.size_vec2();
-                                let vis = egui::vec2(uv.width() * size.x, uv.height() * size.y);
-                                let disp = fit_in(vis, half, avail.y);
-                                let (rect, _) =
-                                    ui.allocate_exact_size(disp, egui::Sense::hover());
-                                ui.painter_at(rect).image(t.id(), rect, uv, egui::Color32::WHITE);
-                            }
-                        });
-                        ui.separator();
+                        ui.vertical(|ui| self.before_view(ui, half, avail.y));
+                        ui.add(egui::Separator::default().vertical().spacing(DIVIDER));
                         ui.vertical(|ui| self.after_view(ui, half, avail.y, comparing));
                     });
                 }

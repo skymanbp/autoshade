@@ -465,16 +465,55 @@ impl AutoShadeApp {
         }
     }
 
-    pub(crate) fn after_view(&mut self, ui: &mut egui::Ui, max_w: f32, avail_y: f32, comparing: bool) {
+    /// The Before pane of the side-by-side compare: the source, laid out by
+    /// the same [`canvas_pane`] and sized by the same [`Self::pane_picture`]
+    /// as the After pane beside it, so the two pictures stand at one top and
+    /// one size. With no source texture yet the pane still takes its whole
+    /// size, so nothing moves when it arrives.
+    pub(crate) fn before_view(&mut self, ui: &mut egui::Ui, max_w: f32, pane_h: f32) {
+        let pane = canvas_pane(ui, egui::vec2(max_w, pane_h));
         let lang = self.lang;
+        pane_caption(ui, pane.caption, |ui| {
+            ui.label(egui::RichText::new(tr(lang, "Before (source)")).weak().small());
+        });
+        let mut image = None;
+        if let Some((id, size)) = self.before_tex.as_ref().map(|t| (t.id(), t.size_vec2())) {
+            let uv = self.view_uv(); // the After's window (synced zoom)
+            let vis = egui::vec2(uv.width() * size.x, uv.height() * size.y);
+            let rect = egui::Rect::from_center_size(pane.image_box.center(), self.pane_picture(vis, pane.image_box.size()));
+            ui.painter_at(rect).image(id, rect, uv, egui::Color32::WHITE);
+            image = Some(rect);
+        }
+        #[cfg(test)]
+        PANES.with_borrow_mut(|p| p.push(PaneDrawn { before: true, pane, image }));
+        #[cfg(not(test))]
+        let _ = image;
+    }
+
+    /// The size the picture is drawn at in an image box of `box_size`, for
+    /// `vis` image pixels visible — ONE rule for both panes of the canvas.
+    /// Past fit the 4× upscale cap is DROPPED (L13-2): the cap tamed tiny
+    /// images at fit, but the visible window shrinks as zoom grows, so at
+    /// deep zoom the cap re-fit the canvas SMALLER — zooming in shrank the
+    /// picture and broke the cursor anchor. A zoomed view fills the pane box.
+    pub(crate) fn pane_picture(&self, vis: egui::Vec2, box_size: egui::Vec2) -> egui::Vec2 {
+        fit_in_capped(vis, box_size.x, box_size.y, if self.zoom > 1.0 { f32::INFINITY } else { 4.0 })
+    }
+
+    pub(crate) fn after_view(&mut self, ui: &mut egui::Ui, max_w: f32, pane_h: f32, comparing: bool) {
+        let lang = self.lang;
+        let pane = canvas_pane(ui, egui::vec2(max_w, pane_h));
         let tex = if comparing { self.before_tex.as_ref() } else { self.after_tex.as_ref() };
         let Some((id, tex_size)) = tex.map(|t| (t.id(), t.size_vec2())) else {
             // First develop still in flight: say so — a bare "…" read as a
-            // hang, a spinner reads as work.
-            ui.horizontal(|ui| {
+            // hang, a spinner reads as work. In the caption row, over the
+            // empty image box: the picture lands where the box already is.
+            pane_caption(ui, pane.caption, |ui| {
                 ui.spinner();
                 ui.label(egui::RichText::new(tr(lang, "Preparing preview…")).weak());
             });
+            #[cfg(test)]
+            PANES.with_borrow_mut(|p| p.push(PaneDrawn { before: false, pane, image: None }));
             return;
         };
         // A draft's texture is smaller than the frame it stands for
@@ -484,19 +523,10 @@ impl AutoShadeApp {
         let tex_size = if comparing { tex_size } else { self.draft.stands_for.unwrap_or(tex_size) };
 
         let uv = self.view_uv();
-        // Display size fits the VISIBLE window's aspect (in image pixels).
+        // Display size fits the VISIBLE window's aspect (in image pixels), by
+        // the rule the Before pane uses too.
         let vis_px = egui::vec2(uv.width() * tex_size.x, uv.height() * tex_size.y);
-        // Past fit the 4× upscale cap is DROPPED (L13-2): the cap tamed tiny
-        // images at fit, but the visible window shrinks as zoom grows, so at
-        // deep zoom the cap re-fit the canvas SMALLER — zooming in shrank
-        // the picture and broke the cursor anchor. A zoomed view fills the
-        // pane box.
-        let disp = fit_in_capped(
-            vis_px,
-            max_w,
-            avail_y,
-            if self.zoom > 1.0 { f32::INFINITY } else { 4.0 },
-        );
+        let disp = self.pane_picture(vis_px, pane.image_box.size());
         // PHYSICAL pixels per image pixel: disp is measured in egui logical
         // points — without pixels_per_point a "100%" readout on a 2× display
         // spanned two physical pixels per texel, and "1:1" wasn't.
@@ -511,7 +541,7 @@ impl AutoShadeApp {
         // 阶段5 F2). Pane-bound displays give the identical value; a photo
         // already coarser than 1:1 at fit clamps to 1 (fit is closest).
         let w_tex = vis_px * self.zoom;
-        let disp_fit = fit_in(w_tex, max_w, avail_y);
+        let disp_fit = fit_in(w_tex, pane.image_box.width(), pane.image_box.height());
         self.zoom_one_to_one = (w_tex.x / (disp_fit.x * ppp)).clamp(1.0, 12.0);
 
         // Caption row: mode hint left, zoom readout + Fit / 1:1 right. Every
@@ -565,12 +595,15 @@ impl AutoShadeApp {
         // is the passive-help style, and it was the only always-on indicator
         // when the arming control sat in a collapsed section.
         let armed = marks && !comparing && self.tool_armed();
-        ui.horizontal(|ui| {
-            if armed {
-                ui.label(egui::RichText::new(hint).color(self.theme.colors().armed_hint).small());
-            } else {
-                ui.label(egui::RichText::new(hint).weak().small());
-            }
+        let hint = if armed {
+            egui::RichText::new(hint).color(self.theme.colors().armed_hint).small()
+        } else {
+            egui::RichText::new(hint).weak().small()
+        };
+        // The buttons first, from the right; the hint takes what they leave
+        // and is cut there (`pane_caption`), so a long hint in a narrow pane
+        // can neither push them out nor widen the pane.
+        pane_caption(ui, pane.caption, |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if action(ui, true, "1:1").on_hover_text(tr(lang, "Preview pixels 1:1 (double-click the image to toggle; key: 1)")).clicked() {
                     // Same ceiling as the render path (view_uv clamps at 12) —
@@ -654,10 +687,16 @@ impl AutoShadeApp {
                         self.open_path(p);
                     }
                 }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.label(hint));
             });
         });
 
-        let (rect, resp) = ui.allocate_exact_size(disp, egui::Sense::click_and_drag());
+        // The picture centred in its box; the response, every handler and
+        // `ViewXform` below all work on this one rect.
+        let rect = egui::Rect::from_center_size(pane.image_box.center(), disp);
+        let resp = ui.interact(rect, ui.id().with("canvas_image"), egui::Sense::click_and_drag());
+        #[cfg(test)]
+        PANES.with_borrow_mut(|p| p.push(PaneDrawn { before: false, pane, image: Some(rect) }));
         self.paint_canvas_image(ui, rect, uv, id, comparing);
         // Diagnostic layers, uv-synced with the image (hidden while comparing):
         // clipping warnings, then the selected mask's coverage on top.
@@ -2064,4 +2103,59 @@ impl AutoShadeApp {
             self.mask_dirty = false;
         }
     }
+}
+
+/// One pane of the canvas: its caption row and, under it, the box its
+/// picture is centred in.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Pane {
+    pub(crate) caption: egui::Rect,
+    pub(crate) image_box: egui::Rect,
+}
+
+/// The height of every pane's caption row: the tallest thing a caption holds
+/// is a button row (the After pane's 1:1 / Fit / ▲ and the preview-size box),
+/// and egui stands a button at its text's row plus the button padding, never
+/// under `interact_size` — the vocabulary's [`row_h`].
+pub(crate) fn caption_h(ui: &egui::Ui) -> f32 {
+    let s = ui.spacing();
+    row_h(ui).max(ui.text_style_height(&egui::TextStyle::Button) + 2.0 * s.button_padding.y)
+}
+
+/// Lay out one pane of `size` at the cursor — ONE layout for the Before and
+/// the After pane and every state of either (picture, spinner, no source
+/// yet): a caption row of [`caption_h`], a gap of one item spacing, and the
+/// image box filling the rest. The whole pane is taken at once, so what a
+/// caption holds can neither lower the box nor widen the pane.
+pub(crate) fn canvas_pane(ui: &mut egui::Ui, size: egui::Vec2) -> Pane {
+    let rect = egui::Rect::from_min_size(ui.available_rect_before_wrap().min, size);
+    ui.advance_cursor_after_rect(rect);
+    let h = caption_h(ui).min(rect.height());
+    let caption = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), h));
+    let top = (caption.bottom() + ui.spacing().item_spacing.y).min(rect.bottom());
+    Pane { caption, image_box: egui::Rect::from_min_max(egui::pos2(rect.left(), top), rect.max) }
+}
+
+/// Draw a pane's caption into its row: left to right, centred on the row,
+/// clipped to it, every text cut to the room it has.
+pub(crate) fn pane_caption<R>(ui: &mut egui::Ui, row: egui::Rect, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let mut child = ui.new_child(
+        egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    child.set_clip_rect(row.intersect(ui.clip_rect()));
+    cut_text(&mut child, add)
+}
+
+/// A pane the canvas drew this frame — read by the layout tests.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PaneDrawn {
+    pub(crate) before: bool,
+    pub(crate) pane: Pane,
+    pub(crate) image: Option<egui::Rect>,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static PANES: std::cell::RefCell<Vec<PaneDrawn>> = const { std::cell::RefCell::new(Vec::new()) };
 }
