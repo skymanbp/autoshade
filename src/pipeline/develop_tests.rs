@@ -491,6 +491,30 @@ fn without_the_check_the_ai_edit_is_delivered_unchecked() {
     assert!(lands_whatever_the_verdict(&r.notes));
 }
 
+/// On a BAKED photo (a JPEG on disk) with the production tools, the judged
+/// loop renders its pictures, SENDS the instruction check and delivers its
+/// score. MUTATION: the production render back on the RAW-only
+/// `render_to_image_in` — the check is never sent (one request, not two)
+/// and the loop records that the review was unavailable.
+#[test]
+fn the_judged_loop_checks_a_baked_photo_with_the_production_tools() {
+    let (dir, png) = fixture_png("judged-jpeg");
+    let jpg = dir.join("photo.jpg");
+    image::open(&png).expect("the fixture").to_rgb8().save(&jpg).expect("write the JPEG");
+    let (url, seen, handle) = stub_endpoint(vec![(200, "application/json", exposure(0.4)), (200, "application/json", checked("accept", 90, true, None))]);
+    let req = GradeRequest { guide: Guide::Direction, ..GradeRequest::default() };
+    let (recipe, _, notes) =
+        produce_develop(&jpg, None, &stub_cfg(&url), false, Some("brighter"), None, req, true, crate::diag::silent()).expect("the develop");
+    join_stub(handle);
+    let bodies = seen.lock().unwrap().clone();
+    assert_eq!(bodies.len(), 2, "the edit and its check");
+    assert!(bodies[1].contains("instruction_judgement"), "the second request is the check");
+    assert!(notes.iter().any(|n| n.key == keys::EDIT_JUDGE), "the score is delivered: {:?}", notes.iter().map(|n| n.key).collect::<Vec<_>>());
+    assert!(!notes.iter().any(|n| n.key == keys::JUDGE_UNAVAILABLE));
+    assert!(recipe.exposure_ev > 0.0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// An edit call that fails, and generated pixels, both run the controls
 /// analysis with a note saying why.
 ///

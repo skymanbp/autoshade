@@ -226,7 +226,7 @@ pub use resample::{inscribed_dims, rotate_straighten, thumbnail, thumbnail_exact
 use resample::{
     downscale_f32, flip_h_in_place, orient_f32, sample_bilinear_ch, sample_bilinear_rgb16,
 };
-pub use source::{render_baked_to_image, render_to_image, render_to_image_in, source_pixels};
+pub use source::{render_any, render_baked_to_image, render_to_image, render_to_image_in, source_pixels};
 pub use canvas::{
     base_develop, master_develop, master_pixels_for, source_pixels_for, source_plate, plate_corrected, BasePart,
     Master, Plate,

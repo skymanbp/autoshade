@@ -3445,15 +3445,7 @@ pub fn reread_at_full_size(
 /// `None` when the file cannot be read that way — the fit is then left as
 /// fitted, which is what every refusal here means.
 fn export_read(path: &Path, recipe: &EditRecipe, edge: u32, sink: &dyn crate::diag::Sink) -> Option<image::DynamicImage> {
-    if decode::is_raw(path) {
-        return crate::render::render_to_image_in(path, recipe, None, Some(edge), crate::render::ExportColorSpace::Srgb, sink).ok();
-    }
-    let frame = crate::render::SourceFrame::of(path).ok()?;
-    frame.check(recipe).ok()?;
-    // baked-by-construction: `is_raw` returned above, so this path is a baked file.
-    let img = decode::load_image_for_develop(path).ok()?;
-    let diag = crate::diag::Diag::about(sink, path);
-    crate::render::render_baked_to_image(&img, recipe, None, Some(edge), frame.baked(), frame.colour_nr_in_pixels(), &diag).ok()
+    crate::render::render_any(path, recipe, Some(edge), sink).ok()
 }
 
 /// The bitmap rasters a discarded fit candidate claimed and `kept` does not

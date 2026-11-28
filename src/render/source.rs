@@ -62,6 +62,27 @@ pub fn render_to_image(
     )
 }
 
+/// `recipe` rendered from the photo at `path` of EITHER kind, in sRGB, capped
+/// at `max_edge`: a camera RAW through [`render_to_image_in`] (the export's
+/// RAW develop), a baked file — a JPEG, a PNG, a pixel master — through
+/// [`render_baked_to_image`] in the frame its marker says, the export's baked
+/// arm. It lives here, beside both, because every caller that wants "the
+/// photo as this recipe develops it" — the AI edit's judged renders
+/// (`pipeline::edit::EditTools::production`), the fit's terminal reading,
+/// the workshop's planner picture — must not care which kind it was handed;
+/// `render_to_image_in` alone reads RAWs only, and its judged loop on a JPEG
+/// never sent its check (2026-11-28).
+pub fn render_any(path: &Path, recipe: &EditRecipe, max_edge: Option<u32>, sink: &dyn crate::diag::Sink) -> Result<DynamicImage> {
+    if crate::decode::is_raw(path) {
+        return render_to_image_in(path, recipe, None, max_edge, ExportColorSpace::Srgb, sink);
+    }
+    let frame = SourceFrame::of(path)?;
+    frame.check(recipe)?;
+    // baked-by-construction: `is_raw` returned above, so this is a baked file.
+    let img = crate::decode::load_image_for_develop(path)?;
+    render_baked_to_image(&img, recipe, None, max_edge, frame.baked(), frame.colour_nr_in_pixels(), &crate::diag::Diag::about(sink, path))
+}
+
 /// [`render_to_image`] with a chosen WORKING space. `Srgb` is the exact
 /// historical pipeline (rawler's own calibrated develop, byte-identical) for
 /// every 2×2 Bayer CFA — since v0.34.0 a non-2×2 RGB CFA takes the

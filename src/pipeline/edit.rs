@@ -76,16 +76,12 @@ impl<'a> EditTools<'a> {
             subject: Box::new(move |frame| mask_of(&crate::segment::SegmentOpts::from_config(cfg, "subject"), frame, "subject")),
             reference: Box::new(super::reference_preview),
             masks: Box::new(move |raw, recipe| super::resolve_develop_masks(cfg, raw, raw, recipe).warning()),
+            // A RAW or a baked photo alike (`render::render_any`): the
+            // judged loop's pictures of a JPEG were refused by the RAW-only
+            // render, so its check was never sent.
             render: Box::new(move |raw, recipe| {
                 let _permit = crate::decode::DecodePermit::acquire();
-                crate::render::render_to_image_in(
-                    raw,
-                    recipe,
-                    None,
-                    Some(super::ADVISOR_PREVIEW_EDGE),
-                    crate::render::ExportColorSpace::Srgb,
-                    sink,
-                )
+                crate::render::render_any(raw, recipe, Some(super::ADVISOR_PREVIEW_EDGE), sink)
             }),
             dump: crate::config::live_env_os("AUTOSHADE_EDIT_DUMP").map(std::path::PathBuf::from),
         }
