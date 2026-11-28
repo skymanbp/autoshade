@@ -594,7 +594,6 @@
         ];
         let mut lines: Vec<(String, String)> = notes.iter().map(|n| (ws_pair_note(Lang::En, n), ws_pair_note(Lang::Zh, n))).collect();
         let refusals = [
-            wsp::Refusal::not_built("align"),
             wsp::Refusal::OtherNotOnBench { other: "C".into() },
             wsp::Refusal::OtherIsCanvas { other: "A".into() },
             wsp::Refusal::NoBox,

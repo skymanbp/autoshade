@@ -78,12 +78,12 @@ fn edit_tools() -> crate::pipeline::edit::EditTools<'static> {
     }
 }
 
-/// Two-photo tools that answer nothing: every block refuses as unbuilt,
+/// Two-photo tools that answer nothing: every block refuses as unreadable,
 /// every stack is compatible, and a bench photo's picture is the frame.
 pub(super) fn pair_tools() -> super::run::pair::PairTools<'static> {
     super::run::pair::PairTools {
-        measure: Box::new(|_| Err(crate::pair::Refusal::not_built("align").into())),
-        composite: Box::new(|_| Err(crate::pair::Refusal::not_built("composite").into())),
+        measure: Box::new(|_| Err(crate::pair::Refusal::Unreadable { photo: "B".into(), why: "no two-photo tools in this test".into() }.into())),
+        composite: Box::new(|_| Err(crate::pair::Refusal::Unreadable { photo: "B".into(), why: "no two-photo tools in this test".into() }.into())),
         stack_check: Box::new(|_, _, _| Ok(())),
         picture: Box::new(|_| {
             let mut out = Vec::new();

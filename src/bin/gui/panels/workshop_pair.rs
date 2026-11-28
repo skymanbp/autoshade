@@ -190,7 +190,6 @@ fn fits_words(lang: Lang, align: &AlignReport) -> String {
 pub(crate) fn refusal_words(lang: Lang, r: &Refusal) -> String {
     let area = |a: &Area| area_words(lang, a.name());
     match r {
-        Refusal::NotBuilt { .. } => tr(lang, "this two-photo tool is not built yet").into(),
         Refusal::OtherNotOnBench { other } => trf(lang, "photo {other} is not on the bench", &[("other", other)]),
         Refusal::OtherIsCanvas { other } => trf(lang, "photo {other} is the photo on the canvas itself", &[("other", other)]),
         Refusal::NoBox => tr(lang, "no box is drawn on the photo").into(),

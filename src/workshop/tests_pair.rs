@@ -255,21 +255,26 @@ fn the_bench_and_the_stack_preflight_refuse_before_anything_runs() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// With the production tools, measure runs the built align and check blocks
-/// on the synthetic pair, and composite (still a stand-in) fails as a clean
-/// step with the block's own sentence. Catches: a panic, or an error that
-/// hides which block is missing.
+/// With the production tools, measure and composite run the built blocks on
+/// the synthetic pair end to end: the composite lands as "Composite 1" on a
+/// fresh master, and the two input photos are unchanged. Catches: a block
+/// left unjoined, a panic, or a master written over an input.
 #[test]
-fn the_stand_in_blocks_fail_a_pair_step_cleanly() {
-    let (dir, a, b) = synthetic("stand-in");
+fn the_production_blocks_run_a_pair_step_end_to_end() {
+    let (dir, a, b) = synthetic("production");
+    let hash = |p: &std::path::Path| std::fs::read(p).unwrap();
+    let (ha, hb) = (hash(&a), hash(&b));
     let cfg = stub_cfg("http://127.0.0.1:1");
     let tl = Tools { pair: PairTools::production(&cfg, crate::diag::silent()), ..tools() };
-    let mut s = Session::with(&a, vec![b], EditRecipe::default());
+    let mut s = Session::with(&a, vec![b.clone()], EditRecipe::default());
     let o = s.execute(&cfg, &tl, &Step::Measure { other: "B".into(), areas: vec![Area::All] });
     assert!(o.ok && english(&o.note).starts_with("Measured photo B"), "{}", english(&o.note));
     let o = s.execute(&cfg, &tl, &Step::Composite { other: "B".into(), area: Area::All, light: true, grain: true, dehaze: true });
-    assert!(!o.ok && english(&o.note) == "That did not work: the composite block is not built yet.", "{}", english(&o.note));
-    assert_eq!(s.cards.len(), 1, "no card");
+    assert!(o.ok && o.new_card.as_deref() == Some("Composite 1"), "{}", english(&o.note));
+    let master = s.cards[1].origin.clone().expect("the composite's master");
+    assert!(master.is_file() && master != a && master != b);
+    assert!(hash(&a) == ha && hash(&b) == hb, "the inputs are unchanged");
+    let _ = std::fs::remove_file(master);
     let _ = std::fs::remove_dir_all(dir);
 }
 

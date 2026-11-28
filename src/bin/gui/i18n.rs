@@ -3411,8 +3411,6 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         "{area}只有轮廓对得上{off}"),
     ("{area} does not line up",
         "{area}对不上"),
-    ("this two-photo tool is not built yet",
-        "这项两张照片的功能还没做好"),
     ("photo {other} is not on the bench",
         "台面上没有照片 {other}"),
     ("photo {other} is the photo on the canvas itself",

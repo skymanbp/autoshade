@@ -214,22 +214,9 @@ fn pair_measure_facts_stay_under_600_bytes() {
     assert!(nan.facts("B", &check)["regions"][0]["err"].is_null());
 }
 
-/// Every stand-in refuses with its block's name, and refusals and reports
-/// serialise as the workshop reads them. (`align` and `check` are built:
-/// their own tests are in `tests_align`.)
+/// Refusals and caveats serialise as the workshop reads them.
 #[test]
-fn pair_unbuilt_blocks_refuse_not_built() {
-    let fx = fixture();
-    let masks = Masks { w: fx.pair.a.w, h: fx.pair.a.h, ..Masks::default() };
-    let p = Params::default();
-    assert_eq!(composite(&fx.pair, &masks, &p).unwrap_err(), Refusal::not_built("composite"));
-    let aligned = Aligned { b_on_a: fx.pair.a.clone(), covered: Vec::new(), residual_px: Vec::new() };
-    let work = Work { picture: fx.pair.a.clone(), placed: SoftMask { w: 0, h: 0, v: Vec::new() } };
-    assert_eq!(replace(&fx.pair, &aligned, &masks, &p).unwrap_err(), Refusal::not_built("replace"));
-    assert_eq!(match_light(&fx.pair, &work, &masks, &p).unwrap_err(), Refusal::not_built("light"));
-    assert_eq!(match_grain(&fx.pair, &work, &masks, &p).unwrap_err(), Refusal::not_built("grain"));
-    assert_eq!(dehaze(&fx.pair, &work, &masks, &p).unwrap_err(), Refusal::not_built("dehaze"));
-
+fn pair_refusals_and_caveats_serialise() {
     let json = serde_json::to_string(&Refusal::TooSmall { area: Area::Box, share: 0.005 }).unwrap();
     assert_eq!(json, r#"{"refused":"too_small","area":"box","share":0.005}"#);
     assert!(Refusal::NoBox.why().contains("box"));

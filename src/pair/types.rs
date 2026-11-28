@@ -244,9 +244,6 @@ pub struct CompositeReport {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
 #[serde(tag = "refused", rename_all = "snake_case")]
 pub enum Refusal {
-    /// The block's body is not written yet.
-    #[error("the {block} block is not built yet")]
-    NotBuilt { block: String },
     /// The photo named as the other one is not on the bench.
     #[error("photo {other} is not on the bench")]
     OtherNotOnBench { other: String },
@@ -289,11 +286,6 @@ impl Refusal {
     /// The refusal in one English sentence.
     pub fn why(&self) -> String {
         self.to_string()
-    }
-
-    /// [`Refusal::NotBuilt`] for `block`.
-    pub fn not_built(block: &str) -> Self {
-        Refusal::NotBuilt { block: block.to_string() }
     }
 }
 
