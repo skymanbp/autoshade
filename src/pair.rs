@@ -35,10 +35,14 @@ pub mod types;
 pub use types::*;
 pub use unbuilt::*;
 
+mod dehaze;
 mod grain;
+mod light;
 mod pixel;
 mod replace;
+pub use dehaze::dehaze;
 pub use grain::match_grain;
+pub use light::match_light;
 pub use replace::replace;
 
 /// The blocks' signatures, each with a body that refuses
