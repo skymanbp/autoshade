@@ -93,6 +93,8 @@ impl AnalysisRole {
         effort: Option<&str>,
         missing: &str,
     ) -> Result<String, AdvisorError> {
+        // No call starts once a cancel in scope is raised (`spend`).
+        super::spend::check()?;
         match &self.route {
             Route::Api { key, base, family, model } => {
                 super::post_vision(base, key, model, req, budget_secs, effort, *family, missing)

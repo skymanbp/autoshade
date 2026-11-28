@@ -25,6 +25,9 @@ mod judge;
 pub mod look;
 pub mod edits;
 pub mod controls_text;
+// What every model request spends and how it is stopped: the send-point
+// ledger and the cancel flag.
+pub mod spend;
 mod openai;
 // The look statement call: the finished appearance of each area, stated in CIELAB numbers.
 // The prompt-injection fence, re-exported: `library-search` prints the SAME
@@ -292,6 +295,10 @@ pub enum AdvisorError {
     ModelFailure(String),
     #[error("advisor '{0}' does not serve this role")]
     Unsupported(&'static str),
+    /// The caller's [`spend::Cancel`] was raised: no request was started, or
+    /// the running `claude` child was killed.
+    #[error("stopped: the request was cancelled")]
+    Cancelled,
 }
 
 /// Everything besides the image, its metadata and its histogram that shapes
@@ -1452,6 +1459,10 @@ pub(crate) fn post_ai_json_with(
         } else {
             post_with_timeout(url, std::time::Duration::from_secs(budget_secs))
         };
+        // The send point of the analysis role's HTTP route: checked against
+        // a cancel in scope, and counted, on every attempt it posts.
+        spend::check()?;
+        spend::record(spend::Role::Analysis);
         let started = std::time::Instant::now();
         let resp = req
             .set("Authorization", &format!("Bearer {key}"))

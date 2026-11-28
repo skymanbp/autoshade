@@ -580,6 +580,30 @@ enum Command {
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
+    /// The AI workshop on one photograph, headless: each --say is one
+    /// message to the workshop's planner (one analysis-model call, more only
+    /// when a step fails, at most three per message). The steps it asks for
+    /// run with the same functions as the other subcommands; the develop is
+    /// written to the store only by a save step, new masters and exports go
+    /// to ./out. Steps that spend a paid call, are slow or make a new master
+    /// are listed and NOT run without --yes. Prints what was said, the steps,
+    /// how each ended, and the requests sent.
+    Workshop {
+        /// The photograph (RAW or baked image); it is A on the bench.
+        photo: PathBuf,
+        /// One message to the workshop; repeat for a conversation.
+        #[arg(long = "say", required = true)]
+        says: Vec<String>,
+        /// Another photograph in play (B, C, … in order), e.g. for a stack.
+        #[arg(long)]
+        bench: Vec<PathBuf>,
+        /// The box on the frame a fill or a heal works on, as left,top,right,bottom fractions 0..1.
+        #[arg(long = "box", value_parser = parse_region)]
+        region: Option<autoshade::workshop::Region>,
+        /// Also run the steps that wait for a confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Start the local web UI (open the printed URL in a browser).
     Serve {
         /// Photo folder to browse, scanned recursively for the shared 24 RAW and 8 baked extensions.
@@ -694,6 +718,12 @@ fn main() -> Result<()> {
         }
         Command::Heal { src, mask, no_auto, full_res, out } => heal_cmd(&src, mask, no_auto, full_res, out),
         Command::Serve { dir, port } => serve::serve(&dir, port),
+        Command::Workshop { photo, says, bench, region, yes } => {
+            let cfg = Config::load();
+            let tools = autoshade::workshop::run::Tools::production(&cfg, autoshade::diag::stderr());
+            let args = autoshade::workshop::run::Args { photo: &photo, says: &says, bench: &bench, yes, region };
+            autoshade::workshop::run::cli(&cfg, &tools, &args, &mut std::io::stdout())
+        }
         Command::RecipeSchema => {
             let template = EditRecipe::default();
             println!("{}", serde_json::to_string_pretty(&template)?);
@@ -925,6 +955,14 @@ fn unit_interval(s: &str) -> Result<f32, String> {
 }
 
 /// clap value parser for `--guide`: the library's own spelling.
+/// `--box l,t,r,b`: four fractions 0..1 of the displayed frame.
+fn parse_region(s: &str) -> Result<autoshade::workshop::Region, String> {
+    let v: Vec<f32> = s.split(',').map(|p| p.trim().parse::<f32>()).collect::<Result<_, _>>().map_err(|e| format!("{e}"))?;
+    let [left, top, right, bottom] = v[..] else { return Err("expected left,top,right,bottom".into()) };
+    let r = autoshade::workshop::Region { left, top, right, bottom };
+    if r.valid() { Ok(r) } else { Err("the box must lie inside the frame, 0..1, with right > left and bottom > top".into()) }
+}
+
 fn parse_guide(s: &str) -> Result<pipeline::Guide, String> {
     pipeline::Guide::parse(s).map_err(|e| e.to_string())
 }
@@ -2556,6 +2594,26 @@ fn sparkline(bins: &[u32]) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// `workshop` takes its messages, its bench and its box, refuses a run
+    /// without a message and a box off the frame. Catches: a flag renamed
+    /// away from the contract's spelling (`--say`, `--bench`, `--yes`), or a
+    /// bad box reaching the executor.
+    #[test]
+    fn the_workshop_command_parses_its_contract_flags() {
+        use clap::Parser;
+        let parsed = super::Cli::try_parse_from([
+            "autoshade", "workshop", "p.png", "--say", "warmer", "--say", "now export", "--bench", "b.png", "--box", "0.1,0.2,0.6,0.9", "--yes",
+        ])
+        .expect("the contract's flags parse");
+        let super::Command::Workshop { says, bench, region, yes, .. } = parsed.command else { panic!("not the workshop command") };
+        assert_eq!(says, ["warmer", "now export"]);
+        assert_eq!(bench.len(), 1);
+        assert!(yes);
+        assert_eq!(region.map(|r| (r.left, r.bottom)), Some((0.1, 0.9)));
+        assert!(super::Cli::try_parse_from(["autoshade", "workshop", "p.png"]).is_err(), "no --say");
+        assert!(super::Cli::try_parse_from(["autoshade", "workshop", "p.png", "--say", "x", "--box", "0.5,0.5,0.4,0.9"]).is_err(), "a box turned inside out");
+    }
 
     /// A keyless, endpoint-less Config — the shape the preflight tests and the
     /// flag-resolution test both need (no key, so nothing here can reach a
