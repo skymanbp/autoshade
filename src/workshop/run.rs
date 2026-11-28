@@ -65,21 +65,11 @@ impl<'a> Tools<'a> {
     }
 }
 
-/// `recipe` rendered from `source` at the advisor's edge: a RAW as the export
-/// develops it, a baked file (a JPEG, a PNG, a master) as the export renders
-/// one (`render::render_baked_to_image`) — `render_to_image_in` reads RAWs
-/// only, and the planner's picture of a JPEG could not be made at all.
+/// `recipe` rendered from `source` at the advisor's edge, a RAW or a baked
+/// file alike (`render::render_any`, the AI edit's own render).
 fn frame_of(source: &Path, recipe: &EditRecipe, sink: &dyn crate::diag::Sink) -> Result<image::DynamicImage> {
-    let edge = Some(crate::pipeline::ADVISOR_PREVIEW_EDGE);
     let _permit = crate::decode::DecodePermit::acquire();
-    if crate::decode::is_raw(source) {
-        return crate::render::render_to_image_in(source, recipe, None, edge, crate::render::ExportColorSpace::Srgb, sink);
-    }
-    let frame = crate::render::SourceFrame::of(source)?;
-    frame.check(recipe)?;
-    // baked-by-construction: `is_raw` returned above, so this is a baked file.
-    let img = crate::decode::load_image_for_develop(source)?;
-    crate::render::render_baked_to_image(&img, recipe, None, edge, frame.baked(), frame.colour_nr_in_pixels(), &crate::diag::Diag::about(sink, source))
+    crate::render::render_any(source, recipe, Some(crate::pipeline::ADVISOR_PREVIEW_EDGE), sink)
 }
 
 fn jpeg(img: &image::DynamicImage) -> Result<Vec<u8>> {
