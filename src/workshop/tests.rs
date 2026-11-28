@@ -346,7 +346,7 @@ fn a_cancel_before_or_between_calls_starts_no_further_request() {
     cancel.cancel();
     let mut s = Session::with(&png, Vec::new(), EditRecipe::default());
     let t = s.turn(&stub_cfg(&url), &tools(), "anything", false, &cancel);
-    join_stub(handle);
+    drop(handle);
     assert!(t.stopped);
     assert_eq!((seen.lock().unwrap().len(), t.spend.total()), (0, 0));
 

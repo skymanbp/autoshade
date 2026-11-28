@@ -38,13 +38,16 @@ pub struct Card {
     pub generated: bool,
 }
 
+type FrameFn<'a> = Box<dyn Fn(&Path, &EditRecipe) -> Result<Vec<u8>> + 'a>;
+type StartFn<'a> = Box<dyn Fn(&Path) -> Result<EditRecipe> + 'a>;
+
 /// What the executor reaches the outside through, so the tests drive it
 /// with fakes.
 pub struct Tools<'a> {
     /// A JPEG of `recipe` rendered from `source` at the advisor's edge.
-    pub frame: Box<dyn Fn(&Path, &EditRecipe) -> Result<Vec<u8>> + 'a>,
+    pub frame: FrameFn<'a>,
     /// The photograph's initial develop (what `reset` returns to).
-    pub start: Box<dyn Fn(&Path) -> Result<EditRecipe> + 'a>,
+    pub start: StartFn<'a>,
     /// The AI edit's own tools (`adjust`).
     pub edit: EditTools<'a>,
     pub sink: &'a dyn crate::diag::Sink,
