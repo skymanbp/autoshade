@@ -122,7 +122,7 @@ pub(crate) fn controls_side_panel<R>(
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
     let range = CONTROLS_W_MIN..=controls_w_max(&ctx.style());
-    drag_owned_panel(ctx, CONTROLS_ID, CONTROLS_W_DEFAULT, range, add_contents)
+    drag_owned_panel(ctx, egui::panel::Side::Left, CONTROLS_ID, CONTROLS_W_DEFAULT, range, add_contents)
 }
 
 /// Show the library panel — the left-most one — with its width owned by the
@@ -136,8 +136,42 @@ pub(crate) fn library_side_panel<R>(
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
     let range = LIBRARY_W_MIN..=library_w_max(&ctx.style());
-    drag_owned_panel(ctx, LIBRARY_ID, LIBRARY_W_DEFAULT, range, add_contents)
+    drag_owned_panel(ctx, egui::panel::Side::Left, LIBRARY_ID, LIBRARY_W_DEFAULT, range, add_contents)
 }
+
+/// The Workshop's bench — the left-most column there, in place of the
+/// library (`panels/workshop.rs`): its width owned by the drag alone, like
+/// the library's.
+pub(crate) fn bench_side_panel<R>(
+    ctx: &egui::Context,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    drag_owned_panel(ctx, egui::panel::Side::Left, BENCH_ID, BENCH_W_MIN, BENCH_W_MIN..=BENCH_W_MAX, add_contents)
+}
+
+/// The Workshop's chat — the right-most column, the full height between the
+/// toolbar and the status bar (`panels/workshop.rs`): its width owned by the
+/// drag alone, like the other side panels.
+pub(crate) fn chat_side_panel<R>(
+    ctx: &egui::Context,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    drag_owned_panel(ctx, egui::panel::Side::Right, CHAT_ID, CHAT_W_DEFAULT, CHAT_W_MIN..=CHAT_W_MAX, add_contents)
+}
+
+/// The ids the Workshop's two panels store their widths under.
+pub(crate) const BENCH_ID: &str = "workshop-bench";
+pub(crate) const CHAT_ID: &str = "workshop-chat";
+/// The bench's range: a letter, a file name and its ✕ at the narrowest; at
+/// most the library's own default width and a half.
+pub(crate) const BENCH_W_MIN: f32 = 180.0;
+pub(crate) const BENCH_W_MAX: f32 = 360.0;
+/// The chat's range: at 980 px (the window minimum) the bench at its
+/// narrowest and the chat at its default leave the canvas 460 px; the widest
+/// keeps a line of text short enough to read.
+pub(crate) const CHAT_W_DEFAULT: f32 = 340.0;
+pub(crate) const CHAT_W_MIN: f32 = 300.0;
+pub(crate) const CHAT_W_MAX: f32 = 560.0;
 
 #[cfg(test)]
 thread_local! {
@@ -156,7 +190,7 @@ pub(crate) fn laid_column(id: &str) -> Option<(egui::Rect, egui::Rect)> {
     LAID.with_borrow(|l| l.iter().find(|(i, ..)| *i == id).map(|(_, given, covered)| (*given, *covered)))
 }
 
-/// A left side panel whose width only the user's drag sets.
+/// A side panel whose width only the user's drag sets.
 ///
 /// The width the panel is laid at this frame is egui's own computation —
 /// last frame's stored width, or the pointer while the edge is dragged, then
@@ -169,13 +203,14 @@ pub(crate) fn laid_column(id: &str) -> Option<(egui::Rect, egui::Rect)> {
 /// laid rect already) and moves nothing outside it.
 fn drag_owned_panel<R>(
     ctx: &egui::Context,
+    side: egui::panel::Side,
     id: &str,
     default: f32,
     range: std::ops::RangeInclusive<f32>,
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
     let id = egui::Id::new(id);
-    egui::SidePanel::left(id).default_width(default).width_range(range).show(ctx, |ui| {
+    egui::SidePanel::new(side, id).default_width(default).width_range(range).show(ctx, |ui| {
         let given = ui.max_rect();
         let mut column = ui.new_child(egui::UiBuilder::new().id_salt("column").max_rect(given).layout(*ui.layout()));
         let out = add_contents(&mut column);
