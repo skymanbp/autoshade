@@ -4,7 +4,6 @@
 //! unrelated and a clean patch, and the check's map against the injected
 //! disagreement.
 
-use super::align::{align_detailed, AlignDetail, AlignFailure, AlignRefusal};
 use super::fixtures::{generate, Camera, Spec, SyntheticPair};
 use super::*;
 
@@ -53,8 +52,11 @@ fn ground_error(fx: &SyntheticPair, d: &AlignDetail) -> (f64, f64, usize) {
     (q(0.5), q(0.9), e.len())
 }
 
-fn run(fx: &SyntheticPair, areas: &[Area], region: Option<Rect>) -> Result<(Aligned, AlignReport, AlignDetail), AlignFailure> {
-    align_detailed(&fx.pair, &masks(fx, areas, region), &params(areas))
+fn run(fx: &SyntheticPair, areas: &[Area], region: Option<Rect>) -> Result<(Aligned, AlignReport, AlignDetail), Refusal> {
+    align(&fx.pair, &masks(fx, areas, region), &params(areas)).map(|(a, r)| {
+        let d = r.detail.clone();
+        (a, r, d)
+    })
 }
 
 /// The default pair (a similarity, no focal lengths: the planar form) at
@@ -143,7 +145,7 @@ fn pair_align_a_focal_prior_off_by_ten_percent_reaches_the_same_solution() {
 /// one fires first is the contract's order: edge, similarity, uniqueness),
 /// and a pair whose best fit
 /// lies past the searched scale (a prior half the truth's focal length off)
-/// is refused on the edge; both map onto the sky's border for the workshop.
+/// is refused on the edge; each refusal is its own kind, with its numbers.
 #[test]
 fn pair_align_refuses_an_unrelated_pair_and_an_optimum_on_the_edge() {
     let fx = generate(&camera_spec(1.0));
@@ -156,20 +158,23 @@ fn pair_align_refuses_an_unrelated_pair_and_an_optimum_on_the_edge() {
     let e = run(&unrelated, &[Area::Ground], None).expect_err("an unrelated pair");
     eprintln!("unrelated: {e:?}");
     assert!(
-        matches!(e, AlignFailure::Refused(AlignRefusal::OutlineDissimilar { .. } | AlignRefusal::NotUnique { .. } | AlignRefusal::SearchEdge { .. })),
+        matches!(e, Refusal::SkylinesUnlike { .. } | Refusal::SkylineAmbiguous { .. } | Refusal::SearchEdge { .. }),
         "refused for its outline, got {e:?}"
     );
-    assert_eq!(e.refusal(), Refusal::NoBorder { area: Area::Sky });
+    assert!(e.why().contains("skyline"), "{}", e.why());
 
     let mut edge = fx.clone();
     edge.pair.optics[1].focal_mm = edge.pair.optics[1].focal_mm.map(|v| v / 1.6);
     let e = run(&edge, &[Area::Ground], None).expect_err("a scale past the grid");
     eprintln!("edge: {e:?}");
+    // Which edge the grid optimum lands on depends on the scene: the scale
+    // a prior 1.6 off needs is past the grid, and the best placement left is
+    // on an edge of the scale or of the turns.
     match &e {
-        AlignFailure::Refused(AlignRefusal::SearchEdge { params, .. }) => assert!(params.contains(&"scale".to_string()), "{params:?}"),
+        Refusal::SearchEdge { params, .. } => assert!(!params.is_empty() && params.iter().all(|p| ["scale", "tilt", "roll"].contains(&p.as_str())), "{params:?}"),
         other => panic!("refused on the edge, got {other:?}"),
     }
-    assert!(e.refusal().why().contains("border"));
+    assert!(e.why().contains("edge of what was tried"), "{}", e.why());
 }
 
 /// The parallax patch is `Outline` (its content agrees, 6 px over), the
@@ -226,6 +231,98 @@ fn pair_check_maps_the_injected_disagreement() {
     assert!(facts.len() < 600, "{} bytes", facts.len());
 }
 
+/// `frame` averaged 2 × 2 (the last odd row or column dropped).
+fn halve(f: &Frame) -> Frame {
+    let (w, h) = (f.w / 2, f.h / 2);
+    let px = (0..w * h)
+        .map(|i| {
+            let (x, y) = (2 * (i % w), 2 * (i / w));
+            let p = |dx: usize, dy: usize| f.px[(y + dy) * f.w + x + dx];
+            std::array::from_fn(|c| (p(0, 0)[c] + p(1, 0)[c] + p(0, 1)[c] + p(1, 1)[c]) / 4.0)
+        })
+        .collect();
+    Frame { px, w, h, baked: None }
+}
+
+/// One pair measured at two working sizes — as made (960 px wide) and
+/// averaged to half — states the same tiers and, in full-resolution px of
+/// A, the same numbers: each area's error, the scale, the parallax's shift
+/// (12 px at full size), and the skyline's spread. Catches: a px number
+/// reported in the working copy's px (it would come out halved).
+#[test]
+fn pair_align_reports_full_resolution_px_at_any_working_size() {
+    let spec = Spec {
+        size_a: (960, 640),
+        size_b: (1000, 720),
+        transform: super::fixtures::Similarity { scale: 1.1, rotation_deg: 2.0, shift: [24.0, -16.0] },
+        parallax_shift: [12.0, 0.0],
+        ..Spec::default()
+    };
+    let big = generate(&spec);
+    let areas = [Area::Sky, Area::Ground];
+    let full = masks(&big, &areas, None);
+    let mut half = big.pair.clone();
+    (half.a, half.b, half.full_scale) = (halve(&big.pair.a), halve(&big.pair.b), [2.0, 2.0]);
+    let sky = |m: &SoftMask| SoftMask { w: m.w / 2, h: m.h / 2, v: halve(&Frame { px: m.v.iter().map(|&v| [v; 3]).collect(), w: m.w, h: m.h, baked: None }).px.iter().map(|p| p[0]).collect() };
+    let halved = Masks { w: half.a.w, h: half.a.h, sky: full.sky.as_ref().map(sky), subject: None, region: None };
+    let p = params(&areas);
+    let run = |pair: &PairFrames, m: &Masks| {
+        let (aligned, rep) = align(pair, m, &p).expect("aligns");
+        let (_, check) = check(pair, &aligned, m, &p).expect("checks");
+        (rep, check)
+    };
+    let (ra, ca) = run(&big.pair, &full);
+    let (rb, cb) = run(&half, &halved);
+    for (r, c, name) in [(&ra, &ca, "full"), (&rb, &cb, "half")] {
+        let fits: Vec<String> = r.regions.iter().map(|f| format!("{:?} {:?} err {:.3} p90 {:.3}", f.area, f.tier, f.err_px, f.p90_px)).collect();
+        eprintln!("{name}: scale {:.4} rot {:.3} full_scale {}; {}; skyline {:?}; disagree {:?}", r.scale, r.rotation_deg, r.full_scale, fits.join("; "), r.detail.skyline_remeasured, c.disagree);
+    }
+    assert_eq!((ra.full_scale, rb.full_scale), (1.0, 2.0));
+    for (fa, fb) in ra.regions.iter().zip(&rb.regions) {
+        assert_eq!(fa.tier, fb.tier, "{:?} is one tier at both sizes", fa.area);
+        assert!((fa.err_px - fb.err_px).abs() <= 0.5, "{:?}: err {} against {} full-resolution px", fa.area, fa.err_px, fb.err_px);
+    }
+    assert!((ra.scale - rb.scale).abs() < 0.005 && (ra.rotation_deg - rb.rotation_deg).abs() < 0.1, "{} / {}", ra.scale, rb.scale);
+    let geo = |c: &CheckReport| c.disagree.iter().find(|d| d.area == Area::Ground && d.kind == DisagreeKind::Geometry).map(|d| d.px).expect("the parallax");
+    let (ga, gb) = (geo(&ca), geo(&cb));
+    assert!((ga - 12.0).abs() < 4.0 && (gb - 12.0).abs() < 4.0, "the parallax's shift {ga} / {gb} full-resolution px, 12 made");
+    let (sa, sb) = (ra.detail.skyline_remeasured.median, rb.detail.skyline_remeasured.median);
+    assert!((sa - sb).abs() <= 0.5, "skyline median {sa} / {sb}");
+}
+
+/// The map and the check cover only what was asked: measuring the sky
+/// marks nothing in the unrelated patch deep in the ground and names no
+/// ground disagreement, while measuring the ground marks the patch as
+/// different content; where B does not reach, the asked-for area is marked
+/// as outside it, and nothing far from it is.
+#[test]
+fn pair_check_marks_only_the_areas_asked_for() {
+    let fx = generate(&Spec::default());
+    let t = &fx.truth;
+    let run = |areas: &[Area]| {
+        let m = masks(&fx, areas, None);
+        let (aligned, _) = align(&fx.pair, &m, &params(areas)).expect("aligns");
+        let (map, report) = check(&fx.pair, &aligned, &m, &params(areas)).expect("checks");
+        (map, report)
+    };
+    let in_patch: Vec<usize> = (0..t.unrelated_a.v.len()).filter(|&k| t.unrelated_a.v[k] > 0.0 && t.covered_a[k]).collect();
+    let (sky_map, sky_report) = run(&[Area::Sky]);
+    let (ground_map, ground_report) = run(&[Area::Ground]);
+    let marked = |map: &Map| in_patch.iter().filter(|&&k| map.kind[k].is_some()).count();
+    let deep_ground: Vec<usize> = (0..t.sky_a.v.len()).filter(|&k| t.sky_a.v[k] == 0.0 && k / t.spec.size_a.0 > t.spec.size_a.1 * 7 / 10).collect();
+    let deep_sky: Vec<usize> = (0..t.sky_a.v.len()).filter(|&k| t.sky_a.v[k] == 1.0 && k / t.spec.size_a.0 < t.spec.size_a.1 / 5).collect();
+    eprintln!("sky asked: {} of {} patch px marked, {:?}; ground asked: {} marked, {:?}", marked(&sky_map), in_patch.len(), sky_report.disagree, marked(&ground_map), ground_report.disagree);
+    assert_eq!(marked(&sky_map), 0, "the sky's measure marks nothing in the ground");
+    assert!(sky_report.disagree.iter().all(|d| d.area == Area::Sky));
+    assert!(!deep_sky.is_empty() && !deep_ground.is_empty());
+    assert!(deep_sky.iter().all(|&k| ground_map.kind[k].is_none() && !ground_map.outside[k]), "the ground's measure marks nothing high in the sky");
+    assert!(deep_ground.iter().all(|&k| !sky_map.outside[k] && sky_map.kind[k].is_none()), "the sky's measure marks nothing low in the ground");
+    assert!(marked(&ground_map) * 2 > in_patch.len(), "the ground's measure marks the patch");
+    let outside_ground = (0..t.covered_a.len()).filter(|&k| !t.covered_a[k] && t.sky_a.v[k] == 0.0).count();
+    let marked_outside = ground_map.outside.iter().filter(|&&o| o).count();
+    assert!(outside_ground > 0 && marked_outside >= outside_ground * 9 / 10, "the ground B misses is marked: {marked_outside} of {outside_ground}");
+}
+
 /// A real pair, by hand: `PAIR_A` and `PAIR_B` name the two photos (A the
 /// canvas photo); both are read at the measure's working edge through A's
 /// base part, aligned over the whole frame (no segmenter: the Otsu sky) and
@@ -241,10 +338,10 @@ fn pair_align_a_real_pair_by_hand() {
     let masks = Masks { w: frames.a.w, h: frames.a.h, ..Masks::default() };
     let p = params(&[Area::All]);
     let t0 = std::time::Instant::now();
-    match align_detailed(&frames, &masks, &p) {
-        Ok((aligned, report, d)) => {
+    match align(&frames, &masks, &p) {
+        Ok((aligned, report)) => {
             let (_, check) = check(&frames, &aligned, &masks, &p).expect("checks");
-            println!("PAIR-DETAIL {}", serde_json::json!({"optics": format!("{:?}", frames.optics), "report": report, "check": check, "detail": d, "seconds": t0.elapsed().as_secs_f32()}));
+            println!("PAIR-DETAIL {}", serde_json::json!({"optics": format!("{:?}", frames.optics), "report": report, "check": check, "seconds": t0.elapsed().as_secs_f32()}));
         }
         Err(e) => println!("PAIR-REFUSED {e:?} after {:.1} s", t0.elapsed().as_secs_f32()),
     }

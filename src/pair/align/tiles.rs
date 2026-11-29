@@ -17,7 +17,7 @@ use rayon::prelude::*;
 
 use super::img::{bandpass, Plane};
 use super::model::{eig_sym, pinv_sym, solve, Kind, Model};
-use super::report::{LevelLog, Spread};
+use crate::pair::{LevelLog, Spread};
 
 /// One refinement stage: a bin of the working copy, and a tile size and a
 /// search radius in that bin's px.

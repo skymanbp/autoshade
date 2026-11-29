@@ -23,7 +23,8 @@ fn pair_replace_keeps_a_bytes_outside_the_region() {
     let r = Rect { left: 0.2, top: 0.5, right: 0.7, bottom: 0.9 };
     let masks = masks_truth(&fx, Some(r));
     for area in [Area::Ground, Area::Sky, Area::Box, Area::All] {
-        let (work, rep, det, fill) = replace_detail(&fx.pair, &aligned, &masks, &params(area, false, false, false)).unwrap();
+        let (work, rep, fill) = replace_detail(&fx.pair, &aligned, &masks, &params(area, false, false, false)).unwrap();
+        let det = rep.detail.clone();
         assert_eq!((work.picture.w, work.picture.h, work.picture.px.len()), (480, 320, 480 * 320), "{area:?}");
         let n = differ_outside(&work, &fx.pair.a, &fill, &aligned.covered);
         let outside = (0..work.placed.v.len()).filter(|&k| work.placed.v[k] <= 0.0 && !(aligned.covered[k] && fill.contains_key(&k))).count();
@@ -33,8 +34,8 @@ fn pair_replace_keeps_a_bytes_outside_the_region() {
     }
     let (align, check) = reports_truth(&fx, Tier::Outline);
     let p = params(Area::Ground, true, true, true);
-    let fill = replace_detail(&fx.pair, &aligned, &masks, &p).unwrap().3;
-    let (work, _, _) = super::composite::composite_aligned(&fx.pair, aligned.clone(), align, check, &masks, &p).unwrap();
+    let fill = replace_detail(&fx.pair, &aligned, &masks, &p).unwrap().2;
+    let (work, _) = super::composite::composite_aligned(&fx.pair, aligned.clone(), align, check, &masks, &p).unwrap();
     assert_eq!(differ_outside(&work, &fx.pair.a, &fill, &aligned.covered), 0, "after the whole chain");
 }
 
@@ -47,7 +48,8 @@ fn soft_de(pair: &PairFrames, aligned: &Aligned, masks: &Masks, rule: Unmix, sel
 /// [`soft_de`], over the soft pixels whose outside layer is A's own pixel
 /// only when `a_layer_only` (not in the fill band).
 fn soft_de_where(pair: &PairFrames, aligned: &Aligned, masks: &Masks, rule: Unmix, select: &dyn Fn(usize) -> bool, reference: &dyn Fn(usize, f32, [f32; 3]) -> [f32; 3], a_layer_only: bool) -> (f64, usize, ReplaceDetail) {
-    let (work, _, det, fill) = replace_with(pair, aligned, masks, &params(Area::Ground, false, false, false), rule).unwrap();
+    let (work, rep_, fill) = replace_with(pair, aligned, masks, &params(Area::Ground, false, false, false), rule).unwrap();
+    let det = rep_.detail.clone();
     let outside = Outside { a: &pair.a, fill };
     let (mut sum, mut n) = (0.0f64, 0);
     for k in 0..work.placed.v.len() {
@@ -76,7 +78,7 @@ fn edge_pair(w: usize, h: usize, share: &dyn Fn(usize, usize) -> f32, inside: &d
         }
     }
     let f = |px| Frame { px, w, h, baked: None };
-    let pair = PairFrames { a: f(a), b: f(b.clone()), optics: Default::default() };
+    let pair = PairFrames { a: f(a), b: f(b.clone()), optics: Default::default(), full_scale: [1.0; 2] };
     let aligned = Aligned { b_on_a: f(b), covered: vec![true; w * h], residual_px: vec![f32::NAN; w * h] };
     (pair, aligned, Masks { w, h, sky: Some(SoftMask { w, h, v: sky }), subject: None, region: None })
 }
@@ -198,8 +200,9 @@ fn pair_replace_fills_under_a_taller_silhouette_of_a() {
     let (a, b) = (f(frame(sky_a, ground_a, 0.0, 60)), f(frame(sky_b, ground_b, 8.0, 70)));
     let masks = Masks { w, h, sky: Some(SoftMask { w, h, v: (0..w * h).map(|k| share(k % w, k / w, 0.0)).collect() }), subject: None, region: None };
     let aligned = Aligned { b_on_a: b.clone(), covered: vec![true; w * h], residual_px: vec![f32::NAN; w * h] };
-    let pair = PairFrames { a, b, optics: Default::default() };
-    let (work, _, det, fill) = replace_detail(&pair, &aligned, &masks, &params(Area::Ground, false, false, false)).unwrap();
+    let pair = PairFrames { a, b, optics: Default::default(), full_scale: [1.0; 2] };
+    let (work, rep_, fill) = replace_detail(&pair, &aligned, &masks, &params(Area::Ground, false, false, false)).unwrap();
+    let det = rep_.detail.clone();
     println!("{det:?}");
     let between: Vec<usize> = (0..w * h).filter(|&k| (k % w) > 30 && (k % w) < w - 30 && (k / w) as f32 >= line(k % w) + 2.0 && (k / w) as f32 <= line(k % w) + 6.0).collect();
     let mean_de = |ks: &[usize], to: [f32; 3]| ks.iter().map(|&k| de76(lab(work.picture.px[k]), lab(to.map(linear_to_srgb))) as f64).sum::<f64>() / ks.len() as f64;
@@ -255,7 +258,7 @@ fn pair_light_leaves_out_as_own_lights() {
         }
     }
     let f = |px| Frame { px, w, h, baked: None };
-    let pair = PairFrames { a: f(a), b: f(b.clone()), optics: Default::default() };
+    let pair = PairFrames { a: f(a), b: f(b.clone()), optics: Default::default(), full_scale: [1.0; 2] };
     let masks = Masks { w, h, ..Masks::default() };
     let p = params(Area::All, true, false, false);
     // The applied gain around the town (a 280 × 220 px window, the lights'
@@ -277,7 +280,7 @@ fn pair_light_leaves_out_as_own_lights() {
     };
     let run = |mask: bool| {
         let mut work = Work { picture: f(b.clone()), placed: SoftMask { w, h, v: vec![1.0; w * h] } };
-        let (_, det) = match_light_in(&pair, &outside_of(&pair, &masks, &p), &mut work, &masks, &p, None, mask).unwrap();
+        let det = match_light_in(&pair, &outside_of(&pair, &masks, &p), &mut work, &masks, &p, None, mask).unwrap().detail;
         (town_err(&work), det)
     };
     let (on, det_on) = run(true);

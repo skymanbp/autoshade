@@ -23,7 +23,7 @@ use rayon::prelude::*;
 
 use super::img::{bandpass, lin, Plane};
 use super::model::Model;
-use super::report::LateralColour;
+use crate::pair::LateralColour;
 use super::tiles::{ncc_surface, shift_info};
 use crate::pair::Frame;
 

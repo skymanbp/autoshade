@@ -24,9 +24,8 @@
 //! The order is the prototype's: the dehaze comes before the light gain
 //! because the gain is fitted on haze-free values (and A's own haze light is
 //! added back with the haze that was removed); grain comes last so that no
-//! later stage rescales it. [`composite_detailed`] returns, beside the
-//! report, what each stage measured that the report has no field for
-//! ([`CompositeDetail`]).
+//! later stage rescales it. Every report carries what its block measured,
+//! so [`CompositeReport`] is everything each stage did.
 //!
 //! Each block's body lives in a file of its own (`align.rs`, `check.rs`,
 //! `replace.rs`, `light.rs`, `grain.rs`, `dehaze.rs`, `composite.rs`). The
@@ -50,14 +49,12 @@ pub use types::*;
 
 mod composite;
 mod dehaze;
-mod detail;
 mod edge;
 mod grain;
 mod light;
 mod pixel;
 mod replace;
-pub use composite::{composite, composite_detailed};
-pub use detail::{Border, Component, CompositeDetail, CvPoint, GrainDetail, HazeDetail, HazeOutcome, LightDetail, PlaneFit, ReplaceDetail, ScaleChoice, Table};
+pub use composite::{composite, composite_peak_mb};
 pub use dehaze::dehaze;
 pub use grain::match_grain;
 pub use light::match_light;
@@ -69,5 +66,7 @@ mod tests;
 mod tests_align;
 #[cfg(test)]
 mod tests_blocks;
+#[cfg(test)]
+mod tests_chain;
 #[cfg(test)]
 mod tests_edge;

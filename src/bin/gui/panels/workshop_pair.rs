@@ -20,10 +20,12 @@ use crate::panels::workshop_picture::ChatPicture;
 use crate::panels::workshop_steps::{note_text, Await, Started};
 use crate::*;
 use autoshade::advisor::AdvisorError;
-use autoshade::pair::{AlignReport, Area, CheckReport, CompositeReport, Params, Rect, Refusal, Tier};
+use autoshade::pair::{AlignReport, CheckReport, CompositeReport, Params, Rect, Refusal};
 use autoshade::rationale::Note;
 use autoshade::workshop::run::pair::{composite_caveats, measure_caveats, CompositeJob, MeasureJob, PairTools};
 use autoshade::workshop::{self as ws, caption, keys, Cancel, Ledger, Outcome, PictureCache, Step, Transcript};
+
+pub(crate) use crate::panels::workshop_pair_words::{fits_words, pair_note_text, pair_step_words, refusal_words};
 
 /// Makes the two-photo tools a worker runs with (the test seam's fakes).
 pub(crate) type PairMaker = Arc<dyn Fn() -> PairTools<'static> + Send + Sync>;
@@ -104,109 +106,8 @@ pub(crate) fn bench_at(view: &WorkshopView, label: &str) -> Option<usize> {
     slots(view).iter().position(|s| *s == slot)
 }
 
-fn upper(label: &str) -> String {
+pub(crate) fn upper(label: &str) -> String {
     label.trim().to_uppercase().chars().take(64).collect()
-}
-
-/// The step refused against the bench and the box, before it runs or is
-/// held: a photo it names that is not on the bench or is the canvas photo,
-/// or the box area with no box drawn (the library's rule,
-/// `Step::bench_refusal`, kept as the typed [`Refusal`] the words come from).
-fn bench_refusal(view: &WorkshopView, step: &Step, has_box: bool) -> Option<Refusal> {
-    let canvas = view.active.map(|i| letter(view, i));
-    let other = |label: &str| {
-        let want = upper(label);
-        match bench_at(view, &want) {
-            _ if canvas.as_deref() == Some(want.as_str()) => Some(Refusal::OtherIsCanvas { other: want }),
-            None => Some(Refusal::OtherNotOnBench { other: want }),
-            Some(_) => None,
-        }
-    };
-    let no_box = |boxed: bool| (boxed && !has_box).then_some(Refusal::NoBox);
-    match step {
-        Step::Stack { frames, .. } => frames.iter().find_map(|f| other(f)),
-        Step::Measure { other: o, areas } => other(o).or_else(|| no_box(areas.contains(&Area::Box))),
-        Step::Composite { other: o, area, .. } => other(o).or_else(|| no_box(*area == Area::Box)),
-        _ => None,
-    }
-}
-
-// ── words ──
-
-/// An area as the user reads it.
-pub(crate) fn area_words(lang: Lang, area: &str) -> &'static str {
-    match area {
-        "all" => tr(lang, "the whole frame"),
-        "sky" => tr(lang, "the sky"),
-        "ground" => tr(lang, "the ground"),
-        "subject" => tr(lang, "the subject"),
-        "box" => tr(lang, "the box you drew"),
-        _ => tr(lang, "that area"),
-    }
-}
-
-/// A `measure` or `composite` in plain words, for its progress line and
-/// the plan card.
-pub(crate) fn pair_step_words(lang: Lang, step: &Step) -> String {
-    match step {
-        Step::Measure { other, areas } => {
-            let areas: Vec<&str> = areas.iter().map(|a| area_words(lang, a.name())).collect();
-            trf(lang, "Measure how photo {other} lines up with this one: {areas}", &[("other", &upper(other)), ("areas", &areas.join(tr(lang, ", ")))])
-        }
-        Step::Composite { other, area, light, grain, dehaze } => {
-            let mut with = Vec::new();
-            for (on, what) in [(*light, tr(lang, "its light matched")), (*grain, tr(lang, "its grain matched")), (*dehaze, tr(lang, "its haze taken off"))] {
-                if on {
-                    with.push(what);
-                }
-            }
-            let put = trf(lang, "Put {area} of photo {other} into this photo, as a new version card", &[("area", area_words(lang, area.name())), ("other", &upper(other))]);
-            if with.is_empty() { put } else { trf(lang, "{put} ({with})", &[("put", &put), ("with", &with.join(tr(lang, ", ")))]) }
-        }
-        _ => step.name().to_string(),
-    }
-}
-
-/// Each area's fit in words, in `lang` (English is the note's own argument,
-/// the words the planner reads).
-fn fits_words(lang: Lang, align: &AlignReport) -> String {
-    align
-        .regions
-        .iter()
-        .map(|r| {
-            let area = area_words(lang, r.area.name());
-            let off = if r.err_px.is_finite() { trf(lang, " ({px} px off)", &[("px", &format!("{:.1}", r.err_px))]) } else { String::new() };
-            match r.tier {
-                Tier::Pixel => trf(lang, "{area} lines up pixel for pixel{off}", &[("area", area), ("off", &off)]),
-                Tier::Outline => trf(lang, "{area} lines up in outline only{off}", &[("area", area), ("off", &off)]),
-                Tier::None => trf(lang, "{area} does not line up", &[("area", area)]),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(tr(lang, ", "))
-}
-
-/// A pair block's no in the user's words.
-pub(crate) fn refusal_words(lang: Lang, r: &Refusal) -> String {
-    let area = |a: &Area| area_words(lang, a.name());
-    match r {
-        Refusal::OtherNotOnBench { other } => trf(lang, "photo {other} is not on the bench", &[("other", other)]),
-        Refusal::OtherIsCanvas { other } => trf(lang, "photo {other} is the photo on the canvas itself", &[("other", other)]),
-        Refusal::NoBox => tr(lang, "no box is drawn on the photo").into(),
-        Refusal::NoSegmenter { area: a } => trf(lang, "{area} needs the AI area finder, and it is not available", &[("area", area(a))]),
-        Refusal::SegmenterFailed { area: a, why } => trf(lang, "the AI area finder could not find {area}: {why}", &[("area", area(a)), ("why", why)]),
-        Refusal::TooSmall { area: a, .. } => trf(lang, "{area} covers under 1 % of the frame", &[("area", area(a))]),
-        Refusal::NoBorder { area: a } => trf(lang, "the edge of {area} cannot be placed on the other photo", &[("area", area(a))]),
-        Refusal::NoOverlap { share } => trf(lang, "the other photo covers only {pct} % of this one", &[("pct", &format!("{:.0}", share * 100.0))]),
-        Refusal::NotSameSize { a, b } => trf(
-            lang,
-            "the photos differ in size ({a} and {b}), and a stack needs one framing",
-            &[("a", &format!("{} x {}", a.0, a.1)), ("b", &format!("{} x {}", b.0, b.1))],
-        ),
-        Refusal::NotSameLens => tr(lang, "the photos are not in one lens frame, and a stack needs one").into(),
-        Refusal::Unreadable { photo, why } => trf(lang, "photo {photo} could not be read: {why}", &[("photo", photo), ("why", why)]),
-        Refusal::Cancelled => tr(lang, "stopped").into(),
-    }
 }
 
 /// A failed or refused step from a pair block's no: the note's `why` is the
@@ -221,33 +122,6 @@ fn pair_failed(lang: Lang, e: &anyhow::Error) -> Outcome {
     match e.downcast_ref::<Refusal>() {
         Some(r) => refusal_outcome(lang, keys::FAILED, r),
         None => Outcome::failed(Note::new(keys::FAILED, vec![("why", autoshade::rationale::error_line(e))])),
-    }
-}
-
-/// The two-photo notes in the app's language — [`note_text`]'s arms for the
-/// phase-2 keys, the window's twin of [`ws::english`]. Any other key is the
-/// library's English.
-pub(crate) fn pair_note_text(lang: Lang, n: &Note) -> String {
-    let a = |k: &str| n.args.iter().find(|(name, _)| *name == k).map_or("", |(_, v)| v.as_str());
-    let area = area_words(lang, a("area"));
-    let three = [("other", a("other")), ("area", area), ("share", a("share"))];
-    match n.key {
-        keys::PAIR_MEASURED => {
-            let regions = n.args.iter().find(|(k, _)| *k == "shown").map_or(a("regions"), |(_, v)| v.as_str());
-            trf(lang, "Measured photo {other} on this one: {regions}; the exposures differ by {ev} EV.", &[("other", a("other")), ("regions", regions), ("ev", a("ev"))])
-        }
-        keys::PAIR_NO_TEXTURE => trf(lang, "In photo {other}, {area} does not line up pixel for pixel, so its detail cannot be borrowed; it can only be put in whole.", &three),
-        keys::CANNOT_VIEWPOINT => trf(lang, "About {share} % of {area} is seen from another viewpoint in photo {other}; no step can undo that.", &three),
-        keys::CANNOT_LIGHT => trf(lang, "About {share} % of {area} is lit differently in photo {other}; matching the light cannot fully fix that.", &three),
-        keys::PAIR_UNCOVERED => trf(lang, "{share} % of {area} lies outside photo {other} and keeps this photo's pixels.", &three),
-        keys::COMPOSITED => trf(
-            lang,
-            "Put {area} of photo {other} into a new card, \"{card}\" ({share} % of the frame).",
-            &[("area", area), ("other", a("other")), ("card", a("card")), ("share", a("share"))],
-        ),
-        keys::GRAIN_MATCHED => trf(lang, "The grain of {area} now matches its surroundings ({before}x before, {after}x after).", &[("area", area), ("before", a("before")), ("after", a("after"))]),
-        keys::DEHAZED => trf(lang, "Haze taken off {area}: {removed} % of full light removed.", &[("area", area), ("removed", a("removed"))]),
-        _ => ws::english(n),
     }
 }
 
@@ -458,7 +332,10 @@ impl AutoShadeApp {
         let pair = &mut self.workshop_run.pair;
         let lead = pair.lead > 0;
         pair.lead = pair.lead.saturating_sub(1);
-        let mut refused = bench_refusal(&self.workshop.view, step, self.region.is_some());
+        let view = &self.workshop.view;
+        let labels: Vec<String> = (0..view.bench.len()).map(|i| letter(view, i)).collect();
+        let canvas = view.active.map(|i| letter(view, i)).unwrap_or_default();
+        let mut refused = step.bench_refusal(&labels, &canvas, self.region.is_some());
         if refused.is_none()
             && let Some(at) = pair.refused.iter().position(|(s, _)| s == step)
         {
@@ -468,14 +345,11 @@ impl AutoShadeApp {
     }
 
     /// The user's box in the frame the pair blocks read it in — A's master
-    /// frame, which is the plate before the photographer's quarter turns —
-    /// from the plate's own frame the drag keeps it in (`ws_paint_box`).
+    /// frame — from the turned plate the drag keeps it on (`ws_paint_box`),
+    /// through the library's one conversion.
     pub(crate) fn ws_master_box(&self) -> Option<Rect> {
-        let [l, t, r, b] = self.region?;
-        let back = autoshade::render::quarter_turn_orientation((4 - self.recipe.quarter_turns % 4) % 4);
-        let (x0, y0) = autoshade::render::orient_point(back, l, t);
-        let (x1, y1) = autoshade::render::orient_point(back, r, b);
-        Some(Rect { left: x0.min(x1), top: y0.min(y1), right: x0.max(x1), bottom: y0.max(y1) })
+        let [left, top, right, bottom] = self.region?;
+        Some(autoshade::pair::regions::plate_box_to_master(Rect { left, top, right, bottom }, self.recipe.quarter_turns))
     }
 
     /// Start a `measure` or a `composite` on a worker, under the turn's
@@ -598,7 +472,7 @@ impl AutoShadeApp {
                 let round = |v: f32, k: f64| (f64::from(v) * k).round() / k;
                 let facts = serde_json::json!({
                     "other": done.who, "area": area, "replaced": round(r.replaced_share, 100.0), "seam_de": round(r.seam_de, 10.0),
-                    "grain": r.grain.map(|g| [round(g.ratio_before, 100.0), round(g.ratio_after, 100.0)]), "haze_removed": r.haze.map(|h| round(h.removed, 1000.0)), "caveats": r.caveats,
+                    "grain": r.grain.as_ref().map(|g| [round(g.ratio_before, 100.0), round(g.ratio_after, 100.0)]), "haze_removed": r.haze.as_ref().map(|h| round(h.removed, 1000.0)), "caveats": r.caveats,
                 });
                 let share = format!("{:.0}", r.replaced_share * 100.0);
                 let said = Note::new(keys::COMPOSITED, vec![("other", done.who.clone()), ("area", area.name().to_string()), ("card", name.clone()), ("share", share)]);
@@ -624,7 +498,7 @@ impl AutoShadeApp {
             let other = o.note.args.iter().find(|(k, _)| *k == "other").map_or("", |(_, v)| v.as_str());
             let caption = trf(
                 lang,
-                "Where photo {other} and this one disagree: red is seen from another viewpoint, yellow is lit differently, blue is different content.",
+                "Where photo {other} and this one disagree: red is seen from another viewpoint, yellow is lit differently, blue is different content, violet lies outside photo {other}.",
                 &[("other", other)],
             );
             let pair = &mut self.workshop_run.pair;
@@ -671,9 +545,9 @@ impl AutoShadeApp {
 pub(crate) enum Got {
     /// A measure: its reports, and its map turned as the canvas shows the
     /// photo — the JPEG and its pixels.
-    Measured { align: AlignReport, check: CheckReport, map: Option<(Vec<u8>, Arc<egui::ColorImage>)> },
+    Measured { align: Box<AlignReport>, check: CheckReport, map: Option<(Vec<u8>, Arc<egui::ColorImage>)> },
     /// A composite: its new master, the picture the canvas shows, its report.
-    Composited { out: PathBuf, img: image::DynamicImage, report: CompositeReport },
+    Composited { out: PathBuf, img: image::DynamicImage, report: Box<CompositeReport> },
 }
 
 /// A two-photo worker's message: the step, the other photo's letter, the
@@ -721,7 +595,7 @@ impl PairJob {
             (Step::Measure { areas, .. }, _) => {
                 let m = (tools.measure)(&MeasureJob { a, b, part, areas, region: self.region })?;
                 let map = m.map.and_then(|j| turned_map(&j, self.turns));
-                Ok(Got::Measured { align: m.align, check: m.check, map })
+                Ok(Got::Measured { align: Box::new(m.align), check: m.check, map })
             }
             (Step::Composite { area, light, grain, dehaze, .. }, Some(out)) => {
                 let params = Params { areas: vec![*area], area: *area, light: *light, grain: *grain, dehaze: *dehaze, ..Params::default() };
@@ -731,7 +605,7 @@ impl PairJob {
                     return Err(e);
                 }
                 let img = autoshade::render::thumbnail(&autoshade::decode::load_image(out)?, self.edge, self.edge);
-                Ok(Got::Composited { out: out.clone(), img, report: done.report })
+                Ok(Got::Composited { out: out.clone(), img, report: Box::new(done.report) })
             }
             _ => anyhow::bail!("the step is not a two-photo step"),
         }

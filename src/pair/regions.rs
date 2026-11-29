@@ -5,11 +5,60 @@
 //! segmenter comes in as a closure ([`Segmenter`]) so tests hand in a fake;
 //! [`production_segmenter`] wraps the sidecar call the AI edit already makes
 //! (`pipeline::edit::EditTools::production`).
+//!
+//! **The user's box, in one frame.** The user draws a box on the frame they
+//! SEE — the develop turned by the photographer's quarter turns, straightened,
+//! lens-corrected and cropped — and the pair blocks read it on A's MASTER
+//! frame, which is none of those. [`seen_box_to_master`] (the CLI's box, given
+//! on the frame the user sees) and [`plate_box_to_master`] (the window's, kept
+//! on the turned plate the canvas paints) are the one conversion both use.
 
 use image::{DynamicImage, GrayImage};
 
 use super::types::{Area, Frame, Masks, Rect, Refusal, SoftMask};
 use crate::config::Config;
+use crate::recipe::EditRecipe;
+
+/// The box around `corners`, clamped into the frame.
+fn bounds(corners: [(f32, f32); 4]) -> Rect {
+    let fold = |f: fn(f32, f32) -> f32, init: f32, pick: fn(&(f32, f32)) -> f32| corners.iter().map(pick).fold(init, f).clamp(0.0, 1.0);
+    Rect {
+        left: fold(f32::min, f32::INFINITY, |c| c.0),
+        top: fold(f32::min, f32::INFINITY, |c| c.1),
+        right: fold(f32::max, f32::NEG_INFINITY, |c| c.0),
+        bottom: fold(f32::max, f32::NEG_INFINITY, |c| c.1),
+    }
+}
+
+fn corners(r: Rect) -> [(f32, f32); 4] {
+    [(r.left, r.top), (r.right, r.top), (r.left, r.bottom), (r.right, r.bottom)]
+}
+
+/// A box on the turned PLATE (the develop's pixels before straightening:
+/// the master turned by `quarter_turns`) on A's master frame: each corner
+/// turned back by the inverse quarter turn ([`crate::render::orient_point`]).
+pub fn plate_box_to_master(r: Rect, quarter_turns: u8) -> Rect {
+    let back = crate::render::quarter_turn_orientation((4 - quarter_turns % 4) % 4);
+    bounds(corners(r).map(|(x, y)| crate::render::orient_point(back, x, y)))
+}
+
+/// A box on the frame the user SEES under `recipe` — after the user's crop,
+/// straightened and lens-corrected, turned — on A's master frame: out of the
+/// crop, back through the straightening and the lens geometry
+/// ([`crate::render::view_to_original_norm`], the one shared interaction
+/// map) onto the turned plate, then [`plate_box_to_master`]. `plate` is the
+/// plate's (width, height), any scale: only its aspect enters. The result is
+/// the box around the four corners, so a straightened box grows to hold its
+/// turned outline.
+pub fn seen_box_to_master(r: Rect, recipe: &EditRecipe, plate: (f32, f32)) -> Rect {
+    let (cl, ct, cr, cb) = recipe.crop.map_or((0.0, 0.0, 1.0, 1.0), |c| (c.left, c.top, c.right, c.bottom));
+    let profile = crate::render::geometry_profile(recipe);
+    let on_plate = corners(r).map(|(x, y)| {
+        let (vx, vy) = (cl + x * (cr - cl), ct + y * (cb - ct));
+        crate::render::view_to_original_norm(vx, vy, plate, recipe.straighten_deg, &profile, recipe.lens_distortion)
+    });
+    plate_box_to_master(bounds(on_plate), recipe.quarter_turns)
+}
 
 /// What the segmenter is asked to cut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

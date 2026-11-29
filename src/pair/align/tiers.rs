@@ -20,7 +20,7 @@
 use super::img::{boundary, distance, median, quantile, Plane};
 use super::measure::{edge_width, maps, noise, Maps, SCALES};
 use super::model::{Kind, Model};
-use super::report::{RegionDetail, ScaleStat, Spread};
+use crate::pair::{RegionDetail, ScaleStat, Spread};
 use super::tiles::{along, final_stages, measure, spread, Pyr, Tile};
 use crate::pair::{Area, RegionFit, Tier};
 

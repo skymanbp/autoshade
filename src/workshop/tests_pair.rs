@@ -23,6 +23,8 @@ fn align_report() -> AlignReport {
         rotation_deg: 2.0,
         size_a: (480, 320),
         size_b: (500, 360),
+        full_scale: 1.0,
+        detail: Default::default(),
         regions: vec![
             RegionFit { area: Area::Sky, tier: Tier::Pixel, err_px: 0.4, p90_px: 0.9, covered: 1.0, share: 0.4 },
             RegionFit { area: Area::Ground, tier: Tier::Outline, err_px: 7.5, p90_px: 12.0, covered: 0.97, share: 0.6 },
@@ -64,14 +66,16 @@ fn faked(calls: Arc<AtomicUsize>) -> PairTools<'static> {
             let report = CompositeReport {
                 align: align_report(),
                 check: check_report(),
+                replace: Default::default(),
                 light: None,
-                grain: Some(GrainReport { area: job.params.area, ratio_before: 0.25, ratio_after: 1.02, surround: 0.02 }),
-                haze: Some(HazeReport { area: job.params.area, airlight: [0.12, 0.13, 0.15], t_min: 0.55, t_max: 0.85, removed: 0.031 }),
+                grain: Some(GrainReport { area: job.params.area, ratio_before: 0.25, ratio_after: 1.02, surround: 0.02, detail: Default::default() }),
+                haze: Some(HazeReport { area: job.params.area, airlight: [0.12, 0.13, 0.15], t_min: 0.55, t_max: 0.85, removed: 0.031, detail: Default::default() }),
                 replaced_share: 0.58,
                 seam_de: 1.2,
+                clipped_px: 0,
                 caveats: vec![Caveat::Viewpoint { area: job.params.area, share: 0.12 }],
             };
-            Ok(Composited { picture: image::open(job.a)?, baked: None, report })
+            Ok(Composited { picture: image::open(job.a)?, baked: None, report, map: None, memory: Default::default() })
         }),
         ..pair_tools()
     }
@@ -350,4 +354,68 @@ fn bench_letters_and_their_inverse_agree() {
     }
     assert_eq!(bench_index(" b "), Some(1));
     assert_eq!((bench_index("A1"), bench_index("BB"), bench_index("")), (None, None, None));
+}
+
+/// The program's own lines for what the dehaze, the light match and the
+/// alignment could not do, each from its reported number: the haze left
+/// under the noise floor, no haze found, faces whose haze was not measured,
+/// the dehaze not run for each reason, the light at one ratio per colour
+/// (held-out errors, or the area's share), A's lights kept out, and the
+/// skyline the fit could not be measured on — after a composite and, for
+/// the skyline, after a measure. Plain words: no jargon. Catches: a caveat
+/// with no line, a line without its number, or a prototype's term leaking.
+#[test]
+fn the_program_says_what_each_stage_could_not_do_in_its_numbers() {
+    use crate::pair::HazeOutcome;
+    let area = Area::Ground;
+    let mut report = CompositeReport {
+        align: align_report(),
+        check: check_report(),
+        replace: Default::default(),
+        light: None,
+        grain: None,
+        haze: None,
+        replaced_share: 0.42,
+        seam_de: 1.0,
+        clipped_px: 0,
+        caveats: vec![
+            Caveat::SkylineEstimated { share: 0.243 },
+            Caveat::HazeLeft { area, share: 0.33 },
+            Caveat::NoHaze { area },
+            Caveat::FacesKeptHaze { faces: 2 },
+            Caveat::HazeNotRun { area, why: HazeOutcome::FitOnBound { parameter: "c" } },
+            Caveat::HazeNotRun { area, why: HazeOutcome::TooFewRows { rows: 1 } },
+            Caveat::HazeNotRun { area, why: HazeOutcome::PoorGroundFit { rms: 0.0712 } },
+            Caveat::HazeNotRun { area, why: HazeOutcome::NoAirlight },
+            Caveat::HazeNotRun { area, why: HazeOutcome::NoSky },
+            Caveat::LightOneRatio { area, flat: Some(0.407), best: Some(0.412) },
+            Caveat::LightOneRatio { area, flat: None, best: None },
+            Caveat::LightsKeptOut { count: 30 },
+        ],
+    };
+    let lines: Vec<String> = run::pair::composite_caveats("B", &report).iter().map(english).collect();
+    for l in &lines {
+        println!("{l}");
+        for jargon in ["airlight", "BIC", "NCC", "dark channel", "cross-validation"] {
+            assert!(!l.contains(jargon), "{jargon} in: {l}");
+        }
+    }
+    let want = [
+        "24 % of the skyline", "33 % of the haze found on the ground", "No haze was found on the ground", "2 steep face(s)",
+        "ran to the end of the range", "only 1 row(s) of ground", "misfit 0.071", "photo B shows no sky just above the horizon",
+        "this photo has no sky", "(0.407 against 0.412)", "at 42 % of the frame", "30 light(s)",
+    ];
+    assert_eq!(lines.len(), want.len(), "{lines:#?}");
+    for (l, w) in lines.iter().zip(want) {
+        assert!(l.contains(w), "{w:?} not in: {l}");
+    }
+    report.caveats.clear();
+    assert!(run::pair::composite_caveats("B", &report).is_empty(), "nothing to say, nothing said");
+
+    let mut align = align_report();
+    align.detail.coverage = crate::pair::Coverage { measured_share: 0.757, columns: 600, unmeasured_x: vec![[2.0, 1374.0]] };
+    let said: Vec<String> = run::pair::measure_caveats("B", &align, &check_report()).iter().map(english).collect();
+    assert!(said.iter().any(|l| l.starts_with("Along 24 % of the skyline")), "{said:#?}");
+    align.detail.coverage.measured_share = 1.0;
+    assert!(!run::pair::measure_caveats("B", &align, &check_report()).iter().any(|n| n.key == keys::PAIR_SKYLINE_ESTIMATED));
 }

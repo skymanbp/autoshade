@@ -1,19 +1,135 @@
-//! What the pixel blocks measured beyond their reports: the numbers the
-//! contract asks a block to report and the shared report types have no
-//! field for yet. [`super::composite_detailed`] returns them beside the
-//! [`super::CompositeReport`].
-//!
-//! Every definition here is meant to move into `types.rs` as it stands; the
-//! blocks name them only through `super::detail::…`, so after the move this
-//! file becomes one `pub use super::types::{…};` line.
+//! What the pixel stages did: each stage's report with everything it
+//! measured in its `detail`, the program's own [`Caveat`]s, and the
+//! [`CompositeReport`] that holds them all. Pixels are full-resolution px
+//! of photo A (a composite runs at full size); shares are of A's frame
+//! unless a field says otherwise.
 
 use serde::Serialize;
 
-/// How the placed area's border was made.
+use super::{AlignReport, Area, CheckReport};
+
+/// What [`crate::pair::replace`] did.
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct ReplaceReport {
+    pub area: Area,
+    /// The share of A's frame that now carries B's pixels (mask weight).
+    pub replaced_share: f32,
+    /// The median ΔE across the seam: between the pixels just inside and just
+    /// outside the feathered border.
+    pub seam_de: f32,
+    pub detail: ReplaceDetail,
+}
+
+/// What [`crate::pair::match_light`] did to the replaced area.
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct LightReport {
+    pub area: Area,
+    /// The exposure the area was moved by, EV (negative: darkened).
+    pub ev: f32,
+    /// The per-channel LINEAR gain applied, R, G, B.
+    pub gain: [f32; 3],
+    /// The median ΔE between the area's border band and A's surround across
+    /// it, before and after.
+    pub de_before: f32,
+    pub de_after: f32,
+    pub detail: LightDetail,
+}
+
+/// What [`crate::pair::match_grain`] did. Grain is the standard deviation of the
+/// high-pass residual of sRGB-encoded luma (0..1 code values).
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct GrainReport {
+    pub area: Area,
+    /// Grain inside the area over grain of A's surround, before.
+    pub ratio_before: f32,
+    /// The same ratio after: the block's aim is 1.
+    pub ratio_after: f32,
+    /// The surround's grain, code values.
+    pub surround: f32,
+    pub detail: GrainDetail,
+}
+
+/// What [`crate::pair::dehaze`] removed. The model is ADDITIVE,
+/// `I = J + airlight · (1 − t)`, in LINEAR light: the haze is light laid on
+/// the scene and is subtracted, never divided out.
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct HazeReport {
+    pub area: Area,
+    /// The airlight estimated, linear R, G, B in 0..=1.
+    pub airlight: [f32; 3],
+    /// The lowest and highest transmission over the area, 0..=1 (1 = clear).
+    pub t_min: f32,
+    pub t_max: f32,
+    /// The mean linear light removed over the area, 0..=1 of full scale.
+    pub removed: f32,
+    pub detail: HazeDetail,
+}
+
+/// A thing the program says itself after a measure or a composite, from
+/// report numbers only. The workshop turns each into a line
+/// (`CANNOT_VIEWPOINT` ...).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(tag = "caveat", rename_all = "snake_case")]
+pub enum Caveat {
+    /// The area's texture cannot be borrowed pixel for pixel (tier below
+    /// `Pixel`), so only a whole replacement was possible.
+    NoTexture { area: Area },
+    /// Part of the area was seen from another viewpoint (a `Geometry`
+    /// disagreement), which no pixel block undoes. `share` of the area.
+    Viewpoint { area: Area, share: f32 },
+    /// Part of the area is lit differently (a `Light` disagreement the light
+    /// match cannot reach, such as a moved shadow). `share` of the area.
+    Light { area: Area, share: f32 },
+    /// Part of the area lies outside B's frame and kept A's pixels. `share`
+    /// of the area.
+    Uncovered { area: Area, share: f32 },
+    /// Part of A's skyline had nothing for the alignment to measure on, so
+    /// the position there is the model's estimate. `share` of the skyline.
+    SkylineEstimated { share: f32 },
+    /// The dehaze left part of the haze it found in place, because removing
+    /// more would go below B's noise. `share` of the modelled haze.
+    HazeLeft { area: Area, share: f32 },
+    /// The dehaze found no haze over the area, so it removed none.
+    NoHaze { area: Area },
+    /// The dehaze measured no haze on `faces` steep faces above the horizon
+    /// (no clear colour-line minimum), so it removed none there.
+    FacesKeptHaze { faces: usize },
+    /// The dehaze did not run, and why (a [`HazeOutcome`] other than
+    /// `Removed` and `NoHaze`).
+    HazeNotRun { area: Area, why: HazeOutcome },
+    /// The light match fell back to one ratio per channel: a finer scale did
+    /// no better on held-out blocks (`flat` and `best` their errors), or the
+    /// area held too few blocks to test one (both `None`).
+    LightOneRatio { area: Area, flat: Option<f32>, best: Option<f32> },
+    /// `count` of A's own lights were kept out of the light match.
+    LightsKeptOut { count: usize },
+}
+
+/// What [`crate::pair::composite`] did, stage by stage, in the chain's order.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CompositeReport {
+    pub align: AlignReport,
+    pub check: CheckReport,
+    pub replace: ReplaceReport,
+    /// `None` when the stage was not asked for ([`super::Params`]).
+    pub haze: Option<HazeReport>,
+    pub light: Option<LightReport>,
+    pub grain: Option<GrainReport>,
+    /// The share of A's frame that now carries B's pixels.
+    pub replaced_share: f32,
+    /// The median ΔE across the seam after every stage.
+    pub seam_de: f32,
+    /// Placed pixels clamped into 0..=1 at the end.
+    pub clipped_px: usize,
+    pub caveats: Vec<Caveat>,
+}
+
+/// How the placed area's border was made.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
 #[serde(tag = "border", rename_all = "snake_case")]
 pub enum Border {
     /// The whole frame: no border.
+    #[default]
     None,
     /// The box: a ramp `px` wide inside its edge.
     Feather { px: f32 },
@@ -24,7 +140,7 @@ pub enum Border {
 }
 
 /// The counts the contract asks of a replace, beside the replace report.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct ReplaceDetail {
     pub border: Border,
     /// Pixels whose bytes differ from A outside the region (`p = 0` and not
@@ -51,10 +167,11 @@ pub struct ReplaceDetail {
 }
 
 /// How the dehaze ended.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum HazeOutcome {
     /// Haze was measured and removed (as far as the noise floor allows).
+    #[default]
     Removed,
     /// No sky mask was cut on A: no horizon, no airlight; nothing removed.
     NoSky,
@@ -99,7 +216,7 @@ pub struct Component {
 }
 
 /// What the dehaze measured, removed and left.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct HazeDetail {
     pub outcome: HazeOutcome,
     /// A's horizon row, px.
@@ -126,10 +243,11 @@ pub struct HazeDetail {
 }
 
 /// Why the light match's scale is what it is.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScaleChoice {
     /// A scale won the cross-validation.
+    #[default]
     Chosen,
     /// FLAT won: one ratio per channel.
     FlatWon,
@@ -147,7 +265,7 @@ pub struct CvPoint {
 }
 
 /// What the light match chose and carried.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct LightDetail {
     /// s*, px; `None` = FLAT.
     pub scale_px: Option<f32>,
@@ -167,7 +285,7 @@ pub struct LightDetail {
 /// One channel's grain table: per brightness bin, the tile count, the bin's
 /// median brightness and per band the 10th-percentile amplitude (`None`
 /// under 5 tiles).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct Table {
     pub n: Vec<usize>,
     pub level_median: Vec<Option<f32>>,
@@ -176,7 +294,7 @@ pub struct Table {
 
 /// What the grain match measured and did, per channel (R, G, B), band and
 /// brightness bin.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct GrainDetail {
     /// The brightness bins' edges, linear G.
     pub edges: Vec<f32>,
@@ -192,16 +310,4 @@ pub struct GrainDetail {
     pub held: Vec<(usize, usize, usize)>,
     /// The band variance synthesised per channel, band and bin.
     pub added: Vec<Vec<Vec<f32>>>,
-}
-
-/// What a composite measured beyond its report, stage by stage (`None`: the
-/// stage was not asked for).
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct CompositeDetail {
-    pub replace: ReplaceDetail,
-    pub haze: Option<HazeDetail>,
-    pub light: Option<LightDetail>,
-    pub grain: Option<GrainDetail>,
-    /// Placed pixels clamped into 0..=1 at the end.
-    pub clipped_px: usize,
 }

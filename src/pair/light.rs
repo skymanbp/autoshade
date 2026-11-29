@@ -37,7 +37,7 @@
 use rayon::prelude::*;
 
 use super::dehaze::{components, HazeField, CELL};
-use super::detail::{CvPoint, LightDetail, ScaleChoice};
+use super::types::{CvPoint, LightDetail, ScaleChoice};
 use super::grain::{noise_model, NoiseModel};
 use super::pixel::{apply_all, blur, cell_bilinear, lin, lum121, luma, quantile, reach, seam_de, strips, unit, Outside, LUM121};
 use super::types::{LightReport, Masks, PairFrames, Params, Refusal, Work};
@@ -280,7 +280,7 @@ fn find_lights(pair: &PairFrames, work: &Work, noise: &NoiseModel, g0: &Grid, mq
 /// The light match on `work` in place, mixed over `outside`; `haze` the
 /// dehaze's removed haze, if it ran. `mask_lights` is the block's own rule
 /// (always on); a test turns it off to show what A's lights would do.
-pub(super) fn match_light_in(pair: &PairFrames, outside: &Outside<'_>, work: &mut Work, masks: &Masks, params: &Params, haze: Option<&HazeField>, mask_lights: bool) -> Result<(LightReport, LightDetail), Refusal> {
+pub(super) fn match_light_in(pair: &PairFrames, outside: &Outside<'_>, work: &mut Work, masks: &Masks, params: &Params, haze: Option<&HazeField>, mask_lights: bool) -> Result<LightReport, Refusal> {
     let (w, h) = (work.picture.w, work.picture.h);
     super::replace::check_size(&pair.a, w, h)?;
     let region = masks.get(params.area)?;
@@ -410,15 +410,15 @@ pub(super) fn match_light_in(pair: &PairFrames, outside: &Outside<'_>, work: &mu
         (gx, a_mid.map(|v| v * hh))
     });
     let de_after = seam_de(&work.picture, &work.placed);
-    let report = LightReport {
+    let detail = LightDetail { scale_px, choice, cv, haze_light_range: [lo, hi], haze_light_used: a_mid, noise_carried, lights: n_lights, light_px: lights.iter().filter(|&&v| v).count() };
+    Ok(LightReport {
         area: params.area,
         ev: if yb > 0.0 && ya > 0.0 { (ya / yb).log2() as f32 } else { 0.0 },
         gain: std::array::from_fn(|c| if gb[c] > 0.0 { (ga[c] / gb[c]) as f32 } else { 1.0 }),
         de_before,
         de_after,
-    };
-    let detail = LightDetail { scale_px, choice, cv, haze_light_range: [lo, hi], haze_light_used: a_mid, noise_carried, lights: n_lights, light_px: lights.iter().filter(|&&v| v).count() };
-    Ok((report, detail))
+        detail,
+    })
 }
 
 /// The placed area's light and colour moved to match A's
@@ -440,6 +440,6 @@ pub fn match_light(pair: &PairFrames, work: &Work, masks: &Masks, params: &Param
     };
     let (outside, _, _) = super::edge::outside(&pair.a, masks, params)?;
     let mut out = work.clone();
-    let (report, _) = match_light_in(pair, &outside, &mut out, masks, params, haze.as_ref(), true)?;
+    let report = match_light_in(pair, &outside, &mut out, masks, params, haze.as_ref(), true)?;
     Ok((out, report))
 }

@@ -29,7 +29,7 @@
 //! nothing on B), and no haze is removed from sky cells (A's sky share ≥ 0.5),
 //! whose plane value above the horizon would be the whole airlight.
 
-use super::detail::{Component, HazeDetail, HazeOutcome, PlaneFit};
+use super::types::{Component, HazeDetail, HazeOutcome, PlaneFit};
 use super::grain::noise_model;
 use super::pixel::{apply_all, blur, cell_bilinear, eig_max3, fit_bounded, lin, quantile, Outside};
 use super::types::{Frame, HazeReport, Masks, PairFrames, Params, Refusal, Work};
@@ -404,9 +404,10 @@ pub(super) fn remove(work: &mut Work, outside: &Outside<'_>, field: &HazeField, 
     }
 }
 
-/// The report of a dehaze over `work`'s placed area.
-pub(super) fn report(params: &Params, field: Option<&HazeField>, airlight: [f32; 3], placed: &[f32], w: usize) -> HazeReport {
-    let Some(f) = field else { return HazeReport { area: params.area, airlight, t_min: 1.0, t_max: 1.0, removed: 0.0 } };
+/// The report of a dehaze over `work`'s placed area, with what the estimate
+/// measured (`detail`).
+pub(super) fn report(params: &Params, field: Option<&HazeField>, airlight: [f32; 3], placed: &[f32], w: usize, detail: HazeDetail) -> HazeReport {
+    let Some(f) = field else { return HazeReport { area: params.area, airlight, t_min: 1.0, t_max: 1.0, removed: 0.0, detail } };
     let (mut tmin, mut tmax, mut sum, mut wsum) = (1.0f32, 0.0f32, 0.0f64, 0.0f64);
     for (k, &p) in placed.iter().enumerate() {
         if p <= 0.0 {
@@ -423,18 +424,18 @@ pub(super) fn report(params: &Params, field: Option<&HazeField>, airlight: [f32;
     if wsum == 0.0 {
         tmax = 1.0;
     }
-    HazeReport { area: params.area, airlight, t_min: tmin, t_max: tmax, removed: if wsum > 0.0 { (sum / wsum) as f32 } else { 0.0 } }
+    HazeReport { area: params.area, airlight, t_min: tmin, t_max: tmax, removed: if wsum > 0.0 { (sum / wsum) as f32 } else { 0.0 }, detail }
 }
 
 /// [`dehaze`] with what it measured and left, on `work` in place, B read
 /// from `b` where `b_ok`, mixed over `outside`.
-pub(super) fn dehaze_in(b: &Frame, b_ok: &[bool], outside: &Outside<'_>, work: &mut Work, masks: &Masks, params: &Params, removal: Removal) -> (HazeReport, HazeDetail, Option<HazeField>) {
+pub(super) fn dehaze_in(b: &Frame, b_ok: &[bool], outside: &Outside<'_>, work: &mut Work, masks: &Masks, params: &Params, removal: Removal) -> (HazeReport, Option<HazeField>) {
     let (field, detail, airlight) = estimate(b, b_ok, masks, &work.placed.v);
     if let Some(f) = &field {
         remove(work, outside, f, removal);
     }
-    let rep = report(params, field.as_ref(), airlight, &work.placed.v, work.picture.w);
-    (rep, detail, field)
+    let rep = report(params, field.as_ref(), airlight, &work.placed.v, work.picture.w, detail);
+    (rep, field)
 }
 
 /// The haze in the placed area removed ADDITIVELY (module docs).
@@ -453,6 +454,6 @@ pub fn dehaze(pair: &PairFrames, work: &Work, masks: &Masks, params: &Params) ->
     let (aligned, _) = super::align(pair, masks, params)?;
     let (outside, _, _) = super::edge::outside(&pair.a, masks, params)?;
     let mut out = work.clone();
-    let (rep, _, _) = dehaze_in(&aligned.b_on_a, &aligned.covered, &outside, &mut out, masks, params, Removal::Subtract);
+    let (rep, _) = dehaze_in(&aligned.b_on_a, &aligned.covered, &outside, &mut out, masks, params, Removal::Subtract);
     Ok((out, rep))
 }

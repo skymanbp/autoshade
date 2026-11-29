@@ -28,7 +28,7 @@ use std::sync::OnceLock;
 
 use rayon::prelude::*;
 
-use super::detail::{GrainDetail, Table};
+use super::types::{GrainDetail, Table};
 use super::pixel::{apply_rows, blur, cholesky3, gauss, lin, luma, mad_sigma, nnls, quantile, Outside};
 use super::types::{GrainReport, Masks, PairFrames, Params, Refusal, Work};
 use crate::render::linear_to_srgb;
@@ -436,7 +436,7 @@ pub(super) const SEED: u64 = 0x6a2a_1e5d_2026_1128;
 
 /// The grain match on `work` in place, mixed over `outside`, the field drawn
 /// from `seed`.
-pub(super) fn match_grain_in(pair: &PairFrames, outside: &Outside<'_>, work: &mut Work, masks: &Masks, params: &Params, seed: u64) -> Result<(GrainReport, GrainDetail), Refusal> {
+pub(super) fn match_grain_in(pair: &PairFrames, outside: &Outside<'_>, work: &mut Work, masks: &Masks, params: &Params, seed: u64) -> Result<GrainReport, Refusal> {
     let (w, h) = (work.picture.w, work.picture.h);
     let region = masks.get(params.area)?;
     let a = &pair.a;
@@ -450,13 +450,14 @@ pub(super) fn match_grain_in(pair: &PairFrames, outside: &Outside<'_>, work: &mu
     let before_tiles = measure(w, h, &rows_pre, &in_placed);
 
     let mut lv: Vec<f32> = (0..before_tiles.valid.len()).filter(|&i| before_tiles.valid[i]).map(|i| before_tiles.level[i]).collect();
-    let mut detail = GrainDetail { edges: Vec::new(), target: Vec::new(), before: Vec::new(), after: Vec::new(), ratio_before: Vec::new(), ratio_after: Vec::new(), held: Vec::new(), added: Vec::new() };
-    let mut report = GrainReport { area: params.area, ratio_before: f32::NAN, ratio_after: f32::NAN, surround: luma_grain(&target_tiles) };
+    let mut detail = GrainDetail::default();
+    let mut report = GrainReport { area: params.area, ratio_before: f32::NAN, ratio_after: f32::NAN, surround: luma_grain(&target_tiles), detail: GrainDetail::default() };
     report.ratio_before = luma_grain(&before_tiles) / report.surround;
     report.ratio_after = report.ratio_before;
     if lv.len() < MIN_TILES || target_tiles.valid.iter().filter(|&&v| v).count() < MIN_TILES {
         // Too little of either region to measure: nothing is added.
-        return Ok((report, detail));
+        report.detail = detail;
+        return Ok(report);
     }
     let mut edges: Vec<f32> = (0..=BINS).map(|i| quantile(&mut lv, i as f32 / BINS as f32)).collect();
     let span = (edges[BINS] - edges[0]).abs().max(f32::MIN_POSITIVE);
@@ -540,7 +541,8 @@ pub(super) fn match_grain_in(pair: &PairFrames, outside: &Outside<'_>, work: &mu
     detail.before = before;
     detail.after = after;
     detail.added = need;
-    Ok((report, detail))
+    report.detail = detail;
+    Ok(report)
 }
 
 /// The placed area's grain matched to A's own region of the same kind
@@ -549,6 +551,6 @@ pub fn match_grain(pair: &PairFrames, work: &Work, masks: &Masks, params: &Param
     super::replace::check_size(&pair.a, work.picture.w, work.picture.h)?;
     let (outside, _, _) = super::edge::outside(&pair.a, masks, params)?;
     let mut out = work.clone();
-    let (report, _) = match_grain_in(pair, &outside, &mut out, masks, params, SEED)?;
+    let report = match_grain_in(pair, &outside, &mut out, masks, params, SEED)?;
     Ok((out, report))
 }

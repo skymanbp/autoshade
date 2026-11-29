@@ -8,7 +8,9 @@
 //! set loads both photos through A's base part (`pair::load`), cuts the
 //! areas on A (`pair::Masks::cut`) and runs `pair::align`, `pair::check` and
 //! `pair::composite`; a block's [`Refusal`] comes back as a failed step with
-//! the refusal's own sentence.
+//! the refusal's own sentence. The CLI's `pair` commands and the window run
+//! the same two production functions ([`measure_files`],
+//! [`composite_files`]).
 
 use std::path::{Path, PathBuf};
 
@@ -16,7 +18,7 @@ use anyhow::Result;
 use serde_json::json;
 
 use super::{failed, jpeg, note, refused, Session, Tools};
-use crate::pair::{self, AlignReport, Area, Caveat, CheckReport, CompositeReport, DisagreeKind, Map, Params, Rect, Refusal, Tier};
+use crate::pair::{self, AlignReport, Area, Caveat, CheckReport, CompositeReport, DisagreeKind, HazeOutcome, Map, Params, Rect, Refusal, Tier};
 use crate::rationale::Note;
 use crate::recipe::EditRecipe;
 use crate::render::{BakedGeometry, BasePart};
@@ -29,7 +31,9 @@ pub const MEASURE_EDGE: u32 = 2048;
 pub const MAP_EDGE: u32 = 1024;
 
 /// What a `measure` is asked: photo A (the canvas photo's active pixels),
-/// photo B, A's base part, the areas and the user's box on A.
+/// photo B, A's base part, the areas and the user's box on A's MASTER frame
+/// (`pair::regions::seen_box_to_master` and `plate_box_to_master` put it
+/// there).
 pub struct MeasureJob<'p> {
     pub a: &'p Path,
     pub b: &'p Path,
@@ -54,11 +58,24 @@ pub struct CompositeJob<'p> {
     pub region: Option<Rect>,
 }
 
-/// A composite's pixels, the lens geometry in them (A's) and its report.
+/// What the composite was budgeted in memory before it started: the
+/// estimate of its peak ([`pair::composite_peak_mb`]) and the machine's free
+/// memory then ([`crate::jobs::free_memory_mb`], `None`: the OS would not
+/// say), MB.
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize)]
+pub struct Memory {
+    pub estimate_mb: u64,
+    pub free_mb: Option<u64>,
+}
+
+/// A composite's pixels, the lens geometry in them (A's), its report, the
+/// check's map as a JPEG, and its memory budget.
 pub struct Composited {
     pub picture: image::DynamicImage,
     pub baked: Option<BakedGeometry>,
     pub report: CompositeReport,
+    pub map: Option<Vec<u8>>,
+    pub memory: Memory,
 }
 
 type MeasureFn<'a> = Box<dyn Fn(&MeasureJob<'_>) -> Result<Measured> + 'a>;
@@ -108,32 +125,54 @@ pub fn measure_files(cfg: &crate::config::Config, sink: &dyn crate::diag::Sink, 
     Ok(Measured { map: map_jpeg(&frames.a, &map).ok(), align, check })
 }
 
-/// The production `composite`: both photos at full size, the area cut on A,
-/// and `pair::composite`. A block's no is the [`Refusal`] inside the error.
+/// The memory a composite of `a` and `b` at full size is budgeted, or the
+/// refusal when the machine's free memory does not hold it.
+pub fn composite_memory(a: &Path, b: &Path) -> Result<Memory, Refusal> {
+    let px = |p: &Path| pair::load::full_pixels(p).map_err(unreadable);
+    let estimate_mb = pair::composite_peak_mb(px(a)?, px(b)?);
+    let free_mb = crate::jobs::free_memory_mb();
+    match free_mb {
+        Some(free) if free < estimate_mb => Err(Refusal::NoMemory { need_mb: estimate_mb, free_mb: free }),
+        _ => Ok(Memory { estimate_mb, free_mb }),
+    }
+}
+
+/// The production `composite`: refused before anything is read when the
+/// machine's free memory does not hold its peak ([`composite_memory`]); both
+/// photos at full size, the area cut on A, and `pair::composite`, which takes
+/// the frames and lets B's go once it is warped. A block's no is the
+/// [`Refusal`] inside the error.
 pub fn composite_files(cfg: &crate::config::Config, sink: &dyn crate::diag::Sink, job: &CompositeJob<'_>) -> Result<Composited> {
+    let memory = composite_memory(job.a, job.b)?;
     let frames = pair::load::load_full(job.a, job.b, job.part).map_err(unreadable)?;
     let seg = pair::regions::production_segmenter(cfg, sink);
     let mut areas = job.params.areas.clone();
     areas.push(job.params.area);
     let masks = pair::Masks::cut(&frames.a, (frames.a.w, frames.a.h), &areas, job.region, Some(&*seg))?;
-    let (work, report) = pair::composite(&frames, &masks, job.params)?;
+    let baked = frames.a.baked.clone();
+    let (work, report, map) = pair::composite(frames, &masks, job.params)?;
+    drop(masks);
+    let map = map_jpeg(&work.picture, &map).ok();
     let picture = work.picture.image().ok_or_else(|| anyhow::anyhow!("the composite's size does not fit an image"))?;
-    Ok(Composited { picture, baked: frames.a.baked.clone(), report })
+    Ok(Composited { picture, baked, report, map, memory })
 }
 
-/// The map on A's frame: A in grey, each disagreement in its colour (red a
-/// viewpoint, yellow light, blue content), as a JPEG at [`MAP_EDGE`].
+/// The map over the picture `a` (A, or the composite made on it): the
+/// picture in grey, each disagreement in its colour (red a viewpoint, yellow
+/// light, blue content), and violet where B does not reach, as a JPEG at
+/// [`MAP_EDGE`]. A picture of another size than the map is read at the
+/// nearest pixel.
 pub fn map_jpeg(a: &pair::Frame, map: &Map) -> Result<Vec<u8>> {
-    let same = (a.w, a.h) == (map.w, map.h);
+    let (sx, sy) = (a.w as f64 / map.w.max(1) as f64, a.h as f64 / map.h.max(1) as f64);
     let img = image::RgbImage::from_fn(map.w as u32, map.h as u32, |x, y| {
         let k = y as usize * map.w + x as usize;
-        let grey = if same {
-            let p = a.px[k];
-            0.15 + 0.6 * (0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2])
-        } else {
-            0.3
+        let (ax, ay) = ((((x as f64 + 0.5) * sx) as usize).min(a.w.saturating_sub(1)), (((y as f64 + 0.5) * sy) as usize).min(a.h.saturating_sub(1)));
+        let grey = match a.px.get(ay * a.w + ax) {
+            Some(p) => 0.15 + 0.6 * (0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]),
+            None => 0.3,
         };
         let tint = match map.kind.get(k).copied().flatten() {
+            None if map.outside.get(k).copied().unwrap_or(false) => [0.55, 0.30, 0.75],
             None => return image::Rgb([(grey.clamp(0.0, 1.0) * 255.0) as u8; 3]),
             Some(DisagreeKind::Geometry) => [0.92, 0.16, 0.16],
             Some(DisagreeKind::Light) => [0.95, 0.80, 0.12],
@@ -181,9 +220,20 @@ fn pair_failed(e: anyhow::Error) -> Outcome {
     }
 }
 
+/// The measure's own line: each area's fit and the exposure difference.
+pub fn measured_note(other: &str, align: &AlignReport, check: &CheckReport) -> Note {
+    note(keys::PAIR_MEASURED, vec![("other", other.to_string()), ("regions", fits_words(align)), ("ev", format!("{:.1}", check.ev))])
+}
+
+/// The skyline line, from the share the alignment could not measure.
+fn skyline_note(align: &AlignReport) -> Option<Note> {
+    align.skyline_estimated().map(|s| note(keys::PAIR_SKYLINE_ESTIMATED, vec![("share", pct(s))]))
+}
+
 /// The program's lines after a measure: each area that does not line up
 /// pixel for pixel, each viewpoint or light disagreement, each area that B
-/// does not wholly cover.
+/// does not wholly cover, and the part of the skyline the fit could not be
+/// measured on.
 pub fn measure_caveats(other: &str, align: &AlignReport, check: &CheckReport) -> Vec<Note> {
     let mut out = Vec::new();
     for r in align.regions.iter().filter(|r| r.tier != Tier::Pixel) {
@@ -200,32 +250,53 @@ pub fn measure_caveats(other: &str, align: &AlignReport, check: &CheckReport) ->
     for r in align.regions.iter().filter(|r| r.covered < 0.995) {
         out.push(note(keys::PAIR_UNCOVERED, vec![("other", other.to_string()), ("area", r.area.name().to_string()), ("share", pct(1.0 - r.covered))]));
     }
+    out.extend(skyline_note(align));
     out
 }
 
-/// The program's lines after a composite: its report's caveats, and the
-/// grain match and the dehaze when they ran.
-pub fn composite_caveats(other: &str, report: &CompositeReport) -> Vec<Note> {
+/// One caveat of a composite as the program's line; `share` is the area's
+/// share of the frame (the small-area light line).
+fn caveat_note(other: &str, c: &Caveat, share: f32) -> Note {
+    let s = |v: &str| v.to_string();
     let named = |key: &'static str, area: Area, share: Option<f32>| {
-        let mut args = vec![("other", other.to_string()), ("area", area.name().to_string())];
-        args.extend(share.map(|s| ("share", pct(s))));
+        let mut args = vec![("other", s(other)), ("area", s(area.name()))];
+        args.extend(share.map(|v| ("share", pct(v))));
         note(key, args)
     };
-    let mut out: Vec<Note> = report
-        .caveats
-        .iter()
-        .map(|c| match *c {
-            Caveat::NoTexture { area } => named(keys::PAIR_NO_TEXTURE, area, None),
-            Caveat::Viewpoint { area, share } => named(keys::CANNOT_VIEWPOINT, area, Some(share)),
-            Caveat::Light { area, share } => named(keys::CANNOT_LIGHT, area, Some(share)),
-            Caveat::Uncovered { area, share } => named(keys::PAIR_UNCOVERED, area, Some(share)),
-        })
-        .collect();
+    match *c {
+        Caveat::NoTexture { area } => named(keys::PAIR_NO_TEXTURE, area, None),
+        Caveat::Viewpoint { area, share } => named(keys::CANNOT_VIEWPOINT, area, Some(share)),
+        Caveat::Light { area, share } => named(keys::CANNOT_LIGHT, area, Some(share)),
+        Caveat::Uncovered { area, share } => named(keys::PAIR_UNCOVERED, area, Some(share)),
+        Caveat::SkylineEstimated { share } => note(keys::PAIR_SKYLINE_ESTIMATED, vec![("share", pct(share))]),
+        Caveat::HazeLeft { area, share } => named(keys::HAZE_LEFT, area, Some(share)),
+        Caveat::NoHaze { area } => named(keys::NO_HAZE, area, None),
+        Caveat::FacesKeptHaze { faces } => note(keys::FACES_KEPT_HAZE, vec![("faces", faces.to_string())]),
+        Caveat::HazeNotRun { area, why } => match why {
+            HazeOutcome::NoAirlight => named(keys::HAZE_NO_HORIZON_SKY, area, None),
+            HazeOutcome::TooFewRows { rows } => note(keys::HAZE_FEW_ROWS, vec![("area", s(area.name())), ("rows", rows.to_string())]),
+            HazeOutcome::PoorGroundFit { rms } => note(keys::HAZE_POOR_FIT, vec![("area", s(area.name())), ("misfit", format!("{rms:.3}"))]),
+            HazeOutcome::FitOnBound { .. } => named(keys::HAZE_FIT_AT_EDGE, area, None),
+            HazeOutcome::NoSky | HazeOutcome::Removed | HazeOutcome::NoHaze => named(keys::HAZE_NO_SKY, area, None),
+        },
+        Caveat::LightOneRatio { area, flat: Some(flat), best: Some(best) } => {
+            note(keys::LIGHT_ONE_RATIO, vec![("area", s(area.name())), ("flat", format!("{flat:.3}")), ("best", format!("{best:.3}"))])
+        }
+        Caveat::LightOneRatio { area, .. } => named(keys::LIGHT_ONE_RATIO_SMALL, area, Some(share)),
+        Caveat::LightsKeptOut { count } => note(keys::LIGHTS_KEPT_OUT, vec![("count", count.to_string())]),
+    }
+}
+
+/// The program's lines after a composite: its report's caveats, and the
+/// grain match and the dehaze when they ran (the dehaze's line only when it
+/// removed something).
+pub fn composite_caveats(other: &str, report: &CompositeReport) -> Vec<Note> {
+    let mut out: Vec<Note> = report.caveats.iter().map(|c| caveat_note(other, c, report.replaced_share)).collect();
     if let Some(g) = &report.grain {
         let r = |v: f32| format!("{v:.2}");
         out.push(note(keys::GRAIN_MATCHED, vec![("area", g.area.name().to_string()), ("before", r(g.ratio_before)), ("after", r(g.ratio_after))]));
     }
-    if let Some(h) = &report.haze {
+    if let Some(h) = report.haze.as_ref().filter(|h| h.removed > 0.0) {
         out.push(note(keys::DEHAZED, vec![("area", h.area.name().to_string()), ("removed", format!("{:.1}", h.removed * 100.0))]));
     }
     out
@@ -266,7 +337,7 @@ impl Session {
 
     /// The step refused on its own or against this bench and box.
     pub(super) fn bench_refusal(&self, step: &Step) -> Option<String> {
-        step.refusal().or_else(|| step.bench_refusal(&self.labels(), &bench_letter(0), self.region.is_some()))
+        step.refusal().or_else(|| step.bench_refusal(&self.labels(), &bench_letter(0), self.region.is_some()).map(|r| r.why()))
     }
 
     /// The checks a step passes before it runs or is held for confirmation:
@@ -298,6 +369,14 @@ impl Session {
         Ok(out)
     }
 
+    /// The user's box, given on the frame they see (the active card's
+    /// develop), on A's master frame (`pair::regions::seen_box_to_master`).
+    fn master_box(&self, a: &Path) -> Option<Rect> {
+        let recipe = &self.card().recipe;
+        let plate = crate::decode::frame_size_turned(a, recipe.quarter_turns).map_or((1.0, 1.0), |(w, h)| (w as f32, h as f32));
+        self.region.map(|r| pair::regions::seen_box_to_master(rect(r), recipe, plate))
+    }
+
     /// `measure` and `composite`.
     pub(super) fn pair_step(&mut self, tools: &Tools<'_>, step: &Step) -> Result<Outcome> {
         let other = match step {
@@ -308,13 +387,14 @@ impl Session {
             Ok(p) => p,
             Err(why) => return Ok(refused(why)),
         };
-        let (who, part, a, region) = (label(other), crate::pipeline::photo_base_part(&self.photo), self.source(), self.region.map(rect));
+        let (who, part, a) = (label(other), crate::pipeline::photo_base_part(&self.photo), self.source());
+        let region = self.master_box(&a);
         if let Step::Measure { areas, .. } = step {
             let m = match (tools.pair.measure)(&MeasureJob { a: &a, b: &b, part: &part, areas, region }) {
                 Ok(m) => m,
                 Err(e) => return Ok(pair_failed(e)),
             };
-            let said = note(keys::PAIR_MEASURED, vec![("other", who.clone()), ("regions", fits_words(&m.align)), ("ev", format!("{:.1}", m.check.ev))]);
+            let said = measured_note(&who, &m.align, &m.check);
             let caveats = measure_caveats(&who, &m.align, &m.check);
             return Ok(Outcome::done(said, m.align.facts(&who, &m.check)).with_caveats(caveats).ending_reply(m.map));
         }
@@ -334,7 +414,7 @@ impl Session {
         let r = &done.report;
         let facts = json!({
             "other": who, "area": area, "replaced": (r.replaced_share * 100.0).round() / 100.0, "seam_de": (r.seam_de * 10.0).round() / 10.0,
-            "grain": r.grain.map(|g| [g.ratio_before, g.ratio_after]), "haze_removed": r.haze.map(|h| h.removed), "caveats": r.caveats,
+            "grain": r.grain.as_ref().map(|g| [g.ratio_before, g.ratio_after]), "haze_removed": r.haze.as_ref().map(|h| h.removed), "caveats": r.caveats,
         });
         let said = note(keys::COMPOSITED, vec![("other", who.clone()), ("area", area.name().to_string()), ("card", card.clone()), ("share", pct(r.replaced_share))]);
         Ok(Outcome::done(said, facts).with_card(card).with_caveats(composite_caveats(&who, r)))

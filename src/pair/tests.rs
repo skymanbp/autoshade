@@ -1,5 +1,6 @@
 //! The pair core: the loader, the stack pre-flight, the area masks, the
-//! measure facts, the stand-in blocks and the synthetic pair itself.
+//! measure facts, the refusals' serial form, the user's box on the master
+//! frame and the synthetic pair itself.
 
 use std::cell::Cell;
 
@@ -180,6 +181,8 @@ fn pair_measure_facts_stay_under_600_bytes() {
         rotation_deg: -12.345,
         size_a: (1600, 1067),
         size_b: (1600, 1200),
+        full_scale: 1.0,
+        detail: Default::default(),
         regions: vec![
             fit(Area::Sky, Tier::Pixel, 1.0),
             fit(Area::Ground, Tier::Outline, 0.9712),
@@ -312,13 +315,74 @@ fn pair_fixture_truth_is_self_consistent() {
     assert!((sigma_a / t.spec.noise_a - 1.0).abs() < 0.03, "A's grain {sigma_a}");
     assert!((sigma_b / t.spec.noise_b - 1.0).abs() < 0.03, "B's grain {sigma_b}");
     assert!((sigma_b / sigma_a / t.grain_ratio - 1.0).abs() < 0.05);
-    // The haze is there to find: B's top row carries more added light than
-    // its bottom row.
+    // The haze is there to find on the ground, more of it higher up B's
+    // frame; the sky, already the scattered light, takes none.
     let added = |k: usize| linear(fx.pair.b.px[k][2]) - linear(fx.b_clean.px[k][2]);
-    let row_mean = |j: usize| (0..wb).map(|i| added(j * wb + i)).sum::<f32>() / wb as f32;
-    assert!(row_mean(0) > row_mean(hb - 1) + 0.02, "top {} bottom {}", row_mean(0), row_mean(hb - 1));
+    let row = |j: usize, ground: bool| {
+        let ks: Vec<usize> = (0..wb).map(|i| j * wb + i).filter(|&k| (t.transmission_b[k] < 1.0) == ground).collect();
+        (ks.iter().map(|&k| added(k)).sum::<f32>() / ks.len().max(1) as f32, ks.len())
+    };
+    let first = (0..hb).find(|&j| row(j, true).1 > wb / 2).expect("a row mostly ground");
+    assert!(row(first, true).0 > row(hb - 1, true).0 + 0.02, "top {} bottom {}", row(first, true).0, row(hb - 1, true).0);
+    assert!(row(0, false).0.abs() < 0.005 && row(0, true).1 == 0, "the sky takes no haze: {:?}", row(0, false));
+    // The sky just above the skyline is the haze light (cloud aside), the
+    // default's own.
+    assert_eq!(t.spec.horizon, t.spec.airlight);
+    let (wa, ha) = t.spec.size_a;
+    let edge: Vec<usize> = (0..wa * (ha - 1)).filter(|&k| t.sky_a.v[k] == 1.0 && t.sky_a.v[k + wa] < 1.0).collect();
+    for c in 0..3 {
+        let mean = edge.iter().map(|&k| linear(fx.a_clean.px[k][c])).sum::<f32>() / edge.len() as f32;
+        assert!((mean / t.spec.horizon[c] - 1.0).abs() < 0.08, "channel {c}: the sky at the skyline {mean} against the haze light {}", t.spec.horizon[c]);
+    }
 }
 
 fn linear(v: f32) -> f32 {
     crate::render::srgb_to_linear(v)
+}
+
+/// The user's box on A's master frame, from the turned plate (the window's
+/// frame) and from the frame the user sees (the CLI's): on a photo turned a
+/// quarter clockwise, the plate box's corners come back as `(v, 1 − u)`; a
+/// half turn as `(1 − u, 1 − v)`; the seen box through a crop and a
+/// straightening, mapped back, holds the master box it was drawn from and
+/// is tight around it. Catches: the box read on the turned frame, a turn
+/// undone the wrong way, or the crop forgotten.
+#[test]
+fn pair_the_users_box_lands_on_the_master_frame_of_a_turned_photo() {
+    use crate::render::{orient_point, original_to_view_norm, quarter_turn_orientation};
+    use crate::recipe::{Crop, EditRecipe};
+    let plate = Rect { left: 0.1, top: 0.2, right: 0.5, bottom: 0.6 };
+    let near = |a: Rect, b: Rect, tol: f32| [(a.left, b.left), (a.top, b.top), (a.right, b.right), (a.bottom, b.bottom)].iter().all(|(x, y)| (x - y).abs() <= tol);
+    let one = regions::plate_box_to_master(plate, 1);
+    assert!(near(one, Rect { left: 0.2, top: 0.5, right: 0.6, bottom: 0.9 }, 1e-6), "{one:?}");
+    let two = regions::plate_box_to_master(plate, 2);
+    assert!(near(two, Rect { left: 0.5, top: 0.4, right: 0.9, bottom: 0.8 }, 1e-6), "{two:?}");
+    assert!(near(regions::plate_box_to_master(plate, 0), plate, 0.0));
+    // The forward turn takes the master box back onto the plate box.
+    let fwd = quarter_turn_orientation(1);
+    let (x0, y0) = orient_point(fwd, one.left, one.top);
+    let (x1, y1) = orient_point(fwd, one.right, one.bottom);
+    assert!(near(Rect { left: x0.min(x1), top: y0.min(y1), right: x0.max(x1), bottom: y0.max(y1) }, plate, 1e-6));
+
+    // Seen through a crop and a 3° straightening on a 3:2 plate turned once.
+    let recipe = EditRecipe { quarter_turns: 1, straighten_deg: 3.0, crop: Some(Crop { left: 0.1, top: 0.05, right: 0.9, bottom: 0.95 }), ..EditRecipe::default() };
+    let dims = (2.0, 3.0);
+    let master = Rect { left: 0.3, top: 0.35, right: 0.55, bottom: 0.6 };
+    // The master box as the user sees it: turned onto the plate, into the
+    // straightened view, into the crop.
+    let corners = [(master.left, master.top), (master.right, master.top), (master.left, master.bottom), (master.right, master.bottom)];
+    let seen: Vec<(f32, f32)> = corners
+        .iter()
+        .map(|&(x, y)| {
+            let (px, py) = orient_point(fwd, x, y);
+            let (vx, vy) = original_to_view_norm(px, py, dims, recipe.straighten_deg, &crate::render::geometry_profile(&recipe), recipe.lens_distortion);
+            ((vx - 0.1) / 0.8, (vy - 0.05) / 0.9)
+        })
+        .collect();
+    let fold = |f: fn(f32, f32) -> f32, init: f32, pick: fn(&(f32, f32)) -> f32| seen.iter().map(pick).fold(init, f);
+    let box_seen = Rect { left: fold(f32::min, 1.0, |c| c.0), top: fold(f32::min, 1.0, |c| c.1), right: fold(f32::max, 0.0, |c| c.0), bottom: fold(f32::max, 0.0, |c| c.1) };
+    let back = regions::seen_box_to_master(box_seen, &recipe, dims);
+    println!("master {master:?} → seen {box_seen:?} → back {back:?}");
+    assert!(back.left <= master.left + 1e-4 && back.top <= master.top + 1e-4 && back.right >= master.right - 1e-4 && back.bottom >= master.bottom - 1e-4, "{back:?} holds {master:?}");
+    assert!(near(back, master, 0.04), "{back:?} is tight around {master:?}");
 }

@@ -57,7 +57,7 @@ use std::collections::HashMap;
 
 use rayon::prelude::*;
 
-use super::detail::{Border, ReplaceDetail};
+use super::types::{Border, ReplaceDetail};
 use super::edge::{cut_weight, edge_widths, fill_layer, is_cut, Priors, Reading, GRID, MIN_PROFILES, PRIOR_TILE};
 use super::pixel::{blur, enc, lin, quantile, reach, seam_de, strips, Outside};
 use super::regions::MIN_SHARE;
@@ -223,9 +223,9 @@ fn soft_edge(b: &Frame, outside: &Outside<'_>, covered: &[bool], p: &[f32], (rea
     (wsum, half)
 }
 
-/// A replace's picture, report, counts, and the fill band's layer (encoded
-/// pixels by index).
-pub(super) type Replaced = (Work, ReplaceReport, ReplaceDetail, HashMap<usize, [f32; 3]>);
+/// A replace's picture, report (its counts in the detail), and the fill
+/// band's layer (encoded pixels by index).
+pub(super) type Replaced = (Work, ReplaceReport, HashMap<usize, [f32; 3]>);
 
 /// The size check every block makes: B on A and the masks at A's size.
 pub(super) fn check_size(a: &Frame, w: usize, h: usize) -> Result<(), Refusal> {
@@ -310,7 +310,6 @@ pub(super) fn replace_with(pair: &PairFrames, aligned: &Aligned, masks: &Masks, 
     }
     let uncovered = if mw > 0.0 { (mu / mw) as f32 } else { 0.0 };
     let seam = seam_de(&picture, &placed);
-    let report = ReplaceReport { area: params.area, replaced_share: share, seam_de: seam };
     let detail = ReplaceDetail {
         border,
         differ_outside,
@@ -323,7 +322,8 @@ pub(super) fn replace_with(pair: &PairFrames, aligned: &Aligned, masks: &Masks, 
         silhouette_moved_px: moved,
         uncovered,
     };
-    Ok((Work { picture, placed }, report, detail, outside.fill))
+    let report = ReplaceReport { area: params.area, replaced_share: share, seam_de: seam, detail };
+    Ok((Work { picture, placed }, report, outside.fill))
 }
 
 /// [`replace`] with the contract's counts and the fill band's layer.
@@ -335,5 +335,5 @@ pub(super) fn replace_detail(pair: &PairFrames, aligned: &Aligned, masks: &Masks
 /// (module docs). Pixels outside the region — nothing of B placed, and not
 /// in the fill band — stay A's bytes.
 pub fn replace(pair: &PairFrames, aligned: &Aligned, masks: &Masks, params: &Params) -> Result<(Work, ReplaceReport), Refusal> {
-    replace_detail(pair, aligned, masks, params).map(|(w, r, _, _)| (w, r))
+    replace_detail(pair, aligned, masks, params).map(|(w, r, _)| (w, r))
 }

@@ -15,8 +15,19 @@
 //!   PARALLAX patch whose content sits [`Spec::parallax_shift`] further over
 //!   (so no single transform aligns it pixel for pixel), an UNRELATED patch
 //!   of other content, ADDITIVE haze `I = J + airlight · (1 − t)` in linear
-//!   light with `t` running from [`Spec::t_top`] to [`Spec::t_bottom`] down
-//!   B's frame, and grain of standard deviation [`Spec::noise_b`].
+//!   light on the ground, its transmission a flat ground plane down B's
+//!   frame (`t(y) = exp(−c / (y − y0))`, through [`Spec::t_top`] at the
+//!   scene's mean skyline row and [`Spec::t_bottom`] at B's last row: the
+//!   farther the ground, the more haze), and grain of standard deviation
+//!   [`Spec::noise_b`].
+//!
+//! The scene is physically consistent with its haze: the sky's colour runs
+//! from a light blue at the top to the haze light itself ([`Spec::horizon`],
+//! by default [`Spec::airlight`]'s value) at the skyline — the sky at the horizon IS the light the haze scatters — and
+//! B's sky takes no haze on top of that (its transmission is 1: it is
+//! already the scattered light). A pixel B sees partly as sky takes the haze
+//! of its ground part only. So a dehaze that reads the haze light from B's
+//! sky just above the horizon reads the fixture's own airlight.
 //!
 //! Coordinates: pixel `k` covers `[k, k + 1)`, its centre is `k + 0.5`, and a
 //! frame's centre is `(w / 2, h / 2)`. (`stack::align::Affine` centres on the
@@ -140,9 +151,14 @@ pub struct Spec {
     pub parallax_shift: [f32; 2],
     /// The patch of unrelated content on A's frame.
     pub unrelated: Rect,
-    /// B's haze: the airlight, linear R, G, B, and the transmission at B's
-    /// top and bottom rows (linear in between, 1 = clear).
+    /// B's haze: the airlight, linear R, G, B, and the transmission of the
+    /// ground at the scene's mean skyline row (0.4 of B's height) and at
+    /// B's last row, a ground plane between and above them (1 = clear).
     pub airlight: [f32; 3],
+    /// The sky's colour at the skyline, linear R, G, B. The default is the
+    /// default haze light, as the physics has it; a test that turns the haze
+    /// off (`airlight` 0) keeps this sky.
+    pub horizon: [f32; 3],
     pub t_top: f32,
     pub t_bottom: f32,
     /// Grain: the standard deviation of the Gaussian noise added to each
@@ -182,9 +198,14 @@ impl Default for Spec {
             parallax: Rect { left: 0.14, top: 0.64, right: 0.34, bottom: 0.86 },
             parallax_shift: [6.0, 0.0],
             unrelated: Rect { left: 0.62, top: 0.62, right: 0.82, bottom: 0.84 },
-            airlight: [0.12, 0.13, 0.15],
-            t_top: 0.55,
-            t_bottom: 0.85,
+            // A bright dusk haze: the sky at the skyline is this light, well
+            // above the ground, so the skyline keeps its contrast.
+            airlight: HAZE_LIGHT,
+            horizon: HAZE_LIGHT,
+            // Light haze on the ground under a bright sky: B's hazed ground
+            // stays well below its sky, as at dusk.
+            t_top: 0.85,
+            t_bottom: 0.95,
             noise_a: 0.02,
             noise_b: 0.005,
             camera: None,
@@ -208,7 +229,8 @@ pub struct Truth {
     pub unrelated_b: Vec<bool>,
     /// A pixels whose centre B's frame sees.
     pub covered_a: Vec<bool>,
-    /// The transmission at each B pixel, 0..=1.
+    /// The transmission at each B pixel, 0..=1: the row's on the ground, 1 in
+    /// the sky, between on a pixel that is partly both.
     pub transmission_b: Vec<f32>,
     /// B's grain over A's: `noise_b / noise_a`.
     pub grain_ratio: f32,
@@ -272,15 +294,29 @@ fn skyline(x: f32) -> f32 {
     0.40 + 0.05 * (x * 0.021 + 0.7).sin() + 0.025 * (x * 0.067 + 1.3).sin() + 0.012 * (x * 0.19).sin()
 }
 
+/// Whether scene point `(x, y)` of a scene `height` units tall is sky.
+fn is_sky(x: f32, y: f32, height: f32) -> bool {
+    y / height < skyline(x)
+}
+
+/// The sky's colour at the top of the frame, sRGB-encoded: a light blue,
+/// near the horizon's brightness, so the sky stays one bright region over
+/// the ground.
+const SKY_TOP: [f32; 3] = [0.52, 0.62, 0.86];
+
+/// The default haze light, linear R, G, B: a bright dusk haze.
+pub const HAZE_LIGHT: [f32; 3] = [0.42, 0.46, 0.55];
+
 /// The scene's radiance at scene point `(x, y)` of a scene `height` units
 /// tall, sRGB-encoded, kept inside [0.10, 0.88] so haze and grain have room
-/// before anything clips.
-fn scene(seed: u64, x: f32, y: f32, height: f32) -> [f32; 3] {
+/// before anything clips. The sky runs from [`SKY_TOP`] to `horizon` (the
+/// haze light, encoded) at the skyline, with faint cloud.
+fn scene(seed: u64, x: f32, y: f32, height: f32, horizon: [f32; 3]) -> [f32; 3] {
     let v = y / height;
     let out = if v < skyline(x) {
-        let k = (v / 0.45).clamp(0.0, 1.0);
+        let k = (v / skyline(x)).clamp(0.0, 1.0);
         let cloud = 0.02 * value_noise(seed ^ 1, x, y, 40.0);
-        [0.35 + 0.25 * k + cloud, 0.45 + 0.20 * k + cloud, 0.70 + 0.08 * k + cloud]
+        std::array::from_fn(|c| SKY_TOP[c] + (horizon[c] - SKY_TOP[c]) * k + cloud)
     } else {
         let tex = 0.10 * (0.9 * x).sin() * (0.7 * y).sin()
             + 0.09 * value_noise(seed ^ 2, x, y, 5.0)
@@ -312,8 +348,9 @@ pub fn generate(spec: &Spec) -> SyntheticPair {
     let unit_px = SCENE_WIDTH / wa as f32;
     let height = ha as f32 * unit_px;
     let seed = spec.seed;
+    let horizon = spec.horizon.map(linear_to_srgb);
     // A's continuous point → scene radiance, as A sees it.
-    let at_a = |x: f32, y: f32| scene(seed, x * unit_px, y * unit_px, height);
+    let at_a = |x: f32, y: f32| scene(seed, x * unit_px, y * unit_px, height, horizon);
     // A's continuous point → radiance as B sees it there: the patches in.
     let at_b = |x: f32, y: f32| {
         let (u, v) = (x / wa as f32, y / ha as f32);
@@ -347,8 +384,7 @@ pub fn generate(spec: &Spec) -> SyntheticPair {
             let mut above = 0.0;
             for sy in SUB {
                 for sx in SUB {
-                    let (x, y) = ((i as f32 + sx) * unit_px, (j as f32 + sy) * unit_px);
-                    if y / height < skyline(x) {
+                    if is_sky((i as f32 + sx) * unit_px, (j as f32 + sy) * unit_px, height) {
                         above += 1.0 / 9.0;
                     }
                 }
@@ -368,14 +404,32 @@ pub fn generate(spec: &Spec) -> SyntheticPair {
     let mut b_clean = Vec::with_capacity(wb * hb);
     let mut t_b = Vec::with_capacity(wb * hb);
     let (mut par_b, mut unr_b) = (Vec::new(), Vec::new());
+    // The ground plane through the two transmissions: ln t = −c / (y − y0).
+    let (ys, yb) = (0.4 * hb as f32, hb as f32 - 0.5);
+    let (la, lb) = (spec.t_top.max(1e-6).ln(), spec.t_bottom.max(1e-6).ln());
+    let plane = (la - lb).abs() > 1e-9 && la < 0.0 && lb < 0.0;
+    let y0 = if plane { (ys * la - yb * lb) / (la - lb) } else { 0.0 };
+    let c = -la * (ys - y0);
+    let t_row = |y: f32| if !plane { spec.t_bottom } else if y <= y0 { 0.0 } else { (-c / (y - y0)).exp() };
     for j in 0..hb {
-        let t = spec.t_top + (spec.t_bottom - spec.t_top) * (j as f32 + 0.5) / hb as f32;
+        let t = t_row(j as f32 + 0.5);
         for i in 0..wb {
             b_clean.push(footprint(i, j, &|x, y| {
                 let (ax, ay) = to_a(x, y);
                 at_b(ax, ay)
             }));
-            t_b.push(t);
+            // The haze of the pixel's ground part only: the sky is already
+            // the scattered light.
+            let mut ground = 0.0;
+            for sy in SUB {
+                for sx in SUB {
+                    let (ax, ay) = to_a(i as f32 + sx, j as f32 + sy);
+                    if !is_sky(ax * unit_px, ay * unit_px, height) {
+                        ground += 1.0 / 9.0;
+                    }
+                }
+            }
+            t_b.push(1.0 - (1.0 - t) * ground);
             let (ax, ay) = to_a(i as f32 + 0.5, j as f32 + 0.5);
             let (u, v) = (ax / wa as f32, ay / ha as f32);
             par_b.push(inside(&spec.parallax, u, v));
@@ -407,6 +461,7 @@ pub fn generate(spec: &Spec) -> SyntheticPair {
             a: frame(a, wa, ha),
             b: frame(b, wb, hb),
             optics: spec.camera.map_or_else(Default::default, |c| c.optics(spec.size_a, spec.size_b)),
+            full_scale: [1.0; 2],
         },
         a_clean: frame(a_clean, wa, ha),
         b_clean: frame(b_clean, wb, hb),

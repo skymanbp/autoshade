@@ -296,19 +296,21 @@ impl Step {
     /// The step refused against the bench and the canvas, before anything
     /// runs: a photo it names that is not among `bench` (the labels, in
     /// order) or is the `canvas` photo itself, and an area `box` with no box
-    /// drawn. `None` when the bench allows it.
-    pub fn bench_refusal(&self, bench: &[String], canvas: &str, has_box: bool) -> Option<String> {
-        let other = |label: &str| -> Option<String> {
+    /// drawn. `None` when the bench allows it. The refusal is typed, so the
+    /// CLI prints its English ([`crate::pair::Refusal::why`]) and the window
+    /// words the same kind in the user's language.
+    pub fn bench_refusal(&self, bench: &[String], canvas: &str, has_box: bool) -> Option<crate::pair::Refusal> {
+        let other = |label: &str| -> Option<crate::pair::Refusal> {
             let want = label.trim().to_uppercase();
             if want == canvas.to_uppercase() {
-                Some(crate::pair::Refusal::OtherIsCanvas { other: bounded(&want) }.why())
+                Some(crate::pair::Refusal::OtherIsCanvas { other: bounded(&want) })
             } else if !bench.iter().any(|b| b.to_uppercase() == want) {
-                Some(crate::pair::Refusal::OtherNotOnBench { other: bounded(&want) }.why())
+                Some(crate::pair::Refusal::OtherNotOnBench { other: bounded(&want) })
             } else {
                 None
             }
         };
-        let no_box = || (!has_box).then(|| crate::pair::Refusal::NoBox.why());
+        let no_box = || (!has_box).then_some(crate::pair::Refusal::NoBox);
         match self {
             Step::Stack { frames, .. } => frames.iter().find_map(|f| other(f)),
             Step::Measure { other: o, areas } => other(o).or_else(|| areas.contains(&Area::Box).then(no_box).flatten()),

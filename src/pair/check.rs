@@ -33,10 +33,18 @@
 //! fine scale a pixel keeps the kind only where the local zero-shift
 //! similarity at that scale (a window of an eighth of a tile), over the
 //! tile's ceiling, is under the same 0.8.
+//!
+//! **Only what was asked.** The map and the report cover the asked-for
+//! areas ([`Params::areas`]) and the band along their borders (a quarter of
+//! a map tile either side, where a replaced area's soft edge falls), never
+//! the rest of the frame: a measure of the ground says nothing of the sky.
+//! The pair's exposure is read on the tiles inside that region too (on
+//! every tile when none is). Inside the region, the part B does not reach
+//! is marked as such ([`Map::outside`]).
 
 use rayon::prelude::*;
 
-use super::align::img::{area_down, bandpass, lin_luma, median, Plane};
+use super::align::img::{area_down, bandpass, distance, lin_luma, median, Plane};
 use super::align::measure::{Maps, SCALES};
 use super::align::{area_masks, sky_work, tiers, work_copy};
 use super::types::{Aligned, CheckReport, DisagreeKind, Disagreement, Map, Masks, PairFrames, Params, Refusal, Tier};
@@ -99,12 +107,14 @@ fn local_ncc(a: &Plane, b: &Plane, r: usize) -> Vec<f32> {
 
 /// Each tile's verdict against the pair's exposure `ev`.
 fn verdicts(maps: &Maps, ev: f64, px: f64) -> Vec<Verdict> {
+    // `px` is A's full-resolution px per working px: the shift is reported in
+    // the module's units.
     (0..maps.rows * maps.cols)
         .map(|i| {
             let usable: Vec<usize> = (0..3).filter(|&s| maps.sims[s][i].is_some_and(|m| m.ceiling >= 0.5)).collect();
             let Some(&s0) = usable.first() else { return Verdict { kind: None, scale: 0, shift: f64::NAN, ceiling: 0.0 } };
             let m = maps.sims[s0][i].expect("a usable scale has numbers");
-            let shift = m.shift() * px;
+            let mut shift = m.shift() * px;
             // In place: the zero-shift similarity already agrees. A peak a
             // little higher a few px over is the flat NCC surface of a tile
             // with little texture, not a move (amber is "agrees ONLY after a
@@ -112,7 +122,11 @@ fn verdicts(maps: &Maps, ev: f64, px: f64) -> Vec<Verdict> {
             let kind = if m.norm_zero() >= 0.8 {
                 let ratio = (maps.mean_b[i] / maps.mean_a[i]).log2();
                 (ratio.is_finite() && (ratio - ev).abs() > LIGHT_EV).then_some(DisagreeKind::Light)
-            } else if usable.iter().any(|&s| maps.sims[s][i].is_some_and(|m| m.norm_peak() >= 0.8 && !m.edge)) {
+            } else if let Some(at) = usable.iter().rev().find_map(|&s| maps.sims[s][i].filter(|m| m.norm_peak() >= 0.8 && !m.edge)) {
+                // The shift at the coarsest scale where the content is found
+                // again: a finer scale's search may not reach that far, and a
+                // periodic texture aliases a long shift there to a short one.
+                shift = at.shift() * px;
                 Some(DisagreeKind::Geometry)
             } else {
                 Some(DisagreeKind::Content)
@@ -139,14 +153,30 @@ pub fn check(pair: &PairFrames, aligned: &Aligned, masks: &Masks, params: &Param
     let cov: Vec<bool> = area_down(a.w, a.h, wa.k, |i| if aligned.covered[i] { 1.0 } else { 0.0 }).v.iter().map(|&c| c >= 0.999).collect();
     let sky = sky_work(masks, a, &wa);
     let areas = area_masks(masks, &params.areas, a, &wa)?;
-    let asm = tiers::assess(&wa.lum, &bw, &cov, &sky, &areas, wa.k);
+    // A's full-resolution px per working px (the module's units).
+    let ua = wa.k * pair.full_scale[0];
+    let asm = tiers::assess(&wa.lum, &bw, &cov, &sky, &areas, ua);
     let maps = &asm.maps;
+
+    // The region asked about: every asked-for area at half weight or more,
+    // and a band a quarter of a map tile wide along its edge.
+    let inside: Vec<bool> = (0..w * h).map(|k| areas.iter().any(|m| m.v[k] >= 0.5)).collect();
+    let band = (maps.tile as f32 / 4.0).max(1.0);
+    let to_inside = distance(&inside, w, h);
+    let asked: Vec<bool> = to_inside.iter().map(|&d| d <= band).collect();
+    let tile_asked = |i: usize| {
+        let (ox, oy) = maps.origin(i);
+        let (cx, cy) = ((ox + maps.tile / 2).min(w - 1), (oy + maps.tile / 2).min(h - 1));
+        asked[cy * w + cx]
+    };
+    let any_asked = (0..maps.rows * maps.cols).any(tile_asked);
 
     // The pair's exposure: over the tiles that agree at their finest usable
     // scale, B's linear light over A's; over every measured tile when none
-    // agrees.
+    // agrees. Only tiles in the asked region count, when any is.
     let pick = |agreeing: bool| -> (f64, f64) {
         (0..maps.rows * maps.cols)
+            .filter(|&i| !any_asked || tile_asked(i))
             .filter(|&i| {
                 let first = (0..3).find_map(|s| maps.sims[s][i].filter(|m| m.ceiling >= 0.5));
                 first.is_some_and(|m| !agreeing || m.norm_zero() >= 0.8)
@@ -159,7 +189,7 @@ pub fn check(pair: &PairFrames, aligned: &Aligned, masks: &Masks, params: &Param
         _ => pick(false),
     };
     let ev = if sa > 0.0 && sb > 0.0 { (sb / sa).log2() } else { 0.0 };
-    let verdict = verdicts(maps, ev, wa.k);
+    let verdict = verdicts(maps, ev, ua);
 
     // The fine scale's local similarity, for trimming a tile to the pixels
     // that disagree.
@@ -186,7 +216,7 @@ pub fn check(pair: &PairFrames, aligned: &Aligned, masks: &Masks, params: &Param
     let work_map: Vec<Option<(DisagreeKind, f64)>> = (0..w * h)
         .into_par_iter()
         .map(|k| {
-            if !cov[k] || maps.rows == 0 || maps.cols == 0 {
+            if !cov[k] || !asked[k] || maps.rows == 0 || maps.cols == 0 {
                 return None;
             }
             let (x, y) = (k % w, k / w);
@@ -245,14 +275,15 @@ pub fn check(pair: &PairFrames, aligned: &Aligned, masks: &Masks, params: &Param
     let replace = asm.regions.iter().filter(|(f, _)| f.tier != Tier::None).map(|(f, _)| f.area).collect();
     let borrow_texture = tier_of(Tier::Pixel).collect();
 
-    // The map at A's size: each pixel takes its working pixel's kind.
-    let kind: Vec<Option<DisagreeKind>> = (0..a.w * a.h)
-        .into_par_iter()
-        .map(|k| {
-            let (x, y) = (((k % a.w) as f64 / wa.k) as usize, ((k / a.w) as f64 / wa.k) as usize);
-            work_map[y.min(h - 1) * w + x.min(w - 1)].map(|(kind, _)| kind).filter(|_| aligned.covered[k])
-        })
-        .collect();
+    // The map at A's size: each pixel takes its working pixel's kind, and
+    // inside the asked region the pixels B does not reach are marked.
+    let work_of = |k: usize| {
+        let (x, y) = (((k % a.w) as f64 / wa.k) as usize, ((k / a.w) as f64 / wa.k) as usize);
+        y.min(h - 1) * w + x.min(w - 1)
+    };
+    let kind: Vec<Option<DisagreeKind>> =
+        (0..a.w * a.h).into_par_iter().map(|k| work_map[work_of(k)].map(|(kind, _)| kind).filter(|_| aligned.covered[k])).collect();
+    let outside: Vec<bool> = (0..a.w * a.h).into_par_iter().map(|k| !aligned.covered[k] && asked[work_of(k)]).collect();
     let report = CheckReport { disagree, ev: ev as f32, replace, borrow_texture };
-    Ok((Map { w: a.w, h: a.h, kind }, report))
+    Ok((Map { w: a.w, h: a.h, kind, outside }, report))
 }

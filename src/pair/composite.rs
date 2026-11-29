@@ -13,33 +13,58 @@
 //!
 //! [`Params::light`], [`Params::grain`] and [`Params::dehaze`] switch their
 //! stages off; a stage switched off leaves the picture exactly as it was. The
-//! picture is clamped to 0..=1 at the end only (the count is in the detail).
+//! picture is clamped to 0..=1 at the end only (the count is in the report).
 //! Cancel is checked between stages on the calling thread
 //! (`advisor::spend::cancelled`, thread-local, which worker threads of a
 //! parallel loop cannot read). Nothing is written to disk: the workshop saves
-//! the master.
+//! the master. The pixel stages run on full-size frames (the workshop loads
+//! them so): their px constants and the px they report are full-resolution
+//! px of A.
 //!
-//! **Memory at full size** (an estimate, not a measurement; 61 MP, 732 MB
-//! per `[f32; 3]` frame): beside the caller's two frames, `b_on_a` and its
-//! coverage, the composite holds the picture (732 MB) and the placed mask
-//! (244 MB); the aligned B is dropped after the dehaze. The replace adds a
-//! mask copy (244 MB) and up to eight byte-per-pixel flag planes (488 MB)
-//! while it measures B's silhouette, about 4.5 GB in all at its peak; the
-//! fill band and B's opacity are kept only for pixels near the border. The
-//! grain adds its brightness plane (244 MB); the light and haze fits run on
-//! 8 px cells, the light test in row strips with one flag plane.
+//! **Memory at full size** ([`composite_peak_mb`]; an estimate from the
+//! buffers' sizes, not a measurement). The composite owns the pair, so it
+//! lets go of B's own frame as soon as B is warped onto A, and of the
+//! alignment's residual map at once (nothing after the alignment reads
+//! either); the check's map goes as soon as the check returns, and the
+//! aligned B after the dehaze. What is left at the replace's peak, per pixel
+//! of A: A (12 bytes), aligned B (12) and its coverage (1), the picture
+//! (12), the placed mask (4), the sky mask (4), the area's mask copy (4) and
+//! up to eight byte-per-pixel flag planes (8) while it measures B's
+//! silhouette — 57 bytes, 3.5 GB at 61 MP; the fill band and B's opacity
+//! are kept only for pixels near the border. The alignment's own peak is A,
+//! B, aligned B, its coverage and residual and the sky mask (33 bytes per A
+//! pixel and 12 per B pixel). The grain's brightness plane (4) comes after
+//! the replace's flags are gone; the light and haze fits run on 8 px cells.
 
 use super::dehaze::{self, Removal};
-use super::detail::CompositeDetail;
 use super::grain;
 use super::light;
 use super::pixel::{seam_de, Outside};
 use super::replace;
-use super::types::{AlignReport, Aligned, Area, Caveat, CheckReport, CompositeReport, DisagreeKind, Masks, PairFrames, Params, Refusal, Tier, Work};
+use super::types::{AlignReport, Aligned, Area, Caveat, CheckReport, CompositeReport, DisagreeKind, HazeOutcome, HazeReport, LightReport, Map, Masks, PairFrames, Params, Refusal, ScaleChoice, Tier, Work};
 
 /// An area B covers less of than this keeps no caveat (the workshop's own
-/// `covered < 0.995` line).
+/// `covered < 0.995` line); the same floor for the haze left in place.
 const UNCOVERED_MIN: f32 = 0.005;
+
+/// Bytes per pixel of A held at the replace's peak, and per pixel of A and
+/// of B at the alignment's (module docs).
+const PEAK_BYTES_REPLACE: u64 = 57;
+const PEAK_BYTES_ALIGN_A: u64 = 33;
+const PEAK_BYTES_ALIGN_B: u64 = 12;
+
+/// The composite's memory peak at full size, MB, for photos of `a_px` and
+/// `b_px` pixels: the largest of the replace's and the alignment's (module
+/// docs) and of reading B beside A — one full develop
+/// ([`crate::jobs::PER_PHOTO_PEAK_COMMIT_MB`], the measured per-photo
+/// constant) while A's frame (12 bytes a pixel) is held.
+pub fn composite_peak_mb(a_px: u64, b_px: u64) -> u64 {
+    let mb = |bytes: u64| bytes.div_ceil(1 << 20);
+    let replace = mb(PEAK_BYTES_REPLACE * a_px);
+    let align = mb(PEAK_BYTES_ALIGN_A * a_px + PEAK_BYTES_ALIGN_B * b_px);
+    let load = mb(12 * a_px) + crate::jobs::PER_PHOTO_PEAK_COMMIT_MB;
+    replace.max(align).max(load)
+}
 
 /// [`Refusal::Cancelled`] once a stop was asked for on this thread.
 fn stop() -> Result<(), Refusal> {
@@ -47,9 +72,10 @@ fn stop() -> Result<(), Refusal> {
 }
 
 /// The program's own caveats for `area`: no texture below tier `Pixel`, each
-/// viewpoint or light disagreement in the area, and the area's share B does
-/// not cover.
-fn caveats(area: Area, align: &AlignReport, check: &CheckReport, uncovered: f32) -> Vec<Caveat> {
+/// viewpoint or light disagreement in the area, the area's share B does not
+/// cover, the skyline the alignment could not measure, and what the dehaze
+/// and the light match could not do.
+fn caveats(area: Area, align: &AlignReport, check: &CheckReport, uncovered: f32, haze: Option<&HazeReport>, light: Option<&LightReport>) -> Vec<Caveat> {
     let mut out = Vec::new();
     if align.regions.iter().any(|r| r.area == area && r.tier != Tier::Pixel) {
         out.push(Caveat::NoTexture { area });
@@ -63,6 +89,36 @@ fn caveats(area: Area, align: &AlignReport, check: &CheckReport, uncovered: f32)
     }
     if uncovered >= UNCOVERED_MIN {
         out.push(Caveat::Uncovered { area, share: uncovered });
+    }
+    out.extend(align.skyline_estimated().map(|share| Caveat::SkylineEstimated { share }));
+    if let Some(h) = haze {
+        let d = &h.detail;
+        match d.outcome {
+            HazeOutcome::Removed if d.left_share >= UNCOVERED_MIN => out.push(Caveat::HazeLeft { area, share: d.left_share }),
+            HazeOutcome::Removed => {}
+            HazeOutcome::NoHaze => out.push(Caveat::NoHaze { area }),
+            why => out.push(Caveat::HazeNotRun { area, why }),
+        }
+        // A face whose colour line was measured but showed no clear minimum.
+        let faces = d.components.iter().filter(|c| !c.clear && c.resid_at_0.is_finite()).count();
+        if faces > 0 {
+            out.push(Caveat::FacesKeptHaze { faces });
+        }
+    }
+    if let Some(l) = light {
+        let d = &l.detail;
+        match d.choice {
+            ScaleChoice::Chosen => {}
+            ScaleChoice::FlatWon => {
+                let flat = d.cv.iter().find(|p| p.scale_px.is_none()).map(|p| p.rms_log_err);
+                let best = d.cv.iter().filter(|p| p.scale_px.is_some()).map(|p| p.rms_log_err).min_by(f32::total_cmp);
+                out.push(Caveat::LightOneRatio { area, flat, best });
+            }
+            ScaleChoice::TooFewBlocks => out.push(Caveat::LightOneRatio { area, flat: None, best: None }),
+        }
+        if d.lights > 0 {
+            out.push(Caveat::LightsKeptOut { count: d.lights });
+        }
     }
     out
 }
@@ -92,60 +148,53 @@ pub(super) fn composite_aligned(
     check: CheckReport,
     masks: &Masks,
     params: &Params,
-) -> Result<(Work, CompositeReport, CompositeDetail), Refusal> {
+) -> Result<(Work, CompositeReport), Refusal> {
     let area = params.area;
     if align.regions.iter().any(|r| r.area == area && r.tier == Tier::None) {
         return Err(Refusal::NoBorder { area });
     }
     stop()?;
-    let (mut work, placed, rdet, fill) = replace::replace_detail(pair, &aligned, masks, params)?;
+    let (mut work, replace, fill) = replace::replace_detail(pair, &aligned, masks, params)?;
     let outside = Outside { a: &pair.a, fill };
     stop()?;
-    let (haze, hdet, field) = if params.dehaze {
-        let (r, d, f) = dehaze::dehaze_in(&aligned.b_on_a, &aligned.covered, &outside, &mut work, masks, params, Removal::Subtract);
-        (Some(r), Some(d), f)
+    let (haze, field) = if params.dehaze {
+        let (r, f) = dehaze::dehaze_in(&aligned.b_on_a, &aligned.covered, &outside, &mut work, masks, params, Removal::Subtract);
+        (Some(r), f)
     } else {
-        (None, None, None)
+        (None, None)
     };
     drop(aligned);
     stop()?;
-    let (light, ldet) = if params.light {
-        let (r, d) = light::match_light_in(pair, &outside, &mut work, masks, params, field.as_ref(), true)?;
-        (Some(r), Some(d))
-    } else {
-        (None, None)
-    };
+    let light = if params.light { Some(light::match_light_in(pair, &outside, &mut work, masks, params, field.as_ref(), true)?) } else { None };
     stop()?;
-    let (grain, gdet) = if params.grain {
-        let (r, d) = grain::match_grain_in(pair, &outside, &mut work, masks, params, grain::SEED)?;
-        (Some(r), Some(d))
-    } else {
-        (None, None)
-    };
+    let grain = if params.grain { Some(grain::match_grain_in(pair, &outside, &mut work, masks, params, grain::SEED)?) } else { None };
     stop()?;
     let clipped_px = clamp_placed(&mut work);
     let seam = seam_de(&work.picture, &work.placed);
-    let caveats = caveats(area, &align, &check, rdet.uncovered);
-    let report = CompositeReport { align, check, light, grain, haze, replaced_share: placed.replaced_share, seam_de: seam, caveats };
-    let detail = CompositeDetail { replace: rdet, haze: hdet, light: ldet, grain: gdet, clipped_px };
-    Ok((work, report, detail))
+    let caveats = caveats(area, &align, &check, replace.detail.uncovered, haze.as_ref(), light.as_ref());
+    let replaced_share = replace.replaced_share;
+    let report = CompositeReport { align, check, replace, haze, light, grain, replaced_share, seam_de: seam, clipped_px, caveats };
+    Ok((work, report))
 }
 
-/// [`composite`] with what each stage measured beyond the report
-/// ([`CompositeDetail`]: the haze left in place and why, A's haze-light
-/// range, the light's scale and its cross-validation, the grain tables, the
-/// replace's counts).
-pub fn composite_detailed(pair: &PairFrames, masks: &Masks, params: &Params) -> Result<(Work, CompositeReport, CompositeDetail), Refusal> {
-    stop()?;
-    let (aligned, align) = super::align(pair, masks, params)?;
-    stop()?;
-    let (_map, check) = super::check(pair, &aligned, masks, params)?;
-    composite_aligned(pair, aligned, align, check, masks, params)
-}
+/// The long edge the composite keeps of the check's map, px: the measure's
+/// working edge, so a composite's map shows what a measure's does.
+pub const MAP_KEEP_EDGE: usize = 2048;
 
 /// align → check → replace → dehaze → light → grain, the stages [`Params`]
 /// asks for, in memory (module docs); the picture is the master's pixels to
-/// write.
-pub fn composite(pair: &PairFrames, masks: &Masks, params: &Params) -> Result<(Work, CompositeReport), Refusal> {
-    composite_detailed(pair, masks, params).map(|(w, r, _)| (w, r))
+/// write, the report holds everything each stage measured, and the check's
+/// map comes back at [`MAP_KEEP_EDGE`]. The pair is taken whole so that B's
+/// own frame can go once B is warped onto A.
+pub fn composite(mut pair: PairFrames, masks: &Masks, params: &Params) -> Result<(Work, CompositeReport, Map), Refusal> {
+    stop()?;
+    let (mut aligned, align) = super::align(&pair, masks, params)?;
+    // Nothing after the warp reads B's own frame or the residual map.
+    pair.b.px = Vec::new();
+    aligned.residual_px = Vec::new();
+    stop()?;
+    let (map, check) = super::check(&pair, &aligned, masks, params)?;
+    let map = map.shrunk(MAP_KEEP_EDGE);
+    let (work, report) = composite_aligned(&pair, aligned, align, check, masks, params)?;
+    Ok((work, report, map))
 }

@@ -34,7 +34,32 @@ pub fn frame(path: &Path, part: &BasePart, cap: Option<u32>) -> Result<Frame> {
 pub fn load(a: &Path, b: &Path, part: &BasePart, cap: Option<u32>) -> Result<PairFrames> {
     let fa = frame(a, part, cap).with_context(|| format!("read photo A ({})", a.display()))?;
     let fb = frame(b, part, cap).with_context(|| format!("read photo B ({})", b.display()))?;
-    Ok(PairFrames { a: fa, b: fb, optics: [optics(a), optics(b)] })
+    let full_scale = [full_scale(a, &fa, cap), full_scale(b, &fb, cap)];
+    Ok(PairFrames { a: fa, b: fb, optics: [optics(a), optics(b)], full_scale })
+}
+
+/// The photo's full-resolution px per px of `f`, its frame as loaded with
+/// the long edge capped at `cap`: 1 when nothing was capped, else the long
+/// edge of the frame a full develop lands in ([`crate::decode::frame_size`],
+/// metadata only) over the loaded one — the same ratio `render::FilmScale`
+/// measures a working raster by. A header that will not say is taken as the
+/// loaded size (1): the numbers are then the frame's own.
+pub fn full_scale(path: &Path, f: &Frame, cap: Option<u32>) -> f64 {
+    let loaded = f.w.max(f.h);
+    if cap.is_none() || loaded == 0 {
+        return 1.0;
+    }
+    match crate::decode::frame_size(path) {
+        Ok((w, h)) if w.max(h) > loaded => w.max(h) as f64 / loaded as f64,
+        _ => 1.0,
+    }
+}
+
+/// Each photo's pixel count at full size (metadata only): what a composite
+/// of them holds in memory scales with ([`super::composite_peak_mb`]).
+pub fn full_pixels(path: &Path) -> Result<u64> {
+    let (w, h) = crate::decode::frame_size(path)?;
+    Ok(w as u64 * h as u64)
 }
 
 /// What a photo's metadata says about its lens: a RAW's EXIF FocalLength

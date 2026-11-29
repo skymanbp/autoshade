@@ -42,6 +42,8 @@
             rotation_deg: 0.4,
             size_a: (96, 64),
             size_b: (96, 64),
+            full_scale: 1.0,
+            detail: Default::default(),
             regions: vec![fit(wsp::Area::Sky, wsp::Tier::Pixel, 0.8, 1.0, 0.5), fit(wsp::Area::Ground, wsp::Tier::Outline, 7.5, 0.97, 0.5)],
         }
     }
@@ -61,11 +63,13 @@
         wsp::CompositeReport {
             align: ws_pair_align(),
             check: ws_pair_check(),
+            replace: Default::default(),
             light: None,
-            grain: Some(wsp::GrainReport { area: wsp::Area::Ground, ratio_before: 0.1, ratio_after: 0.98, surround: 0.01 }),
-            haze: Some(wsp::HazeReport { area: wsp::Area::Ground, airlight: [0.2, 0.2, 0.25], t_min: 0.7, t_max: 0.95, removed: 0.042 }),
+            grain: Some(wsp::GrainReport { area: wsp::Area::Ground, ratio_before: 0.1, ratio_after: 0.98, surround: 0.01, detail: Default::default() }),
+            haze: Some(wsp::HazeReport { area: wsp::Area::Ground, airlight: [0.2, 0.2, 0.25], t_min: 0.7, t_max: 0.95, removed: 0.042, detail: Default::default() }),
             replaced_share: 0.48,
             seam_de: 1.2,
+            clipped_px: 0,
             caveats: vec![wsp::Caveat::Viewpoint { area: wsp::Area::Ground, share: 0.3 }],
         }
     }
@@ -90,7 +94,7 @@
                     }
                     let picture = image::DynamicImage::ImageRgb16(image::ImageBuffer::from_pixel(96, 64, image::Rgb([30_000u16, 20_000, 10_000])));
                     c.left.store(true, std::sync::atomic::Ordering::SeqCst);
-                    Ok(wsr::Composited { picture, baked: None, report: ws_pair_report() })
+                    Ok(wsr::Composited { picture, baked: None, report: ws_pair_report(), map: None, memory: Default::default() })
                 }),
                 stack_check: Box::new(move |_: &std::path::Path, _: &std::path::Path, _: &autoshade::render::BasePart| {
                     s.stack.lock().unwrap().clone().map_or(Ok(()), Err)
@@ -544,8 +548,9 @@
     /// With the REAL blocks (no fake), a measure of two photos that cannot be
     /// aligned (B, a gradient, has no outline to slide against A's straight
     /// one, so no placement overlaps) ends as an ordinary failed step whose
-    /// words say, in the user's language, that the other photo covers none of
-    /// this one; the planner is asked again and the composer is free.
+    /// words say, in the user's language, that the two skylines overlap over
+    /// none of this photo's width — the aligner's own reason, not a folded
+    /// one; the planner is asked again and the composer is free.
     ///
     /// MUTATIONS THIS CATCHES: the block's refusal read as a panic or left the
     /// turn running; the line in English in the Chinese UI.
@@ -561,8 +566,8 @@
             stub.join();
             assert!(!app.workshop_run.in_turn() && !app.busy && app.workshop.view.activity == Activity::Idle);
             assert_eq!(ws_kinds(&app), ["user", "workshop", "step:Failed", "workshop", "workshop"], "{lang:?}");
-            let refusal = wsp::Refusal::NoOverlap { share: 0.0 };
-            assert!(bodies[1].contains(&refusal.why()), "the planner reads the refusal");
+            let refusal = wsp::Refusal::SkylineOverlap { share: 0.0 };
+            assert!(bodies[1].contains(&refusal.why()), "the planner reads the refusal: {}", bodies[1].chars().take(4000).collect::<String>());
             let words = crate::panels::workshop_pair::refusal_words(lang, &refusal);
             let closing = ws_last_text(&app);
             assert!(closing.contains(&trf(lang, "That did not work: {why}.", &[("why", &words)])), "{lang:?}: {closing}");
@@ -578,7 +583,8 @@
     /// English), or a placeholder renamed in one language.
     #[test]
     fn ws_pair_every_new_line_reads_in_both_languages() {
-        use crate::panels::workshop_pair::{area_words, pair_step_words, refusal_words};
+        use crate::panels::workshop_pair::{pair_step_words, refusal_words};
+        use crate::panels::workshop_pair_words::area_words;
         use autoshade::workshop::keys;
         let note = |key: &'static str, pairs: &[(&'static str, &str)]| autoshade::rationale::Note::new(key, pairs.iter().map(|(k, v)| (*k, v.to_string())).collect());
         let ground = [("other", "B"), ("area", "ground"), ("share", "30")];
@@ -621,6 +627,74 @@
         assert_eq!(zh_areas, ["天空", "地面", "主体", "你画的框", "整张"]);
         let (en, zh) = &lines[lines.len() - 2];
         assert!(zh.contains("天空、地面、主体、你画的框") && en.contains("photo B"), "{en} / {zh}");
+    }
+
+    /// What a stage could not do, as the window says it: every line the
+    /// library builds from a composite's caveats and a measure's skyline,
+    /// and every aligner refusal, reads in Chinese and in English, each with
+    /// its reported number and no placeholder left, and the English with no
+    /// jargon ("airlight", "BIC", "NCC").
+    ///
+    /// MUTATIONS THIS CATCHES: a new key without its Chinese (the zh line is
+    /// the English), a number dropped from one language, a refusal folded
+    /// into another's words.
+    #[test]
+    fn ws_pair_what_a_stage_could_not_do_reads_in_both_languages() {
+        use crate::panels::workshop_pair::refusal_words;
+        use wsp::{Caveat, HazeOutcome};
+        let area = wsp::Area::Ground;
+        let mut report = ws_pair_report();
+        report.replaced_share = 0.42;
+        report.grain = None;
+        report.haze = None;
+        report.caveats = vec![
+            Caveat::SkylineEstimated { share: 0.243 },
+            Caveat::HazeLeft { area, share: 0.33 },
+            Caveat::NoHaze { area },
+            Caveat::FacesKeptHaze { faces: 2 },
+            Caveat::HazeNotRun { area, why: HazeOutcome::FitOnBound { parameter: "c" } },
+            Caveat::HazeNotRun { area, why: HazeOutcome::TooFewRows { rows: 1 } },
+            Caveat::HazeNotRun { area, why: HazeOutcome::PoorGroundFit { rms: 0.0712 } },
+            Caveat::HazeNotRun { area, why: HazeOutcome::NoAirlight },
+            Caveat::HazeNotRun { area, why: HazeOutcome::NoSky },
+            Caveat::LightOneRatio { area, flat: Some(0.407), best: Some(0.412) },
+            Caveat::LightOneRatio { area, flat: None, best: None },
+            Caveat::LightsKeptOut { count: 30 },
+        ];
+        let numbers = ["24", "33", "", "2", "", "1", "0.071", "B", "", "0.412", "42", "30"];
+        let notes = wsr::composite_caveats("B", &report);
+        assert_eq!(notes.len(), numbers.len());
+        let mut lines: Vec<(String, String)> = Vec::new();
+        for (n, num) in notes.iter().zip(numbers) {
+            let (en, zh) = (ws_pair_note(Lang::En, n), ws_pair_note(Lang::Zh, n));
+            assert!(en.contains(num) && zh.contains(num), "{num:?} in both: {en} / {zh}");
+            lines.push((en, zh));
+        }
+        let mut align = ws_pair_align();
+        align.detail.coverage = wsp::Coverage { measured_share: 0.757, columns: 600, unmeasured_x: Vec::new() };
+        let sky = wsr::measure_caveats("B", &align, &ws_pair_check()).into_iter().find(|n| n.key == autoshade::workshop::keys::PAIR_SKYLINE_ESTIMATED).expect("the skyline line");
+        lines.push((ws_pair_note(Lang::En, &sky), ws_pair_note(Lang::Zh, &sky)));
+        let refusals = [
+            wsp::Refusal::NoSky { share: 0.01 },
+            wsp::Refusal::SearchEdge { params: vec!["roll".into()], similarity: 0.85 },
+            wsp::Refusal::SkylinesUnlike { similarity: 0.71 },
+            wsp::Refusal::SkylineAmbiguous { best: 0.2, alt: 0.3 },
+            wsp::Refusal::SkylineOverlap { share: 0.12 },
+            wsp::Refusal::FewTiles { good: 7 },
+            wsp::Refusal::NoMemory { need_mb: 3600, free_mb: 2100 },
+        ];
+        for (r, num) in refusals.iter().zip(["", "", "0.71", "", "12", "7", "3600"]) {
+            let (en, zh) = (refusal_words(Lang::En, r), refusal_words(Lang::Zh, r));
+            assert!(en.contains(num) && zh.contains(num), "{num:?} in both: {en} / {zh}");
+            lines.push((en, zh));
+        }
+        for (en, zh) in &lines {
+            assert_ne!(en, zh, "a line without its Chinese: {en}");
+            assert!(!en.contains('{') && !zh.contains('{'), "a placeholder left: {en} / {zh}");
+            for jargon in ["airlight", "BIC", "NCC"] {
+                assert!(!en.contains(jargon), "{jargon} in: {en}");
+            }
+        }
     }
 
     /// Not a check — the camera for the two-photo steps:

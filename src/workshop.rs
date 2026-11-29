@@ -195,6 +195,32 @@ pub mod keys {
     pub const GRAIN_MATCHED: &str = "workshop.grain_matched";
     /// Haze was taken off: `area`, `removed` (per cent of full light).
     pub const DEHAZED: &str = "workshop.dehazed";
+    /// Part of the skyline had nothing to measure the fit on: `share` (per
+    /// cent of the skyline).
+    pub const PAIR_SKYLINE_ESTIMATED: &str = "workshop.pair_skyline_estimated";
+    /// Haze was left in place where removing more would bring out noise:
+    /// `area`, `share` (per cent of the haze found).
+    pub const HAZE_LEFT: &str = "workshop.haze_left";
+    /// No haze was found on the area: `area`.
+    pub const NO_HAZE: &str = "workshop.no_haze";
+    /// No haze was measured on some steep faces: `faces`.
+    pub const FACES_KEPT_HAZE: &str = "workshop.faces_kept_haze";
+    /// The haze was not taken off, one key per reason: no sky on this photo;
+    /// none just above the horizon on the other (`other`); too few ground
+    /// rows (`rows`); the ground does not fade like haze (`misfit`); the fit
+    /// ran to the end of its range.
+    pub const HAZE_NO_SKY: &str = "workshop.haze_no_sky";
+    pub const HAZE_NO_HORIZON_SKY: &str = "workshop.haze_no_horizon_sky";
+    pub const HAZE_FEW_ROWS: &str = "workshop.haze_few_rows";
+    pub const HAZE_POOR_FIT: &str = "workshop.haze_poor_fit";
+    pub const HAZE_FIT_AT_EDGE: &str = "workshop.haze_fit_at_edge";
+    /// The light was matched with one ratio per colour: `area`, and either
+    /// the held-out errors `flat` and `best`, or (`LIGHT_ONE_RATIO_SMALL`)
+    /// the area's `share` of the frame.
+    pub const LIGHT_ONE_RATIO: &str = "workshop.light_one_ratio";
+    pub const LIGHT_ONE_RATIO_SMALL: &str = "workshop.light_one_ratio_small";
+    /// Lights of this photo were kept out of the light match: `count`.
+    pub const LIGHTS_KEPT_OUT: &str = "workshop.lights_kept_out";
 }
 
 /// The English of a workshop note (the CLI's; the window translates the key).
@@ -236,6 +262,18 @@ pub fn english(n: &Note) -> String {
         keys::COMPOSITED => format!("Put the {} of photo {} into a new card, \"{}\" ({} % of the frame).", a("area"), a("other"), a("card"), a("share")),
         keys::GRAIN_MATCHED => format!("The grain of the {} now matches its surroundings ({}x before, {}x after).", a("area"), a("before"), a("after")),
         keys::DEHAZED => format!("Haze taken off the {}: {} % of full light removed.", a("area"), a("removed")),
+        keys::PAIR_SKYLINE_ESTIMATED => format!("Along {} % of the skyline there was nothing to measure the fit on, so the position there is estimated.", a("share")),
+        keys::HAZE_LEFT => format!("{} % of the haze found on the {} was left in place: taking off more would bring out noise.", a("share"), a("area")),
+        keys::NO_HAZE => format!("No haze was found on the {}, so none was taken off.", a("area")),
+        keys::FACES_KEPT_HAZE => format!("No haze was taken off {} steep face(s): their colours gave no clear measure of it.", a("faces")),
+        keys::HAZE_NO_SKY => "The haze was not taken off: this photo has no sky to read its colour from.".into(),
+        keys::HAZE_NO_HORIZON_SKY => format!("The haze was not taken off: photo {} shows no sky just above the horizon to read its colour from.", a("other")),
+        keys::HAZE_FEW_ROWS => format!("The haze was not taken off: only {} row(s) of ground could be measured, and it takes 3.", a("rows")),
+        keys::HAZE_POOR_FIT => format!("The haze was not taken off: the ground does not fade with distance the way haze does (misfit {}, at most 0.05).", a("misfit")),
+        keys::HAZE_FIT_AT_EDGE => "The haze was not taken off: its measure of the ground ran to the end of the range it tries, so it cannot be trusted.".into(),
+        keys::LIGHT_ONE_RATIO => format!("The light of the {} was matched with one ratio per colour: a finer match did no better on the parts held back to test it ({} against {}).", a("area"), a("flat"), a("best")),
+        keys::LIGHT_ONE_RATIO_SMALL => format!("The light of the {} was matched with one ratio per colour: at {} % of the frame it is too small to test a finer match.", a("area"), a("share")),
+        keys::LIGHTS_KEPT_OUT => format!("{} light(s) of this photo were kept out of the light match.", a("count")),
         other => other.to_string(),
     }
 }

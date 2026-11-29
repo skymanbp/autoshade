@@ -8,7 +8,7 @@ use rayon::prelude::*;
 
 use super::img::{sky_otsu, Plane};
 use super::model::{mat_mul, mat_vec, rotvec, transpose, Kind, Model};
-use super::report::{AlignRefusal, Start};
+use crate::pair::{Refusal, Start};
 
 /// One photo's outline on its outline grid: per column the column centre and
 /// the row of the first land pixel below the sky (the boundary between the
@@ -194,7 +194,7 @@ fn points_b(o: &Outline, kind: Kind, cb: [f64; 2], s: f64, t: f64, r: f64) -> Ve
 /// `prior` is the planar form's scale prior, B px per A px (the grid's
 /// scale corrections multiply it); the rotation form's prior is its focal
 /// length `fb`, and `prior` is unused there.
-pub(crate) fn search(oa: &Outline, ob: &Outline, kind: Kind, ca: [f64; 2], cb: [f64; 2], out_bin: usize, prior: f64) -> Result<Start, AlignRefusal> {
+pub(crate) fn search(oa: &Outline, ob: &Outline, kind: Kind, ca: [f64; 2], cb: [f64; 2], out_bin: usize, prior: f64) -> Result<Start, Refusal> {
     const MIN_OVERLAP: f64 = 0.30;
     const HIGHPASS: f64 = 0.25;
     let grid = Grid::contract(kind);
@@ -203,7 +203,7 @@ pub(crate) fn search(oa: &Outline, ob: &Outline, kind: Kind, ca: [f64; 2], cb: [
         Kind::Planar => out_bin as f64,
     };
     let pa = points_a(oa, kind, ca);
-    let (ga0, prof_a) = profile(&pa, step).ok_or(AlignRefusal::Overlap { share: 0.0 })?;
+    let (ga0, prof_a) = profile(&pa, step).ok_or(Refusal::SkylineOverlap { share: 0.0 })?;
     let na = prof_a.len();
     let win = (HIGHPASS * na as f64) as usize;
     let ha = highpass(&prof_a, win);
@@ -264,7 +264,7 @@ pub(crate) fn search(oa: &Outline, ob: &Outline, kind: Kind, ca: [f64; 2], cb: [
             })
         })
         .collect();
-    let best = placements.iter().min_by(|a, b| a.cost.total_cmp(&b.cost)).ok_or(AlignRefusal::Overlap { share: 0.0 })?;
+    let best = placements.iter().min_by(|a, b| a.cost.total_cmp(&b.cost)).ok_or(Refusal::SkylineOverlap { share: 0.0 })?;
     let alt = placements
         .iter()
         .flat_map(|p| p.all.iter())
@@ -302,13 +302,13 @@ pub(crate) fn search(oa: &Outline, ob: &Outline, kind: Kind, ca: [f64; 2], cb: [
         dtilt_raw: best.dtilt,
     };
     if !edges.is_empty() {
-        return Err(AlignRefusal::SearchEdge { params: edges, start: Box::new(start) });
+        return Err(Refusal::SearchEdge { params: edges, similarity: start.outline_ncc });
     }
     if 1.0 - best.cost < 0.8 {
-        return Err(AlignRefusal::OutlineDissimilar { ncc: (1.0 - best.cost) as f32, start: Box::new(start) });
+        return Err(Refusal::SkylinesUnlike { similarity: (1.0 - best.cost) as f32 });
     }
     if alt.is_finite() && best.cost > 0.5 * alt {
-        return Err(AlignRefusal::NotUnique { best: best.cost as f32, alt: alt as f32, start: Box::new(start) });
+        return Err(Refusal::SkylineAmbiguous { best: best.cost as f32, alt: alt as f32 });
     }
     Ok(start)
 }
