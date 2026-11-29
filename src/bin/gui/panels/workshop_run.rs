@@ -137,6 +137,11 @@ impl Driver {
         self.turn.as_mut().map(|t| t.queue.drain(..).collect()).unwrap_or_default()
     }
 
+    /// The turn's next step is a measure: a run of measures goes on.
+    pub(crate) fn next_is_measure(&self) -> bool {
+        self.turn.as_ref().is_some_and(|t| matches!(t.queue.front(), Some(Step::Measure { .. })))
+    }
+
     pub(crate) fn transcript_dropped(&mut self, steps: &[Step]) {
         self.transcript.dropped(steps);
     }
@@ -302,6 +307,7 @@ impl AutoShadeApp {
             }
         }
         self.ws_begin(false);
+        self.ws_pair_begin_turn(&text);
         self.ws_plan(Ask::New(text.clone()));
         self.workshop_run.transcript.user(&text);
     }
@@ -364,6 +370,7 @@ impl AutoShadeApp {
         match planned.reply {
             Ok(r) => {
                 self.workshop_run.transcript.reply(&r);
+                self.ws_pair_named(&r.steps);
                 if let Some(t) = reply_bubble(&r) {
                     self.ws_say(t);
                 }
@@ -500,8 +507,7 @@ impl AutoShadeApp {
             return false;
         }
         if o.replan {
-            self.ws_pair_measured(&o);
-            return false;
+            return self.ws_pair_measured(&o);
         }
         true
     }
@@ -576,6 +582,7 @@ impl AutoShadeApp {
         }
         self.workshop_run.transcript.user("(the photographer asked to refine the last change with the app's check)");
         self.ws_begin(true);
+        self.ws_pair_begin_turn("");
         if let Some(t) = self.workshop_run.turn.as_mut() {
             t.adjust_base = (run.from == Start::Current).then_some(run.base);
             t.queue.push_back(Step::Adjust { direction: run.direction, from: run.from, refine: true });

@@ -22,8 +22,8 @@ use crate::*;
 use autoshade::advisor::AdvisorError;
 use autoshade::pair::{AlignReport, CheckReport, CompositeReport, Params, Rect, Refusal};
 use autoshade::rationale::Note;
-use autoshade::workshop::run::pair::{composite_caveats, measure_caveats, CompositeJob, MeasureJob, PairTools};
-use autoshade::workshop::{self as ws, caption, keys, Cancel, Ledger, Outcome, PictureCache, Step, Transcript};
+use autoshade::workshop::run::pair::{composite_caveats, measure_caveats, CompositeJob, MeasureJob, PairTools, TurnPictures};
+use autoshade::workshop::{self as ws, keys, Cancel, Ledger, Outcome, PictureCache, Step, Transcript};
 
 pub(crate) use crate::panels::workshop_pair_words::{fits_words, pair_note_text, pair_step_words, refusal_words};
 
@@ -42,9 +42,12 @@ pub(crate) struct PairState {
     lead: usize,
     /// Stacks the planner's worker found cannot be stacked, with why.
     refused: Vec<(Step, Refusal)>,
-    /// The map a measure just drew, waiting for its chat line and the
-    /// re-plan: the planner's caption, the JPEG, the picture.
-    map: Option<(String, Vec<u8>, Arc<egui::ColorImage>)>,
+    /// The turn's share of the planner's pictures: the photos it names and
+    /// one map per photo it measured ([`TurnPictures`]).
+    turn: TurnPictures,
+    /// The picture of each map of the turn, by the measured photo's letter,
+    /// for its chat line.
+    map_images: Vec<(String, Arc<egui::ColorImage>)>,
     /// Each composite card a step made: its id, and the id and index of the
     /// card it came from — what an undo on it goes back to.
     composites: Vec<(String, String, usize)>,
@@ -56,12 +59,12 @@ pub(crate) struct PairState {
     pub(crate) tools: Option<PairMaker>,
 }
 
-/// Why the planner is called: the user's message, a failure, or a measure
-/// with its map (the planner's caption and the JPEG).
+/// Why the planner is called: the user's message, a failure, or a run of
+/// measures (their maps are the turn's, [`TurnPictures`]).
 pub(crate) enum Ask {
     New(String),
     Failed,
-    Measured(Option<(String, Vec<u8>)>),
+    Measured,
 }
 
 // ── bench letters ──
@@ -127,21 +130,17 @@ fn pair_failed(lang: Lang, e: &anyhow::Error) -> Outcome {
 
 // ── the planner's call ──
 
-/// The planner's pictures: IMAGE 1 the canvas's rendition, IMAGE 2 the
-/// photograph as it opened (the Before pane), at the advisor's edge.
-fn planner_frames(base: Option<&image::DynamicImage>, source: Option<&image::DynamicImage>, recipe: &EditRecipe, start: &EditRecipe) -> Vec<Vec<u8>> {
+/// The planner's first two pictures, at the advisor's edge: the canvas's
+/// rendition, and the photograph as it opened (the Before pane) — the
+/// second only beside the first.
+fn planner_frames(base: Option<&image::DynamicImage>, source: Option<&image::DynamicImage>, recipe: &EditRecipe, start: &EditRecipe) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
     let edge = autoshade::pipeline::ADVISOR_PREVIEW_EDGE;
     let small = |img: &image::DynamicImage| {
         if img.width().max(img.height()) > edge { autoshade::render::thumbnail(img, edge, edge) } else { img.clone() }
     };
-    let mut frames = Vec::new();
-    if let Some(j) = base.and_then(|b| jpeg(&autoshade::render::develop_preview(&small(b), recipe))) {
-        frames.push(j);
-        if let Some(j) = source.and_then(|s| jpeg(&autoshade::render::develop_preview(&small(s), start))) {
-            frames.push(j);
-        }
-    }
-    frames
+    let canvas = base.and_then(|b| jpeg(&autoshade::render::develop_preview(&small(b), recipe)));
+    let opened = canvas.as_ref().and(source).and_then(|s| jpeg(&autoshade::render::develop_preview(&small(s), start)));
+    (canvas, opened)
 }
 
 fn jpeg(img: &image::DynamicImage) -> Option<Vec<u8>> {
@@ -178,6 +177,8 @@ pub(crate) struct PlanJob {
     base: Option<Arc<image::DynamicImage>>,
     source: Option<Arc<image::DynamicImage>>,
     pictures: Arc<Mutex<PictureCache>>,
+    /// The turn's named photos and maps.
+    turn: TurnPictures,
     maker: Option<PairMaker>,
     /// What a stack's pre-flight reads: the canvas card's pixels and base.
     a: Option<PathBuf>,
@@ -200,24 +201,17 @@ impl PlanJob {
                 })
                 .collect();
             let tools = tools_for(&job.maker, &cfg);
-            let frames = planner_frames(job.base.as_deref(), job.source.as_deref(), &job.recipe, &job.start);
-            let mut pictures: Vec<(String, Vec<u8>)> = frames.into_iter().zip([caption::CANVAS, caption::OPENED]).map(|(j, c)| (c.to_string(), j)).collect();
-            if job.bench.len() > 1 {
-                for (label, path) in job.bench.iter().filter(|(l, _)| *l != job.canvas) {
-                    // A photo that cannot be read goes in without its picture;
-                    // the bench line still names it.
-                    if let Ok(j) = job.pictures.lock().map_err(|_| anyhow::anyhow!("the picture cache")).and_then(|mut c| c.get(path, |p| (tools.picture)(p))) {
-                        pictures.push((caption::bench(label), j));
-                    }
-                }
-            }
+            let (canvas, opened) = planner_frames(job.base.as_deref(), job.source.as_deref(), &job.recipe, &job.start);
+            // The library's one budget, the CLI session's too; a photo whose
+            // picture cannot be made goes in without it, the bench line still
+            // names it.
+            let others: Vec<(String, PathBuf)> = job.bench.iter().filter(|(l, _)| *l != job.canvas).cloned().collect();
+            let cache = |p: &std::path::Path| job.pictures.lock().map_err(|_| anyhow::anyhow!("the picture cache")).and_then(|mut c| c.get(p, |p| (tools.picture)(p)));
+            let pictures = job.turn.pictures(canvas, opened, &others, cache);
             let cause = match &job.ask {
                 Ask::New(text) => ws::Cause::New(text),
                 Ask::Failed => ws::Cause::Failed,
-                Ask::Measured(map) => {
-                    pictures.extend(map.clone());
-                    ws::Cause::Measured
-                }
+                Ask::Measured => ws::Cause::Measured,
             };
             let view = ws::View {
                 language: job.language,
@@ -282,6 +276,7 @@ impl AutoShadeApp {
             base: self.base_preview.clone(),
             source: self.source_preview.clone(),
             pictures: self.workshop_run.pair.pictures.clone(),
+            turn: self.workshop_run.pair.turn.clone(),
             maker: self.ws_pair_maker(),
             a: self.active_source_path(),
             part: autoshade::render::BasePart::of(&self.recipe),
@@ -456,7 +451,10 @@ impl AutoShadeApp {
                 let args = vec![("other", done.who.clone()), ("regions", fits(Lang::En)), ("ev", format!("{:.1}", check.ev)), ("shown", fits(lang))];
                 let caveats = measure_caveats(&done.who, &align, &check);
                 let jpeg = map.as_ref().map(|(j, _)| j.clone());
-                self.workshop_run.pair.map = map.map(|(j, img)| (caption::map(&done.canvas, &done.who), j, img));
+                let pair = &mut self.workshop_run.pair;
+                pair.turn.measured(&done.canvas, &done.who, jpeg.clone());
+                pair.map_images.retain(|(l, _)| *l != done.who);
+                pair.map_images.extend(map.map(|(_, img)| (done.who.clone(), img)));
                 Outcome::done(Note::new(keys::PAIR_MEASURED, args), align.facts(&done.who, &check)).with_caveats(caveats).ending_reply(jpeg)
             }
             Ok(Got::Composited { out, img, report }) => {
@@ -510,17 +508,20 @@ impl AutoShadeApp {
         }
     }
 
-    /// A measure ended its reply (its outcome `o` is in the transcript):
-    /// its numbers and the program's own lines in the chat, then its map, the
-    /// steps after it dropped (said once), and the planner asked again with
-    /// what it measured — within the turn's cap.
-    pub(crate) fn ws_pair_measured(&mut self, o: &Outcome) {
+    /// A measure ran (its outcome `o` is in the transcript): its numbers and
+    /// the program's own lines in the chat, then its map. A run of measures
+    /// runs whole: when the next step is a measure too, `true` — the queue
+    /// goes on. After the run's last, the steps after it are dropped (said
+    /// once) and the planner is asked again with every map of the turn —
+    /// within the turn's cap — and `false`.
+    pub(crate) fn ws_pair_measured(&mut self, o: &Outcome) -> bool {
         let lang = self.lang;
         let text = std::iter::once(&o.note).chain(&o.caveats).map(|n| note_text(lang, n)).collect::<Vec<_>>().join("\n");
         self.workshop.view.lines.push(Line::Workshop { text, refine: false });
-        let map = self.workshop_run.pair.map.take();
-        if let Some((_, _, image)) = &map {
-            let other = o.note.args.iter().find(|(k, _)| *k == "other").map_or("", |(_, v)| v.as_str());
+        let other = o.note.args.iter().find(|(k, _)| *k == "other").map_or(String::new(), |(_, v)| v.clone());
+        let image = self.workshop_run.pair.map_images.iter().find(|(l, _)| *l == other).map(|(_, i)| i.clone());
+        if let Some(image) = &image {
+            let other = other.as_str();
             let caption = trf(
                 lang,
                 "Where photo {other} and this one disagree: red is seen from another viewpoint, yellow is lit differently, blue is different content, pale grey has too little detail to compare, violet lies outside photo {other}.",
@@ -530,6 +531,9 @@ impl AutoShadeApp {
             pair.pictures_made += 1;
             self.workshop.view.lines.push(Line::Picture(ChatPicture { id: pair.pictures_made, image: image.clone(), caption }));
         }
+        if self.workshop_run.next_is_measure() {
+            return true;
+        }
         let dropped = self.workshop_run.take_queue();
         if !dropped.is_empty() {
             self.workshop_run.transcript_dropped(&dropped);
@@ -538,7 +542,21 @@ impl AutoShadeApp {
                 refine: false,
             });
         }
-        self.ws_replan(Ask::Measured(map.map(|(c, j, _)| (c, j))));
+        self.ws_replan(Ask::Measured);
+        false
+    }
+
+    /// A turn starts: its named photos are those `text` names (none for a
+    /// Refine click), and it has no maps yet.
+    pub(crate) fn ws_pair_begin_turn(&mut self, text: &str) {
+        let pair = &mut self.workshop_run.pair;
+        pair.turn.begin(text);
+        pair.map_images.clear();
+    }
+
+    /// The photos a planner reply's `steps` name join the turn's.
+    pub(crate) fn ws_pair_named(&mut self, steps: &[Step]) {
+        self.workshop_run.pair.turn.named(steps);
     }
 
     /// The undo of a composite card with nothing left to undo on it: back to
@@ -558,7 +576,8 @@ impl AutoShadeApp {
         pair.typed = None;
         pair.lead = 0;
         pair.refused.clear();
-        pair.map = None;
+        pair.turn = TurnPictures::default();
+        pair.map_images.clear();
         self.workshop.view.letters.clear();
         self.workshop.view.shown = None;
     }

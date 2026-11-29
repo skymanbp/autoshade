@@ -17,7 +17,7 @@ use serde_json::json;
 /// What the faked measure reports: the sky lines up pixel for pixel, the
 /// ground in outline only, 3 % of it outside B, part of it seen from
 /// another viewpoint and part lit differently.
-fn align_report() -> AlignReport {
+pub(super) fn align_report() -> AlignReport {
     AlignReport {
         scale: 1.1,
         rotation_deg: 2.0,
@@ -32,7 +32,7 @@ fn align_report() -> AlignReport {
     }
 }
 
-fn check_report() -> CheckReport {
+pub(super) fn check_report() -> CheckReport {
     CheckReport {
         disagree: vec![
             Disagreement { area: Area::Ground, kind: DisagreeKind::Geometry, share: 0.12, px: 6.0 },
@@ -45,7 +45,7 @@ fn check_report() -> CheckReport {
 }
 
 /// A small JPEG standing in for the map.
-fn map_jpeg() -> Vec<u8> {
+pub(super) fn map_jpeg() -> Vec<u8> {
     let mut out = Vec::new();
     image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(32, 24, image::Rgb([230, 40, 40])))
         .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg)
@@ -90,7 +90,7 @@ fn tools_with(pair: PairTools<'static>) -> Tools<'static> {
 /// The synthetic pair written as two PNGs in a test folder, named after the
 /// test so the masters made in the shared delivery folder do not meet:
 /// (folder, A, B).
-fn synthetic(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+pub(super) fn synthetic(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
     let dir = crate::test_dir(&format!("workshop-pair-{tag}"));
     let (a, b) = crate::pair::fixtures::generate(&crate::pair::fixtures::Spec::default()).write_pngs(&dir).expect("write the synthetic pair");
     let named = |p: std::path::PathBuf, side: &str| {
@@ -101,7 +101,7 @@ fn synthetic(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::P
     (dir.clone(), named(a, "a"), named(b, "b"))
 }
 
-fn ok(body: String) -> (u16, &'static str, String) {
+pub(super) fn ok(body: String) -> (u16, &'static str, String) {
     (200, "application/json", body)
 }
 
@@ -120,7 +120,7 @@ fn english_of(o: &Outcome) -> Vec<String> {
 /// A measure ends its reply: the step after it is dropped (and said so in
 /// the transcript), the planner is asked again with cause Measured — 2
 /// calls in all — and that second request carries the facts and the map
-/// under the program's caption, while B's own picture rode the first. The
+/// under the program's caption, and B's own picture rides both. The
 /// program's lines come out though the second reply says nothing. Catches:
 /// the steps after a measure run on before the planner saw its numbers, a
 /// third call, the map or B's picture missing or captioned by nobody, or
@@ -139,12 +139,13 @@ fn a_measure_turn_makes_two_planner_calls_and_drops_the_steps_after_it() {
     assert_eq!(calls.load(Ordering::SeqCst), 1, "one measure");
     assert_eq!(t.ran.iter().map(|(st, o)| (st.name(), o.ok)).collect::<Vec<_>>(), [("measure", true)], "the set after the measure did not run");
     assert_eq!(s.card().recipe.sharpening, EditRecipe::default().sharpening);
-    // The first request: the canvas and B's picture; the second: the canvas
-    // and the map, the facts and the dropped step in the conversation.
+    // The first request: the canvas, the photograph as it opened and B's
+    // picture; the second the same with the map before B (the one picture
+    // budget), the facts and the dropped step in the conversation.
     assert!(bodies[0].contains(&caption::bench("B")) && !bodies[0].contains("the map of where"), "{}", &bodies[0][..400.min(bodies[0].len())]);
-    assert_eq!(bodies[0].matches("input_image").count(), 2);
-    assert!(bodies[1].contains(&caption::map("A", "B")) && !bodies[1].contains(&caption::bench("B")));
-    assert_eq!(bodies[1].matches("input_image").count(), 2);
+    assert_eq!(bodies[0].matches("input_image").count(), 3);
+    assert!(bodies[1].contains(&format!("IMAGE 3 is {}.", caption::map("A", "B"))) && bodies[1].contains(&format!("IMAGE 4 is {}.", caption::bench("B"))));
+    assert_eq!(bodies[1].matches("input_image").count(), 4);
     assert!(bodies[1].contains("The measure step of your last reply ran"), "the cause is Measured");
     assert!(bodies[1].contains(r#"not run, the reply ended at its measure: {\"step\":\"set\""#), "the dropped step is said");
     assert!(bodies[1].contains(r#"\"scale\":1.1"#) && bodies[1].contains(r#"\"ev\":-0.4"#), "the facts ride the conversation");

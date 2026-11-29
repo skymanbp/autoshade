@@ -122,7 +122,13 @@ pub struct Session {
     pub ledger: Ledger,
     /// The steps the last message left waiting ([`super::typed_continue`]).
     held: Vec<Step>,
+    /// The bench photos' pictures, made once per path.
     pictures: PictureCache,
+    /// The photograph as it opened, for the planner, and the start it was
+    /// drawn under.
+    opened: Option<(EditRecipe, Vec<u8>)>,
+    /// The turn's pictures for the planner (`pair::TurnPictures`).
+    turn_pictures: pair::TurnPictures,
     undo: Vec<(Vec<Card>, usize)>,
     redo: Vec<(Vec<Card>, usize)>,
 }
@@ -180,6 +186,8 @@ impl Session {
             ledger: Ledger::new(),
             held: Vec::new(),
             pictures: PictureCache::default(),
+            opened: None,
+            turn_pictures: pair::TurnPictures::default(),
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -229,6 +237,7 @@ impl Session {
         let message = user_text.trim().to_string();
         let held = std::mem::take(&mut self.held);
         let mut again: Option<Again> = None;
+        self.turn_pictures.begin(&message);
         loop {
             if turn.planner_calls >= TURN_MAX_PLANNER_CALLS {
                 if again.is_some() {
@@ -242,12 +251,12 @@ impl Session {
             }
             // The first call reads the message as new; a re-plan reads it,
             // and what came of it, in the conversation.
-            let (cause, map) = match again.take() {
-                _ if turn.planner_calls == 0 => (Cause::New(&message), None),
-                Some(Again::Measured(map)) => (Cause::Measured, map),
-                _ => (Cause::Failed, None),
+            let cause = match again.take() {
+                _ if turn.planner_calls == 0 => Cause::New(&message),
+                Some(Again::Measured) => Cause::Measured,
+                _ => Cause::Failed,
             };
-            let asked = self.ask_planner(cfg, tools, cause, map, cancel);
+            let asked = self.ask_planner(cfg, tools, cause, cancel);
             if turn.planner_calls == 0 {
                 self.transcript.user(&message);
             }
@@ -276,6 +285,8 @@ impl Session {
             };
             turn.planner_calls += 1;
             self.transcript.reply(&reply);
+            // The photos the reply names go in alone on the next call's pictures.
+            self.turn_pictures.named(&reply.steps);
             let steps = reply.steps.clone();
             let confirmed = super::typed_continue(&held, &steps);
             turn.replies.push(reply);
@@ -295,12 +306,16 @@ impl Session {
                 };
                 turn.stopped = o.note.key == keys::STOPPED;
                 self.transcript.outcome(step, &o);
-                again = if o.ok { Again::after(step, &o) } else { Some(Again::Failed) };
+                again = if o.ok { self.turn_pictures.after(step, &o) } else { Some(Again::Failed) };
                 turn.ran.push((step.clone(), o));
                 turn.ran_reply.push(turn.replies.len() - 1);
                 if turn.stopped || again.is_some() {
-                    // A measure ends its reply: what came after it is said, not run.
-                    if matches!(again, Some(Again::Measured(_))) {
+                    // A run of measures runs whole and ends its reply: what
+                    // came after its last is said, not run.
+                    if matches!(again, Some(Again::Measured)) {
+                        if matches!(steps.get(i + 1), Some(Step::Measure { .. })) {
+                            continue;
+                        }
                         self.transcript.dropped(&steps[i + 1..]);
                     }
                     break;
@@ -324,12 +339,12 @@ impl Session {
             self.transcript.said(l);
         }
         self.held = turn.waiting.clone();
+        self.turn_pictures = pair::TurnPictures::default();
         turn
     }
 
-    fn ask_planner(&mut self, cfg: &Config, tools: &Tools<'_>, cause: Cause<'_>, map: Option<(String, Vec<u8>)>, cancel: &Cancel) -> Result<Reply, AdvisorError> {
-        let first = matches!(cause, Cause::New(_));
-        let pictures = self.planner_pictures(tools, first, map).map_err(|e| AdvisorError::Missing(format!("the picture for the planner ({e})")))?;
+    fn ask_planner(&mut self, cfg: &Config, tools: &Tools<'_>, cause: Cause<'_>, cancel: &Cancel) -> Result<Reply, AdvisorError> {
+        let pictures = self.planner_pictures(tools).map_err(|e| AdvisorError::Missing(format!("the picture for the planner ({e})")))?;
         let card = self.card();
         let cards: Vec<String> = self.cards.iter().map(|c| c.name.clone()).collect();
         let view = View {

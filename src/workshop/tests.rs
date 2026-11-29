@@ -389,7 +389,8 @@ fn a_cancel_before_or_between_calls_starts_no_further_request() {
     assert!(t.stopped);
     assert_eq!((seen.lock().unwrap().len(), t.spend.total()), (0, 0));
 
-    // Raised while the second planner picture is made: after the first call.
+    // Raised while the second call's canvas picture is made — the third
+    // frame drawn, after the first call's canvas and opened pictures.
     let bad = reply("Switching.", json!([{"step": "use_card", "name": "Nowhere"}]));
     let (url, seen, handle) = stub_endpoint(vec![(200, "application/json", bad.clone()), (200, "application/json", bad)]);
     let cancel = Cancel::new();
@@ -400,7 +401,7 @@ fn a_cancel_before_or_between_calls_starts_no_further_request() {
     let frames = std::sync::Arc::new(frames);
     let counter = std::sync::Arc::clone(&frames);
     t2.frame = Box::new(move |p, r| {
-        if counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+        if counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2 {
             raise.cancel();
         }
         base(p, r)

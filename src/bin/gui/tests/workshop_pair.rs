@@ -206,8 +206,8 @@
             stub.join();
             assert_eq!(bodies.len(), 2, "{lang:?}: the measure's re-plan, and no more");
             assert!(bodies[0].contains("IMAGE 3 is bench photo B as it opened."), "the first call shows B");
-            assert!(bodies[1].contains("IMAGE 3 is bench photo B as it opened."), "the second call still shows B");
-            assert!(bodies[1].contains(&format!("IMAGE 4 is {}.", autoshade::workshop::caption::map("A", "B"))), "the map, captioned");
+            assert!(bodies[1].contains("IMAGE 4 is bench photo B as it opened."), "the second call still shows B, after the map");
+            assert!(bodies[1].contains(&format!("IMAGE 3 is {}.", autoshade::workshop::caption::map("A", "B"))), "the map, captioned");
             assert!(bodies[1].contains("The measure step of your last reply ran"), "the Measured cause");
             assert!(bodies[1].contains("not run, the reply ended at its measure"), "the dropped steps are said");
             assert_eq!(app.recipe.sharpening, sharpening, "the set after the measure did not run");

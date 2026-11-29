@@ -335,6 +335,37 @@ impl Step {
             _ => None,
         }
     }
+
+    /// The bench labels the step names (in capitals, trimmed): a measure's
+    /// or a composite's other photo and its fill photos, a stack's frames.
+    pub fn photos(&self) -> Vec<String> {
+        let up = |s: &String| s.trim().to_uppercase();
+        match self {
+            Step::Measure { other, .. } => vec![up(other)],
+            Step::Composite { other, fill, .. } => std::iter::once(other).chain(fill).map(up).collect(),
+            Step::Stack { frames, .. } => frames.iter().map(up).collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// A reply's steps refused together, beyond each step's own
+/// [`Step::refusal`]: one photo measured twice in one run of consecutive
+/// measures (the run measures each once, together).
+pub fn reply_refusal(steps: &[Step]) -> Option<String> {
+    let mut run: Vec<String> = Vec::new();
+    for s in steps {
+        let Step::Measure { other, .. } = s else {
+            run.clear();
+            continue;
+        };
+        let who = bounded(&other.trim().to_uppercase());
+        if run.contains(&who) {
+            return Some(format!("photo {who} is measured twice in one run of measures"));
+        }
+        run.push(who);
+    }
+    None
 }
 
 /// The areas a pair step names, as the planner writes them.

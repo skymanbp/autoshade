@@ -104,6 +104,8 @@ with its light, grain and haze matched to this photograph where light, grain and
 true, for when the photographer wants that part of this photograph taken from the other; fill \
 names more bench photos taken at the same time as other that reach where other does not (an \
 edge of the frame other misses), or is empty.\n\
+Several measure steps may stand together, one for each photo to look at, and several composite \
+steps run in order, each on the new card the one before it made.\n\
 - heal: removes spots and blemishes; auto true finds them itself, false heals the box the \
 photographer drew.\n\
 - fill: the image model regenerates a region — target box (the box the photographer drew), \
@@ -265,6 +267,9 @@ pub fn parse_reply(text: &str, secrets: &[&str]) -> Result<Reply, AdvisorError> 
             return Err(refuse(format!("step {} ({}) is refused: {why}", i + 1, step.name())));
         }
         steps.push(step);
+    }
+    if let Some(why) = super::step::reply_refusal(&steps) {
+        return Err(refuse(format!("is refused: {why}")));
     }
     Ok(Reply { say, steps, ask: words("ask")?, cannot: words("cannot")? })
 }

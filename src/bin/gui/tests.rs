@@ -36,3 +36,4 @@
     include!("tests/update_check.rs");
     include!("tests/workshop.rs");
     include!("tests/workshop_pair.rs");
+    include!("tests/workshop_pair_multi.rs");

@@ -50,6 +50,10 @@ pub use transcript::{Transcript, TRANSCRIPT_MAX_BYTES};
 mod planner;
 pub use planner::{caption, parse_reply, plan, plan_with, BenchPhoto, Cause, PictureCache, Reply, View, BENCH_PICTURE_EDGE};
 
+#[path = "workshop/pictures.rs"]
+pub mod pictures;
+pub use pictures::{mentioned, Pictures, PLANNER_PICTURES_MAX};
+
 #[path = "workshop/run.rs"]
 pub mod run;
 
@@ -352,3 +356,7 @@ mod tests;
 #[cfg(test)]
 #[path = "workshop/tests_pair.rs"]
 mod tests_pair;
+
+#[cfg(test)]
+#[path = "workshop/tests_multi.rs"]
+mod tests_multi;

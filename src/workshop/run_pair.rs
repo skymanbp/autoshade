@@ -214,15 +214,53 @@ pub fn map_jpeg(a: &pair::Frame, map: &Map) -> Result<Vec<u8>> {
 pub(super) enum Again {
     /// A step failed, or the reply could not be used.
     Failed,
-    /// A measure ended the reply; its map with the map's caption, if drawn.
-    Measured(Option<(String, Vec<u8>)>),
+    /// A run of measures ended the reply; their maps are the turn's
+    /// ([`TurnPictures`]).
+    Measured,
 }
 
-impl Again {
-    /// After `o` of `step`: the measure's re-plan, or none.
-    pub(super) fn after(step: &Step, o: &Outcome) -> Option<Again> {
+/// What one turn adds to the planner's pictures: the labels named in the
+/// photographer's message and in the turn's steps, and one map per photo
+/// measured in the turn — a later measure of the same photo replaces its
+/// map. Made afresh for every turn.
+#[derive(Debug, Default, Clone)]
+pub struct TurnPictures {
+    named: Vec<String>,
+    /// Each measured photo's label, its map's caption and the map.
+    maps: Vec<(String, String, Vec<u8>)>,
+}
+
+impl TurnPictures {
+    /// A new turn on the photographer's message `text`.
+    pub fn begin(&mut self, text: &str) {
+        *self = TurnPictures { named: crate::workshop::mentioned(text), maps: Vec::new() };
+    }
+
+    /// The photos `steps` name.
+    pub fn named(&mut self, steps: &[Step]) {
+        self.named.extend(steps.iter().flat_map(Step::photos));
+    }
+
+    /// Measure `who` drew `map` (on the canvas photo `canvas`), or none: it
+    /// replaces any map of `who` this turn.
+    pub fn measured(&mut self, canvas: &str, who: &str, map: Option<Vec<u8>>) {
+        self.maps.retain(|(l, _, _)| l != who);
+        self.maps.extend(map.map(|m| (who.to_string(), caption::map(canvas, who), m)));
+    }
+
+    /// After `o` of `step`: a measure keeps its map and asks for the
+    /// re-plan; any other step asks for none.
+    pub(super) fn after(&mut self, step: &Step, o: &Outcome) -> Option<Again> {
         let Step::Measure { other, .. } = step else { return None };
-        o.replan.then(|| Again::Measured(o.preview.clone().map(|m| (caption::map("A", &label(other)), m))))
+        self.measured("A", &label(other), o.preview.clone());
+        o.replan.then_some(Again::Measured)
+    }
+
+    /// One call's pictures under the budget ([`crate::workshop::pictures::budget`]).
+    pub fn pictures(&self, canvas: Option<Vec<u8>>, opened: Option<Vec<u8>>, others: &[(String, PathBuf)], picture: impl FnMut(&Path) -> Result<Vec<u8>>) -> Vec<(String, Vec<u8>)> {
+        let maps: Vec<(String, Vec<u8>)> = self.maps.iter().map(|(_, c, m)| (c.clone(), m.clone())).collect();
+        let set = crate::workshop::Pictures { canvas, opened, maps: &maps, others, named: &self.named };
+        crate::workshop::pictures::budget(set, picture)
     }
 }
 
@@ -405,18 +443,26 @@ impl Session {
         })
     }
 
-    /// The planner's pictures: the active card's rendition; on the first
-    /// call of a turn whose bench has more than one photo, every other bench
-    /// photo as it opened (made once per path); and a measure's map.
-    pub(super) fn planner_pictures(&mut self, tools: &Tools<'_>, first: bool, map: Option<(String, Vec<u8>)>) -> Result<Vec<(String, Vec<u8>)>> {
-        let mut out = vec![(caption::CANVAS.to_string(), (tools.frame)(&self.source(), &self.card().recipe)?)];
-        if first && self.bench_info.len() > 1 {
-            for (i, path) in self.bench.iter().enumerate() {
-                out.push((caption::bench(&bench_letter(i + 1)), self.pictures.get(path, |p| (tools.pair.picture)(p))?));
+    /// The planner's pictures, on every call of a turn, under the one budget
+    /// the window sends by ([`TurnPictures::pictures`]): the active card's
+    /// rendition, the photograph as it opened (the photo under the active
+    /// card's start, made again only when that start changes), the turn's
+    /// maps, and the other bench photos as they opened (made once per path).
+    pub(super) fn planner_pictures(&mut self, tools: &Tools<'_>) -> Result<Vec<(String, Vec<u8>)>> {
+        let canvas = (tools.frame)(&self.source(), &self.card().recipe)?;
+        let start = self.card().recipe.start_only();
+        let cached = self.opened.as_ref().filter(|(r, _)| *r == start).map(|(_, j)| j.clone());
+        let opened = match cached {
+            Some(j) => j,
+            None => {
+                let j = (tools.frame)(&self.photo, &start)?;
+                self.opened = Some((start, j.clone()));
+                j
             }
-        }
-        out.extend(map);
-        Ok(out)
+        };
+        let others: Vec<(String, PathBuf)> = self.bench.iter().enumerate().map(|(i, p)| (bench_letter(i + 1), p.clone())).collect();
+        let cache = &mut self.pictures;
+        Ok(self.turn_pictures.pictures(Some(canvas), Some(opened), &others, |p| cache.get(p, |p| (tools.pair.picture)(p))))
     }
 
     /// The user's box, given on the frame they see (the active card's
