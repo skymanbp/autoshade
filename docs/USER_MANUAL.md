@@ -315,6 +315,17 @@ one filled and how far apart the two sat where they overlap. A fill photo
 that cannot be laid on the canvas photo is left out, and the workshop says
 why.
 
+**Three photos and more.** Several measures asked for together run together
+("how do B and C line up?"): each says its numbers and draws its map, and the
+AI answers once, with every map of the message in front of it. Parts from
+several photos are a chain of composites on one plan card ("the sky from B,
+the ground from C"): they run in order, each on the new card the one before
+made, so the second composite card holds both. The AI is shown at most 8
+pictures each time it is asked: the canvas, the photo as it opened, the maps,
+then the other bench photos — each on its own while they fit, and past that
+the ones you or the plan named on their own and the rest as contact sheets of
+up to 12 small pictures, each tile marked with its letter.
+
 **What it says rather than hides.** After a measure or a composite the
 program itself adds plain lines, not the AI's guesses:
 
@@ -347,6 +358,7 @@ program itself adds plain lines, not the AI's guesses:
   detail.
 - A composite needs the photo on the canvas unturned, as a stack does: turn
   it back to 0 first.
+- One photo cannot be measured twice in one go; ask again after the answer.
 - It is large work at full size. Before it starts, the composite estimates
   the memory it needs and refuses, with the two numbers, when the computer's
   free memory does not hold it. On this development machine, a pair of

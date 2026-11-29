@@ -9463,10 +9463,19 @@ process's peak.
 
 **Where the Workshop calls it.** The planner has two steps for it
 ([`src/workshop/step.rs`](../src/workshop/step.rs)): `Step::Measure` (an area
-list, `Weight::Direct`; the reply ends there and the planner is asked again
-with the numbers and the map, `Again::Measured`) and `Step::Composite` (one
-area, the light / grain / dehaze switches and up to three fill photos,
-`Weight::Confirm`). [`src/workshop/run_pair.rs`](../src/workshop/run_pair.rs)
+list, `Weight::Direct`; a run of consecutive measures runs whole, the reply
+ends after its last and the planner is asked again once with the numbers and
+every map of the turn, `Again::Measured`; `parse_reply` refuses one photo twice
+in one run) and `Step::Composite` (one area, the light / grain / dehaze
+switches and up to three fill photos, `Weight::Confirm`). Several sources are
+a chain of composites: each runs on the card the one before made, so the
+`pair` types stay two-photo. The planner's pictures are one rule for the
+window and the CLI session,
+[`src/workshop/pictures.rs`](../src/workshop/pictures.rs): at most
+`PLANNER_PICTURES_MAX` (8) per call — the canvas, the photo as opened, the
+turn's maps (`TurnPictures`, one per measured photo), then the other bench
+photos, alone while they fit, else the ones named this turn alone and the
+rest on labelled contact sheets of 12. [`src/workshop/run_pair.rs`](../src/workshop/run_pair.rs)
 runs them through `PairTools`, a set of closures tests replace with fakes; its
 production set calls `measure_files` and `composite_files`, the two
 functions that load both photos and run the blocks. The CLI's `pair` command
@@ -9493,8 +9502,11 @@ the check against the fixture's truth), `tests_blocks.rs` and `tests_edge.rs`
 far-plain rules) and `tests_chain.rs` (the whole chain through `composite`),
 all under `src/pair/`. The Workshop's steps are tested over a loopback stub of
 the analysis role and faked blocks in
-[`src/workshop/tests_pair.rs`](../src/workshop/tests_pair.rs), the window's in
-[`src/bin/gui/tests/workshop_pair.rs`](../src/bin/gui/tests/workshop_pair.rs),
+[`src/workshop/tests_pair.rs`](../src/workshop/tests_pair.rs) and, for three
+photos and more, [`src/workshop/tests_multi.rs`](../src/workshop/tests_multi.rs),
+the window's in
+[`src/bin/gui/tests/workshop_pair.rs`](../src/bin/gui/tests/workshop_pair.rs) and
+[`src/bin/gui/tests/workshop_pair_multi.rs`](../src/bin/gui/tests/workshop_pair_multi.rs),
 the command's parsing and output in `src/cli_pair.rs`, and
 [`tests/pair_cli_json.rs`](../tests/pair_cli_json.rs) runs `autoshade pair
 … --json` as a process and parses its whole output. None of them calls a
