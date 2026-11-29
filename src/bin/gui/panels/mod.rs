@@ -14,6 +14,7 @@ pub(crate) mod settings;
 pub(crate) mod workshop;
 pub(crate) mod workshop_pair;
 pub(crate) mod workshop_pair_words;
+pub(crate) mod workshop_each;
 pub(crate) mod workshop_picture;
 pub(crate) mod workshop_run;
 pub(crate) mod workshop_steps;

@@ -436,8 +436,18 @@ impl AutoShadeApp {
     pub(crate) fn on_workshop_pair(&mut self, ctx: &egui::Context, epoch: u64, done: PairDone) {
         let lang = self.lang;
         if epoch != self.gen_epoch {
-            if let Ok(Got::Composited { out, .. }) = &done.got {
-                let _ = std::fs::remove_file(out);
+            match &done.got {
+                Ok(Got::Composited { out, .. }) => {
+                    let _ = std::fs::remove_file(out);
+                }
+                // A stopped `each`: the photos it finished keep their new
+                // develop, and the program says how many.
+                Ok(Got::Each(r)) => {
+                    self.batch_progress = None;
+                    let text = note_text(lang, &r.note());
+                    self.workshop.view.lines.push(Line::Workshop { text, refine: false });
+                }
+                _ => {}
             }
             return;
         }
@@ -446,6 +456,10 @@ impl AutoShadeApp {
         let awaited = self.workshop_awaits(Await::Pair(epoch));
         let o = match done.got {
             Err(e) => pair_failed(lang, &e),
+            Ok(Got::Each(r)) => {
+                self.batch_progress = None;
+                r.outcome()
+            }
             Ok(Got::Measured { align, check, map }) => {
                 let fits = |l: Lang| fits_words(l, &align);
                 let args = vec![("other", done.who.clone()), ("regions", fits(Lang::En)), ("ev", format!("{:.1}", check.ev)), ("shown", fits(lang))];
@@ -592,6 +606,8 @@ pub(crate) enum Got {
     Measured { align: Box<AlignReport>, check: CheckReport, map: Option<(Vec<u8>, Arc<egui::ColorImage>)> },
     /// A composite: its new master, the picture the canvas shows, its report.
     Composited { out: PathBuf, img: image::DynamicImage, report: Box<CompositeReport> },
+    /// An `each` (`workshop_each.rs`): what it came to.
+    Each(Box<autoshade::workshop::run::each::EachReport>),
 }
 
 /// A two-photo worker's message: the step, the other photo's letter, the
@@ -601,6 +617,18 @@ pub(crate) struct PairDone {
     who: String,
     canvas: String,
     got: anyhow::Result<Got>,
+}
+
+impl PairDone {
+    /// An `each`'s landing.
+    pub(crate) fn each(step: Step, report: autoshade::workshop::run::each::EachReport) -> Self {
+        PairDone { step, who: String::new(), canvas: String::new(), got: Ok(Got::Each(Box::new(report))) }
+    }
+
+    /// A worker that panicked.
+    pub(crate) fn failed(step: Step, e: anyhow::Error) -> Self {
+        PairDone { step, who: String::new(), canvas: String::new(), got: Err(e) }
+    }
 }
 
 /// One two-photo step's inputs, moved into its worker.

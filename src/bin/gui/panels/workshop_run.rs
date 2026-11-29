@@ -106,6 +106,10 @@ pub(crate) struct Driver {
     /// Test seam: the segmenter a fill of the sky or the subject cuts with.
     #[cfg(test)]
     pub(crate) segment: Option<crate::panels::retouch::SegmentRunner>,
+    /// Test seam: the headless session's tools an `each` runs with, not the
+    /// production set (`workshop_each.rs`).
+    #[cfg(test)]
+    pub(crate) each_tools: Option<crate::panels::workshop_each::ToolsMaker>,
 }
 
 impl Driver {
@@ -436,9 +440,11 @@ impl AutoShadeApp {
             if refused.is_none() && step.weight() == Weight::Confirm && !confirmed && !lead {
                 let mut held = vec![step];
                 held.extend(turn.queue.drain(..));
-                let paid = held.iter().map(|s| s.paid_calls_at_most().total()).sum::<u64>();
-                let steps = held.iter().map(|s| step_words(lang, s)).collect();
                 turn.held = held.clone();
+                // An `each` counts its photos: on the card, in its words and
+                // in the paid calls (`workshop_each.rs`).
+                let paid = held.iter().map(|s| self.ws_paid_calls(s).total()).sum::<u64>();
+                let steps = held.iter().map(|s| self.ws_plan_words(s)).collect();
                 self.workshop_run.transcript.waiting(&held);
                 self.ws_line(Line::Plan(PlanCard { steps, paid_calls: paid as u32, answer: None }));
                 self.workshop.view.activity = Activity::Idle;
