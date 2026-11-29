@@ -40,8 +40,8 @@ use rayon::prelude::*;
 use super::dehaze::{components, HazeField, CELL};
 use super::types::{CvPoint, LightDetail, ScaleChoice};
 use super::grain::{noise_model, NoiseModel};
-use super::pixel::{apply_all, blur, cell_bilinear, lin, lum121, luma, quantile, reach, seam_de, strips, unit, Outside, LUM121};
-use super::types::{LightReport, Masks, PairFrames, Params, Refusal, Work};
+use super::pixel::{apply_all, blur, cell_bilinear, enc, lin, lum121, luma, quantile, reach, seam_de, strips, unit, Outside, LUM121};
+use super::types::{Frame, LightReport, Masks, PairFrames, Params, Refusal, Work};
 
 /// The candidate scales, px (Gaussian σ); `None` is FLAT.
 pub const SCALES: [Option<f32>; 7] = [Some(64.0), Some(128.0), Some(256.0), Some(512.0), Some(1024.0), Some(2048.0), None];
@@ -292,6 +292,57 @@ pub(super) fn own_lights(pair: &PairFrames, work: &Work, masks: &Masks, params: 
     Ok(find_lights(pair, work, &noise, &g0, &usable(&g0)).1)
 }
 
+/// The ring around a light the background is read in, px wide.
+const LIGHT_RING: f32 = 8.0;
+
+/// A's own lights put back over B's placed pixels, as the prototype
+/// restores them (`r4_composite.py`, `light_add`): each light's excess over
+/// A's local background (the median of A in a ring `r … r + 8` px around it,
+/// `r = √(area/π) + 2`), clipped at 0, added in LINEAR light inside a soft
+/// disc `k = clip((r − d)/2 + ½, 0, 1)`, weighted by B's placement there (where
+/// A is shown the light already is). Left out of the fit, a light on the
+/// placed area would otherwise vanish with A's pixels.
+fn restore_lights(a: &Frame, work: &mut Work, lights: &[[f32; 3]]) {
+    let (w, h) = (a.w, a.h);
+    for &[cx, cy, area] in lights {
+        let r = (area / std::f32::consts::PI).sqrt() + 2.0;
+        let span = (r + LIGHT_RING).ceil() as i64;
+        let (x0, y0) = (cx.round() as i64, cy.round() as i64);
+        let at = |dx: i64, dy: i64| -> Option<(usize, f32)> {
+            let (x, y) = (x0 + dx, y0 + dy);
+            (x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h).then(|| (y as usize * w + x as usize, ((dx * dx + dy * dy) as f32).sqrt()))
+        };
+        let mut ring: [Vec<f32>; 3] = Default::default();
+        for dy in -span..=span {
+            for dx in -span..=span {
+                if let Some((k, d)) = at(dx, dy)
+                    && d >= r
+                    && d < r + LIGHT_RING
+                {
+                    for (c, v) in lin(a.px[k]).into_iter().enumerate() {
+                        ring[c].push(v);
+                    }
+                }
+            }
+        }
+        if ring[0].is_empty() {
+            continue;
+        }
+        let bg: [f32; 3] = std::array::from_fn(|c| quantile(&mut ring[c], 0.5));
+        for dy in -span..=span {
+            for dx in -span..=span {
+                let Some((k, d)) = at(dx, dy) else { continue };
+                let kd = ((r - d) / 2.0 + 0.5).clamp(0.0, 1.0) * work.placed.v[k];
+                if kd <= 0.0 {
+                    continue;
+                }
+                let (za, zp) = (lin(a.px[k]), lin(work.picture.px[k]));
+                work.picture.px[k] = enc(std::array::from_fn(|c| zp[c] + kd * (za[c] - bg[c]).max(0.0)));
+            }
+        }
+    }
+}
+
 /// The cells a fit may use: B's wholly over more than half the cell, every
 /// channel above 0.
 fn usable(g: &Grid) -> Vec<f32> {
@@ -431,6 +482,7 @@ pub(super) fn match_light_in(pair: &PairFrames, outside: &Outside<'_>, work: &mu
         let hh = haze.map_or(0.0, |f| f.at(x, y));
         (gx, a_mid.map(|v| v * hh))
     });
+    restore_lights(a, work, &centres);
     let de_after = seam_de(&work.picture, &work.placed, &work.content_edge);
     let detail = LightDetail { scale_px, choice, cv, haze_light_range: [lo, hi], haze_light_used: a_mid, noise_carried, lights: n_lights, light_px: lights.iter().filter(|&&v| v).count() };
     Ok(LightReport {

@@ -221,8 +221,9 @@ fn pair_replace_fills_under_a_taller_silhouette_of_a() {
 
 /// A dark night ground under a smooth light, with the night's own lit
 /// patches (a continuum B lacks) and thirty town lights much brighter still:
-/// the lights are found and left out of the fit, and the gain around the
-/// town follows the true light; with the lights left in, it does not.
+/// the lights are found and left out of the fit, the gain around the town
+/// follows the true light (with the lights left in, it does not), and each
+/// light is put back over B.
 #[test]
 fn pair_light_leaves_out_as_own_lights() {
     let (w, h) = (1536, 1024);
@@ -285,10 +286,17 @@ fn pair_light_leaves_out_as_own_lights() {
     let run = |mask: bool| {
         let mut work = Work { picture: f(b.clone()), placed: SoftMask { w, h, v: vec![1.0; w * h] }, content_edge: Vec::new() };
         let det = match_light_in(&pair, &outside_of(&pair, &masks, &p), &mut work, &masks, &p, None, mask).unwrap().detail;
-        (town_err(&work), det)
+        (town_err(&work), det, work)
     };
-    let (on, det_on) = run(true);
-    let (off, det_off) = run(false);
+    let (on, det_on, work_on) = run(true);
+    let (off, det_off, _) = run(false);
+    // Each light is put back over B, as the prototype restores them: at its
+    // centre the picture carries A's light (within 20 %).
+    for &(cx, cy) in &town {
+        let k = cy * w + cx;
+        let (got, want) = (lum121(lin(work_on.picture.px[k])), lum121(lin(pair.a.px[k])));
+        assert!((got / want - 1.0).abs() <= 0.2, "light at ({cx}, {cy}): {got} against A's {want}");
+    }
     println!("lights found {} ({} px masked), scale {:?}; mean |log(gain / truth)| around the town: masked {on:.4}, left in {off:.4} (scale {:?})", det_on.lights, det_on.light_px, det_on.scale_px, det_off.scale_px);
     assert_eq!(det_on.lights, 30);
     assert!(on < 0.5 * off, "masked {on} against left in {off}");
