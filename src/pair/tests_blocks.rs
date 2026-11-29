@@ -215,13 +215,16 @@ fn haze_scene(w: usize, h: usize, hz: usize, buttes: bool) -> (Frame, Frame, Sof
     (f(hazed), f(clean), SoftMask { w, h, v: sky }, truth)
 }
 
-/// The dehaze on `scene` by `removal`, the whole frame B's.
+/// The dehaze on `scene` by `removal`, the whole frame B's. A is the scene
+/// without haze (its sky black, as a night's): the block reads A's sky from
+/// A's own light, and a hazed horizon as bright as the sky above it is B's
+/// trait, not A's.
 fn run_dehaze(scene: &(Frame, Frame, SoftMask, Vec<f32>), removal: Removal) -> (Work, HazeReport, HazeDetail, Option<super::dehaze::HazeField>) {
-    let (b, _, sky, _) = scene;
+    let (b, clean, sky, _) = scene;
     let masks = Masks { w: b.w, h: b.h, sky: Some(sky.clone()), subject: None, region: None };
     let mut work = Work { picture: b.clone(), placed: SoftMask { w: b.w, h: b.h, v: vec![1.0; b.w * b.h] }, content_edge: Vec::new() };
     let ok = vec![true; b.w * b.h];
-    let outside = Outside { a: b, fill: Default::default() };
+    let outside = Outside { a: clean, fill: Default::default() };
     let (rep, field) = dehaze_in(b, &ok, &outside, &mut work, &masks, &params(Area::All, false, false, true), removal);
     let det = rep.detail.clone();
     (work, rep, det, field)

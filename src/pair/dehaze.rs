@@ -25,13 +25,25 @@
 //!    ([`super::grain::noise_model`]). The rest of the modelled haze is LEFT
 //!    in place and reported.
 //!
-//! Departures: A's sky mask stands in for B's silhouette (the block cuts
-//! nothing on B), and no haze is removed from sky cells (A's sky share ≥ 0.5),
-//! whose plane value above the horizon would be the whole airlight.
+//! **The sky and the ground the cells read** are the prototype's: A's sky
+//! read from A's own light ([`super::silhouette`], the script's night
+//! silhouette `Sn`, with the segmenter's mask as its guide), and the cells
+//! average only ground pixels farther than A's safe margin from that sky
+//! (`ceil(p90)` of A's 10–90 % edge width, the script's relight mask `Wg`).
+//! The segmenter's mask itself sits 15–35 px off the skyline on the night
+//! pair: read directly, its horizon lands 27 px high, so the plane's row
+//! profile starts in rows of hazy horizon and the fit runs to `h ≈ 0.94` at
+//! the horizon (the script's 0.77), and its butte cells take in B's sky,
+//! whose colour IS the airlight, so the colour line finds a false clear
+//! minimum (0.545 on a face the script leaves at 0).
+//!
+//! Departures: A's sky stands in for B's silhouette (the block cuts nothing
+//! on B), and no haze is removed from sky cells (A's sky share ≥ 0.5), whose
+//! plane value above the horizon would be the whole airlight.
 
 use super::types::{Component, HazeDetail, HazeOutcome, PlaneFit};
 use super::grain::noise_model;
-use super::pixel::{apply_all, blur, cell_bilinear, eig_max3, fit_bounded, lin, quantile, Outside};
+use super::pixel::{apply_all, blur, cell_bilinear, eig_max3, fit_bounded, lin, near_other, quantile, Outside};
 use super::types::{Frame, HazeReport, Masks, PairFrames, Params, Refusal, Work};
 use crate::render::linear_to_srgb;
 
@@ -128,13 +140,52 @@ pub(super) fn components(on: &[bool], cw: usize, ch: usize) -> Vec<Vec<usize>> {
     out
 }
 
+/// A component's colour line (module docs, step 3): over its cells' mean
+/// colours `cells` and their airlight `air`, the squared distances of
+/// `{I − A·h}` to their best line through the origin for `h` on a grid of
+/// 0.005 up to `hmax`; `(clear, h at the minimum, residual at 0, residual
+/// at the minimum)`, clear when the minimum is under [`CLEAR`] × the
+/// residual at 0.
+pub(super) fn colour_line(cells: &[[f32; 3]], air: &[[f32; 3]], hmax: f64) -> (bool, f64, f64, f64) {
+    let steps = (hmax / 0.005 + 1e-9).floor().max(0.0) as usize;
+    let resid = |hh: f64| {
+        let mut m = [[0.0f64; 3]; 3];
+        let mut tot = 0.0;
+        for (c, a) in cells.iter().zip(air) {
+            let xv: [f64; 3] = std::array::from_fn(|i| c[i] as f64 - a[i] as f64 * hh);
+            for r in 0..3 {
+                tot += xv[r] * xv[r];
+                for s in 0..3 {
+                    m[r][s] += xv[r] * xv[s];
+                }
+            }
+        }
+        // A sum of squared distances: never below 0, though rounding can
+        // take `tot − σ₁²` a hair under it when the colours lie on a line
+        // through the origin exactly (and then no minimum is clear).
+        (tot - eig_max3(m)).max(0.0)
+    };
+    let curve: Vec<f64> = (0..=steps).map(|i| resid(i as f64 * 0.005)).collect();
+    let j = (0..curve.len()).min_by(|&a, &b| curve[a].total_cmp(&curve[b])).unwrap_or(0);
+    (curve[j] < CLEAR * curve[0], j as f64 * 0.005, curve[0], curve[j])
+}
+
 /// Estimate B's haze from `b` (B on A's frame, LINEAR conversion inside),
-/// valid where `b_ok`, against A's sky in `masks`, the removal weighted over
-/// `placed`. `None` field when nothing is removed.
-pub(super) fn estimate(b: &Frame, b_ok: &[bool], masks: &Masks, placed: &[f32]) -> (Option<HazeField>, HazeDetail, [f32; 3]) {
+/// valid where `b_ok`, against A's sky read from A (`a`) with the sky in
+/// `masks` as its guide (module docs), the removal weighted over `placed`.
+/// `None` field when nothing is removed.
+pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, placed: &[f32]) -> (Option<HazeField>, HazeDetail, [f32; 3]) {
     let (w, h) = (b.w, b.h);
-    let Some(sky) = masks.sky.as_ref() else { return (None, HazeDetail::none(HazeOutcome::NoSky), [0.0; 3]) };
-    let is_sky = |k: usize| sky.v[k] >= 0.5;
+    let Some(guide) = masks.sky.as_ref() else { return (None, HazeDetail::none(HazeOutcome::NoSky), [0.0; 3]) };
+    let sky_px = super::silhouette::silhouette(a, &guide.v);
+    let is_sky = |k: usize| sky_px[k];
+    // The ground the cells read: A's ground beyond A's safe margin from its
+    // sky.
+    let ground: Vec<bool> = sky_px.iter().map(|s| !s).collect();
+    let mut widths = super::edge::edge_widths(a, &vec![true; w * h], &ground);
+    let margin = if widths.len() >= super::edge::MIN_PROFILES { quantile(&mut widths, 0.9).ceil().max(0.0) } else { 0.0 };
+    let rim = near_other(&ground, w, h, margin);
+    drop(ground);
     // A's skyline per column and its horizon row.
     let first: Vec<usize> = (0..w).map(|x| (0..h).find(|&y| !is_sky(y * w + x)).unwrap_or(h)).collect();
     let mut tops: Vec<f32> = first.iter().filter(|&&f| f > 0 && f < h).map(|&f| f as f32).collect();
@@ -206,12 +257,12 @@ pub(super) fn estimate(b: &Frame, b_ok: &[bool], masks: &Masks, placed: &[f32]) 
                 for (dx, al) in airlight[x0..((i + 1) * CELL).min(w)].iter().enumerate() {
                     let k = y * w + x0 + dx;
                     area[q] += 1;
-                    s += sky.v[k];
+                    s += sky_px[k] as u8 as f32;
                     wplaced[q] += placed[k];
                     for (acc, v) in a_cell[q].iter_mut().zip(al) {
                         *acc += v;
                     }
-                    if b_ok[k] && !is_sky(k) {
+                    if b_ok[k] && !is_sky(k) && !rim[k] {
                         for (list, v) in px.iter_mut().zip(lin(b.px[k])) {
                             list.push(v);
                         }
@@ -281,7 +332,6 @@ pub(super) fn estimate(b: &Frame, b_ok: &[bool], masks: &Masks, placed: &[f32]) 
     let (c_f, y0_f) = (sol[0], sol[1]);
     // 5. The colour line of each component.
     let hmax = hmodel(hzf + 8.0, c_f, y0_f);
-    let steps = (hmax / 0.005 + 1e-9).floor() as usize;
     let mut cap = vec![1.0f32; cw];
     let mut compmap = vec![f32::NAN; nc];
     for c in &comps {
@@ -289,25 +339,12 @@ pub(super) fn estimate(b: &Frame, b_ok: &[bool], masks: &Masks, placed: &[f32]) 
         let cells: Vec<usize> = c.iter().copied().filter(|&q| okc[q]).collect();
         let mut comp = Component { x: [x0 * CELL, x1 * CELL + CELL - 1], y: [y0 * CELL, y1 * CELL + CELL - 1], cells: cells.len(), h_b: 0.0, clear: false, resid_at_0: f32::NAN, resid_at_min: f32::NAN, h_at_min: f32::NAN };
         if cells.len() >= 20 {
-            let resid = |hh: f64| {
-                let mut m = [[0.0f64; 3]; 3];
-                let mut tot = 0.0;
-                for &q in &cells {
-                    let xv: [f64; 3] = std::array::from_fn(|ch_| mean[q][ch_] as f64 - a_cell[q][ch_] as f64 * hh);
-                    for r in 0..3 {
-                        tot += xv[r] * xv[r];
-                        for s in 0..3 {
-                            m[r][s] += xv[r] * xv[s];
-                        }
-                    }
-                }
-                tot - eig_max3(m)
-            };
-            let curve: Vec<f64> = (0..=steps).map(|i| resid(i as f64 * 0.005)).collect();
-            let j = (0..curve.len()).min_by(|&a, &b| curve[a].total_cmp(&curve[b])).unwrap_or(0);
-            comp.clear = curve[j] < CLEAR * curve[0];
-            comp.h_b = if comp.clear { (j as f64 * 0.005) as f32 } else { 0.0 };
-            (comp.resid_at_0, comp.resid_at_min, comp.h_at_min) = (curve[0] as f32, curve[j] as f32, (j as f64 * 0.005) as f32);
+            let colours: Vec<[f32; 3]> = cells.iter().map(|&q| mean[q]).collect();
+            let air: Vec<[f32; 3]> = cells.iter().map(|&q| a_cell[q]).collect();
+            let (clear, h_min, r0, rmin) = colour_line(&colours, &air, hmax);
+            comp.clear = clear;
+            comp.h_b = if clear { h_min as f32 } else { 0.0 };
+            (comp.resid_at_0, comp.resid_at_min, comp.h_at_min) = (r0 as f32, rmin as f32, h_min as f32);
         }
         if comp.clear {
             for v in cap.iter_mut().take(x1 + 1).skip(x0) {
@@ -430,7 +467,7 @@ pub(super) fn report(params: &Params, field: Option<&HazeField>, airlight: [f32;
 /// [`dehaze`] with what it measured and left, on `work` in place, B read
 /// from `b` where `b_ok`, mixed over `outside`.
 pub(super) fn dehaze_in(b: &Frame, b_ok: &[bool], outside: &Outside<'_>, work: &mut Work, masks: &Masks, params: &Params, removal: Removal) -> (HazeReport, Option<HazeField>) {
-    let (field, detail, airlight) = estimate(b, b_ok, masks, &work.placed.v);
+    let (field, detail, airlight) = estimate(outside.a, b, b_ok, masks, &work.placed.v);
     if let Some(f) = &field {
         remove(work, outside, f, removal);
     }

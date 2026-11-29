@@ -434,7 +434,7 @@ pub fn match_light(pair: &PairFrames, work: &Work, masks: &Masks, params: &Param
     super::replace::check_size(&pair.a, work.picture.w, work.picture.h)?;
     let haze = if params.dehaze {
         let (aligned, _) = super::align(pair, masks, params)?;
-        super::dehaze::estimate(&aligned.b_on_a, &aligned.covered, masks, &work.placed.v).0
+        super::dehaze::estimate(&pair.a, &aligned.b_on_a, &aligned.covered, masks, &work.placed.v).0
     } else {
         None
     };

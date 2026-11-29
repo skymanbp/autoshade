@@ -76,4 +76,6 @@ mod tests_edge;
 #[cfg(test)]
 mod tests_fill;
 #[cfg(test)]
+mod tests_haze;
+#[cfg(test)]
 mod tests_sil;
