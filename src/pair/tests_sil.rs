@@ -1,6 +1,7 @@
 //! A's silhouette read from A's light with a coarse guide, the contour
 //! measure between two silhouettes, and B's silhouette on a hazy far plain
-//! (lifted to its step, never lowered, never above A's step).
+//! (lifted to its step, never lowered, never above A's step), and its soft
+//! band.
 
 use super::align::img::distance;
 use super::fixtures::{generate, Spec};
@@ -208,4 +209,39 @@ fn pair_the_far_plain_contour_never_stands_above_a_step() {
     let jump = cols.clone().skip(1).map(|x| first[x].abs_diff(first[x - 1])).max().unwrap();
     assert!(jump <= 2, "largest jump between adjacent columns {jump} rows");
     assert!(cols.filter(|&x| two(x)).all(|x| first[x] <= a_row(x) + 1), "B's lower edge kept where it is lower");
+}
+
+/// A's silhouette (the cut's hard side) on a hazy night plain: in alternate
+/// 300-column blocks it lies 3 or 25 rows below the far horizon, while B's
+/// plain just under its step is as bright as half-way to its sky and fades
+/// to its ground over 24 rows. The far-plain rule puts B's silhouette on its
+/// step everywhere; the soft band's levels are split by that silhouette and
+/// read along it, so every column has soft pixels in its band — no hard
+/// column next to a soft one. Catches: the levels read about A's silhouette,
+/// which left a band farther than the level box from A's silhouette hard
+/// (the night pair's c8 blocks).
+#[test]
+fn pair_the_far_plain_soft_band_runs_along_b_silhouette() {
+    let (w, h) = (4800, 400);
+    let lum = |a: f32| [a; 3].map(|v| super::pixel::enc([v; 3])[0]);
+    let hz = 200;
+    let a_px: Vec<[f32; 3]> = (0..w * h).map(|k| lum(if k / w < hz { 0.30 } else { 0.04 })).collect();
+    let b_px: Vec<[f32; 3]> = (0..w * h)
+        .map(|k| {
+            let y = k / w;
+            lum(if y < hz { 0.5 } else if y < hz + 24 { 0.29 - 0.21 * (y - hz) as f32 / 24.0 } else { 0.08 })
+        })
+        .collect();
+    let f = |px| super::types::Frame { px, w, h, baked: None };
+    let (a, b) = (f(a_px), f(b_px));
+    let deep = |x: usize| (x / 300) % 2 == 1;
+    let hard: Vec<bool> = (0..w * h).map(|k| k / w >= hz + if deep(k % w) { 25 } else { 3 }).collect();
+    let covered = vec![true; w * h];
+    let wt = super::edge::cut_weight(&b, &covered, &hard, 3.0, Some((&a, true)));
+    let first: Vec<usize> = (0..w).map(|x| (0..h).find(|&y| wt.sil[y * w + x]).unwrap_or(h)).collect();
+    let cols: Vec<usize> = (30..w - 30).collect();
+    assert!(cols.iter().all(|&x| first[x].abs_diff(hz) <= 1), "B's silhouette on its step: {:?}", cols.iter().map(|&x| first[x]).filter(|&y| y.abs_diff(hz) > 1).take(8).collect::<Vec<_>>());
+    let soft = |x: usize| (hz - 4..hz + 4).any(|y| (0.0..1.0).contains(&wt.p[y * w + x]) && wt.p[y * w + x] > 0.0);
+    let hard_cols: Vec<usize> = cols.iter().copied().filter(|&x| !soft(x)).collect();
+    assert!(hard_cols.is_empty(), "{} columns without a soft band, e.g. {:?} (deep blocks: {})", hard_cols.len(), &hard_cols[..hard_cols.len().min(8)], hard_cols.iter().filter(|&&x| deep(x)).count());
 }

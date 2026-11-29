@@ -14,8 +14,9 @@
 //! dusk silhouette).
 //!
 //! **Opacity.** `p̂ = (L − L_out) / (L_in − L_out)` from 41 × 41 box means of
-//! each side (A's hard sides away from A's soft band), clamped to 0..=1, soft
-//! only within B's measured edge half-width of B's own silhouette. Each side's
+//! each side of B's own final silhouette, away from its soft band (the
+//! script's alpha), clamped to 0..=1, soft only within B's measured edge
+//! half-width of that silhouette. Each side's
 //! local texture spread `σ²_in`, `σ²_out` (the same boxes' variance of `L`)
 //! perturbs `L = p·L_in + (1 − p)·L_out` by `p·ε_in + (1 − p)·ε_out`, so
 //! `p̂ − p` has the variance `V(p) = p²·v_in + (1 − p)²·v_out`,
@@ -279,70 +280,19 @@ pub(super) fn cut_weight(b: &Frame, covered: &[bool], hard: &[bool], half: f32, 
     let (w, h) = (b.w, b.h);
     let near_soft = either_side_near(hard, w, h, half.max(1.0));
     let ring = either_side_near(hard, w, h, LEVEL_BOX as f32);
-    let r = LEVEL_BOX;
-    let full = ((2 * r + 1) * (2 * r + 1)) as f64;
-    let mut est: HashMap<usize, Est> = HashMap::new();
-    for (lo, y0, y1, hi) in strips(h, 256, r) {
-        if !ring[y0 * w..y1 * w].iter().any(|&v| v) {
-            continue;
-        }
-        let n = hi - lo;
-        // Prefix sums over rows lo..hi: Σ L, Σ L², count, inside then outside.
-        let mut sums = vec![[0.0f64; 6]; (n + 1) * (w + 1)];
-        for j in 0..n {
-            let mut row = [0.0f64; 6];
-            for x in 0..w {
-                let k = (lo + j) * w + x;
-                if covered[k] && !near_soft[k] {
-                    let l = lum121(lin(b.px[k])) as f64;
-                    let o = if hard[k] { 0 } else { 3 };
-                    row[o] += l;
-                    row[o + 1] += l * l;
-                    row[o + 2] += 1.0;
-                }
-                for q in 0..6 {
-                    sums[(j + 1) * (w + 1) + x + 1][q] = sums[j * (w + 1) + x + 1][q] + row[q];
-                }
-            }
-        }
-        let found: Vec<Vec<(usize, Est)>> = (y0..y1)
-            .into_par_iter()
-            .map(|y| {
-                let mut out = Vec::new();
-                for x in 0..w {
-                    let k = y * w + x;
-                    if !ring[k] || !covered[k] {
-                        continue;
-                    }
-                    let (ya, yb) = (y.saturating_sub(r) - lo, (y + r + 1).min(hi) - lo);
-                    let (xa, xb) = (x.saturating_sub(r), (x + r + 1).min(w));
-                    let s = |q: usize| sums[yb * (w + 1) + xb][q] - sums[ya * (w + 1) + xb][q] - sums[yb * (w + 1) + xa][q] + sums[ya * (w + 1) + xa][q];
-                    let (nin, nout) = (s(2), s(5));
-                    if nin / full <= 0.05 || nout / full <= 0.05 {
-                        continue;
-                    }
-                    let (lin_, lout) = (s(0) / nin, s(3) / nout);
-                    let contrast = lin_ - lout;
-                    if contrast.abs() <= 1e-12 {
-                        continue;
-                    }
-                    let var_in = (s(1) / nin - lin_ * lin_).max(0.0) as f32;
-                    let var_out = (s(4) / nout - lout * lout).max(0.0) as f32;
-                    let l = lum121(lin(b.px[k])) as f64;
-                    let raw = ((l - lout) / contrast) as f32;
-                    out.push((k, Est { p: raw.clamp(0.0, 1.0), raw, var_in, var_out, contrast: contrast as f32 }));
-                }
-                out
-            })
-            .collect();
-        est.extend(found.into_iter().flatten());
-    }
+    let est = levels(b, covered, hard, &near_soft, &ring);
     let mut sil = silhouette_of(b, hard, &ring, &est);
     if let Some((a, ground)) = far {
         super::silhouette::far_plain(a, b, covered, hard, &mut sil, ground);
     }
     let moved = (0..w * h).filter(|&k| sil[k] != hard[k]).count();
+    // The soft band's levels split by B's own final silhouette and read
+    // along it, away from its band (the script's alpha): read about A's
+    // border instead, a band lying farther than the level box from A's
+    // silhouette had no levels and stayed hard, and one nearer counted B's
+    // ground between the two silhouettes as sky.
     let near_b = either_side_near(&sil, w, h, half.max(1.0));
+    let band_est = levels(b, covered, &sil, &near_b, &near_b);
     let mut readings = HashMap::new();
     let mut band = Vec::new();
     let p: Vec<f32> = (0..w * h)
@@ -350,8 +300,8 @@ pub(super) fn cut_weight(b: &Frame, covered: &[bool], hard: &[bool], half: f32, 
             if !covered[k] {
                 return 0.0;
             }
-            match est.get(&k) {
-                Some(e) if near_b[k] => {
+            match band_est.get(&k) {
+                Some(e) => {
                     let c2 = e.contrast * e.contrast;
                     let r = Reading { raw: e.raw, v_in: e.var_in / c2, v_out: e.var_out / c2 };
                     band.push((k, r));
@@ -360,7 +310,7 @@ pub(super) fn cut_weight(b: &Frame, covered: &[bool], hard: &[bool], half: f32, 
                     }
                     e.p
                 }
-                _ => {
+                None => {
                     if sil[k] { 1.0 } else { 0.0 }
                 }
             }
@@ -393,6 +343,73 @@ pub(super) fn cut_weight(b: &Frame, covered: &[bool], hard: &[bool], half: f32, 
         })
         .collect();
     Weight { p, readings, priors, moved, sil }
+}
+
+/// Each pixel of `want` (and `covered`): the [`LEVEL_BOX`] box means of B's
+/// luminance on each side of `side` over the covered pixels outside
+/// `exclude`, and B's opacity between them — where each side fills more
+/// than 5 % of the box.
+fn levels(b: &Frame, covered: &[bool], side: &[bool], exclude: &[bool], want: &[bool]) -> HashMap<usize, Est> {
+    let (w, h) = (b.w, b.h);
+    let r = LEVEL_BOX;
+    let full = ((2 * r + 1) * (2 * r + 1)) as f64;
+    let mut est: HashMap<usize, Est> = HashMap::new();
+    for (lo, y0, y1, hi) in strips(h, 256, r) {
+        if !want[y0 * w..y1 * w].iter().any(|&v| v) {
+            continue;
+        }
+        let n = hi - lo;
+        // Prefix sums over rows lo..hi: Σ L, Σ L², count, inside then outside.
+        let mut sums = vec![[0.0f64; 6]; (n + 1) * (w + 1)];
+        for j in 0..n {
+            let mut row = [0.0f64; 6];
+            for x in 0..w {
+                let k = (lo + j) * w + x;
+                if covered[k] && !exclude[k] {
+                    let l = lum121(lin(b.px[k])) as f64;
+                    let o = if side[k] { 0 } else { 3 };
+                    row[o] += l;
+                    row[o + 1] += l * l;
+                    row[o + 2] += 1.0;
+                }
+                for q in 0..6 {
+                    sums[(j + 1) * (w + 1) + x + 1][q] = sums[j * (w + 1) + x + 1][q] + row[q];
+                }
+            }
+        }
+        let found: Vec<Vec<(usize, Est)>> = (y0..y1)
+            .into_par_iter()
+            .map(|y| {
+                let mut out = Vec::new();
+                for x in 0..w {
+                    let k = y * w + x;
+                    if !want[k] || !covered[k] {
+                        continue;
+                    }
+                    let (ya, yb) = (y.saturating_sub(r) - lo, (y + r + 1).min(hi) - lo);
+                    let (xa, xb) = (x.saturating_sub(r), (x + r + 1).min(w));
+                    let s = |q: usize| sums[yb * (w + 1) + xb][q] - sums[ya * (w + 1) + xb][q] - sums[yb * (w + 1) + xa][q] + sums[ya * (w + 1) + xa][q];
+                    let (nin, nout) = (s(2), s(5));
+                    if nin / full <= 0.05 || nout / full <= 0.05 {
+                        continue;
+                    }
+                    let (lin_, lout) = (s(0) / nin, s(3) / nout);
+                    let contrast = lin_ - lout;
+                    if contrast.abs() <= 1e-12 {
+                        continue;
+                    }
+                    let var_in = (s(1) / nin - lin_ * lin_).max(0.0) as f32;
+                    let var_out = (s(4) / nout - lout * lout).max(0.0) as f32;
+                    let l = lum121(lin(b.px[k])) as f64;
+                    let raw = ((l - lout) / contrast) as f32;
+                    out.push((k, Est { p: raw.clamp(0.0, 1.0), raw, var_in, var_out, contrast: contrast as f32 }));
+                }
+                out
+            })
+            .collect();
+        est.extend(found.into_iter().flatten());
+    }
+    est
 }
 
 /// The prototype's blur of B's luminance for its silhouette, px
