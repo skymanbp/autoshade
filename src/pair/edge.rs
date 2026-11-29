@@ -6,9 +6,10 @@
 //! light.
 //!
 //! **B's silhouette.** The block cuts nothing on B, so B's silhouette starts
-//! as A's (the area's mask ≥ 0.5) and is re-read from B itself wherever
-//! both sides' local levels exist: within [`LEVEL_BOX`] px of A's border, a
-//! pixel is on the area's side when B's opacity there is at least one half.
+//! as A's (read from A's own light, [`super::silhouette`]) and is re-read
+//! from B itself wherever both sides' local levels exist: within
+//! [`LEVEL_BOX`] px of A's border, a pixel is on the area's side when B's
+//! opacity there is at least one half.
 //!
 //! **Opacity.** `p̂ = (L − L_out) / (L_in − L_out)` from 41 × 41 box means of
 //! each side (A's hard sides away from A's soft band), clamped to 0..=1, soft
@@ -242,6 +243,8 @@ pub(super) struct Weight {
     pub priors: Priors,
     /// Pixels where B's silhouette differs from A's.
     pub moved: usize,
+    /// B's silhouette (true = the area's side).
+    pub sil: Vec<bool>,
 }
 
 fn either_side_near(class: &[bool], w: usize, h: usize, r: f32) -> Vec<bool> {
@@ -371,7 +374,7 @@ pub(super) fn cut_weight(b: &Frame, covered: &[bool], hard: &[bool], half: f32) 
             ((tx, ty), prior_of(&near))
         })
         .collect();
-    Weight { p, readings, priors, moved }
+    Weight { p, readings, priors, moved, sil }
 }
 
 /// The fill band's layer for a cut area whose hard mask on A is `hard`:
@@ -445,13 +448,14 @@ pub(super) fn is_cut(area: Area) -> bool {
 
 /// The layer every stage mixes B's placed pixels over, for `params.area` on
 /// A: A itself, with the fill band for a cut area. The same layer the
-/// replace made, rebuilt from A and the mask alone.
+/// replace made, rebuilt from A and the mask alone (A's silhouette read from
+/// A's light the same way).
 pub(super) fn outside<'a>(a: &'a Frame, masks: &Masks, params: &Params) -> Result<(Outside<'a>, Option<u32>, SoftMask), Refusal> {
     let mask = masks.get(params.area)?;
     if !is_cut(params.area) {
         return Ok((Outside { a, fill: HashMap::new() }, None, mask));
     }
-    let hard: Vec<bool> = mask.v.iter().map(|&v| v >= 0.5).collect();
+    let hard = super::silhouette::silhouette(a, &mask.v);
     let (fill, margin) = fill_layer(a, &hard);
     Ok((Outside { a, fill }, margin, mask))
 }

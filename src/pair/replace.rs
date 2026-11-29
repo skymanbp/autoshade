@@ -6,7 +6,9 @@
 //! * `all` — 1 wherever B covers A.
 //! * `box` — a box has no content edge, so its border is a linear ramp
 //!   [`Params::feather_px`] wide inside the box's edge.
-//! * `sky`, `ground`, `subject` — a cut area: B's own silhouette and opacity
+//! * `sky`, `ground`, `subject` — a cut area: A's silhouette read from A's
+//!   own light with the segmenter's mask as its guide
+//!   ([`super::silhouette`]), B's own silhouette and opacity
 //!   ([`super::edge`]), soft only within `p90 / 2 + 0.5` px of B's measured
 //!   10–90 % edge width (`feather_px / 2` when fewer than
 //!   [`super::edge::MIN_PROFILES`] profiles can be measured, which the
@@ -252,11 +254,12 @@ pub(super) fn replace_with(pair: &PairFrames, aligned: &Aligned, masks: &Masks, 
     let mut readings = HashMap::new();
     let mut priors = HashMap::new();
     let mut moved = 0;
+    let mut contour = None;
     let (p, border, fill, margin) = match params.area {
         Area::All => (covered.iter().map(|&c| if c { 1.0 } else { 0.0 }).collect::<Vec<f32>>(), Border::None, HashMap::new(), None),
         Area::Box => (box_weight(&mask, covered, params.feather_px), Border::Feather { px: params.feather_px }, HashMap::new(), None),
         Area::Sky | Area::Ground | Area::Subject => {
-            let hard: Vec<bool> = mask.v.iter().map(|&v| v >= 0.5).collect();
+            let hard = super::silhouette::silhouette(a, &mask.v);
             let mut widths = edge_widths(b, covered, &hard);
             let border = if widths.len() >= MIN_PROFILES {
                 let p90 = quantile(&mut widths, 0.9);
@@ -272,6 +275,7 @@ pub(super) fn replace_with(pair: &PairFrames, aligned: &Aligned, masks: &Masks, 
             readings = wt.readings;
             priors = wt.priors;
             moved = wt.moved;
+            contour = super::silhouette::contour_raised(&hard, &wt.sil, covered, w, h);
             let (fill, margin) = fill_layer(a, &hard);
             (wt.p, border, fill, margin)
         }
@@ -320,6 +324,7 @@ pub(super) fn replace_with(pair: &PairFrames, aligned: &Aligned, masks: &Masks, 
         fill_px,
         safe_margin: margin,
         silhouette_moved_px: moved,
+        contour_raised: contour,
         uncovered,
     };
     let report = ReplaceReport { area: params.area, replaced_share: share, seam_de: seam, detail };

@@ -169,6 +169,9 @@ pub struct ReplaceDetail {
     pub safe_margin: Option<u32>,
     /// Pixels near A's border where B's own silhouette differs from A's.
     pub silhouette_moved_px: usize,
+    /// The distance between A's and B's silhouettes along the raised
+    /// outline, full-resolution px (`None`: no raised outline both cover).
+    pub contour_raised: Option<super::Spread>,
     /// The share of the area (its mask weight) that B does not cover.
     pub uncovered: f32,
 }

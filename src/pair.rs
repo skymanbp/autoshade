@@ -54,6 +54,7 @@ mod grain;
 mod light;
 mod pixel;
 mod replace;
+mod silhouette;
 pub use composite::{composite, composite_peak_mb};
 pub use dehaze::dehaze;
 pub use grain::match_grain;
@@ -70,3 +71,5 @@ mod tests_blocks;
 mod tests_chain;
 #[cfg(test)]
 mod tests_edge;
+#[cfg(test)]
+mod tests_sil;
