@@ -78,4 +78,6 @@ mod tests_fill;
 #[cfg(test)]
 mod tests_haze;
 #[cfg(test)]
+mod tests_grain;
+#[cfg(test)]
 mod tests_sil;

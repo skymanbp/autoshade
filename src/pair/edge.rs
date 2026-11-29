@@ -382,15 +382,45 @@ pub(super) fn cut_weight(b: &Frame, covered: &[bool], hard: &[bool], half: f32, 
     Weight { p, readings, priors, moved, sil }
 }
 
+/// A's safe margin at the border of `side` on `a`: `ceil(p90)` of A's own
+/// 10–90 % edge widths there (the script's `m_safe`); `None` when too few
+/// profiles measure it.
+pub(super) fn safe_margin(a: &Frame, side: &[bool]) -> Option<u32> {
+    let mut widths = edge_widths(a, &vec![true; a.w * a.h], side);
+    (widths.len() >= MIN_PROFILES).then(|| quantile(&mut widths, 0.9).ceil().max(0.0) as u32)
+}
+
+/// `side` less its rim: the pixels of `side` farther than `margin` px from
+/// the other side (the script's `binary_erosion(side, m_safe)`).
+pub(super) fn off_rim(side: &[bool], w: usize, h: usize, margin: f32) -> Vec<bool> {
+    let rim = near_other(side, w, h, margin);
+    side.iter().zip(&rim).map(|(s, r)| *s && !r).collect()
+}
+
+/// A's region of `area` as the truth a block measures A on — the script's
+/// night masks: for a cut area, A's own side read from A's light with the
+/// segmenter's mask as its guide ([`super::silhouette`]), less a rim of A's
+/// safe margin along the other side (the script's `Wg`); the whole frame
+/// and a box as they are (fully in). The segmenter's mask itself sits
+/// 15–35 px off the skyline on the night pair: read as truth it puts A's
+/// sky glow into A's ground (the grain's brightest bins, the light's grid).
+pub(super) fn a_region(a: &Frame, masks: &Masks, area: Area) -> Result<Vec<bool>, Refusal> {
+    let mask = masks.get(area)?;
+    if !is_cut(area) {
+        return Ok(mask.v.iter().map(|&v| v >= 0.999).collect());
+    }
+    let side = super::silhouette::silhouette(a, &mask.v);
+    let margin = safe_margin(a, &side).unwrap_or(0) as f32;
+    Ok(off_rim(&side, a.w, a.h, margin))
+}
+
 /// The fill band's layer for a cut area whose hard mask on A is `hard`:
 /// encoded pixels by index, for every pixel of A that is not safely the
 /// other side and lies within reach of the safe part; and the safe margin
 /// (`None` when A's edge could not be measured: margin 0).
 pub(super) fn fill_layer(a: &Frame, hard: &[bool]) -> (HashMap<usize, [f32; 3]>, Option<u32>) {
     let (w, h) = (a.w, a.h);
-    let all = vec![true; w * h];
-    let mut widths = edge_widths(a, &all, hard);
-    let margin = (widths.len() >= MIN_PROFILES).then(|| quantile(&mut widths, 0.9).ceil().max(0.0) as u32);
+    let margin = safe_margin(a, hard);
     let m = margin.unwrap_or(0) as f32;
     let out_a: Vec<bool> = hard.iter().map(|&v| !v).collect();
     let near_in = near_other(&out_a, w, h, m);

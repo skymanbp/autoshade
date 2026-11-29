@@ -1,6 +1,14 @@
 //! Match grain (contract Block 4, `r4_grain.py` / `r3_grain.py`): measure the
 //! grain of A's own region of the same kind as a function of brightness and
 //! spatial band, and synthesise to that measurement over the placed area.
+//! A's region is read from A's own light and kept off its rim
+//! ([`super::edge::a_region`], the script's night ground), and A's own lights
+//! (the light block's list) are left out of both sides' statistics within
+//! 40 px of a 9568 px frame. Read from the segmenter's mask instead, the
+//! brightest bins filled with tiles straddling the skyline, whose 4–16 px
+//! amplitude is A's edge, not its grain: the target's top bin rose to 3× its
+//! first (the script's 1.5×) and the band 8–16 px noise added there showed
+//! as a lattice of blotches under the far horizon.
 //!
 //! All of it is in LINEAR light ([`lin`]): the signal-dependent grain model
 //! lives where raw noise does. Only [`GrainReport`]'s single ratio is taken on
@@ -431,6 +439,28 @@ fn luma_grain(t: &Tiles) -> f32 {
     if v.len() < MIN_TILES { f32::NAN } else { quantile(&mut v, Q) }
 }
 
+/// The radius of the disc left out around each of A's lights, px of a
+/// 9568 px frame (`r4_grain.py`: 40 px around the restored lights).
+const LIGHT_DISC: f32 = 40.0;
+
+/// The pixels within [`LIGHT_DISC`] (scaled to the frame) of a light centre.
+pub(super) fn light_discs(centres: &[[f32; 3]], w: usize, h: usize) -> Vec<bool> {
+    let r = LIGHT_DISC * w.max(h) as f32 / 9568.0;
+    let ri = r.ceil() as i64;
+    let mut out = vec![false; w * h];
+    for &[cx, cy, _] in centres {
+        for dy in -ri..=ri {
+            for dx in -ri..=ri {
+                let (x, y) = (cx.round() as i64 + dx, cy.round() as i64 + dy);
+                if x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h && ((dx * dx + dy * dy) as f32) <= r * r {
+                    out[y as usize * w + x as usize] = true;
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The seed the public block synthesises with.
 pub(super) const SEED: u64 = 0x6a2a_1e5d_2026_1128;
 
@@ -438,13 +468,16 @@ pub(super) const SEED: u64 = 0x6a2a_1e5d_2026_1128;
 /// from `seed`.
 pub(super) fn match_grain_in(pair: &PairFrames, outside: &Outside<'_>, work: &mut Work, masks: &Masks, params: &Params, seed: u64) -> Result<GrainReport, Refusal> {
     let (w, h) = (work.picture.w, work.picture.h);
-    let region = masks.get(params.area)?;
+    // A's region read from A's own light, off its rim (the script's night
+    // ground `Wg`), and A's own lights left out of both sides' statistics.
+    let region = super::edge::a_region(&pair.a, masks, params.area)?;
+    let lit = light_discs(&super::light::own_lights(pair, work, masks, params)?, w, h);
     let a = &pair.a;
     let rows_a = |lo: usize, hi: usize| a.px[lo * w..hi * w].iter().map(|&p| lin(p)).collect::<Vec<_>>();
-    let in_a = |k: usize| region.v[k] >= 0.999;
+    let in_a = |k: usize| region[k] && !lit[k];
     let target_tiles = measure(w, h, &rows_a, &in_a);
     let (pre, placed_v) = (&work.picture.px, &work.placed.v);
-    let in_placed = |k: usize| placed_v[k] >= 1.0;
+    let in_placed = |k: usize| placed_v[k] >= 1.0 && !lit[k];
     // The picture before grain, as linear rows (encoded → linear here).
     let rows_pre = |lo: usize, hi: usize| pre[lo * w..hi * w].iter().map(|&p| lin(p)).collect::<Vec<_>>();
     let before_tiles = measure(w, h, &rows_pre, &in_placed);
@@ -531,7 +564,7 @@ pub(super) fn match_grain_in(pair: &PairFrames, outside: &Outside<'_>, work: &mu
     }
     let (pic, placed_now) = (&work.picture.px, &work.placed.v);
     let rows_after = |lo: usize, hi: usize| pic[lo * w..hi * w].iter().map(|&p| lin(p)).collect::<Vec<_>>();
-    let after_tiles = measure(w, h, &rows_after, &|k: usize| placed_now[k] >= 1.0);
+    let after_tiles = measure(w, h, &rows_after, &|k: usize| placed_now[k] >= 1.0 && !lit[k]);
     let after: Vec<Table> = (0..3).map(|c| table(&after_tiles, c, &edges)).collect();
     report.ratio_after = luma_grain(&after_tiles) / report.surround;
     detail.ratio_before = ratios(&before, &target);

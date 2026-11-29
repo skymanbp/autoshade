@@ -48,7 +48,7 @@
 
 use super::types::{Component, HazeDetail, HazeOutcome, PlaneFit};
 use super::grain::noise_model;
-use super::pixel::{apply_all, blur, cell_bilinear, eig_max3, fit_bounded, lin, near_other, quantile, Outside};
+use super::pixel::{apply_all, blur, cell_bilinear, eig_max3, fit_bounded, lin, quantile, Outside};
 use super::types::{Frame, HazeReport, Masks, PairFrames, Params, Refusal, Work};
 use crate::render::linear_to_srgb;
 
@@ -189,9 +189,8 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
     // The ground the cells read: A's ground beyond A's safe margin from its
     // sky.
     let ground: Vec<bool> = sky_px.iter().map(|s| !s).collect();
-    let mut widths = super::edge::edge_widths(a, &vec![true; w * h], &ground);
-    let margin = if widths.len() >= super::edge::MIN_PROFILES { quantile(&mut widths, 0.9).ceil().max(0.0) } else { 0.0 };
-    let rim = near_other(&ground, w, h, margin);
+    let margin = super::edge::safe_margin(a, &ground).unwrap_or(0) as f32;
+    let inner = super::edge::off_rim(&ground, w, h, margin);
     drop(ground);
     // A's skyline per column and its horizon row.
     let first: Vec<usize> = (0..w).map(|x| (0..h).find(|&y| !is_sky(y * w + x)).unwrap_or(h)).collect();

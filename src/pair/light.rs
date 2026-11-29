@@ -2,7 +2,8 @@
 //! placed area follows A's large-scale light and colour, in LINEAR light.
 //!
 //! On 8 px cells of the pixels that are B's wholly and lie in A's region of
-//! the same kind (A's hot pixels out), for each candidate scale
+//! the same kind ([`super::edge::a_region`]: read from A's own light, off
+//! its rim; A's hot pixels out), for each candidate scale
 //! s ∈ {64, 128, 256, 512, 1024, 2048 px, FLAT} the gain and A's own haze
 //! light `a` are fitted jointly by alternating
 //! `G = blur_s(N − a·h) / blur_s(B_d)` (normalised convolution weighted by
@@ -79,7 +80,7 @@ fn median5(a: &super::types::Frame, x: usize, y: usize, c: usize) -> f32 {
     v[12]
 }
 
-fn grid(pair: &PairFrames, work: &Work, region: &[f32], haze: Option<&HazeField>, noise: &NoiseModel, lights: &[bool]) -> Grid {
+fn grid(pair: &PairFrames, work: &Work, region: &[bool], haze: Option<&HazeField>, noise: &NoiseModel, lights: &[bool]) -> Grid {
     let (a, w, h) = (&pair.a, work.picture.w, work.picture.h);
     let (cw, ch) = (w.div_ceil(CELL), h.div_ceil(CELL));
     let cells: Vec<(f32, [f32; 3], [f32; 3], f32)> = (0..cw * ch)
@@ -90,7 +91,7 @@ fn grid(pair: &PairFrames, work: &Work, region: &[f32], haze: Option<&HazeField>
             for y in j * CELL..((j + 1) * CELL).min(h) {
                 for x in i * CELL..((i + 1) * CELL).min(w) {
                     let k = y * w + x;
-                    if work.placed.v[k] < 1.0 || region[k] < 0.999 || lights.get(k).copied().unwrap_or(false) {
+                    if work.placed.v[k] < 1.0 || !region[k] || lights.get(k).copied().unwrap_or(false) {
                         continue;
                     }
                     let na = lin(a.px[k]);
@@ -208,8 +209,9 @@ const LIGHT_SIGMA: f32 = 3.0;
 /// The first gain's scale for the light test, px.
 const LIGHT_GAIN_PX: f32 = 150.0;
 
-/// A's own lights (module docs): the masked pixels and how many lights.
-fn find_lights(pair: &PairFrames, work: &Work, noise: &NoiseModel, g0: &Grid, mq0: &[f32]) -> (Vec<bool>, usize) {
+/// A's own lights (module docs): the masked pixels and each light's centre
+/// and area (px of A).
+fn find_lights(pair: &PairFrames, work: &Work, noise: &NoiseModel, g0: &Grid, mq0: &[f32]) -> (Vec<bool>, Vec<[f32; 3]>) {
     let (a, w, h) = (&pair.a, work.picture.w, work.picture.h);
     let gain = g0.gain(Some(LIGHT_GAIN_PX / CELL as f32), [0.0; 3], mq0);
     let planes: [Vec<f32>; 3] = std::array::from_fn(|c| gain.iter().map(|v| v[c]).collect());
@@ -256,13 +258,13 @@ fn find_lights(pair: &PairFrames, work: &Work, noise: &NoiseModel, g0: &Grid, mq
         })
         .collect();
     if compact.is_empty() {
-        return (Vec::new(), 0);
+        return (Vec::new(), Vec::new());
     }
     let thr = 2.0 * quantile(&mut compact.iter().map(|c| c.3).collect::<Vec<_>>(), 0.9);
     let mut mask = vec![false; w * h];
-    let mut n = 0;
+    let mut centres = Vec::new();
     for &(cx, cy, area, _) in compact.iter().filter(|c| c.3 > thr) {
-        n += 1;
+        centres.push([cx, cy, area as f32]);
         let r = 2.0 * ((area as f32 / std::f32::consts::PI).sqrt().floor() + 3.0).max(2.0);
         let ri = r.ceil() as i64;
         for dy in -ri..=ri {
@@ -274,7 +276,27 @@ fn find_lights(pair: &PairFrames, work: &Work, noise: &NoiseModel, g0: &Grid, mq
             }
         }
     }
-    (mask, n)
+    (mask, centres)
+}
+
+/// A's own lights over `work`'s placed area (module docs), their centres
+/// and areas in px of A: the list the light match leaves out, for the grain
+/// match to leave out too (`r4_grain.py`, discs around the restored lights).
+pub(super) fn own_lights(pair: &PairFrames, work: &Work, masks: &Masks, params: &Params) -> Result<Vec<[f32; 3]>, Refusal> {
+    let (w, h) = (work.picture.w, work.picture.h);
+    let region = super::edge::a_region(&pair.a, masks, params.area)?;
+    let a = &pair.a;
+    let rows_a = |lo: usize, hi: usize| a.px[lo * w..hi * w].iter().map(|&p| lin(p)).collect::<Vec<_>>();
+    let noise = noise_model(w, h, &rows_a, &|k| region[k]);
+    let g0 = grid(pair, work, &region, None, &noise, &[]);
+    Ok(find_lights(pair, work, &noise, &g0, &usable(&g0)).1)
+}
+
+/// The cells a fit may use: B's wholly over more than half the cell, every
+/// channel above 0.
+fn usable(g: &Grid) -> Vec<f32> {
+    let full = (CELL * CELL) as f32;
+    (0..g.cnt.len()).map(|q| if g.cnt[q] > 0.5 * full && g.b[q].iter().all(|&v| v > 0.0) { 1.0 } else { 0.0 }).collect()
 }
 
 /// The light match on `work` in place, mixed over `outside`; `haze` the
@@ -283,17 +305,17 @@ fn find_lights(pair: &PairFrames, work: &Work, noise: &NoiseModel, g0: &Grid, mq
 pub(super) fn match_light_in(pair: &PairFrames, outside: &Outside<'_>, work: &mut Work, masks: &Masks, params: &Params, haze: Option<&HazeField>, mask_lights: bool) -> Result<LightReport, Refusal> {
     let (w, h) = (work.picture.w, work.picture.h);
     super::replace::check_size(&pair.a, w, h)?;
-    let region = masks.get(params.area)?;
+    let region = super::edge::a_region(&pair.a, masks, params.area)?;
     let a = &pair.a;
     let rows_a = |lo: usize, hi: usize| a.px[lo * w..hi * w].iter().map(|&p| lin(p)).collect::<Vec<_>>();
-    let noise = noise_model(w, h, &rows_a, &|k| region.v[k] >= 0.999);
-    let full = (CELL * CELL) as f32;
-    let usable = |g: &Grid| -> Vec<f32> { (0..g.cnt.len()).map(|q| if g.cnt[q] > 0.5 * full && g.b[q].iter().all(|&v| v > 0.0) { 1.0 } else { 0.0 }).collect() };
-    let g0 = grid(pair, work, &region.v, haze, &noise, &[]);
-    let (lights, n_lights) = if mask_lights { find_lights(pair, work, &noise, &g0, &usable(&g0)) } else { (Vec::new(), 0) };
-    let g = if n_lights > 0 { grid(pair, work, &region.v, haze, &noise, &lights) } else { g0 };
+    let noise = noise_model(w, h, &rows_a, &|k| region[k]);
+    let g0 = grid(pair, work, &region, haze, &noise, &[]);
+    let (lights, centres) = if mask_lights { find_lights(pair, work, &noise, &g0, &usable(&g0)) } else { (Vec::new(), Vec::new()) };
+    let n_lights = centres.len();
+    let g = if n_lights > 0 { grid(pair, work, &region, haze, &noise, &lights) } else { g0 };
     let nc = g.cnt.len();
     let mq = usable(&g);
+    let full = (CELL * CELL) as f32;
     let a_fit = g.regression(&mq);
     // Folds over 512 px blocks.
     let bc = BLOCK / CELL;
