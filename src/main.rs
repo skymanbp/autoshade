@@ -4051,6 +4051,31 @@ mod tests {
             .split("```")
             .next()
             .unwrap();
+        // A command with commands of its own (`pair measure`, `pair
+        // composite`) is compared per nested command, its own flags with
+        // each: `autoshade pair measure …` is the line of `pair measure`.
+        let cli = Cli::command();
+        let flags_of = |c: &clap::Command| -> BTreeSet<String> {
+            c.get_arguments()
+                .filter(|a| !a.is_hide_set())
+                .filter_map(|a| a.get_long())
+                .filter(|l| *l != "help" && *l != "version")
+                .map(str::to_owned)
+                .collect()
+        };
+        let mut real: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for s in cli.get_subcommands().filter(|s| s.get_name() != "help") {
+            let nested: Vec<&clap::Command> = s.get_subcommands().filter(|n| n.get_name() != "help").collect();
+            if nested.is_empty() {
+                real.insert(s.get_name().to_owned(), flags_of(s));
+            }
+            for n in nested {
+                let mut flags = flags_of(s);
+                flags.extend(flags_of(n));
+                real.insert(format!("{} {}", s.get_name(), n.get_name()), flags);
+            }
+        }
+        let parents: BTreeSet<&str> = cli.get_subcommands().filter(|s| s.get_subcommands().any(|n| n.get_name() != "help")).map(|s| s.get_name()).collect();
         let mut documented: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for line in block.lines() {
             let mut words = line.split_whitespace();
@@ -4058,28 +4083,14 @@ mod tests {
                 continue;
             }
             let Some(sub) = words.next() else { continue };
-            let flags = documented.entry(sub.to_owned()).or_default();
+            let key = if parents.contains(sub) { format!("{sub} {}", words.next().unwrap_or_default()) } else { sub.to_owned() };
+            let flags = documented.entry(key).or_default();
             for word in line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')) {
                 if let Some(long) = word.strip_prefix("--").filter(|l| !l.is_empty()) {
                     flags.insert(long.to_owned());
                 }
             }
         }
-        let cli = Cli::command();
-        let real: BTreeMap<String, BTreeSet<String>> = cli
-            .get_subcommands()
-            .filter(|s| s.get_name() != "help")
-            .map(|s| {
-                let flags = s
-                    .get_arguments()
-                    .filter(|a| !a.is_hide_set())
-                    .filter_map(|a| a.get_long())
-                    .filter(|l| *l != "help" && *l != "version")
-                    .map(str::to_owned)
-                    .collect();
-                (s.get_name().to_owned(), flags)
-            })
-            .collect();
         for (sub, flags) in &real {
             let doc = documented.get(sub).unwrap_or_else(|| panic!("the manual's CLI reference has no `{sub}` line"));
             assert_eq!(doc, flags, "`autoshade {sub}`: the manual's flags against the clap definition");

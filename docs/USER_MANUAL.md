@@ -1350,8 +1350,8 @@ autoshade retouch <src> --mask FILE [--prompt TEXT] [--quality low|medium|high|a
 autoshade heal <src> [--mask FILE] [--no-auto] [--full-res] [-o|--out FILE]
 autoshade stack <frame1> <frame2> [frame3 ...] [--kind hdr|fuse|focus|noise] [--no-align] [--long-edge N] [-o|--out FILE]
 autoshade workshop <photo> --say TEXT [--say TEXT ...] [--bench FILE ...] [--box L,T,R,B] [--yes]
-autoshade pair measure <A> <B> [options below]
-autoshade pair composite <A> <B> [options below]
+autoshade pair measure <A> <B> [--a-master FILE] [--area all|sky|ground|subject|box ...] [--box L,T,R,B] [--json]
+autoshade pair composite <A> <B> [--a-master FILE] [--fill FILE ...] [--area all|sky|ground|subject|box] [--no-light] [--no-grain] [--no-dehaze] [--box L,T,R,B] [--json]
 autoshade serve <dir> [-p|--port N]
 autoshade recipe-schema
 ```
@@ -1406,13 +1406,7 @@ the window are listed and not run unless `--yes` is given. New masters and
 exports go to the Delivery folder; the develop is written to the store only by
 a `save` step.
 `pair` runs the Workshop's two-photo steps on their own, through the same
-functions the window uses ([Two photos in the Workshop](#two-photos-in-the-workshop)):
-
-```text
-autoshade pair measure <A> <B> [--a-master FILE] [--area all|sky|ground|subject|box ...] [--box L,T,R,B] [--json]
-autoshade pair composite <A> <B> [--a-master FILE] [--fill FILE ...] [--area all|sky|ground|subject|box] [--no-light] [--no-grain] [--no-dehaze] [--box L,T,R,B] [--json]
-```
-
+functions the window uses ([Two photos in the Workshop](#two-photos-in-the-workshop)).
 A is the photo the other one is put on, and every output is in A's frame and
 at A's size; B is the other photo. Both are read as they open, with no
 develop of their own. `--a-master` takes A's pixels from another file made
