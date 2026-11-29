@@ -58,10 +58,15 @@ fn pair_a_fill_photo_covers_where_b_does_not_and_a_bad_one_is_left_out() {
     assert!(f.shift_after.median <= f.shift_before.median, "the refinement never leaves them farther apart: {f:?}");
     assert!(alone.replace.detail.uncovered > 0.05 && rep.replace.detail.uncovered < alone.replace.detail.uncovered * 0.5, "{} -> {}", alone.replace.detail.uncovered, rep.replace.detail.uncovered);
     assert!(f.supplied > 0.0 && f.supplied < f.newly_covered + 0.05, "{f:?}");
-    // In the middle, far from B's coverage edges, the layer is B's alone.
+    // In the middle, far from B's coverage edges, the layer is B's alone:
+    // where B is placed whole in both runs the picture is the same. (Where
+    // its soft edge lies may move: the soft half-width is a statistic over
+    // the area's whole border, which the fill photo lengthens.)
     let (w, h) = (fx.pair.a.w, fx.pair.a.h);
-    let far: Vec<usize> = (0..w * h).filter(|&k| (w / 4..w / 2).contains(&(k % w)) && fx.truth.sky_a.v[k] == 0.0 && work.placed.v[k] >= 1.0).collect();
-    assert!(!far.is_empty());
+    println!("soft edge alone {:?}, with the fill {:?}", alone.replace.detail.border, rep.replace.detail.border);
+    let ground_mid = (0..w * h).filter(|&k| (w / 4..w / 2).contains(&(k % w)) && fx.truth.sky_a.v[k] == 0.0).count();
+    let far: Vec<usize> = (0..w * h).filter(|&k| (w / 4..w / 2).contains(&(k % w)) && fx.truth.sky_a.v[k] == 0.0 && work.placed.v[k] >= 1.0 && work_alone.placed.v[k] >= 1.0).collect();
+    assert!(far.len() * 10 >= ground_mid * 9, "{} of {ground_mid} middle ground pixels placed whole in both", far.len());
     assert!(far.iter().all(|&k| work.picture.px[k] == work_alone.picture.px[k]), "the fill does not touch B where B reaches");
 }
 

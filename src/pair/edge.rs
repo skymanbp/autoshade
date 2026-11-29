@@ -103,7 +103,12 @@ fn flat_noise(f: &Frame, valid: &[bool], hard: &[bool]) -> f32 {
 /// The 10–90 % widths of `f`'s edge at the border of `hard`: profiles along
 /// the normal of the 2 px-blurred luminance gradient, ±16 px at 0.25 px,
 /// plateaus the medians beyond 10 px on each side, only profiles with a
-/// contrast over 4 × the pixel noise.
+/// contrast over 4 × the pixel noise — and of those, the third with the
+/// highest contrast to noise. A soft edge's width is the optics' blur, so
+/// it is measured on edges that are real edges: the prototype takes the
+/// buttes' outlines only (`r4_prep.py`, above the horizon less 40 px),
+/// that photo's layout; a broad hazy horizon, low in contrast, would widen
+/// it (11 px at p90 on the night pair against the script's 8).
 pub(super) fn edge_widths(f: &Frame, valid: &[bool], hard: &[bool]) -> Vec<f32> {
     let (w, h) = (f.w, f.h);
     let mut border = Vec::new();
@@ -122,7 +127,7 @@ pub(super) fn edge_widths(f: &Frame, valid: &[bool], hard: &[bool]) -> Vec<f32> 
     let step = border.len().div_ceil(PROFILES).max(1);
     let t: Vec<f32> = (0..=128).map(|i| -16.0 + 0.25 * i as f32).collect();
     let centre = 64;
-    border
+    let measured: Vec<(f32, f32)> = border
         .par_iter()
         .step_by(step)
         .filter_map(|&(x, y)| {
@@ -147,9 +152,18 @@ pub(super) fn edge_widths(f: &Frame, valid: &[bool], hard: &[bool]) -> Vec<f32> 
             let fr: Vec<f32> = prof.iter().map(|v| (v - lo) / (hi - lo)).collect();
             let i10 = (0..=centre).rev().find(|&i| fr[i] <= 0.1)?;
             let i90 = (centre..fr.len()).find(|&i| fr[i] >= 0.9)?;
-            Some(t[i90] - t[i10])
+            Some((t[i90] - t[i10], (hi - lo) / noise.max(f32::MIN_POSITIVE)))
         })
-        .collect()
+        .collect();
+    top_third(measured)
+}
+
+/// The widths of the third of `(width, contrast to noise)` profiles with the
+/// highest contrast to noise.
+fn top_third(mut v: Vec<(f32, f32)>) -> Vec<f32> {
+    v.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let keep = v.len().div_ceil(3);
+    v.into_iter().take(keep).map(|p| p.0).collect()
 }
 
 /// B's opacity where both local levels exist: `p̂` (clamped) and its raw

@@ -378,3 +378,34 @@ fn pair_b_silhouette_on_a_hazy_horizon_is_one_contour() {
     assert!(steps[steps.len() / 2] <= 2, "the contour wanders: {}", steps[steps.len() / 2]);
     assert!(s2[s2.len() / 2] <= 2 * half as usize + 4, "the soft band is {} rows deep", s2[s2.len() / 2]);
 }
+
+/// Two sharp buttes (sky 0.5 over rock 0.05, linear) standing over a broad
+/// hazy horizon (0.23 to 0.19 over 30 rows) that is longer than their two
+/// outlines together: the edge width is the buttes', the sharp edges, not
+/// the haze's ramp. Catches: the width taken over every profile, which the
+/// far horizon widened on the night pair (p90 11 px against the script's 8).
+#[test]
+fn pair_the_edge_width_is_read_on_the_sharp_edges() {
+    let (w, h) = (960usize, 320usize);
+    let butte = |x: usize| (150..230).contains(&x) || (600..680).contains(&x);
+    let top = |x: usize| if butte(x) { 130 } else { 200 };
+    let px: Vec<[f32; 3]> = (0..w * h)
+        .map(|k| {
+            let (x, y) = (k % w, k / w);
+            let v = if butte(x) {
+                if y < top(x) { 0.5 } else { 0.05 }
+            } else {
+                let t = ((y as f32 - 185.0) / 30.0).clamp(0.0, 1.0);
+                if y < 185 { 0.5 - 0.27 * (y as f32 / 185.0) } else { 0.23 - 0.04 * t }
+            };
+            [v + 0.003 * gauss(43, k as u64); 3].map(|z| super::pixel::enc([z.max(0.001); 3])[0])
+        })
+        .collect();
+    let f = Frame { px, w, h, baked: None };
+    let hard: Vec<bool> = (0..w * h).map(|k| k / w >= top(k % w)).collect();
+    let mut widths = super::edge::edge_widths(&f, &vec![true; w * h], &hard);
+    let med = super::pixel::quantile(&mut widths, 0.5);
+    let p90 = super::pixel::quantile(&mut widths, 0.9);
+    println!("{} widths, median {med:.2}, p90 {p90:.2}", widths.len());
+    assert!(med <= 3.0 && p90 <= 5.0, "the width of the sharp edges: median {med}, p90 {p90}");
+}
