@@ -1,6 +1,6 @@
 //! A's silhouette read from A's light with a coarse guide, the contour
 //! measure between two silhouettes, and B's silhouette on a hazy far plain
-//! (lifted to its step, never lowered).
+//! (lifted to its step, never lowered, never above A's step).
 
 use super::align::img::distance;
 use super::fixtures::{generate, Spec};
@@ -163,4 +163,49 @@ fn pair_the_far_plain_step_stays_on_the_ridge_top_to_the_frame_edge() {
     let first = |x: usize| (0..h).find(|&y| sil[y * w + x]).unwrap_or(h);
     let edge: Vec<usize> = (0..38).map(first).collect();
     assert!(edge.iter().all(|&y| (99..=101).contains(&y)), "the ridge's top to the frame's edge: {edge:?}");
+}
+
+/// A far horizon 4800 px wide (the rule's reach is then 7.5 px), A's step a
+/// smooth slow wave around row 200. B's far plain carries weak edges (a log
+/// drop of 0.05) placed in alternate 300-column blocks: two straddling A's
+/// step (6 rows above it and 1 below), or one alone 5 rows above it; B's
+/// silhouette before the rule lies 10 rows below A's step (a hazy plain).
+/// B's pick takes the lower edge in the first blocks and the upper one in
+/// the others; the contour is the lower of B's row and A's step, so it never
+/// stands above A's step (by more than the row A's step reads off by) and
+/// never jumps by more than 2 rows (that row and B's 1 row below A's step);
+/// with B's row alone the contour stands 5-6 rows above it there.
+/// Catches: B's ground placed above A's skyline in blocks wherever B's
+/// nearer edge is the upper one (the night pair's c8 staircase).
+#[test]
+fn pair_the_far_plain_contour_never_stands_above_a_step() {
+    let (w, h) = (4800, 400);
+    let lum = |a: f32| [a; 3].map(|v| super::pixel::enc([v; 3])[0]);
+    let noise = |k: usize| 1.0 + 0.004 * ((k.wrapping_mul(2_654_435_761) % 1000) as f32 / 1000.0 - 0.5);
+    let a_row = |x: usize| (200.0 + 4.0 * (x as f32 * std::f32::consts::TAU / 2400.0).sin()).round() as usize;
+    let two = |x: usize| (x / 300) % 2 == 0;
+    let a_px: Vec<[f32; 3]> = (0..w * h).map(|k| lum(if k / w < a_row(k % w) { 0.30 } else { 0.04 } * noise(k))).collect();
+    let b_px: Vec<[f32; 3]> = (0..w * h)
+        .map(|k| {
+            let (x, y) = (k % w, k / w);
+            let ar = a_row(x);
+            let drops = if two(x) { (y >= ar - 6) as i32 + (y > ar) as i32 } else { (y >= ar - 5) as i32 };
+            lum(0.5 * (-0.05 * drops as f32).exp() * noise(k + 7))
+        })
+        .collect();
+    let f = |px| super::types::Frame { px, w, h, baked: None };
+    let (a, b) = (f(a_px), f(b_px));
+    let side: Vec<bool> = (0..w * h).map(|k| k / w >= a_row(k % w)).collect();
+    let mut sil: Vec<bool> = (0..w * h).map(|k| k / w >= a_row(k % w) + 10).collect();
+    let covered = vec![true; w * h];
+    super::silhouette::far_plain(&a, &b, &covered, &side, &mut sil, true);
+    let first: Vec<usize> = (0..w).map(|x| (0..h).find(|&y| sil[y * w + x]).unwrap_or(h)).collect();
+    let cols = 30..w - 30;
+    // A sharp step's 4-row drop peaks equally on its last sky row and its
+    // first ground row, so A's step itself reads either: one row of slack.
+    let above: Vec<usize> = cols.clone().filter(|&x| first[x] + 1 < a_row(x)).collect();
+    assert!(above.is_empty(), "the contour stands above A's step on {} columns, e.g. {:?}", above.len(), &above[..above.len().min(8)]);
+    let jump = cols.clone().skip(1).map(|x| first[x].abs_diff(first[x - 1])).max().unwrap();
+    assert!(jump <= 2, "largest jump between adjacent columns {jump} rows");
+    assert!(cols.filter(|&x| two(x)).all(|x| first[x] <= a_row(x) + 1), "B's lower edge kept where it is lower");
 }

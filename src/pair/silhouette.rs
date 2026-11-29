@@ -390,7 +390,9 @@ fn median_filter(v: &[f64], n: usize) -> Vec<f64> {
 /// [`FAR_STEP_REACH`] of the long edge, else A's step; a running median over
 /// 9 columns. Rows above the step are sky, rows below ground, where B
 /// covers — only where the step is not below B's own first ground row (the
-/// rule lifts B's silhouette; it never lowers it). `ground` is true on the
+/// rule lifts B's silhouette; it never lowers it). The contour is then the
+/// lower of B's row and A's step, A's within [`FAR_STEP_REACH`] below B's:
+/// B's ground is placed only where both pictures say ground. `ground` is true on the
 /// ground side in `sil` and `a_side` (A's silhouette); the number of
 /// columns set is returned.
 pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool], sil: &mut [bool], ground: bool) -> usize {
@@ -458,15 +460,32 @@ pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool],
     let step = median_filter(&step, odd(proto_px(9.0, long)));
     let mut moved = 0;
     for x in 0..w {
+        if !far[x] {
+            continue;
+        }
         // The rule lifts B's silhouette out of the scallops of a hazy plain;
         // a step below B's own first ground row is a deeper edge of A's (the
         // foot of a far ridge, where the ridge's top drops by less than the
-        // threshold), and taking it would un-place a band of B's ground.
-        if !far[x] || fb[x].is_some_and(|f| step[x].round() as usize > f) {
+        // threshold), and taking it would un-place a band of B's ground: B's
+        // row is then its own first ground row, kept as it is.
+        let st = step[x].round() as usize;
+        let kept = fb[x].filter(|&f| st > f);
+        let b_row = kept.unwrap_or(st);
+        // B's ground is placed only where both pictures say ground: where
+        // A's own step lies lower than B's row, within the reach, the
+        // contour is A's step. Above A's skyline B's strip would cover A's
+        // sky (B's weak edges, picked by nearness where the placement is
+        // unmeasured, stand up to the reach above it in blocks); a step of
+        // A's farther below is the foot of a ridge, as above.
+        let a_row = night[x].round() as usize;
+        let s = if a_row > b_row && (a_row - b_row) as f64 <= reach {
+            a_row
+        } else if kept.is_some() {
             continue;
-        }
+        } else {
+            st
+        };
         moved += 1;
-        let s = step[x].round() as usize;
         for y in 0..h {
             let k = y * w + x;
             if covered[k] {
