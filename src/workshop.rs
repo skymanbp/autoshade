@@ -294,17 +294,27 @@ pub fn english(n: &Note) -> String {
         keys::PAIR_SKYLINE_ESTIMATED => format!("Along {} % of the skyline there was nothing to measure the fit on, so the position there is estimated.", a("share")),
         keys::HAZE_LEFT => format!("{} % of the haze found on the {} was left in place: taking off more would bring out noise.", a("share"), a("area")),
         keys::NO_HAZE => format!("No haze was found on the {}, so none was taken off.", a("area")),
-        keys::FACES_KEPT_HAZE => format!("No haze was taken off {} steep face(s): their colours gave no clear measure of it.", a("faces")),
+        keys::FACES_KEPT_HAZE if one(a("faces")) => format!("No haze was taken off {} steep face: its colours gave no clear measure of it.", a("faces")),
+        keys::FACES_KEPT_HAZE => format!("No haze was taken off {} steep faces: their colours gave no clear measure of it.", a("faces")),
         keys::HAZE_NO_SKY => "The haze was not taken off: this photo has no sky to read its colour from.".into(),
         keys::HAZE_NO_HORIZON_SKY => format!("The haze was not taken off: photo {} shows no sky just above the horizon to read its colour from.", a("other")),
-        keys::HAZE_FEW_ROWS => format!("The haze was not taken off: only {} row(s) of ground could be measured, and it takes 3.", a("rows")),
+        keys::HAZE_FEW_ROWS if one(a("rows")) => format!("The haze was not taken off: only {} row of ground could be measured, and it takes 3.", a("rows")),
+        keys::HAZE_FEW_ROWS => format!("The haze was not taken off: only {} rows of ground could be measured, and it takes 3.", a("rows")),
         keys::HAZE_POOR_FIT => format!("The haze was not taken off: the ground does not fade with distance the way haze does (misfit {}, at most 0.05).", a("misfit")),
         keys::HAZE_FIT_AT_EDGE => "The haze was not taken off: its measure of the ground ran to the end of the range it tries, so it cannot be trusted.".into(),
         keys::LIGHT_ONE_RATIO => format!("The light of the {} was matched with one ratio per colour: a finer match did no better on the parts held back to test it ({} against {}).", a("area"), a("flat"), a("best")),
         keys::LIGHT_ONE_RATIO_SMALL => format!("The light of the {} was matched with one ratio per colour: at {} % of the frame it is too small to test a finer match.", a("area"), a("share")),
-        keys::LIGHTS_KEPT_OUT => format!("{} light(s) of this photo were kept out of the light match.", a("count")),
+        keys::LIGHTS_KEPT_OUT if one(a("count")) => format!("{} light of this photo was kept out of the light match.", a("count")),
+        keys::LIGHTS_KEPT_OUT => format!("{} lights of this photo were kept out of the light match.", a("count")),
         other => other.to_string(),
     }
+}
+
+/// Whether a note's count argument, as written, takes the singular: exactly
+/// "1". Each sentence with a count is spelled out in both forms where it is
+/// worded (here and in the window's catalogue).
+pub fn one(n: &str) -> bool {
+    n.trim() == "1"
 }
 
 /// The controls a `set` step may change, with their legal band: every

@@ -132,10 +132,12 @@ pub(crate) fn pair_note_text(lang: Lang, n: &Note) -> String {
         }
         keys::HAZE_LEFT => trf(lang, "{share} % of the haze found on {area} was left in place: taking off more would bring out noise.", &[("share", a("share")), ("area", area)]),
         keys::NO_HAZE => trf(lang, "No haze was found on {area}, so none was taken off.", &[("area", area)]),
-        keys::FACES_KEPT_HAZE => trf(lang, "No haze was taken off {faces} steep face(s): their colours gave no clear measure of it.", &[("faces", a("faces"))]),
+        keys::FACES_KEPT_HAZE if ws::one(a("faces")) => trf(lang, "No haze was taken off {faces} steep face: its colours gave no clear measure of it.", &[("faces", a("faces"))]),
+        keys::FACES_KEPT_HAZE => trf(lang, "No haze was taken off {faces} steep faces: their colours gave no clear measure of it.", &[("faces", a("faces"))]),
         keys::HAZE_NO_SKY => tr(lang, "The haze was not taken off: this photo has no sky to read its colour from.").into(),
         keys::HAZE_NO_HORIZON_SKY => trf(lang, "The haze was not taken off: photo {other} shows no sky just above the horizon to read its colour from.", &[("other", a("other"))]),
-        keys::HAZE_FEW_ROWS => trf(lang, "The haze was not taken off: only {rows} row(s) of ground could be measured, and it takes 3.", &[("rows", a("rows"))]),
+        keys::HAZE_FEW_ROWS if ws::one(a("rows")) => trf(lang, "The haze was not taken off: only {rows} row of ground could be measured, and it takes 3.", &[("rows", a("rows"))]),
+        keys::HAZE_FEW_ROWS => trf(lang, "The haze was not taken off: only {rows} rows of ground could be measured, and it takes 3.", &[("rows", a("rows"))]),
         keys::HAZE_POOR_FIT => {
             trf(lang, "The haze was not taken off: the ground does not fade with distance the way haze does (misfit {misfit}, at most 0.05).", &[("misfit", a("misfit"))])
         }
@@ -150,7 +152,8 @@ pub(crate) fn pair_note_text(lang: Lang, n: &Note) -> String {
             "The light of {area} was matched with one ratio per colour: at {share} % of the frame it is too small to test a finer match.",
             &[("area", area), ("share", a("share"))],
         ),
-        keys::LIGHTS_KEPT_OUT => trf(lang, "{count} light(s) of this photo were kept out of the light match.", &[("count", a("count"))]),
+        keys::LIGHTS_KEPT_OUT if ws::one(a("count")) => trf(lang, "{count} light of this photo was kept out of the light match.", &[("count", a("count"))]),
+        keys::LIGHTS_KEPT_OUT => trf(lang, "{count} lights of this photo were kept out of the light match.", &[("count", a("count"))]),
         keys::PAIR_FILL_USED => trf(lang, "Photo {photo} filled {share} % of the frame where photo {other} does not reach; where the two overlap they sit {joined} px apart in the median.", &[("photo", a("photo")), ("other", a("other")), ("share", a("share")), ("joined", a("joined"))]),
         keys::PAIR_FILL_LEFT_OUT => trf(lang, "Photo {photo} was left out of the fill: {why}.", &[("photo", a("photo")), ("why", a("shown_why"))]),
         _ => ws::english(n),

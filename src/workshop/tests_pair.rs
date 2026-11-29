@@ -407,14 +407,18 @@ fn the_program_says_what_each_stage_could_not_do_in_its_numbers() {
         }
     }
     let want = [
-        "24 % of the skyline", "33 % of the haze found on the ground", "No haze was found on the ground", "2 steep face(s)",
-        "ran to the end of the range", "only 1 row(s) of ground", "misfit 0.071", "photo B shows no sky just above the horizon",
-        "this photo has no sky", "(0.407 against 0.412)", "at 42 % of the frame", "30 light(s)",
+        "24 % of the skyline", "33 % of the haze found on the ground", "No haze was found on the ground", "2 steep faces",
+        "ran to the end of the range", "only 1 row of ground", "misfit 0.071", "photo B shows no sky just above the horizon",
+        "this photo has no sky", "(0.407 against 0.412)", "at 42 % of the frame", "30 lights",
     ];
     assert_eq!(lines.len(), want.len(), "{lines:#?}");
     for (l, w) in lines.iter().zip(want) {
         assert!(l.contains(w), "{w:?} not in: {l}");
     }
+    // One of a thing reads in the singular.
+    report.caveats = vec![Caveat::FacesKeptHaze { faces: 1 }, Caveat::LightsKeptOut { count: 1 }, Caveat::HazeNotRun { area, why: HazeOutcome::TooFewRows { rows: 2 } }];
+    let one: Vec<String> = run::pair::composite_caveats("B", &[], &report).iter().map(english).collect();
+    assert!(one[0].contains("1 steep face: its colours") && one[1].starts_with("1 light of this photo was") && one[2].contains("only 2 rows of ground"), "{one:#?}");
     report.caveats.clear();
     assert!(run::pair::composite_caveats("B", &[], &report).is_empty(), "nothing to say, nothing said");
     // The fill photos, by their labels: what one added, why one was left out.
