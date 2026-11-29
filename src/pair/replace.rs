@@ -51,6 +51,14 @@
 //! does not hold (measured: the blend came out worse than the plain mix on a
 //! textured ground, the choice does not).
 //!
+//! **Where B ends inside the area** the layer's coverage edge is a border
+//! like any other: `p` ramps from 0 at the edge to 1 over the area's border
+//! width (`p90 + 1` of a cut area's measured edge, the box's feather, the
+//! feather for the whole frame) inside B's pixels, so the area's own edges
+//! and the edge of what B (and its fill photos) reach read alike. No content
+//! edge runs along it to unmix; what B does not reach keeps A's pixels and
+//! is said ([`ReplaceDetail::uncovered`]).
+//!
 //! **Mix** in LINEAR light ([`lin`]). Where `p = 0` outside the fill band A's
 //! encoded value is kept byte for byte; where `p = 1` B's encoded value is
 //! copied.
@@ -229,6 +237,43 @@ fn soft_edge(b: &Frame, outside: &Outside<'_>, covered: &[bool], p: &[f32], (rea
 /// band's layer (encoded pixels by index).
 pub(super) type Replaced = (Work, ReplaceReport, HashMap<usize, [f32; 3]>);
 
+/// The covered pixels within `width` px of an uncovered one, with
+/// `distance / width` (module docs, where B ends): the ramp's factor.
+fn coverage_ramp(covered: &[bool], w: usize, h: usize, width: f32) -> Vec<(usize, f32)> {
+    let r = width.ceil().max(1.0) as i64;
+    let mut best: std::collections::HashMap<usize, f32> = std::collections::HashMap::new();
+    for y in 0..h as i64 {
+        for x in 0..w as i64 {
+            let k = y as usize * w + x as usize;
+            if covered[k] {
+                continue;
+            }
+            let touches = [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)].iter().any(|(dx, dy)| {
+                let (nx, ny) = (x + dx, y + dy);
+                nx >= 0 && ny >= 0 && nx < w as i64 && ny < h as i64 && covered[ny as usize * w + nx as usize]
+            });
+            if !touches {
+                continue;
+            }
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    let (nx, ny) = (x + dx, y + dy);
+                    if nx < 0 || ny < 0 || nx >= w as i64 || ny >= h as i64 {
+                        continue;
+                    }
+                    let q = ny as usize * w + nx as usize;
+                    let d = ((dx * dx + dy * dy) as f32).sqrt();
+                    if covered[q] && d < width {
+                        let e = best.entry(q).or_insert(f32::INFINITY);
+                        *e = e.min(d);
+                    }
+                }
+            }
+        }
+    }
+    best.into_iter().map(|(k, d)| (k, d / width)).collect()
+}
+
 /// The size check every block makes: B on A and the masks at A's size.
 pub(super) fn check_size(a: &Frame, w: usize, h: usize) -> Result<(), Refusal> {
     if (a.w, a.h) == (w, h) {
@@ -255,6 +300,7 @@ pub(super) fn replace_with(pair: &PairFrames, aligned: &Aligned, masks: &Masks, 
     let mut priors = HashMap::new();
     let mut moved = 0;
     let mut contour = None;
+    let mut content_edge = Vec::new();
     let (p, border, fill, margin) = match params.area {
         Area::All => (covered.iter().map(|&c| if c { 1.0 } else { 0.0 }).collect::<Vec<f32>>(), Border::None, HashMap::new(), None),
         Area::Box => (box_weight(&mask, covered, params.feather_px), Border::Feather { px: params.feather_px }, HashMap::new(), None),
@@ -276,10 +322,22 @@ pub(super) fn replace_with(pair: &PairFrames, aligned: &Aligned, masks: &Masks, 
             priors = wt.priors;
             moved = wt.moved;
             contour = super::silhouette::contour_raised(&hard, &wt.sil, covered, w, h);
+            // B's border can sit up to the re-read box from A's, plus its soft
+            // half-width and the seam's 3 px rings.
+            content_edge = super::edge::either_side_near(&hard, w, h, super::edge::LEVEL_BOX as f32 + half + 3.0);
             let (fill, margin) = fill_layer(a, &hard);
             (wt.p, border, fill, margin)
         }
     };
+    let width = match border {
+        Border::Measured { half_width, .. } | Border::Fallback { half_width, .. } => 2.0 * half_width,
+        Border::Feather { px } => px,
+        Border::None => params.feather_px,
+    };
+    let mut p = p;
+    for (k, r) in coverage_ramp(covered, w, h, width) {
+        p[k] *= r;
+    }
     let placed = SoftMask { w, h, v: p };
     let share = placed.share();
     if share < MIN_SHARE {
@@ -313,7 +371,7 @@ pub(super) fn replace_with(pair: &PairFrames, aligned: &Aligned, masks: &Masks, 
         }
     }
     let uncovered = if mw > 0.0 { (mu / mw) as f32 } else { 0.0 };
-    let seam = seam_de(&picture, &placed);
+    let seam = seam_de(&picture, &placed, &content_edge);
     let detail = ReplaceDetail {
         border,
         differ_outside,
@@ -328,7 +386,7 @@ pub(super) fn replace_with(pair: &PairFrames, aligned: &Aligned, masks: &Masks, 
         uncovered,
     };
     let report = ReplaceReport { area: params.area, replaced_share: share, seam_de: seam, detail };
-    Ok((Work { picture, placed }, report, outside.fill))
+    Ok((Work { picture, placed, content_edge }, report, outside.fill))
 }
 
 /// [`replace`] with the contract's counts and the fill band's layer.

@@ -366,6 +366,15 @@ impl AutoShadeApp {
         let view = &self.workshop.view;
         let (who, canvas) = (upper(other), view.active.map_or_else(|| ws::bench_letter(0), |i| letter(view, i)));
         let Some(b) = bench_at(view, &who).map(|i| view.bench[i].path.clone()) else { return refuse(Refusal::OtherNotOnBench { other: who }) };
+        let mut fills = Vec::new();
+        if let Step::Composite { fill, .. } = step {
+            for f in fill {
+                match bench_at(view, &upper(f)) {
+                    Some(i) => fills.push(view.bench[i].path.clone()),
+                    None => return refuse(Refusal::OtherNotOnBench { other: upper(f) }),
+                }
+            }
+        }
         let Some(a) = self.active_source_path() else { return refuse(Refusal::Unreadable { photo: canvas, why: "no photo is open".into() }) };
         // The R27 gate a stack takes: the master lands in the un-turned frame.
         if composite && self.refuse_pixel_work_on_a_turned_photo() {
@@ -387,6 +396,7 @@ impl AutoShadeApp {
             a_source: self.src_path.clone().unwrap_or_else(|| a.clone()),
             a,
             b,
+            fills,
             part: autoshade::render::BasePart::of(&self.recipe),
             region: self.ws_master_box(),
             turns: self.recipe.quarter_turns % 4,
@@ -450,7 +460,7 @@ impl AutoShadeApp {
                 Outcome::done(Note::new(keys::PAIR_MEASURED, args), align.facts(&done.who, &check)).with_caveats(caveats).ending_reply(jpeg)
             }
             Ok(Got::Composited { out, img, report }) => {
-                let Step::Composite { area, .. } = done.step else { unreachable!("a composite's landing") };
+                let Step::Composite { area, ref fill, .. } = done.step else { unreachable!("a composite's landing") };
                 let name = self.ws_composite_name();
                 let source = (self.variants.get(self.active).map(|v| v.id.clone()).unwrap_or_default(), self.active);
                 self.push_variant(
@@ -477,7 +487,21 @@ impl AutoShadeApp {
                 });
                 let share = format!("{:.0}", r.replaced_share * 100.0);
                 let said = Note::new(keys::COMPOSITED, vec![("other", done.who.clone()), ("area", area.name().to_string()), ("card", name.clone()), ("share", share)]);
-                Outcome::done(said, facts).with_card(name).with_caveats(composite_caveats(&done.who, r))
+                // A fill photo left out says its refusal in the window's
+                // language beside the English the planner reads.
+                let mut left = r.fills_refused.iter();
+                let caveats = composite_caveats(&done.who, fill, r)
+                    .into_iter()
+                    .map(|mut n| {
+                        if n.key == keys::PAIR_FILL_LEFT_OUT
+                            && let Some(f) = left.next()
+                        {
+                            n.args.push(("shown_why", refusal_words(lang, &f.refusal)));
+                        }
+                        n
+                    })
+                    .collect();
+                Outcome::done(said, facts).with_card(name).with_caveats(caveats)
             }
         };
         self.status = note_text(lang, &o.note);
@@ -570,6 +594,8 @@ struct PairJob {
     /// gives the lens and the full size a card's master does not carry.
     a_source: PathBuf,
     b: PathBuf,
+    /// The fill photos, in the step's order.
+    fills: Vec<PathBuf>,
     part: autoshade::render::BasePart,
     /// The user's box on A's master frame.
     region: Option<Rect>,
@@ -603,7 +629,7 @@ impl PairJob {
             }
             (Step::Composite { area, light, grain, dehaze, .. }, Some(out)) => {
                 let params = Params { areas: vec![*area], area: *area, light: *light, grain: *grain, dehaze: *dehaze, ..Params::default() };
-                let done = (tools.composite)(&CompositeJob { a, a_source, b, part, params: &params, region: self.region })?;
+                let done = (tools.composite)(&CompositeJob { a, a_source, b, fills: &self.fills, part, params: &params, region: self.region })?;
                 if let Err(e) = autoshade::pipeline::save_master(out, done.picture, done.baked.as_ref()) {
                     let _ = std::fs::remove_file(out);
                     return Err(e);

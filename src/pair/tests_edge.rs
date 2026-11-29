@@ -279,7 +279,7 @@ fn pair_light_leaves_out_as_own_lights() {
         err / n as f64
     };
     let run = |mask: bool| {
-        let mut work = Work { picture: f(b.clone()), placed: SoftMask { w, h, v: vec![1.0; w * h] } };
+        let mut work = Work { picture: f(b.clone()), placed: SoftMask { w, h, v: vec![1.0; w * h] }, content_edge: Vec::new() };
         let det = match_light_in(&pair, &outside_of(&pair, &masks, &p), &mut work, &masks, &p, None, mask).unwrap().detail;
         (town_err(&work), det)
     };

@@ -71,6 +71,8 @@
             seam_de: 1.2,
             clipped_px: 0,
             caveats: vec![wsp::Caveat::Viewpoint { area: wsp::Area::Ground, share: 0.3, px: 41.0 }],
+            fills: Vec::new(),
+            fills_refused: Vec::new(),
         }
     }
 
@@ -323,7 +325,7 @@
             let closing = ws_last_text(&app);
             let args = vec![("other", "B".to_string()), ("area", "ground".into()), ("card", name.clone().unwrap()), ("share", "48".into())];
             let mut want = vec![ws_pair_note(lang, &autoshade::rationale::Note::new(autoshade::workshop::keys::COMPOSITED, args))];
-            want.extend(wsr::composite_caveats("B", &ws_pair_report()).iter().map(|n| ws_pair_note(lang, n)));
+            want.extend(wsr::composite_caveats("B", &[], &ws_pair_report()).iter().map(|n| ws_pair_note(lang, n)));
             assert_eq!(want.len(), 4, "the composite, the viewpoint, the grain, the haze");
             for w in &want {
                 assert!(closing.contains(w), "{lang:?}: {w:?} in {closing:?}");
@@ -597,6 +599,8 @@
             note(keys::COMPOSITED, &[("other", "B"), ("area", "ground"), ("card", "Composite 1"), ("share", "48")]),
             note(keys::GRAIN_MATCHED, &[("area", "ground"), ("before", "0.10"), ("after", "0.98")]),
             note(keys::DEHAZED, &[("area", "ground"), ("removed", "4.2")]),
+            note(keys::PAIR_FILL_USED, &[("photo", "C"), ("other", "B"), ("share", "15"), ("joined", "1.2")]),
+            note(keys::PAIR_FILL_LEFT_OUT, &[("photo", "D"), ("why", "the two skylines do not look alike"), ("shown_why", "两条天际线不像")]),
         ];
         let mut lines: Vec<(String, String)> = notes.iter().map(|n| (ws_pair_note(Lang::En, n), ws_pair_note(Lang::Zh, n))).collect();
         let refusals = [
@@ -665,7 +669,7 @@
             Caveat::LightsKeptOut { count: 30 },
         ];
         let numbers = ["59", "35", "18", "24", "33", "", "2", "", "1", "0.071", "B", "", "0.412", "42", "30"];
-        let notes = wsr::composite_caveats("B", &report);
+        let notes = wsr::composite_caveats("B", &[], &report);
         assert_eq!(notes.len(), numbers.len());
         let mut lines: Vec<(String, String)> = Vec::new();
         for (n, num) in notes.iter().zip(numbers) {

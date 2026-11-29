@@ -56,7 +56,7 @@ fn params(light: bool, grain: bool, dehaze: bool) -> Params {
 fn pair_the_whole_chain_on_the_fixture_meets_its_truth() {
     let fx = generate(&Spec::default());
     let m = masks(&fx);
-    let (work, rep, map) = composite(fx.pair.clone(), &m, &params(true, true, true)).expect("the chain runs");
+    let (work, rep, map) = composite(fx.pair.clone(), Vec::new(), &m, &params(true, true, true)).expect("the chain runs");
     let (err, n) = ground_error(&fx, &rep.align);
     println!("mapping error median {err:.4} px over {n}; map {} x {}", map.w, map.h);
     println!("replace {:?}\nhaze {:?}\nlight {:?}\ngrain {:?}\ncaveats {:?}", rep.replace, rep.haze.as_ref().map(|h| (&h.detail.outcome, h.removed, &h.detail.plane)), rep.light.as_ref().map(|l| (l.gain, &l.detail.choice, l.detail.lights)), rep.grain.as_ref().map(|g| (g.ratio_before, g.ratio_after)), rep.caveats);
@@ -115,7 +115,7 @@ fn pair_the_whole_chain_on_the_fixture_meets_its_truth() {
     };
     let fx = generate(&big);
     let m = masks(&fx);
-    let (_, rep, _) = composite(fx.pair.clone(), &m, &params(false, false, true)).expect("the dehaze runs");
+    let (_, rep, _) = composite(fx.pair.clone(), Vec::new(), &m, &params(false, false, true)).expect("the dehaze runs");
     let h = rep.haze.as_ref().expect("the dehaze ran");
     println!("dehaze alone at 3x: {:?}; airlight {:?} against {:?}; plane {:?}", h.detail.outcome, h.airlight, fx.truth.spec.airlight, h.detail.plane);
     for c in 0..3 {
@@ -133,12 +133,12 @@ fn pair_the_whole_chain_on_the_fixture_meets_its_truth() {
 }
 
 /// The memory budget of a full-size composite: at 61 MP for both photos the
-/// replace's peak decides it, 57 bytes a pixel of A.
+/// replace's peak decides it, 58 bytes a pixel of A.
 #[test]
 fn pair_the_composite_budget_is_the_replace_peak_at_full_size() {
     let px = 61_000_000u64;
-    let mb = composite_peak_mb(px, px);
+    let mb = composite_peak_mb(px, px, 0);
     println!("61 MP pair: {mb} MB");
-    assert_eq!(mb, (57 * px).div_ceil(1 << 20));
-    assert!(composite_peak_mb(1_000_000, 1_000_000) >= crate::jobs::PER_PHOTO_PEAK_COMMIT_MB, "a small pair is the develop's floor");
+    assert_eq!(mb, (58 * px).div_ceil(1 << 20));
+    assert!(composite_peak_mb(1_000_000, 1_000_000, 0) >= crate::jobs::PER_PHOTO_PEAK_COMMIT_MB, "a small pair is the develop's floor");
 }

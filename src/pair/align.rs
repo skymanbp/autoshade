@@ -45,7 +45,7 @@ pub(crate) mod measure;
 pub(crate) mod model;
 mod outline;
 pub(crate) mod tiers;
-mod tiles;
+pub(crate) mod tiles;
 
 use rayon::prelude::*;
 

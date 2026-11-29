@@ -116,7 +116,7 @@ fn every_step() -> Vec<Step> {
         Step::Denoise {},
         Step::Stack { kind: StackWord::Hdr, frames: vec!["B".into()], tripod: true },
         Step::Measure { other: "B".into(), areas: vec![Area::Sky, Area::Ground] },
-        Step::Composite { other: "B".into(), area: Area::Ground, light: true, grain: true, dehaze: false },
+        Step::Composite { other: "B".into(), area: Area::Ground, light: true, grain: true, dehaze: false, fill: vec!["C".into()] },
         Step::Heal { auto: true },
         Step::Fill { target: FillTarget::Box, prompt: None },
         Step::Reimagine { prompt: "as a film still".into() },

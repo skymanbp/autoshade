@@ -125,8 +125,17 @@ pub enum Step {
     Measure { other: String, areas: Vec<Area> },
     /// Put `area` of bench photo `other` into the canvas photo's active card,
     /// with the light match, the grain match and the dehaze as asked, into
-    /// one new master.
-    Composite { other: String, area: Area, light: bool, grain: bool, dehaze: bool },
+    /// one new master; `fill` names more bench photos of `other`'s moment
+    /// that reach where it does not (in order; empty when none).
+    Composite {
+        other: String,
+        area: Area,
+        light: bool,
+        grain: bool,
+        dehaze: bool,
+        #[serde(default)]
+        fill: Vec<String>,
+    },
     /// Spot / blemish heal (`auto`: the AI finds the spots; else the box).
     Heal { auto: bool },
     /// Generative remove (no prompt) or fill of a region.
@@ -277,7 +286,15 @@ impl Step {
                     label(other)
                 }
             }
-            Step::Composite { other, .. } => label(other),
+            Step::Composite { other, fill, .. } => {
+                if fill.len() > 3 {
+                    Some("a composite names more than three fill photos".into())
+                } else if fill.iter().any(|f| f.trim().eq_ignore_ascii_case(other.trim())) {
+                    Some("a fill photo is the photo being put in itself".into())
+                } else {
+                    label(other).or_else(|| fill.iter().find_map(|f| label(f)))
+                }
+            }
             Step::Fill { prompt, .. } => prompt.as_deref().and_then(|p| (p.len() > WORDS_MAX).then(|| "the fill's words are too long".into())),
             Step::Reimagine { prompt } => words("the reimagine prompt", prompt, WORDS_MAX),
             Step::Export { long_edge, quality, .. } => {
@@ -314,7 +331,7 @@ impl Step {
         match self {
             Step::Stack { frames, .. } => frames.iter().find_map(|f| other(f)),
             Step::Measure { other: o, areas } => other(o).or_else(|| areas.contains(&Area::Box).then(no_box).flatten()),
-            Step::Composite { other: o, area, .. } => other(o).or_else(|| (*area == Area::Box).then(no_box).flatten()),
+            Step::Composite { other: o, area, fill, .. } => other(o).or_else(|| fill.iter().find_map(|f| other(f))).or_else(|| (*area == Area::Box).then(no_box).flatten()),
             _ => None,
         }
     }
@@ -363,6 +380,7 @@ pub fn step_schema() -> Value {
                 ("light", json!({"type": "boolean"})),
                 ("grain", json!({"type": "boolean"})),
                 ("dehaze", json!({"type": "boolean"})),
+                ("fill", json!({"type": "array", "items": {"type": "string"}})),
             ],
             "heal" => vec![("auto", json!({"type": "boolean"}))],
             "fill" => vec![("target", words(&["box", "sky", "subject", "found"])), ("prompt", nullable("string"))],

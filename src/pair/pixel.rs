@@ -210,9 +210,12 @@ pub(super) fn apply_all(work: &mut Work, outside: &Outside<'_>, map: impl Fn(usi
 /// Lab of the ring just inside (fully placed pixels within 3 px of a pixel
 /// that is not) against the mean Lab of the ring just outside (unplaced
 /// pixels within 3 px of a placed one), over the tiles holding at least 8
-/// pixels of each ring. `NaN` when the area has no border (it is the whole
-/// frame, or no tile holds both rings).
-pub(super) fn seam_de(picture: &Frame, placed: &SoftMask) -> f32 {
+/// pixels of each ring, leaving out the pixels of `content_edge` (when it
+/// is not empty): a cut area's own border is a change of content, which no
+/// seam can or should hide. `NaN` when the area has no border left to
+/// measure (it is the whole frame, its only border is its content edge, or
+/// no tile holds both rings).
+pub(super) fn seam_de(picture: &Frame, placed: &SoftMask, content_edge: &[bool]) -> f32 {
     let (w, h) = (picture.w, picture.h);
     let full: Vec<bool> = placed.v.iter().map(|&p| p >= 1.0).collect();
     let none: Vec<bool> = placed.v.iter().map(|&p| p <= 0.0).collect();
@@ -224,7 +227,7 @@ pub(super) fn seam_de(picture: &Frame, placed: &SoftMask) -> f32 {
     for y in 0..h {
         for x in 0..w {
             let k = y * w + x;
-            if !inside[k] && !outside[k] {
+            if (!inside[k] && !outside[k]) || content_edge.get(k).copied().unwrap_or(false) {
                 continue;
             }
             let l = lab(picture.px[k]);

@@ -219,7 +219,7 @@ fn haze_scene(w: usize, h: usize, hz: usize, buttes: bool) -> (Frame, Frame, Sof
 fn run_dehaze(scene: &(Frame, Frame, SoftMask, Vec<f32>), removal: Removal) -> (Work, HazeReport, HazeDetail, Option<super::dehaze::HazeField>) {
     let (b, _, sky, _) = scene;
     let masks = Masks { w: b.w, h: b.h, sky: Some(sky.clone()), subject: None, region: None };
-    let mut work = Work { picture: b.clone(), placed: SoftMask { w: b.w, h: b.h, v: vec![1.0; b.w * b.h] } };
+    let mut work = Work { picture: b.clone(), placed: SoftMask { w: b.w, h: b.h, v: vec![1.0; b.w * b.h] }, content_edge: Vec::new() };
     let ok = vec![true; b.w * b.h];
     let outside = Outside { a: b, fill: Default::default() };
     let (rep, field) = dehaze_in(b, &ok, &outside, &mut work, &masks, &params(Area::All, false, false, true), removal);
@@ -353,7 +353,7 @@ pub(super) fn light_scene(gain: &dyn Fn(usize, usize) -> [f32; 3]) -> (PairFrame
     }
     let f = |px| Frame { px, w, h, baked: None };
     let pair = PairFrames { a: f(a), b: f(b.clone()), optics: Default::default(), full_scale: [1.0; 2] };
-    let work = Work { picture: f(b), placed: SoftMask { w, h, v: vec![1.0; w * h] } };
+    let work = Work { picture: f(b), placed: SoftMask { w, h, v: vec![1.0; w * h] }, content_edge: Vec::new() };
     (pair, work, Masks { w, h, ..Masks::default() })
 }
 

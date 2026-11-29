@@ -129,6 +129,10 @@ pub struct CompositeReport {
     /// Placed pixels clamped into 0..=1 at the end.
     pub clipped_px: usize,
     pub caveats: Vec<Caveat>,
+    /// What each fill photo added to B's layer, in their order, and the fill
+    /// photos left out.
+    pub fills: Vec<crate::pair::FillReport>,
+    pub fills_refused: Vec<super::FillRefused>,
 }
 
 /// How the placed area's border was made.

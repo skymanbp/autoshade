@@ -55,6 +55,11 @@ pub enum PairCmd {
         /// As `measure --a-master`.
         #[arg(long)]
         a_master: Option<PathBuf>,
+        /// A fill photo: another photo of B's moment that reaches where B
+        /// does not; repeat for more, in order (named C, D, ... in the
+        /// sentences).
+        #[arg(long = "fill")]
+        fills: Vec<PathBuf>,
         /// The area of A that takes B's pixels.
         #[arg(long, value_parser = parse_area, default_value = "all")]
         area: Area,
@@ -125,10 +130,10 @@ pub fn run_to(cfg: &Config, cmd: PairCmd, out: &mut dyn Write) -> Result<()> {
             }
             Ok(())
         }
-        PairCmd::Composite { a, b, a_master, area, no_light, no_grain, no_dehaze, region, json } => {
+        PairCmd::Composite { a, b, a_master, fills, area, no_light, no_grain, no_dehaze, region, json } => {
             let part = pipeline::photo_base_part(&a);
             let params = Params { areas: vec![area], area, light: !no_light, grain: !no_grain, dehaze: !no_dehaze, ..Params::default() };
-            let done = composite_files(cfg, sink, &CompositeJob { a: a_master.as_deref().unwrap_or(&a), a_source: &a, b: &b, part: &part, params: &params, region: rect(region) })?;
+            let done = composite_files(cfg, sink, &CompositeJob { a: a_master.as_deref().unwrap_or(&a), a_source: &a, b: &b, fills: &fills, part: &part, params: &params, region: rect(region) })?;
             // A claimed fresh name, so no file is ever overwritten.
             let master = pipeline::claim_numbered(&pipeline::default_out(&a, "composite", "tif"))?;
             if let Err(e) = pipeline::save_master(&master, done.picture, done.baked.as_ref()) {
@@ -136,7 +141,8 @@ pub fn run_to(cfg: &Config, cmd: PairCmd, out: &mut dyn Write) -> Result<()> {
                 return Err(e);
             }
             let map = done.map.as_deref().map(|j| write_new(&a, "pair-map", "jpg", j)).transpose()?;
-            let said: Vec<String> = composite_caveats("B", &done.report).iter().map(english).collect();
+            let labels: Vec<String> = (0..fills.len()).map(|i| ((b'C' + i as u8) as char).to_string()).collect();
+            let said: Vec<String> = composite_caveats("B", &labels, &done.report).iter().map(english).collect();
             // The peak itself is not read: the crate links no process-memory
             // call outside its tests, so the budget's estimate stands for it.
             let memory = serde_json::json!({"estimate_mb": done.memory.estimate_mb, "free_mb": done.memory.free_mb, "peak_working_set_mb": null});
@@ -166,8 +172,8 @@ mod tests {
 
     /// `pair measure` takes repeated areas and the JSON switch, `pair
     /// composite` defaults to the whole frame with every stage on, an
-    /// unknown area is refused, and `--a-master` names A's pixels while A
-    /// stays the photo. Catches: an area spelled other than the
+    /// unknown area is refused, `--a-master` names A's pixels while A stays
+    /// the photo, and `--fill` repeats in order. Catches: an area spelled other than the
     /// workshop step's (`pair::Area`'s serde names), or a stage flag that
     /// turns the wrong stage off.
     #[test]
@@ -183,6 +189,9 @@ mod tests {
         let parsed = crate::Cli::try_parse_from(["autoshade", "pair", "composite", "a.arw", "b.arw", "--a-master", "a.tif"]).expect("a master parses");
         let crate::Command::Pair { action: super::PairCmd::Composite { a, a_master, .. } } = parsed.command else { panic!("not pair composite") };
         assert_eq!((a, a_master), (std::path::PathBuf::from("a.arw"), Some(std::path::PathBuf::from("a.tif"))), "A stays the photo, the master is its pixels");
+        let parsed = crate::Cli::try_parse_from(["autoshade", "pair", "composite", "a.arw", "b.arw", "--fill", "c.arw", "--fill", "d.arw"]).expect("fill photos parse");
+        let crate::Command::Pair { action: super::PairCmd::Composite { fills, .. } } = parsed.command else { panic!("not pair composite") };
+        assert_eq!(fills, [std::path::PathBuf::from("c.arw"), std::path::PathBuf::from("d.arw")], "the fill photos in their order");
     }
 
     /// `pair measure --json` and `pair composite --json` on the synthetic

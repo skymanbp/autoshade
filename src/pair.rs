@@ -50,12 +50,14 @@ pub use types::*;
 mod composite;
 mod dehaze;
 mod edge;
+mod fill;
 mod grain;
 mod light;
 mod pixel;
 mod replace;
 mod silhouette;
 pub use composite::{composite, composite_peak_mb};
+pub use fill::FillReport;
 pub use dehaze::dehaze;
 pub use grain::match_grain;
 pub use light::match_light;
@@ -71,5 +73,7 @@ mod tests_blocks;
 mod tests_chain;
 #[cfg(test)]
 mod tests_edge;
+#[cfg(test)]
+mod tests_fill;
 #[cfg(test)]
 mod tests_sil;

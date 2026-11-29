@@ -74,6 +74,8 @@ fn faked(calls: Arc<AtomicUsize>) -> PairTools<'static> {
                 seam_de: 1.2,
                 clipped_px: 0,
                 caveats: vec![Caveat::Viewpoint { area: job.params.area, share: 0.12, px: 6.0 }],
+                fills: Vec::new(),
+                fills_refused: Vec::new(),
             };
             Ok(Composited { picture: image::open(job.a)?, baked: None, report, map: None, memory: Default::default() })
         }),
@@ -178,13 +180,13 @@ fn a_measure_and_failures_stop_at_the_cap() {
 /// or a changed plan run as if it were the one shown.
 #[test]
 fn a_typed_continue_confirms_only_an_unchanged_unpaid_plan() {
-    let comp = Step::Composite { other: "B".into(), area: Area::Ground, light: true, grain: true, dehaze: true };
+    let comp = Step::Composite { other: "B".into(), area: Area::Ground, light: true, grain: true, dehaze: true, fill: Vec::new() };
     let save = Step::Save {};
     let fill = Step::Fill { target: FillTarget::Sky, prompt: Some("clouds".into()) };
     let adjust = Step::Adjust { direction: "darker shadows".into(), from: Start::Current, refine: false };
     assert_eq!(typed_continue(&[comp.clone(), save.clone()], &[comp.clone(), save.clone()]), 2);
     assert_eq!(typed_continue(std::slice::from_ref(&comp), &[comp.clone(), adjust.clone()]), 1, "the held steps lead, the new one keeps its weight");
-    let changed = Step::Composite { other: "B".into(), area: Area::Sky, light: true, grain: true, dehaze: true };
+    let changed = Step::Composite { other: "B".into(), area: Area::Sky, light: true, grain: true, dehaze: true, fill: Vec::new() };
     assert_eq!(typed_continue(std::slice::from_ref(&comp), &[changed]), 0, "changed");
     let held = [fill.clone()];
     assert_eq!(typed_continue(&held, &[fill]), 0, "an image call");
@@ -239,7 +241,9 @@ fn the_bench_and_the_stack_preflight_refuse_before_anything_runs() {
     for (step, why) in [
         (Step::Measure { other: "C".into(), areas: vec![Area::All] }, "photo C is not on the bench"),
         (Step::Measure { other: "a".into(), areas: vec![Area::All] }, "photo A is the canvas photo itself"),
-        (Step::Composite { other: "B".into(), area: Area::Box, light: false, grain: false, dehaze: false }, "no box is drawn on the photo"),
+        (Step::Composite { other: "B".into(), area: Area::Box, light: false, grain: false, dehaze: false, fill: Vec::new() }, "no box is drawn on the photo"),
+        (Step::Composite { other: "B".into(), area: Area::Ground, light: false, grain: false, dehaze: false, fill: vec!["D".into()] }, "photo D is not on the bench"),
+        (Step::Composite { other: "B".into(), area: Area::Ground, light: false, grain: false, dehaze: false, fill: vec!["b".into()] }, "the photo being put in itself"),
     ] {
         let o = s.execute(&cfg, &tl, &step);
         assert!(!o.ok && english(&o.note).contains(why), "{}: {}", step.name(), english(&o.note));
@@ -273,7 +277,7 @@ fn the_production_blocks_run_a_pair_step_end_to_end() {
     let mut s = Session::with(&a, vec![b.clone()], EditRecipe::default());
     let o = s.execute(&cfg, &tl, &Step::Measure { other: "B".into(), areas: vec![Area::All] });
     assert!(o.ok && english(&o.note).starts_with("Measured photo B"), "{}", english(&o.note));
-    let o = s.execute(&cfg, &tl, &Step::Composite { other: "B".into(), area: Area::All, light: true, grain: true, dehaze: true });
+    let o = s.execute(&cfg, &tl, &Step::Composite { other: "B".into(), area: Area::All, light: true, grain: true, dehaze: true, fill: Vec::new() });
     assert!(o.ok && o.new_card.as_deref() == Some("Composite 1"), "{}", english(&o.note));
     let master = s.cards[1].origin.clone().expect("the composite's master");
     assert!(master.is_file() && master != a && master != b);
@@ -392,8 +396,10 @@ fn the_program_says_what_each_stage_could_not_do_in_its_numbers() {
             Caveat::LightOneRatio { area, flat: None, best: None },
             Caveat::LightsKeptOut { count: 30 },
         ],
+        fills: Vec::new(),
+        fills_refused: Vec::new(),
     };
-    let lines: Vec<String> = run::pair::composite_caveats("B", &report).iter().map(english).collect();
+    let lines: Vec<String> = run::pair::composite_caveats("B", &[], &report).iter().map(english).collect();
     for l in &lines {
         println!("{l}");
         for jargon in ["airlight", "BIC", "NCC", "dark channel", "cross-validation"] {
@@ -410,7 +416,21 @@ fn the_program_says_what_each_stage_could_not_do_in_its_numbers() {
         assert!(l.contains(w), "{w:?} not in: {l}");
     }
     report.caveats.clear();
-    assert!(run::pair::composite_caveats("B", &report).is_empty(), "nothing to say, nothing said");
+    assert!(run::pair::composite_caveats("B", &[], &report).is_empty(), "nothing to say, nothing said");
+    // The fill photos, by their labels: what one added, why one was left out.
+    report.fills = vec![crate::pair::FillReport {
+        photo: 1,
+        supplied: 0.148,
+        shift_after: crate::pair::Spread { n: 30, median: 1.2, p90: 3.46 },
+        ..Default::default()
+    }];
+    report.fills_refused = vec![crate::pair::FillRefused { photo: 0, refusal: crate::pair::Refusal::SkylinesUnlike { similarity: 0.61 } }];
+    let fills: Vec<String> = run::pair::composite_caveats("B", &["d".into(), "c".into()], &report).iter().map(english).collect();
+    assert_eq!(fills.len(), 2, "{fills:#?}");
+    assert!(fills[0].contains("Photo C filled 15 % of the frame where photo B does not reach") && fills[0].contains("1.2 px apart in the median"), "{}", fills[0]);
+    assert!(fills[1].starts_with("Photo D was left out of the fill:") && fills[1].contains("0.61"), "{}", fills[1]);
+    report.fills.clear();
+    report.fills_refused.clear();
 
     let mut align = align_report();
     align.detail.coverage = crate::pair::Coverage { measured_share: 0.757, columns: 600, unmeasured_x: vec![[2.0, 1374.0]] };

@@ -247,7 +247,7 @@ pub(super) struct Weight {
     pub sil: Vec<bool>,
 }
 
-fn either_side_near(class: &[bool], w: usize, h: usize, r: f32) -> Vec<bool> {
+pub(super) fn either_side_near(class: &[bool], w: usize, h: usize, r: f32) -> Vec<bool> {
     let other: Vec<bool> = class.iter().map(|&v| !v).collect();
     let a = near_other(class, w, h, r);
     let b = near_other(&other, w, h, r);

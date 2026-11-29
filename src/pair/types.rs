@@ -256,6 +256,25 @@ pub struct PairFrames {
     pub full_scale: [f64; 2],
 }
 
+/// A fill photo for a composite ([`super::composite`]): its frame through
+/// A's base settings, its [`Optics`] and its full-resolution px per px of
+/// that frame, as [`PairFrames`] holds B's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FillFrame {
+    pub frame: Frame,
+    pub optics: Optics,
+    pub full_scale: f64,
+}
+
+/// A fill photo block 1 would not place (or that does not reach past B),
+/// left out of the composite: its place among the fill photos, from 0, and
+/// why.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FillRefused {
+    pub photo: usize,
+    pub refusal: Refusal,
+}
+
 /// A soft mask on A's frame: one weight in 0..=1 per pixel, row-major.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SoftMask {
@@ -356,5 +375,10 @@ impl Map {
 pub struct Work {
     pub picture: Frame,
     pub placed: SoftMask,
+    /// The pixels along a cut area's content border (within reach of B's
+    /// soft edge on either side of A's silhouette), which the seam measure
+    /// leaves out: across sky and ground the two sides differ by what they
+    /// are, not by a fault of the seam. Empty for a box and the whole frame.
+    pub content_edge: Vec<bool>,
 }
 

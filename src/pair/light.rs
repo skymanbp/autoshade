@@ -400,7 +400,7 @@ pub(super) fn match_light_in(pair: &PairFrames, outside: &Outside<'_>, work: &mu
             ga[c] += (g.cnt[q] * gain[q][c] * g.b[q][c]) as f64;
         }
     }
-    let de_before = seam_de(&work.picture, &work.placed);
+    let de_before = seam_de(&work.picture, &work.placed, &work.content_edge);
     let planes: [Vec<f32>; 3] = std::array::from_fn(|c| gain.iter().map(|v| v[c]).collect());
     let (cw, ch) = (g.cw, g.ch);
     // Applied in LINEAR light: z_B → G·z_B + a·h.
@@ -409,7 +409,7 @@ pub(super) fn match_light_in(pair: &PairFrames, outside: &Outside<'_>, work: &mu
         let hh = haze.map_or(0.0, |f| f.at(x, y));
         (gx, a_mid.map(|v| v * hh))
     });
-    let de_after = seam_de(&work.picture, &work.placed);
+    let de_after = seam_de(&work.picture, &work.placed, &work.content_edge);
     let detail = LightDetail { scale_px, choice, cv, haze_light_range: [lo, hi], haze_light_used: a_mid, noise_carried, lights: n_lights, light_px: lights.iter().filter(|&&v| v).count() };
     Ok(LightReport {
         area: params.area,

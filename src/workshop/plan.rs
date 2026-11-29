@@ -101,7 +101,9 @@ photographer wants something of another photograph; it ends your reply, and its 
 map of the disagreement come back to you before anything after it runs.\n\
 - composite: puts area of the bench photo named in other into this photograph as a new card, \
 with its light, grain and haze matched to this photograph where light, grain and dehaze are \
-true, for when the photographer wants that part of this photograph taken from the other.\n\
+true, for when the photographer wants that part of this photograph taken from the other; fill \
+names more bench photos taken at the same time as other that reach where other does not (an \
+edge of the frame other misses), or is empty.\n\
 - heal: removes spots and blemishes; auto true finds them itself, false heals the box the \
 photographer drew.\n\
 - fill: the image model regenerates a region — target box (the box the photographer drew), \

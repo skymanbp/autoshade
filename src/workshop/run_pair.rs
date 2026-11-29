@@ -53,11 +53,13 @@ pub struct Measured {
     pub map: Option<Vec<u8>>,
 }
 
-/// What a `composite` is asked: as [`MeasureJob`], with the blocks' params.
+/// What a `composite` is asked: as [`MeasureJob`], with the blocks' params
+/// and the fill photos (bench photos, each its own source) in order.
 pub struct CompositeJob<'p> {
     pub a: &'p Path,
     pub a_source: &'p Path,
     pub b: &'p Path,
+    pub fills: &'p [PathBuf],
     pub part: &'p BasePart,
     pub params: &'p Params,
     pub region: Option<Rect>,
@@ -131,11 +133,16 @@ pub fn measure_files(cfg: &crate::config::Config, sink: &dyn crate::diag::Sink, 
     Ok(Measured { map: map_jpeg(&frames.a, &map).ok(), align, check })
 }
 
-/// The memory a composite of `a` and `b` at full size is budgeted, or the
-/// refusal when the machine's free memory does not hold it.
-pub fn composite_memory(a: &Path, b: &Path) -> Result<Memory, Refusal> {
+/// The memory a composite of `a` and `b` (and the fill photos `fills`) at
+/// full size is budgeted, or the refusal when the machine's free memory does
+/// not hold it.
+pub fn composite_memory(a: &Path, b: &Path, fills: &[PathBuf]) -> Result<Memory, Refusal> {
     let px = |p: &Path| pair::load::full_pixels(p).map_err(unreadable);
-    let estimate_mb = pair::composite_peak_mb(px(a)?, px(b)?);
+    let mut fill_px = 0;
+    for f in fills {
+        fill_px += px(f)?;
+    }
+    let estimate_mb = pair::composite_peak_mb(px(a)?, px(b)?, fill_px);
     let free_mb = crate::jobs::free_memory_mb();
     match free_mb {
         Some(free) if free < estimate_mb => Err(Refusal::NoMemory { need_mb: estimate_mb, free_mb: free }),
@@ -149,15 +156,24 @@ pub fn composite_memory(a: &Path, b: &Path) -> Result<Memory, Refusal> {
 /// the frames and lets B's go once it is warped. A block's no is the
 /// [`Refusal`] inside the error.
 pub fn composite_files(cfg: &crate::config::Config, sink: &dyn crate::diag::Sink, job: &CompositeJob<'_>) -> Result<Composited> {
-    let memory = composite_memory(job.a, job.b)?;
+    let memory = composite_memory(job.a, job.b, job.fills)?;
     let a = pair::load::Photo { pixels: job.a, source: job.a_source };
     let frames = pair::load::load_full(a, pair::load::Photo::itself(job.b), job.part).map_err(unreadable)?;
+    let fills = job
+        .fills
+        .iter()
+        .map(|p| {
+            let frame = pair::load::frame(p, job.part, None)?;
+            Ok(pair::FillFrame { frame, optics: pair::load::optics(p), full_scale: 1.0 })
+        })
+        .collect::<Result<Vec<_>>>()
+        .map_err(unreadable)?;
     let seg = pair::regions::production_segmenter(cfg, sink);
     let mut areas = job.params.areas.clone();
     areas.push(job.params.area);
     let masks = pair::Masks::cut(&frames.a, (frames.a.w, frames.a.h), &areas, job.region, Some(&*seg))?;
     let baked = frames.a.baked.clone();
-    let (work, report, map) = pair::composite(frames, &masks, job.params)?;
+    let (work, report, map) = pair::composite(frames, fills, &masks, job.params)?;
     drop(masks);
     let map = map_jpeg(&work.picture, &map).ok();
     let picture = work.picture.image().ok_or_else(|| anyhow::anyhow!("the composite's size does not fit an image"))?;
@@ -311,11 +327,21 @@ fn caveat_note(other: &str, c: &Caveat, share: f32) -> Note {
     }
 }
 
-/// The program's lines after a composite: its report's caveats, and the
-/// grain match and the dehaze when they ran (the dehaze's line only when it
-/// removed something).
-pub fn composite_caveats(other: &str, report: &CompositeReport) -> Vec<Note> {
-    let mut out: Vec<Note> = report.caveats.iter().map(|c| caveat_note(other, c, report.replaced_share)).collect();
+/// The program's lines after a composite: what each fill photo (`fills`, the
+/// labels in the step's order) added or why it was left out, its report's
+/// caveats, and the grain match and the dehaze when they ran (the dehaze's
+/// line only when it removed something).
+pub fn composite_caveats(other: &str, fills: &[String], report: &CompositeReport) -> Vec<Note> {
+    let name = |i: usize| fills.get(i).map_or_else(|| format!("{}", i + 1), |l| label(l));
+    let mut out: Vec<Note> = Vec::new();
+    for f in &report.fills {
+        let joined = if f.shift_after.n > 0 { format!("{:.1}", f.shift_after.median) } else { "?".to_string() };
+        out.push(note(keys::PAIR_FILL_USED, vec![("photo", name(f.photo)), ("other", other.to_string()), ("share", pct(f.supplied)), ("joined", joined)]));
+    }
+    for r in &report.fills_refused {
+        out.push(note(keys::PAIR_FILL_LEFT_OUT, vec![("photo", name(r.photo)), ("why", r.refusal.why())]));
+    }
+    out.extend(report.caveats.iter().map(|c| caveat_note(other, c, report.replaced_share)));
     if let Some(g) = &report.grain {
         let r = |v: f32| format!("{v:.2}");
         out.push(note(keys::GRAIN_MATCHED, vec![("area", g.area.name().to_string()), ("before", r(g.ratio_before)), ("after", r(g.ratio_after))]));
@@ -422,9 +448,17 @@ impl Session {
             let caveats = measure_caveats(&who, &m.align, &m.check);
             return Ok(Outcome::done(said, m.align.facts(&who, &m.check)).with_caveats(caveats).ending_reply(m.map));
         }
-        let Step::Composite { area, light, grain, dehaze, .. } = *step else { unreachable!("matched above") };
+        let Step::Composite { area, light, grain, dehaze, ref fill, .. } = *step else { unreachable!("matched above") };
         let params = Params { areas: vec![area], area, light, grain, dehaze, ..Params::default() };
-        let done = match (tools.pair.composite)(&CompositeJob { a: &a, a_source: &a_source, b: &b, part: &part, params: &params, region }) {
+        let mut fill_paths = Vec::new();
+        for f in fill {
+            match self.other_path(f) {
+                Ok(p) => fill_paths.push(p),
+                Err(why) => return Ok(refused(why)),
+            }
+        }
+        let job = CompositeJob { a: &a, a_source: &a_source, b: &b, fills: &fill_paths, part: &part, params: &params, region };
+        let done = match (tools.pair.composite)(&job) {
             Ok(c) => c,
             Err(e) => return Ok(pair_failed(e)),
         };
@@ -439,9 +473,10 @@ impl Session {
         let facts = json!({
             "other": who, "area": area, "replaced": (r.replaced_share * 100.0).round() / 100.0, "seam_de": (r.seam_de * 10.0).round() / 10.0,
             "grain": r.grain.as_ref().map(|g| [g.ratio_before, g.ratio_after]), "haze_removed": r.haze.as_ref().map(|h| h.removed), "caveats": r.caveats,
+            "fills": r.fills.iter().map(|f| json!({"photo": fill.get(f.photo).map(|l| label(l)), "supplied": (f.supplied * 1000.0).round() / 1000.0})).collect::<Vec<_>>(),
         });
         let said = note(keys::COMPOSITED, vec![("other", who.clone()), ("area", area.name().to_string()), ("card", card.clone()), ("share", pct(r.replaced_share))]);
-        Ok(Outcome::done(said, facts).with_card(card).with_caveats(composite_caveats(&who, r)))
+        Ok(Outcome::done(said, facts).with_card(card).with_caveats(composite_caveats(&who, fill, r)))
     }
 }
 

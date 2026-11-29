@@ -30,14 +30,18 @@ pub(crate) fn pair_step_words(lang: Lang, step: &Step) -> String {
             let areas: Vec<&str> = areas.iter().map(|a| area_words(lang, a.name())).collect();
             trf(lang, "Measure how photo {other} lines up with this one: {areas}", &[("other", &upper(other)), ("areas", &areas.join(tr(lang, ", ")))])
         }
-        Step::Composite { other, area, light, grain, dehaze } => {
+        Step::Composite { other, area, light, grain, dehaze, fill } => {
             let mut with = Vec::new();
             for (on, what) in [(*light, tr(lang, "its light matched")), (*grain, tr(lang, "its grain matched")), (*dehaze, tr(lang, "its haze taken off"))] {
                 if on {
                     with.push(what);
                 }
             }
-            let put = trf(lang, "Put {area} of photo {other} into this photo, as a new version card", &[("area", area_words(lang, area.name())), ("other", &upper(other))]);
+            let mut put = trf(lang, "Put {area} of photo {other} into this photo, as a new version card", &[("area", area_words(lang, area.name())), ("other", &upper(other))]);
+            if !fill.is_empty() {
+                let photos: Vec<String> = fill.iter().map(|f| upper(f)).collect();
+                put = trf(lang, "{put}, filling where it does not reach from photo {photos}", &[("put", &put), ("photos", &photos.join(tr(lang, ", ")))]);
+            }
             if with.is_empty() { put } else { trf(lang, "{put} ({with})", &[("put", &put), ("with", &with.join(tr(lang, ", ")))]) }
         }
         _ => step.name().to_string(),
@@ -147,6 +151,8 @@ pub(crate) fn pair_note_text(lang: Lang, n: &Note) -> String {
             &[("area", area), ("share", a("share"))],
         ),
         keys::LIGHTS_KEPT_OUT => trf(lang, "{count} light(s) of this photo were kept out of the light match.", &[("count", a("count"))]),
+        keys::PAIR_FILL_USED => trf(lang, "Photo {photo} filled {share} % of the frame where photo {other} does not reach; where the two overlap they sit {joined} px apart in the median.", &[("photo", a("photo")), ("other", a("other")), ("share", a("share")), ("joined", a("joined"))]),
+        keys::PAIR_FILL_LEFT_OUT => trf(lang, "Photo {photo} was left out of the fill: {why}.", &[("photo", a("photo")), ("why", a("shown_why"))]),
         _ => ws::english(n),
     }
 }

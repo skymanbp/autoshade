@@ -202,6 +202,12 @@ pub mod keys {
     pub const GRAIN_MATCHED: &str = "workshop.grain_matched";
     /// Haze was taken off: `area`, `removed` (per cent of full light).
     pub const DEHAZED: &str = "workshop.dehazed";
+    /// A fill photo filled part of the frame: `photo`, `other`, `share` (per
+    /// cent of the frame), `joined` (the median px the two sit apart where
+    /// they overlap, after its shift field when that was kept).
+    pub const PAIR_FILL_USED: &str = "workshop.pair_fill_used";
+    /// A fill photo was left out: `photo`, `why` (the refusal's sentence).
+    pub const PAIR_FILL_LEFT_OUT: &str = "workshop.pair_fill_left_out";
     /// Part of the skyline had nothing to measure the fit on: `share` (per
     /// cent of the skyline).
     pub const PAIR_SKYLINE_ESTIMATED: &str = "workshop.pair_skyline_estimated";
@@ -277,6 +283,14 @@ pub fn english(n: &Note) -> String {
         keys::COMPOSITED => format!("Put the {} of photo {} into a new card, \"{}\" ({} % of the frame).", a("area"), a("other"), a("card"), a("share")),
         keys::GRAIN_MATCHED => format!("The grain of the {} now matches its surroundings ({}x before, {}x after).", a("area"), a("before"), a("after")),
         keys::DEHAZED => format!("Haze taken off the {}: {} % of full light removed.", a("area"), a("removed")),
+        keys::PAIR_FILL_USED => format!(
+            "Photo {} filled {} % of the frame where photo {} does not reach; where the two overlap they sit {} px apart in the median.",
+            a("photo"),
+            a("share"),
+            a("other"),
+            a("joined")
+        ),
+        keys::PAIR_FILL_LEFT_OUT => format!("Photo {} was left out of the fill: {}.", a("photo"), a("why")),
         keys::PAIR_SKYLINE_ESTIMATED => format!("Along {} % of the skyline there was nothing to measure the fit on, so the position there is estimated.", a("share")),
         keys::HAZE_LEFT => format!("{} % of the haze found on the {} was left in place: taking off more would bring out noise.", a("share"), a("area")),
         keys::NO_HAZE => format!("No haze was found on the {}, so none was taken off.", a("area")),
