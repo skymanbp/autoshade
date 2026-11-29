@@ -128,7 +128,7 @@ Six techniques you will not find in another RAW developer. Each is written up in
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg" />
-  <img src="docs/images/architecture-light.svg" alt="AutoShade architecture: three front ends over one Rust library with the reference library, reverse-fit, local producers and the local-field analyzer; local Python sidecars for embeddings, descriptions, correspondence, segmentation and two denoisers, plus the depth and face sidecars (eight in all); opt-in external AI services" />
+  <img src="docs/images/architecture-light.svg" alt="AutoShade architecture: three front ends over one Rust library with the reference library, reverse-fit, local producers, the local-field analyzer and the two-photo blocks; local Python sidecars for embeddings, descriptions, correspondence, segmentation and two denoisers, plus the depth and face sidecars (eight in all); opt-in external AI services" />
 </picture>
 
 - **One engine, three front ends** — desktop app, CLI and loopback web UI share one Rust library and one per-user develop store.

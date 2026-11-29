@@ -2,7 +2,7 @@
 """Draw the architecture picture from the architecture source.
 
 `docs/architecture/autoshade.architecture.json` is the model of the program's
-own parts: twenty-one components, three boundaries, twenty connections. This
+own parts: twenty-two components, three boundaries, twenty-two connections. This
 script is its only renderer — archify, which drew the PNG that used to sit in
 the README, is not installable on this machine any more (`npm i -g git+…` finds
 no package.json; the npm package of that name is a different project), and its
@@ -482,8 +482,8 @@ def draw(L):
     doc_title = "AutoShade — the architecture, drawn from its own source"
     alt = ("AutoShade architecture: three front ends over one Rust library "
            "holding RAW decode, the AI advisor, the recipe, the render engine, "
-           "the reference library, reverse-fit, the local producers and the "
-           "local-field analyzer; the local Python sidecars below it (six "
+           "the reference library, reverse-fit, the local producers, the "
+           "local-field analyzer and the two-photo blocks; the local Python sidecars below it (six "
            "drawn; the depth and face sidecars make eight in all); two "
            "opt-in external AI services above it")
     c = Canvas(L["w"], L["hgt"], alt, dom_id="architecture")

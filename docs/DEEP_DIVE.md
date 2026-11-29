@@ -377,10 +377,10 @@ spread 0.0387 → 0.0139 (limit 0.0278). Details:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/architecture-dark.svg" />
-  <img src="images/architecture-light.svg" alt="AutoShade architecture: three front ends over one Rust library with the reference library, reverse-fit, local producers and the local-field analyzer; local Python sidecars for embeddings, descriptions, correspondence, segmentation and two denoisers, plus the depth and face sidecars (eight in all); opt-in external AI services" />
+  <img src="images/architecture-light.svg" alt="AutoShade architecture: three front ends over one Rust library with the reference library, reverse-fit, local producers, the local-field analyzer and the two-photo blocks; local Python sidecars for embeddings, descriptions, correspondence, segmentation and two denoisers, plus the depth and face sidecars (eight in all); opt-in external AI services" />
 </picture>
 
-<sub>Twenty-one components, twenty connections and three boundaries, generated from
+<sub>Twenty-two components, twenty-two connections and three boundaries, generated from
 [autoshade.architecture.json](architecture/autoshade.architecture.json) by
 [scripts/architecture_diagram.py](../scripts/architecture_diagram.py) — no position
 is chosen by hand, and [scripts/diagram_check.py](../scripts/diagram_check.py)

@@ -109,6 +109,13 @@
       "tag": "ceiling, read-only"
     },
     {
+      "id": "pair-blocks",
+      "type": "backend",
+      "label": "Two-photo blocks",
+      "sublabel": "pair.rs · align · replace · relight",
+      "tag": "Workshop measure / composite"
+    },
+    {
       "id": "embed-sidecar",
       "type": "backend",
       "label": "Embedding sidecar",
@@ -168,7 +175,8 @@
         "xmp-sidecar",
         "reverse-fit",
         "local-producers",
-        "field-analyzer"
+        "field-analyzer",
+        "pair-blocks"
       ]
     },
     {
@@ -300,6 +308,12 @@
       "label": "sky/land · subject · object"
     },
     {
+      "id": "segment-to-pair",
+      "from": "segment-sidecar",
+      "to": "pair-blocks",
+      "label": "sky · ground · subject"
+    },
+    {
       "id": "describe-to-style",
       "from": "describe-sidecar",
       "to": "style-index",
@@ -316,6 +330,12 @@
       "from": "denoise-raw-sidecar",
       "to": "render-engine",
       "label": "denoised mosaic"
+    },
+    {
+      "id": "pair-to-store",
+      "from": "pair-blocks",
+      "to": "develop-store",
+      "label": "composite master"
     }
   ],
   "cards": [
