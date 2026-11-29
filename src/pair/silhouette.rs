@@ -38,9 +38,10 @@ use super::types::Frame;
 pub(super) const GUIDE_SLACK: f32 = 40.0;
 /// The level grid's cell, px.
 const CELL: usize = 8;
-/// The smallest difference of the two sides' log levels the light can
-/// separate them by: one tenth of a stop below 0.07 is lost in the noise of
-/// a 1 px blur at night; 0.1 (about 10 %).
+/// The smallest difference between the two sides' log levels that the light
+/// is trusted to separate (0.1 in natural log, about 10 %): below it a
+/// pixel's luminance, blurred over 1 px, moves across the half-way point
+/// with its own noise, so the guide keeps the pixel.
 const MIN_CONTRAST: f32 = 0.1;
 
 /// The band's half-width on a frame `w × h`, px.
@@ -166,8 +167,9 @@ pub(super) fn silhouette(f: &Frame, guide: &[f32]) -> Vec<bool> {
 /// measured to the nearest border point of `b` and back, where `covered`
 /// (and a point of `b` not at B's data edge), over the raised outline —
 /// above the median horizon (each column's first change of side from the
-/// top) by 40 px of a 9568 px frame. A distance beyond [`CONTOUR_REACH`]
-/// counts as that reach. `None` when either border has no raised point.
+/// top) by [`RAISED_MARGIN`] of the long edge. A distance beyond
+/// [`CONTOUR_REACH`] counts as that reach. `None` when either border has no
+/// raised point.
 pub(super) fn contour_raised(a: &[bool], b: &[bool], covered: &[bool], w: usize, h: usize) -> Option<super::types::Spread> {
     let border = |m: &[bool]| -> Vec<usize> {
         (0..w * h)
@@ -183,7 +185,7 @@ pub(super) fn contour_raised(a: &[bool], b: &[bool], covered: &[bool], w: usize,
         return None;
     }
     firsts.sort_by(f64::total_cmp);
-    let hz = firsts[firsts.len() / 2] - 40.0 * w.max(h) as f64 / 9568.0;
+    let hz = firsts[firsts.len() / 2] - RAISED_MARGIN * w.max(h) as f64;
     let raised = |k: &usize| ((k / w) as f64) < hz;
     let (ba, bb): (Vec<usize>, Vec<usize>) = (border(a).into_iter().filter(raised).collect(), border(b).into_iter().filter(raised).collect());
     if ba.is_empty() || bb.is_empty() {
@@ -225,5 +227,169 @@ pub(super) fn contour_raised(a: &[bool], b: &[bool], covered: &[bool], w: usize,
     Some(super::types::Spread { n: d.len(), median: q(0.5), p90: q(0.9) })
 }
 
+/// How far above the median horizon the raised outline starts, as a share
+/// of the long edge: the prototype's 20 half-resolution px of a 9568 px
+/// frame (`r4_align.py`, `hz_h - 20`), so the far horizon's own line — where
+/// a hazy plain blurs the two skylines apart by tens of px — stays out of
+/// the buttes' number.
+pub(super) const RAISED_MARGIN: f64 = 40.0 / 9568.0;
+
 /// The farthest a contour distance is searched, px.
 pub(super) const CONTOUR_REACH: f32 = 64.0;
+
+/// px of a 9568 px frame (the prototype's) at a frame of long edge `long`.
+fn proto_px(px: f64, long: usize) -> f64 {
+    px * long as f64 / 9568.0
+}
+
+/// How far B's horizon step may lie from A's on a far-plain column, as a
+/// share of the long edge: 15 px of a 9568 px frame (`r4_prep.py`). On the
+/// night pair the two steps differ by 2 px in the median and 11 px at the
+/// 95th percentile, so this reach takes B's own edge and leaves the next
+/// ridge of the plain, tens of px away, alone.
+pub(super) const FAR_STEP_REACH: f64 = 15.0 / 9568.0;
+
+/// The log luminance of `f`'s rows `r0..r1` (all columns), blurred by a
+/// Gaussian of `sx` px across and `sy` px down (the prototype's
+/// `GaussianBlur(sigmaX=6, sigmaY=1.5)`), rows clamped at the frame.
+fn log_rows_blurred(f: &Frame, r0: usize, r1: usize, sx: f64, sy: f64) -> Vec<f32> {
+    let (w, h) = (f.w, f.h);
+    let kernel = |s: f64| -> Vec<f32> {
+        let r = (3.0 * s).ceil().max(1.0) as i64;
+        let k: Vec<f32> = (-r..=r).map(|d| (-0.5 * (d as f64 / s).powi(2)).exp() as f32).collect();
+        let sum: f32 = k.iter().sum();
+        k.into_iter().map(|v| v / sum).collect()
+    };
+    let (kx, ky) = (kernel(sx), kernel(sy));
+    let (rx, ry) = (kx.len() as i64 / 2, ky.len() as i64 / 2);
+    let lo = (r0 as i64 - ry).max(0) as usize;
+    let hi = ((r1 as i64 + ry) as usize).min(h);
+    let rows = hi - lo;
+    let lg: Vec<f32> = (lo * w..hi * w).map(|k| lum121(lin(f.px[k])).max(1e-6).ln()).collect();
+    let mut across = vec![0.0f32; rows * w];
+    for y in 0..rows {
+        for x in 0..w {
+            let mut s = 0.0;
+            for (i, kv) in kx.iter().enumerate() {
+                let xx = (x as i64 + i as i64 - rx).clamp(0, w as i64 - 1) as usize;
+                s += kv * lg[y * w + xx];
+            }
+            across[y * w + x] = s;
+        }
+    }
+    let mut out = vec![0.0f32; (r1 - r0) * w];
+    for y in r0..r1 {
+        for x in 0..w {
+            let mut s = 0.0;
+            for (j, kv) in ky.iter().enumerate() {
+                let yy = (y as i64 + j as i64 - ry).clamp(lo as i64, hi as i64 - 1) as usize;
+                s += kv * across[(yy - lo) * w + x];
+            }
+            out[(y - r0) * w + x] = s;
+        }
+    }
+    out
+}
+
+/// A running median of `v` over `n` neighbours (odd, clamped at the ends).
+fn median_filter(v: &[f64], n: usize) -> Vec<f64> {
+    let r = n / 2;
+    (0..v.len())
+        .map(|i| {
+            let mut win: Vec<f64> = v[i.saturating_sub(r)..(i + r + 1).min(v.len())].to_vec();
+            win.sort_by(f64::total_cmp);
+            win[win.len() / 2]
+        })
+        .collect()
+}
+
+/// The prototype's far-plain rule (`r4_prep.py`, the dusk silhouette on the
+/// far plain): B's hazy far plain stays brighter than half-way to its sky for
+/// tens of px below the true horizon, so a silhouette read from B's levels
+/// there falls below the plain's edge in scallops, and the band between is
+/// filled with A's sky. On a far-plain column — B's own first ground row no
+/// more than 40 px of a 9568 px frame above A's horizon, and A's step
+/// inside the rows searched — B's silhouette is instead
+/// B's own horizon step: among the rows where B's log luminance (blurred
+/// 6 px across, 1.5 px down) drops by more than 0.03 over 4 rows at a local
+/// maximum, the one nearest A's own step (the first drop over 0.15, refined
+/// to its maximum within 8 rows, a running median over 41 columns), within
+/// [`FAR_STEP_REACH`] of the long edge, else A's step; a running median over
+/// 9 columns. Rows above the step are sky, rows below ground, where B
+/// covers. `ground` is true on the ground side in `sil` and `a_side`
+/// (A's silhouette); the far-plain columns are returned.
+pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool], sil: &mut [bool], ground: bool) -> usize {
+    let (w, h) = (a.w, a.h);
+    let long = w.max(h);
+    let is_ground = |m: &[bool], k: usize| m[k] == ground;
+    let firsts = |m: &[bool]| -> Vec<Option<usize>> { (0..w).map(|x| (0..h).find(|&y| is_ground(m, y * w + x))).collect() };
+    let (fa, fb) = (firsts(a_side), firsts(sil));
+    let mut rows: Vec<usize> = fa.iter().step_by(8).flatten().copied().collect();
+    if rows.is_empty() {
+        return 0;
+    }
+    rows.sort_unstable();
+    let hz = rows[rows.len() / 2] as f64;
+    let near = proto_px(40.0, long);
+    let (r0, r1) = (((hz - proto_px(80.0, long)).max(3.0)) as usize, ((hz + proto_px(160.0, long)) as usize).min(h.saturating_sub(3)));
+    if r1 <= r0 + 8 {
+        return 0;
+    }
+    // A far-plain column also has A's step inside the rows searched: the
+    // prototype's plain is flat, so its every column does; a valley's floor
+    // far below the horizon is no far plain, and its step cannot be read
+    // from these rows. (B's first ground row may lie below them: that is
+    // the scallop the rule corrects.)
+    let inside = |f: &Option<usize>| f.is_some_and(|y| y >= r0 + 2 && y + 2 < r1);
+    let far: Vec<bool> = fb.iter().zip(&fa).map(|(b, a)| b.is_some_and(|y| y as f64 >= hz - near) && inside(a)).collect();
+    if !far.iter().any(|&f| f) {
+        return 0;
+    }
+    let (sx, sy) = (proto_px(6.0, long).max(1.0), proto_px(1.5, long).max(0.5));
+    let drops = |f: &Frame| -> Vec<f32> {
+        // drop(y) = lg(y − 2) − lg(y + 2), rows r0..r1.
+        let lg = log_rows_blurred(f, r0 - 2, r1 + 2, sx, sy);
+        let at = |y: usize, x: usize| lg[(y - (r0 - 2)) * w + x];
+        let mut d = vec![0.0f32; (r1 - r0) * w];
+        for y in r0..r1 {
+            for x in 0..w {
+                d[(y - r0) * w + x] = at(y - 2, x) - at(y + 2, x);
+            }
+        }
+        d
+    };
+    let (da, db) = (drops(a), drops(b));
+    let n = r1 - r0;
+    let night: Vec<f64> = (0..w)
+        .map(|x| {
+            let col = |y: usize| da[y * w + x];
+            let first = (0..n).find(|&y| col(y) > 0.15).unwrap_or_else(|| (0..n).max_by(|&p, &q| col(p).total_cmp(&col(q))).unwrap_or(0));
+            let best = (first..(first + 8).min(n)).max_by(|&p, &q| col(p).total_cmp(&col(q))).unwrap_or(first);
+            (r0 + best) as f64
+        })
+        .collect();
+    let odd = |v: f64| (v.round() as usize) | 1;
+    let night = median_filter(&night, odd(proto_px(41.0, long)));
+    let reach = FAR_STEP_REACH * long as f64;
+    let step: Vec<f64> = (0..w)
+        .map(|x| {
+            let col = |y: usize| db[y * w + x];
+            let peak = |y: usize| col(y) > 0.03 && (y.saturating_sub(2)..(y + 3).min(n)).all(|q| col(q) <= col(y));
+            (0..n).filter(|&y| peak(y)).map(|y| (r0 + y) as f64).min_by(|p, q| (p - night[x]).abs().total_cmp(&(q - night[x]).abs())).filter(|y| (y - night[x]).abs() <= reach).unwrap_or(night[x])
+        })
+        .collect();
+    let step = median_filter(&step, odd(proto_px(9.0, long)));
+    for x in 0..w {
+        if !far[x] {
+            continue;
+        }
+        let s = step[x].round() as usize;
+        for y in 0..h {
+            let k = y * w + x;
+            if covered[k] {
+                sil[k] = if y >= s { ground } else { !ground };
+            }
+        }
+    }
+    far.iter().filter(|&&f| f).count()
+}

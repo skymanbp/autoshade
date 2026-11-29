@@ -1,5 +1,5 @@
-//! A's silhouette read from A's light with a coarse guide, and the contour
-//! measure between two silhouettes.
+//! A's silhouette read from A's light with a coarse guide, the contour
+//! measure between two silhouettes, and B's silhouette on a hazy far plain.
 
 use super::align::img::distance;
 use super::fixtures::{generate, Spec};
@@ -58,4 +58,49 @@ fn pair_contour_measures_the_distance_between_silhouettes() {
     eprintln!("same {same:?}, moved {moved:?}");
     assert_eq!(same.median, 0.0);
     assert!((2.0..=4.3).contains(&moved.median) && moved.p90 <= 5.3, "{moved:?}");
+}
+
+/// B's far plain hazed toward its sky for 24 px below the horizon (brighter
+/// than half-way, as a dusk plain is): read from B's levels, B's silhouette
+/// drops below the plain's edge on the far-plain columns; with the
+/// prototype's far-plain rule it stays on the edge (B's own horizon step),
+/// within 2 px. Catches: the scalloped band under the far horizon that the
+/// fill band then filled with A's sky (the night pair's c4).
+#[test]
+fn pair_far_plain_keeps_b_on_its_own_horizon_step() {
+    let fx = generate(&Spec::default());
+    let mut aligned = super::tests_blocks::aligned_truth(&fx);
+    let (w, h) = (fx.pair.a.w, fx.pair.a.h);
+    let ground: Vec<bool> = fx.truth.sky_a.v.iter().map(|&s| s < 0.5).collect();
+    let first: Vec<usize> = (0..w).map(|x| (0..h).find(|&y| ground[y * w + x]).unwrap_or(h)).collect();
+    let mut sorted = first.clone();
+    sorted.sort_unstable();
+    let hz = sorted[w / 2];
+    // The rule's far plain: the first ground row at most 40 px of a 9568 px
+    // frame above the horizon and inside the rows it searches (80 above,
+    // 160 below, 2 rows in from each end).
+    let p = |v: f32| v * w.max(h) as f32 / 9568.0;
+    let (r0, r1) = ((hz as f32 - p(80.0)).max(3.0) as usize, (hz as f32 + p(160.0)) as usize);
+    let far: Vec<usize> = (0..w).filter(|&x| first[x] as f32 >= hz as f32 - p(40.0) && first[x] >= r0 + 2 && first[x] + 2 < r1).collect();
+    assert!(far.len() >= 40, "the fixture has far plain: {} columns", far.len());
+    // Haze the plain's first 24 rows toward the sky just above it.
+    let b = &mut aligned.b_on_a;
+    for &x in &far {
+        let sky = super::pixel::lin(b.px[(first[x] - 3) * w + x]);
+        for y in first[x]..(first[x] + 24).min(h) {
+            let z = super::pixel::lin(b.px[y * w + x]);
+            let t = 0.75 * (1.0 - (y - first[x]) as f32 / 24.0);
+            b.px[y * w + x] = super::pixel::enc(std::array::from_fn(|c| z[c] * (1.0 - t) + sky[c] * t));
+        }
+    }
+    let off = |far_rule: bool| {
+        let rule = far_rule.then_some((&fx.pair.a, true));
+        let wt = super::edge::cut_weight(&aligned.b_on_a, &aligned.covered, &ground, 5.0, rule);
+        let firsts: Vec<f64> = far.iter().filter_map(|&x| (0..h).find(|&y| wt.sil[y * w + x]).map(|y| (y as f64 - first[x] as f64).abs())).collect();
+        super::align::img::median(&firsts)
+    };
+    let (without, with) = (off(false), off(true));
+    eprintln!("far plain: B's edge off by {without} px without the rule, {with} px with it");
+    assert!(without >= 4.0, "the hazed plain moves B's silhouette without the rule: {without}");
+    assert!(with <= 2.0, "the rule keeps it on the step: {with}");
 }

@@ -331,7 +331,11 @@ pub fn align(pair: &PairFrames, masks: &Masks, params: &Params) -> Result<(Align
         })
         .collect();
 
-    let (contour_raised, contour_all) = contours(&wa.lum, &bw, &cov_w, &sky, ua);
+    // Both skylines read from their own light, as the prototype measures
+    // them: the segmenter's sky is a guide whose border can sit tens of px
+    // off the picture's (`super::silhouette`), which this number would
+    // report instead of the alignment.
+    let (contour_raised, contour_all) = contours(&wa.lum, &bw, &cov_w, &img::sky_otsu(&wa.lum, 2.0), ua);
     let p = &model_frame.p;
     let model_out = match model_frame.kind {
         Kind::Rotation { fa, fb } => ModelOut {
@@ -393,8 +397,10 @@ pub fn align(pair: &PairFrames, masks: &Masks, params: &Params) -> Result<(Align
     Ok((aligned, report))
 }
 
-/// Contour-to-contour distance of the two skylines (`r4_align` step 4),
-/// frame px: B's sky cut on aligned B (Otsu on its blurred log luminance;
+/// Contour-to-contour distance of the two skylines (`r4_align` step 4) on
+/// the working copy (so to within one working px; the replace measures it
+/// at full resolution on the silhouettes it uses), frame px: A's sky the
+/// Otsu sky of its own light, B's sky cut on aligned B (Otsu on its blurred log luminance;
 /// where B has no data above the horizon it counts as sky; the part
 /// touching the top), each boundary's points measured to the other's
 /// boundary, away from B's data edge — for the raised outline (above the

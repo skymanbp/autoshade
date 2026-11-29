@@ -317,7 +317,12 @@ pub(super) fn replace_with(pair: &PairFrames, aligned: &Aligned, masks: &Masks, 
                 Border::Measured { half_width, .. } | Border::Fallback { half_width, .. } => half_width,
                 _ => unreachable!("a cut area's border is measured or falls back"),
             };
-            let wt = cut_weight(b, covered, &hard, half);
+            let far = match params.area {
+                Area::Ground => Some((a, true)),
+                Area::Sky => Some((a, false)),
+                _ => None,
+            };
+            let wt = cut_weight(b, covered, &hard, half, far);
             readings = wt.readings;
             priors = wt.priors;
             moved = wt.moved;

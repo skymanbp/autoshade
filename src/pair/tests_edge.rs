@@ -177,16 +177,20 @@ fn pair_replace_gives_each_part_of_the_edge_the_better_estimate() {
     }
 }
 
-/// A's silhouette is taller than B's by 8 px (A's ground reaches higher):
-/// between the two, B shows its sky and A its ground. The fill band puts A's
-/// own sky there, reflected from above the safe margin, so no rim of A's
-/// ground shows; below B's silhouette the picture is B's ground.
+/// A's silhouette is taller than B's by 8 px (A's ground reaches higher) on
+/// a butte standing 60 px over a flat horizon: between the two, B shows its
+/// sky and A its ground. The fill band puts A's own sky there, reflected
+/// from above the safe margin, so no rim of A's ground shows; below B's
+/// silhouette the picture is B's ground. (On the flat horizon itself the
+/// far-plain rule holds B to A's step, B's own lying 8 px off, beyond its
+/// reach; the butte's outline is no far plain.)
 #[test]
 fn pair_replace_fills_under_a_taller_silhouette_of_a() {
     let (w, h) = (480, 320);
     let (sky_a, ground_a) = ([0.20f32, 0.28, 0.55], [0.08f32, 0.05, 0.03]);
     let (sky_b, ground_b) = ([0.50f32, 0.10, 0.10], [0.03f32, 0.07, 0.03]);
-    let line = |x: usize| 150.0 + 6.0 * (x as f32 * 0.02).sin();
+    let butte = |x: usize| (160..320).contains(&x);
+    let line = |x: usize| if butte(x) { 90.0 } else { 150.0 } + 6.0 * (x as f32 * 0.02).sin();
     let share = |x: usize, y: usize, off: f32| ((line(x) + off - y as f32) / 2.0 + 0.5).clamp(0.0, 1.0);
     let frame = |top: [f32; 3], low: [f32; 3], off: f32, seed: u64| -> Vec<[f32; 3]> {
         (0..w * h)
@@ -204,12 +208,12 @@ fn pair_replace_fills_under_a_taller_silhouette_of_a() {
     let (work, rep_, fill) = replace_detail(&pair, &aligned, &masks, &params(Area::Ground, false, false, false)).unwrap();
     let det = rep_.detail.clone();
     println!("{det:?}");
-    let between: Vec<usize> = (0..w * h).filter(|&k| (k % w) > 30 && (k % w) < w - 30 && (k / w) as f32 >= line(k % w) + 2.0 && (k / w) as f32 <= line(k % w) + 6.0).collect();
+    let between: Vec<usize> = (0..w * h).filter(|&k| (k % w) > 190 && (k % w) < 290 && (k / w) as f32 >= line(k % w) + 2.0 && (k / w) as f32 <= line(k % w) + 6.0).collect();
     let mean_de = |ks: &[usize], to: [f32; 3]| ks.iter().map(|&k| de76(lab(work.picture.px[k]), lab(to.map(linear_to_srgb))) as f64).sum::<f64>() / ks.len() as f64;
     let (to_sky, to_ground) = (mean_de(&between, sky_a), mean_de(&between, ground_a));
     let below: Vec<usize> = (0..w * h).filter(|&k| (k / w) as f32 >= line(k % w) + 14.0).collect();
     println!("between the silhouettes, {} px: ΔE to A's sky {to_sky:.2}, to A's ground {to_ground:.2}; below: ΔE to B's ground {:.2}", between.len(), mean_de(&below, ground_b));
-    assert!(det.fill_px > 0 && det.silhouette_moved_px > 6 * w, "{det:?}");
+    assert!(det.fill_px > 0 && det.silhouette_moved_px > 6 * 160, "{det:?}");
     assert!(to_sky < 3.0 && to_ground > 20.0, "A's sky, not its ground, between the silhouettes");
     assert!(mean_de(&below, ground_b) < 2.0);
     assert_eq!(differ_outside(&work, &pair.a, &fill, &aligned.covered), 0);

@@ -256,8 +256,10 @@ pub(super) fn either_side_near(class: &[bool], w: usize, h: usize, r: f32) -> Ve
 
 /// The weight of a cut area whose hard mask on A is `hard`, B on A's frame
 /// `b` valid where `covered`, soft within `half` px of B's silhouette (module
-/// docs).
-pub(super) fn cut_weight(b: &Frame, covered: &[bool], hard: &[bool], half: f32) -> Weight {
+/// docs). `far`, for a border between sky and ground, is A and whether
+/// `hard` is the ground side: B's silhouette on the far plain is then B's
+/// own horizon step ([`super::silhouette::far_plain`]).
+pub(super) fn cut_weight(b: &Frame, covered: &[bool], hard: &[bool], half: f32, far: Option<(&Frame, bool)>) -> Weight {
     let (w, h) = (b.w, b.h);
     let near_soft = either_side_near(hard, w, h, half.max(1.0));
     let ring = either_side_near(hard, w, h, LEVEL_BOX as f32);
@@ -322,6 +324,9 @@ pub(super) fn cut_weight(b: &Frame, covered: &[bool], hard: &[bool], half: f32) 
     let mut sil = hard.to_vec();
     for (&k, e) in &est {
         sil[k] = e.p >= 0.5;
+    }
+    if let Some((a, ground)) = far {
+        super::silhouette::far_plain(a, b, covered, hard, &mut sil, ground);
     }
     let moved = (0..w * h).filter(|&k| sil[k] != hard[k]).count();
     let near_b = either_side_near(&sil, w, h, half.max(1.0));
