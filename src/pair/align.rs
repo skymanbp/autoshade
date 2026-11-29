@@ -39,7 +39,7 @@
 //! limit, [`model`]) with the two frames assumed to span one field across
 //! their long edges.
 
-mod fringe;
+pub(crate) mod fringe;
 pub(crate) mod img;
 pub(crate) mod measure;
 pub(crate) mod model;

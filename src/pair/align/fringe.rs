@@ -109,7 +109,7 @@ pub(crate) fn lateral_colour(b: &Frame) -> Option<LateralColour> {
 }
 
 /// Catmull-Rom weights at fraction `t`.
-fn cubic(t: f32) -> [f32; 4] {
+pub(crate) fn cubic(t: f32) -> [f32; 4] {
     let (t2, t3) = (t * t, t * t * t);
     [(-t3 + 2.0 * t2 - t) * 0.5, (3.0 * t3 - 5.0 * t2 + 2.0) * 0.5, (-3.0 * t3 + 4.0 * t2 + t) * 0.5, (t3 - t2) * 0.5]
 }

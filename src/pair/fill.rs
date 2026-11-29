@@ -13,7 +13,7 @@
 //!    ±16 px search, peaks over 0.8 off the search edge, over the whole
 //!    overlap), smoothed into a shift field by a normalised Gaussian of
 //!    250 px (1000 px where 250 leaves a cell without weight), and the fill
-//!    resampled by it — kept only when the tiles, measured
+//!    resampled by it bicubically — kept only when the tiles, measured
 //!    again, sit no farther apart in the median than before. The tile shifts
 //!    before and after are reported over every accepted tile.
 //! 3. **Seam**: a minimum-cost path through the overlap along the layer's
@@ -29,6 +29,7 @@
 use rayon::prelude::*;
 
 use super::align::img::median;
+use super::align::fringe::cubic;
 use super::align::tiles::{ncc_surface, peak_parabolic};
 use super::pixel::{blur, cell_bilinear, enc, lin, lum121, quantile};
 use super::types::{Aligned, Frame, Spread};
@@ -133,6 +134,30 @@ fn tile_shifts(d: &Frame, f: &Frame, ov: &[bool], tile: usize, step: usize, sear
             (pk > 0.8 && !edge).then_some(((x + tile / 2) as f32, (y + tile / 2) as f32, dx as f32, dy as f32))
         })
         .collect()
+}
+
+/// `px` (a `w × h` frame, encoded) read at `(x, y)` (pixel centres at whole
+/// numbers) bicubically in linear light — Catmull-Rom, the first warp's
+/// kernel, the script's INTER_CUBIC — the border replicated. A bilinear read
+/// keeps a quarter of the noise's variance where it lands half-way between
+/// pixels and all of it on them, a grid in the noise at the warp's beat that
+/// the noise floor then reads; this kernel keeps 0.41 of it there.
+pub(super) fn resample_cubic(px: &[[f32; 3]], w: usize, h: usize, x: f32, y: f32) -> [f32; 3] {
+    let (x, y) = (x.clamp(0.0, (w - 1) as f32), y.clamp(0.0, (h - 1) as f32));
+    let (ix, iy) = (x.floor() as i64, y.floor() as i64);
+    let (wx, wy) = (cubic(x - ix as f32), cubic(y - iy as f32));
+    let mut acc = [0.0f32; 3];
+    for (j, wyj) in wy.iter().enumerate() {
+        let yy = (iy + j as i64 - 1).clamp(0, h as i64 - 1) as usize;
+        for (i, wxi) in wx.iter().enumerate() {
+            let xx = (ix + i as i64 - 1).clamp(0, w as i64 - 1) as usize;
+            let z = lin(px[yy * w + xx]);
+            for c in 0..3 {
+                acc[c] += wyj * wxi * z[c];
+            }
+        }
+    }
+    enc(acc.map(|v| v.clamp(0.0, 1.0)))
 }
 
 fn spread(v: &[f32]) -> Spread {
@@ -243,14 +268,7 @@ pub(super) fn merge(layer: &mut Aligned, fill: Aligned, photo: usize) -> Option<
         let field = |b: &[f32]| -> Vec<f32> { b.iter().zip(&den).map(|(a, d)| a / d.max(1e-6)).collect() };
         let (gx, gy) = (field(&bx), field(&by));
         let src = f.px.clone();
-        let sample = |x: f32, y: f32| -> [f32; 3] {
-            let (x, y) = (x.clamp(0.0, (w - 1) as f32), y.clamp(0.0, (h - 1) as f32));
-            let (ix, iy) = ((x as usize).min(w - 2), (y as usize).min(h - 2));
-            let (tx, ty) = (x - ix as f32, y - iy as f32);
-            let p = |i: usize, j: usize| lin(src[j * w + i]);
-            let (a, b, c, d) = (p(ix, iy), p(ix + 1, iy), p(ix, iy + 1), p(ix + 1, iy + 1));
-            enc(std::array::from_fn(|q| (a[q] * (1.0 - tx) + b[q] * tx) * (1.0 - ty) + (c[q] * (1.0 - tx) + d[q] * tx) * ty))
-        };
+        let sample = |x: f32, y: f32| resample_cubic(&src, w, h, x, y);
         f.px.par_iter_mut().enumerate().for_each(|(k, p)| {
             if fcov[k] {
                 let (x, y) = (k % w, k / w);

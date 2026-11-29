@@ -99,3 +99,21 @@ fn pair_where_b_ends_the_placement_ramps_like_any_border() {
     assert!(!work.content_edge.is_empty() && edge.iter().filter(|&&k| work.content_edge[k]).count() * 2 < edge.len(), "B's coverage edge is mostly away from the skyline");
 }
 
+
+/// The fill photo's refinement reads it bicubically, as the script does: on
+/// white noise a read half-way between pixels in both directions keeps 0.41
+/// of the noise's variance (Catmull-Rom), against 0.25 for a bilinear read,
+/// and a read on the pixels keeps it whole. Catches: the bilinear read whose
+/// stronger beat puts a grid into the noise the dehaze's floor reads.
+#[test]
+fn pair_the_fill_refinement_reads_bicubically() {
+    let (w, h) = (96, 96);
+    let px: Vec<[f32; 3]> = (0..w * h).map(|k| enc([0.3 + 0.05 * super::pixel::gauss(5, k as u64); 3])).collect();
+    let var = |off: f32| {
+        let v: Vec<f32> = (8..88).flat_map(|y| (8..88).map(move |x| (x, y))).map(|(x, y)| lin(super::fill::resample_cubic(&px, w, h, x as f32 + off, y as f32 + off))[1]).collect();
+        let m = v.iter().sum::<f32>() / v.len() as f32;
+        v.iter().map(|a| (a - m).powi(2)).sum::<f32>() / v.len() as f32
+    };
+    let ratio = var(0.5) / var(0.0);
+    assert!((0.35..=0.48).contains(&ratio), "variance kept half-way: {ratio}");
+}
