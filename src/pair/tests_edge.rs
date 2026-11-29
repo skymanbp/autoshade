@@ -317,3 +317,56 @@ fn pair_standalone_dehaze_and_light_say_what_they_need() {
     assert!(out.picture.px.iter().zip(&work.picture.px).any(|(x, y)| bits(*x) != bits(*y)));
 }
 
+
+/// A hazy far horizon in B: sky 0.23 to ground 0.19 (linear) over a ramp of
+/// 30 rows, pixel noise 0.01 — a fifth of the contrast, as the night pair's
+/// dusk has it. B's silhouette is one contour: no pixel of the sky side
+/// cut off from the sky, the contour's row moving by at most 2 px from one
+/// column to the next in the median, and the soft band no deeper than its
+/// two half-widths and a few rows. Catches: the silhouette read pixel by
+/// pixel from the unblurred luminance, whose contour wandered over 30 rows
+/// and whose soft band followed every wander (a speckled fringe along the
+/// whole far skyline on the night pair, c7).
+#[test]
+fn pair_b_silhouette_on_a_hazy_horizon_is_one_contour() {
+    let (w, h) = (960usize, 240usize);
+    let lum = |v: f32| [v; 3].map(|x| super::pixel::enc([x; 3])[0]);
+    let b_px: Vec<[f32; 3]> = (0..w * h)
+        .map(|k| {
+            let y = (k / w) as f32;
+            let t = ((y - 85.0) / 30.0).clamp(0.0, 1.0);
+            let v = 0.23 - 0.04 * t + 0.01 * gauss(41, k as u64);
+            lum(v.max(0.001))
+        })
+        .collect();
+    let b = Frame { px: b_px, w, h, baked: None };
+    let hard: Vec<bool> = (0..w * h).map(|k| k / w >= 100).collect();
+    let covered = vec![true; w * h];
+    let half = 6.0;
+    let wt = super::edge::cut_weight(&b, &covered, &hard, half, None);
+    // The sky side (false) reaches the top through itself everywhere.
+    let mut reached = vec![false; w * h];
+    let mut stack: Vec<usize> = (0..w).filter(|&k| !wt.sil[k]).collect();
+    for &k in &stack {
+        reached[k] = true;
+    }
+    while let Some(k) = stack.pop() {
+        let (x, y) = (k % w, k / w);
+        for q in [(x > 0).then(|| k - 1), (x + 1 < w).then(|| k + 1), (y > 0).then(|| k - w), (y + 1 < h).then(|| k + w)].into_iter().flatten() {
+            if !reached[q] && !wt.sil[q] {
+                reached[q] = true;
+                stack.push(q);
+            }
+        }
+    }
+    assert!((0..w * h).all(|k| wt.sil[k] || reached[k]), "a piece of sky cut off inside the ground");
+    let first: Vec<i64> = (20..w - 20).map(|x| (0..h).find(|&y| wt.sil[y * w + x]).unwrap_or(h) as i64).collect();
+    let mut steps: Vec<i64> = first.windows(2).map(|p| (p[1] - p[0]).abs()).collect();
+    steps.sort_unstable();
+    let soft: Vec<usize> = (20..w - 20).map(|x| (0..h).filter(|&y| wt.p[y * w + x] > 0.0 && wt.p[y * w + x] < 1.0).count()).collect();
+    let mut s2 = soft.clone();
+    s2.sort_unstable();
+    println!("contour step median {} p90 {}; soft rows per column median {}", steps[steps.len() / 2], steps[steps.len() * 9 / 10], s2[s2.len() / 2]);
+    assert!(steps[steps.len() / 2] <= 2, "the contour wanders: {}", steps[steps.len() / 2]);
+    assert!(s2[s2.len() / 2] <= 2 * half as usize + 4, "the soft band is {} rows deep", s2[s2.len() / 2]);
+}

@@ -9,7 +9,9 @@
 //! as A's (read from A's own light, [`super::silhouette`]) and is re-read
 //! from B itself wherever both sides' local levels exist: within
 //! [`LEVEL_BOX`] px of A's border, a pixel is on the area's side when B's
-//! opacity there is at least one half.
+//! opacity, on B's luminance blurred at 0.7 px, is at least one half, and
+//! the other side keeps only what connects to its core (the prototype's
+//! dusk silhouette).
 //!
 //! **Opacity.** `p̂ = (L − L_out) / (L_in − L_out)` from 41 × 41 box means of
 //! each side (A's hard sides away from A's soft band), clamped to 0..=1, soft
@@ -321,10 +323,7 @@ pub(super) fn cut_weight(b: &Frame, covered: &[bool], hard: &[bool], half: f32, 
             .collect();
         est.extend(found.into_iter().flatten());
     }
-    let mut sil = hard.to_vec();
-    for (&k, e) in &est {
-        sil[k] = e.p >= 0.5;
-    }
+    let mut sil = silhouette_of(b, hard, &ring, &est);
     if let Some((a, ground)) = far {
         super::silhouette::far_plain(a, b, covered, hard, &mut sil, ground);
     }
@@ -380,6 +379,71 @@ pub(super) fn cut_weight(b: &Frame, covered: &[bool], hard: &[bool], half: f32, 
         })
         .collect();
     Weight { p, readings, priors, moved, sil }
+}
+
+/// The prototype's blur of B's luminance for its silhouette, px
+/// (`r4_prep.py`, the dusk's `GaussianBlur(Ld, 0.7)`).
+const SIL_SIGMA: f32 = 0.7;
+
+/// B's luminance at `(x, y)` blurred by a Gaussian of [`SIL_SIGMA`]
+/// (3 × 3 taps, normalised over the frame).
+fn lum_blur07(f: &Frame, x: usize, y: usize) -> f32 {
+    let k: [f32; 3] = std::array::from_fn(|i| (-0.5 * ((i as f32 - 1.0) / SIL_SIGMA).powi(2)).exp());
+    let (mut s, mut ws) = (0.0, 0.0);
+    for (j, kj) in k.iter().enumerate() {
+        for (i, ki) in k.iter().enumerate() {
+            let (xx, yy) = (x + i, y + j);
+            if xx < 1 || yy < 1 || xx > f.w || yy > f.h {
+                continue;
+            }
+            s += kj * ki * lum121(lin(f.px[(yy - 1) * f.w + xx - 1]));
+            ws += kj * ki;
+        }
+    }
+    s / ws
+}
+
+/// B's silhouette re-read where both local levels exist (`est`, within
+/// `ring` of A's border `hard`), as the prototype reads the dusk's: the
+/// opacity of B's luminance blurred at 0.7 px at one half, and the other
+/// side only where it connects to that side's core (the pixels of A's other
+/// side outside the ring; the script's `sky_mask`, the sky connected to the
+/// top). Read pixel by pixel from the unblurred luminance, a low-contrast
+/// hazy horizon (noise a fifth of the contrast on the night pair) put B's
+/// contour anywhere over 30 rows, and the soft band followed every wander:
+/// a fringe of single pixels flipping between sky and ground.
+fn silhouette_of(b: &Frame, hard: &[bool], ring: &[bool], est: &HashMap<usize, Est>) -> Vec<bool> {
+    let (w, h) = (b.w, b.h);
+    let mut sil = hard.to_vec();
+    for (&k, e) in est {
+        let l = lum121(lin(b.px[k]));
+        let lb = lum_blur07(b, k % w, k / w);
+        sil[k] = e.raw + (lb - l) / e.contrast >= 0.5;
+    }
+    // The other side keeps only what reaches its core.
+    let mut reached = vec![false; w * h];
+    let mut queue = std::collections::VecDeque::new();
+    for k in 0..w * h {
+        if !ring[k] && !hard[k] {
+            reached[k] = true;
+            queue.push_back(k);
+        }
+    }
+    while let Some(k) = queue.pop_front() {
+        let (x, y) = (k % w, k / w);
+        for q in [(x > 0).then(|| k - 1), (x + 1 < w).then(|| k + 1), (y > 0).then(|| k - w), (y + 1 < h).then(|| k + w)].into_iter().flatten() {
+            if !reached[q] && ring[q] && !sil[q] {
+                reached[q] = true;
+                queue.push_back(q);
+            }
+        }
+    }
+    for k in 0..w * h {
+        if ring[k] && !sil[k] && !reached[k] {
+            sil[k] = true;
+        }
+    }
+    sil
 }
 
 /// A's safe margin at the border of `side` on `a`: `ceil(p90)` of A's own
