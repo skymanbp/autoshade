@@ -384,6 +384,7 @@ impl AutoShadeApp {
             step: step.clone(),
             who,
             canvas,
+            a_source: self.src_path.clone().unwrap_or_else(|| a.clone()),
             a,
             b,
             part: autoshade::render::BasePart::of(&self.recipe),
@@ -565,6 +566,9 @@ struct PairJob {
     who: String,
     canvas: String,
     a: PathBuf,
+    /// The photo A's pixels were made from (the open photo): its metadata
+    /// gives the lens and the full size a card's master does not carry.
+    a_source: PathBuf,
     b: PathBuf,
     part: autoshade::render::BasePart,
     /// The user's box on A's master frame.
@@ -590,16 +594,16 @@ impl PairJob {
 
     fn work(&self, cfg: &autoshade::config::Config) -> anyhow::Result<Got> {
         let tools = tools_for(&self.maker, cfg);
-        let (a, b, part) = (self.a.as_path(), self.b.as_path(), &self.part);
+        let (a, a_source, b, part) = (self.a.as_path(), self.a_source.as_path(), self.b.as_path(), &self.part);
         match (&self.step, &self.out) {
             (Step::Measure { areas, .. }, _) => {
-                let m = (tools.measure)(&MeasureJob { a, b, part, areas, region: self.region })?;
+                let m = (tools.measure)(&MeasureJob { a, a_source, b, part, areas, region: self.region })?;
                 let map = m.map.and_then(|j| turned_map(&j, self.turns));
                 Ok(Got::Measured { align: Box::new(m.align), check: m.check, map })
             }
             (Step::Composite { area, light, grain, dehaze, .. }, Some(out)) => {
                 let params = Params { areas: vec![*area], area: *area, light: *light, grain: *grain, dehaze: *dehaze, ..Params::default() };
-                let done = (tools.composite)(&CompositeJob { a, b, part, params: &params, region: self.region })?;
+                let done = (tools.composite)(&CompositeJob { a, a_source, b, part, params: &params, region: self.region })?;
                 if let Err(e) = autoshade::pipeline::save_master(out, done.picture, done.baked.as_ref()) {
                     let _ = std::fs::remove_file(out);
                     return Err(e);

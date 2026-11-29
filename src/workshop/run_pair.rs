@@ -31,11 +31,15 @@ pub const MEASURE_EDGE: u32 = 2048;
 pub const MAP_EDGE: u32 = 1024;
 
 /// What a `measure` is asked: photo A (the canvas photo's active pixels),
-/// photo B, A's base part, the areas and the user's box on A's MASTER frame
-/// (`pair::regions::seen_box_to_master` and `plate_box_to_master` put it
-/// there).
+/// the photo A's pixels were made from (`a` itself when A is the photo; a
+/// card's master carries no lens metadata, so the lens and the full size are
+/// read from it, `pair::load::Photo`), photo B, A's base part, the areas and
+/// the user's box on A's MASTER frame (`pair::regions::seen_box_to_master`
+/// and `plate_box_to_master` put it there). B is a bench photo, a file the
+/// user put there, so it is its own source.
 pub struct MeasureJob<'p> {
     pub a: &'p Path,
+    pub a_source: &'p Path,
     pub b: &'p Path,
     pub part: &'p BasePart,
     pub areas: &'p [Area],
@@ -52,6 +56,7 @@ pub struct Measured {
 /// What a `composite` is asked: as [`MeasureJob`], with the blocks' params.
 pub struct CompositeJob<'p> {
     pub a: &'p Path,
+    pub a_source: &'p Path,
     pub b: &'p Path,
     pub part: &'p BasePart,
     pub params: &'p Params,
@@ -116,7 +121,8 @@ fn unreadable(e: anyhow::Error) -> Refusal {
 /// on A, `pair::align` then `pair::check`, and the map drawn on A. A block's
 /// no is the [`Refusal`] inside the error.
 pub fn measure_files(cfg: &crate::config::Config, sink: &dyn crate::diag::Sink, job: &MeasureJob<'_>) -> Result<Measured> {
-    let frames = pair::load::load_working(job.a, job.b, job.part, MEASURE_EDGE).map_err(unreadable)?;
+    let a = pair::load::Photo { pixels: job.a, source: job.a_source };
+    let frames = pair::load::load_working(a, pair::load::Photo::itself(job.b), job.part, MEASURE_EDGE).map_err(unreadable)?;
     let seg = pair::regions::production_segmenter(cfg, sink);
     let masks = pair::Masks::cut(&frames.a, (frames.a.w, frames.a.h), job.areas, job.region, Some(&*seg))?;
     let params = Params { areas: job.areas.to_vec(), ..Params::default() };
@@ -144,7 +150,8 @@ pub fn composite_memory(a: &Path, b: &Path) -> Result<Memory, Refusal> {
 /// [`Refusal`] inside the error.
 pub fn composite_files(cfg: &crate::config::Config, sink: &dyn crate::diag::Sink, job: &CompositeJob<'_>) -> Result<Composited> {
     let memory = composite_memory(job.a, job.b)?;
-    let frames = pair::load::load_full(job.a, job.b, job.part).map_err(unreadable)?;
+    let a = pair::load::Photo { pixels: job.a, source: job.a_source };
+    let frames = pair::load::load_full(a, pair::load::Photo::itself(job.b), job.part).map_err(unreadable)?;
     let seg = pair::regions::production_segmenter(cfg, sink);
     let mut areas = job.params.areas.clone();
     areas.push(job.params.area);
@@ -387,10 +394,10 @@ impl Session {
             Ok(p) => p,
             Err(why) => return Ok(refused(why)),
         };
-        let (who, part, a) = (label(other), crate::pipeline::photo_base_part(&self.photo), self.source());
+        let (who, part, a, a_source) = (label(other), crate::pipeline::photo_base_part(&self.photo), self.source(), self.photo.clone());
         let region = self.master_box(&a);
         if let Step::Measure { areas, .. } = step {
-            let m = match (tools.pair.measure)(&MeasureJob { a: &a, b: &b, part: &part, areas, region }) {
+            let m = match (tools.pair.measure)(&MeasureJob { a: &a, a_source: &a_source, b: &b, part: &part, areas, region }) {
                 Ok(m) => m,
                 Err(e) => return Ok(pair_failed(e)),
             };
@@ -400,7 +407,7 @@ impl Session {
         }
         let Step::Composite { area, light, grain, dehaze, .. } = *step else { unreachable!("matched above") };
         let params = Params { areas: vec![area], area, light, grain, dehaze, ..Params::default() };
-        let done = match (tools.pair.composite)(&CompositeJob { a: &a, b: &b, part: &part, params: &params, region }) {
+        let done = match (tools.pair.composite)(&CompositeJob { a: &a, a_source: &a_source, b: &b, part: &part, params: &params, region }) {
             Ok(c) => c,
             Err(e) => return Ok(pair_failed(e)),
         };

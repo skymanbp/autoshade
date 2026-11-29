@@ -334,7 +334,7 @@ fn pair_align_a_real_pair_by_hand() {
     let (Ok(a), Ok(b)) = (std::env::var("PAIR_A"), std::env::var("PAIR_B")) else { return };
     let (a, b) = (std::path::PathBuf::from(a), std::path::PathBuf::from(b));
     let part = crate::pipeline::photo_base_part(&a);
-    let frames = load::load_working(&a, &b, &part, super::align::WORK_EDGE as u32).expect("both photos read");
+    let frames = load::load_working(load::Photo::itself(&a), load::Photo::itself(&b), &part, super::align::WORK_EDGE as u32).expect("both photos read");
     let masks = Masks { w: frames.a.w, h: frames.a.h, ..Masks::default() };
     let p = params(&[Area::All]);
     let t0 = std::time::Instant::now();

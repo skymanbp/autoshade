@@ -26,16 +26,51 @@ pub fn frame(path: &Path, part: &BasePart, cap: Option<u32>) -> Result<Frame> {
     Ok(Frame { px: crate::stack::pixels16(&master.image), w, h, baked: master.baked })
 }
 
+/// A photo as the pair blocks read it: the file whose pixels are read — a
+/// card's master (a 16-bit TIFF of a denoise, say) or the photo itself — and
+/// the photo those pixels were made from. A master carries no lens metadata
+/// the blocks can read ([`optics`]), so the lens and the full size come from
+/// the source.
+#[derive(Debug, Clone, Copy)]
+pub struct Photo<'p> {
+    pub pixels: &'p Path,
+    pub source: &'p Path,
+}
+
+impl<'p> Photo<'p> {
+    /// A photo read as it is: its own source.
+    pub fn itself(path: &'p Path) -> Self {
+        Photo { pixels: path, source: path }
+    }
+
+    /// The file whose metadata speaks for the pixels: the source when the
+    /// pixels keep its frame (a master is developed into the source's frame,
+    /// so its aspect is the source's), else the pixels themselves — a raster
+    /// of another frame (an AI picture, a crop) is not the source's lens.
+    pub fn metadata(&self) -> &'p Path {
+        let aspect = |p: &Path| crate::decode::frame_size(p).ok().filter(|&(w, h)| w > 0 && h > 0).map(|(w, h)| w as f64 / h as f64);
+        if self.pixels == self.source {
+            return self.source;
+        }
+        match (aspect(self.pixels), aspect(self.source)) {
+            (Some(p), Some(s)) if (p / s - 1.0).abs() < 0.01 => self.source,
+            _ => self.pixels,
+        }
+    }
+}
+
 /// A and B through A's base part `part`, each long edge capped at `cap`
 /// independently (`None`: full size). Each photo keeps its own aspect and
 /// size, so the scale between the two frames is the aligner's to measure —
 /// and it is the scale BETWEEN THESE FRAMES, which [`super::AlignReport`]
-/// states with both sizes.
-pub fn load(a: &Path, b: &Path, part: &BasePart, cap: Option<u32>) -> Result<PairFrames> {
-    let fa = frame(a, part, cap).with_context(|| format!("read photo A ({})", a.display()))?;
-    let fb = frame(b, part, cap).with_context(|| format!("read photo B ({})", b.display()))?;
-    let full_scale = [full_scale(a, &fa, cap), full_scale(b, &fb, cap)];
-    Ok(PairFrames { a: fa, b: fb, optics: [optics(a), optics(b)], full_scale })
+/// states with both sizes. Each photo's lens and full size are read from
+/// [`Photo::metadata`].
+pub fn load(a: Photo<'_>, b: Photo<'_>, part: &BasePart, cap: Option<u32>) -> Result<PairFrames> {
+    let fa = frame(a.pixels, part, cap).with_context(|| format!("read photo A ({})", a.pixels.display()))?;
+    let fb = frame(b.pixels, part, cap).with_context(|| format!("read photo B ({})", b.pixels.display()))?;
+    let (ma, mb) = (a.metadata(), b.metadata());
+    let full_scale = [full_scale(ma, &fa, cap), full_scale(mb, &fb, cap)];
+    Ok(PairFrames { a: fa, b: fb, optics: [optics(ma), optics(mb)], full_scale })
 }
 
 /// The photo's full-resolution px per px of `f`, its frame as loaded with
@@ -90,12 +125,12 @@ pub fn optics(path: &Path) -> Optics {
 }
 
 /// The working-size form: each long edge capped at `long_edge` px.
-pub fn load_working(a: &Path, b: &Path, part: &BasePart, long_edge: u32) -> Result<PairFrames> {
+pub fn load_working(a: Photo<'_>, b: Photo<'_>, part: &BasePart, long_edge: u32) -> Result<PairFrames> {
     load(a, b, part, Some(long_edge))
 }
 
 /// The full-size form, the one a master is baked from.
-pub fn load_full(a: &Path, b: &Path, part: &BasePart) -> Result<PairFrames> {
+pub fn load_full(a: Photo<'_>, b: Photo<'_>, part: &BasePart) -> Result<PairFrames> {
     load(a, b, part, None)
 }
 

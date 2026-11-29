@@ -40,7 +40,7 @@ fn pair_loader_reads_two_sizes_in_full_and_working_form() {
     let (a, b) = fx.write_pngs(&dir).unwrap();
     let part = BasePart::default();
 
-    let full = load::load_full(&a, &b, &part).unwrap();
+    let full = load::load_full(load::Photo::itself(&a), load::Photo::itself(&b), &part).unwrap();
     assert_eq!(full.a.size(), (480, 320));
     assert_eq!(full.b.size(), (500, 360));
     assert_eq!((full.a.baked.clone(), full.b.baked.clone()), (None, None));
@@ -48,7 +48,7 @@ fn pair_loader_reads_two_sizes_in_full_and_working_form() {
     assert!(max_diff(&full.a.px, &fx.pair.a.px) <= step, "A reads back as written");
     assert!(max_diff(&full.b.px, &fx.pair.b.px) <= step, "B reads back as written");
 
-    let work = load::load_working(&a, &b, &part, 240).unwrap();
+    let work = load::load_working(load::Photo::itself(&a), load::Photo::itself(&b), &part, 240).unwrap();
     assert_eq!(work.a.w.max(work.a.h), 240);
     assert_eq!(work.b.w.max(work.b.h), 240);
     let aspect = |f: &Frame| f.w as f32 / f.h as f32;
@@ -57,7 +57,7 @@ fn pair_loader_reads_two_sizes_in_full_and_working_form() {
     assert_eq!(work.a.px.len(), work.a.w * work.a.h);
 
     // A cap over the long edge does not enlarge.
-    let big = load::load(&a, &b, &part, Some(4000)).unwrap();
+    let big = load::load(load::Photo::itself(&a), load::Photo::itself(&b), &part, Some(4000)).unwrap();
     assert_eq!((big.a.size(), big.b.size()), ((480, 320), (500, 360)));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -385,4 +385,44 @@ fn pair_the_users_box_lands_on_the_master_frame_of_a_turned_photo() {
     println!("master {master:?} → seen {box_seen:?} → back {back:?}");
     assert!(back.left <= master.left + 1e-4 && back.top <= master.top + 1e-4 && back.right >= master.right - 1e-4 && back.bottom >= master.bottom - 1e-4, "{back:?} holds {master:?}");
     assert!(near(back, master, 0.04), "{back:?} is tight around {master:?}");
+}
+
+/// A card's master as A — A's pixels in a 16-bit TIFF beside the photo they
+/// were made from — measures as the photo does: the lens and the full size
+/// are read from the source (`load::Photo::metadata`), so the frames, the
+/// scales, the form and every area's tier and error are the direct run's. A
+/// raster of another frame (a crop) speaks for itself. The synthetic photos
+/// carry no EXIF, so this shows the routing; the focal prior a RAW's EXIF
+/// gives is shown on a real pair. Catches: a master's metadata (none) read
+/// for the lens, which turns a RAW pair's rotation form into the planar one.
+#[test]
+fn pair_a_master_measures_as_the_photo_it_was_made_from() {
+    let fx = fixture();
+    let dir = crate::test_dir("pair-master");
+    let (a, b) = fx.write_pngs(&dir).unwrap();
+    let (master, crop) = (dir.join("a-master.tif"), dir.join("a-crop.tif"));
+    let png = image::open(&a).unwrap();
+    assert!(matches!(png, image::DynamicImage::ImageRgb16(_)), "the photo is 16-bit");
+    png.save(&master).unwrap();
+    png.crop_imm(0, 0, 300, 300).save(&crop).unwrap();
+    assert_eq!(load::Photo { pixels: &master, source: &a }.metadata(), a.as_path(), "a master of the photo's frame reads the photo's metadata");
+    assert_eq!(load::Photo { pixels: &crop, source: &a }.metadata(), crop.as_path(), "a raster of another frame reads its own");
+    let cfg = crate::config::Config::load();
+    let part = BasePart::default();
+    // The whole frame needs no segmenter, so nothing here reaches the sidecar.
+    let run = |pixels: &std::path::Path| {
+        let job = crate::workshop::run::pair::MeasureJob { a: pixels, a_source: &a, b: &b, part: &part, areas: &[Area::All], region: None };
+        crate::workshop::run::pair::measure_files(&cfg, crate::diag::stderr(), &job).expect("the pair measures")
+    };
+    let (direct, mastered) = (run(&a), run(&master));
+    let (d, m) = (&direct.align, &mastered.align);
+    assert_eq!((m.size_a, m.size_b, m.full_scale), (d.size_a, d.size_b, d.full_scale));
+    assert_eq!(m.detail.model.form, d.detail.model.form);
+    assert!((m.scale - d.scale).abs() < 1e-4 && (m.rotation_deg - d.rotation_deg).abs() < 1e-3, "{} {} vs {} {}", m.scale, m.rotation_deg, d.scale, d.rotation_deg);
+    let fits = |r: &AlignReport| r.regions.iter().map(|f| (f.area, f.tier)).collect::<Vec<_>>();
+    assert_eq!(fits(m), fits(d));
+    for (fm, fd) in m.regions.iter().zip(&d.regions) {
+        assert!((fm.err_px - fd.err_px).abs() < 0.05, "{} px vs {} px", fm.err_px, fd.err_px);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

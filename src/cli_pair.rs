@@ -30,6 +30,11 @@ pub enum PairCmd {
         a: PathBuf,
         /// Photo B.
         b: PathBuf,
+        /// A's pixels from another file made from photo A (a card's master,
+        /// such as a denoise's 16-bit TIFF); A stays the photo, whose
+        /// metadata gives the lens and the full size.
+        #[arg(long)]
+        a_master: Option<PathBuf>,
         /// An area to measure: all, sky, ground, subject or box; repeat for
         /// more (default: all).
         #[arg(long = "area", value_parser = parse_area)]
@@ -47,6 +52,9 @@ pub enum PairCmd {
     Composite {
         a: PathBuf,
         b: PathBuf,
+        /// As `measure --a-master`.
+        #[arg(long)]
+        a_master: Option<PathBuf>,
         /// The area of A that takes B's pixels.
         #[arg(long, value_parser = parse_area, default_value = "all")]
         area: Area,
@@ -89,10 +97,10 @@ pub fn run(cmd: PairCmd) -> Result<()> {
 pub fn run_to(cfg: &Config, cmd: PairCmd, out: &mut dyn Write) -> Result<()> {
     let sink = autoshade::diag::stderr();
     match cmd {
-        PairCmd::Measure { a, b, areas, region, json } => {
+        PairCmd::Measure { a, b, a_master, areas, region, json } => {
             let areas = if areas.is_empty() { vec![Area::All] } else { areas };
             let part = pipeline::photo_base_part(&a);
-            let m = measure_files(cfg, sink, &MeasureJob { a: &a, b: &b, part: &part, areas: &areas, region: rect(region) })?;
+            let m = measure_files(cfg, sink, &MeasureJob { a: a_master.as_deref().unwrap_or(&a), a_source: &a, b: &b, part: &part, areas: &areas, region: rect(region) })?;
             let said: Vec<String> = std::iter::once(measured_note("B", &m.align, &m.check)).chain(measure_caveats("B", &m.align, &m.check)).map(|n| english(&n)).collect();
             let map = m.map.as_deref().map(|j| write_new(&a, "pair-map", "jpg", j)).transpose()?;
             if json {
@@ -117,10 +125,10 @@ pub fn run_to(cfg: &Config, cmd: PairCmd, out: &mut dyn Write) -> Result<()> {
             }
             Ok(())
         }
-        PairCmd::Composite { a, b, area, no_light, no_grain, no_dehaze, region, json } => {
+        PairCmd::Composite { a, b, a_master, area, no_light, no_grain, no_dehaze, region, json } => {
             let part = pipeline::photo_base_part(&a);
             let params = Params { areas: vec![area], area, light: !no_light, grain: !no_grain, dehaze: !no_dehaze, ..Params::default() };
-            let done = composite_files(cfg, sink, &CompositeJob { a: &a, b: &b, part: &part, params: &params, region: rect(region) })?;
+            let done = composite_files(cfg, sink, &CompositeJob { a: a_master.as_deref().unwrap_or(&a), a_source: &a, b: &b, part: &part, params: &params, region: rect(region) })?;
             // A claimed fresh name, so no file is ever overwritten.
             let master = pipeline::claim_numbered(&pipeline::default_out(&a, "composite", "tif"))?;
             if let Err(e) = pipeline::save_master(&master, done.picture, done.baked.as_ref()) {
@@ -157,8 +165,9 @@ mod tests {
     use clap::Parser;
 
     /// `pair measure` takes repeated areas and the JSON switch, `pair
-    /// composite` defaults to the whole frame with every stage on, and an
-    /// unknown area is refused. Catches: an area spelled other than the
+    /// composite` defaults to the whole frame with every stage on, an
+    /// unknown area is refused, and `--a-master` names A's pixels while A
+    /// stays the photo. Catches: an area spelled other than the
     /// workshop step's (`pair::Area`'s serde names), or a stage flag that
     /// turns the wrong stage off.
     #[test]
@@ -171,6 +180,9 @@ mod tests {
         let crate::Command::Pair { action: super::PairCmd::Composite { area, no_light, no_grain, no_dehaze, .. } } = parsed.command else { panic!("not pair composite") };
         assert_eq!((area, no_light, no_grain, no_dehaze), (autoshade::pair::Area::All, false, true, false));
         assert!(crate::Cli::try_parse_from(["autoshade", "pair", "measure", "a.png", "b.png", "--area", "water"]).is_err(), "an unknown area");
+        let parsed = crate::Cli::try_parse_from(["autoshade", "pair", "composite", "a.arw", "b.arw", "--a-master", "a.tif"]).expect("a master parses");
+        let crate::Command::Pair { action: super::PairCmd::Composite { a, a_master, .. } } = parsed.command else { panic!("not pair composite") };
+        assert_eq!((a, a_master), (std::path::PathBuf::from("a.arw"), Some(std::path::PathBuf::from("a.tif"))), "A stays the photo, the master is its pixels");
     }
 
     /// `pair measure --json` and `pair composite --json` on the synthetic
