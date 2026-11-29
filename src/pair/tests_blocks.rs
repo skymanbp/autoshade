@@ -298,7 +298,7 @@ fn pair_dehaze_colour_line_on_buttes() {
 /// 50 ground cells the dehaze needs, so it removes nothing, leaves the picture as
 /// it was, and says why — too few rows for the ground plane.
 #[test]
-fn pair_dehaze_on_the_lane_a_fixture_reads_its_haze_light_and_says_why_it_stops() {
+fn pair_dehaze_on_the_synthetic_pair_reads_its_haze_light_and_says_why_it_stops() {
     let fx = generate(&Spec::default());
     let aligned = aligned_truth(&fx);
     let masks = masks_truth(&fx, None);

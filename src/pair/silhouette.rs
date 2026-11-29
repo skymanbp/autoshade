@@ -235,9 +235,9 @@ pub(super) const RAISED_MARGIN: f64 = 40.0 / 9568.0;
 /// The farthest a contour distance is searched, px.
 pub(super) const CONTOUR_REACH: f32 = 64.0;
 
-/// px of a 9568 px frame (the frame the constants were measured on) at a
-/// frame of long edge `long`.
-fn proto_px(px: f64, long: usize) -> f64 {
+/// `px` px of the 9568 px reference frame (the frame the constants were
+/// measured on) at a frame of long edge `long`.
+fn ref_px(px: f64, long: usize) -> f64 {
     px * long as f64 / 9568.0
 }
 
@@ -245,8 +245,7 @@ fn proto_px(px: f64, long: usize) -> f64 {
 /// share of the long edge: 15 px of a 9568 px frame. Measured on a 60 MP
 /// development pair, the two steps differ by 2 px in the median and 11 px
 /// at the 95th percentile, so this reach takes B's own edge and leaves the
-/// next
-/// ridge of the plain, tens of px away, alone.
+/// next ridge of the plain, tens of px away, alone.
 pub(super) const FAR_STEP_REACH: f64 = 15.0 / 9568.0;
 
 /// The rows the far-plain rule searches for a horizon step, for the
@@ -254,7 +253,7 @@ pub(super) const FAR_STEP_REACH: f64 = 15.0 / 9568.0;
 /// it to 160 below.
 pub(super) fn far_rows(hz: f64, w: usize, h: usize) -> (usize, usize) {
     let long = w.max(h);
-    (((hz - proto_px(80.0, long)).max(3.0)) as usize, ((hz + proto_px(160.0, long)) as usize).min(h.saturating_sub(3)))
+    (((hz - ref_px(80.0, long)).max(3.0)) as usize, ((hz + ref_px(160.0, long)) as usize).min(h.saturating_sub(3)))
 }
 
 /// Whether a column's first ground row `y` is a step the far-plain rows can
@@ -306,7 +305,7 @@ fn log_rows_blurred(f: &Frame, r0: usize, r1: usize, sx: f64, sy: f64) -> Vec<f3
 }
 
 /// A's horizon step held to one contour (the far-plain rule's step on A,
-/// `night`): a skyline does not jump. Over each run of columns whose
+/// `a_step`): a skyline does not jump. Over each run of columns whose
 /// skyline is the far horizon (`horizon`), from the run's middle outward, a
 /// column whose step lies farther than `reach` from its neighbour's is
 /// re-read inside `reach` of the neighbour's row — its strongest drop there
@@ -318,9 +317,9 @@ fn log_rows_blurred(f: &Frame, r0: usize, r1: usize, sx: f64, sy: f64) -> Vec<f3
 /// 30 columns, the per-column pick falls to the ridge's foot 80 px lower,
 /// and the running median, its window cut at the frame's edge, keeps the
 /// wrong picks there.
-fn continuous(night: &[f64], horizon: &[bool], drops: &[f32], w: usize, r0: usize, reach: f64) -> Vec<f64> {
+fn continuous(a_step: &[f64], horizon: &[bool], drops: &[f32], w: usize, r0: usize, reach: f64) -> Vec<f64> {
     let n = drops.len() / w;
-    let mut out = night.to_vec();
+    let mut out = a_step.to_vec();
     let reread = |x: usize, prev: f64| -> f64 {
         let col: Vec<f32> = (0..n).map(|y| drops[y * w + x]).collect();
         let mut v = col.clone();
@@ -407,7 +406,7 @@ pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool],
     }
     rows.sort_unstable();
     let hz = rows[rows.len() / 2] as f64;
-    let near = proto_px(40.0, long);
+    let near = ref_px(40.0, long);
     let (r0, r1) = far_rows(hz, w, h);
     if r1 <= r0 + 8 {
         return 0;
@@ -422,7 +421,7 @@ pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool],
     if !far.iter().any(|&f| f) {
         return 0;
     }
-    let (sx, sy) = (proto_px(6.0, long).max(1.0), proto_px(1.5, long).max(0.5));
+    let (sx, sy) = (ref_px(6.0, long).max(1.0), ref_px(1.5, long).max(0.5));
     let drops = |f: &Frame| -> Vec<f32> {
         // drop(y) = lg(y − 2) − lg(y + 2), rows r0..r1.
         let lg = log_rows_blurred(f, r0 - 2, r1 + 2, sx, sy);
@@ -437,7 +436,7 @@ pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool],
     };
     let (da, db) = (drops(a), drops(b));
     let n = r1 - r0;
-    let night: Vec<f64> = (0..w)
+    let a_step: Vec<f64> = (0..w)
         .map(|x| {
             let col = |y: usize| da[y * w + x];
             let first = (0..n).find(|&y| col(y) > 0.15).unwrap_or_else(|| (0..n).max_by(|&p, &q| col(p).total_cmp(&col(q))).unwrap_or(0));
@@ -446,18 +445,18 @@ pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool],
         })
         .collect();
     let odd = |v: f64| (v.round() as usize) | 1;
-    let night = median_filter(&night, odd(proto_px(41.0, long)));
+    let a_step = median_filter(&a_step, odd(ref_px(41.0, long)));
     let reach = FAR_STEP_REACH * long as f64;
     let horizon: Vec<bool> = fa.iter().map(&inside).collect();
-    let night = continuous(&night, &horizon, &da, w, r0, reach);
+    let a_step = continuous(&a_step, &horizon, &da, w, r0, reach);
     let step: Vec<f64> = (0..w)
         .map(|x| {
             let col = |y: usize| db[y * w + x];
             let peak = |y: usize| col(y) > 0.03 && (y.saturating_sub(2)..(y + 3).min(n)).all(|q| col(q) <= col(y));
-            (0..n).filter(|&y| peak(y)).map(|y| (r0 + y) as f64).min_by(|p, q| (p - night[x]).abs().total_cmp(&(q - night[x]).abs())).filter(|y| (y - night[x]).abs() <= reach).unwrap_or(night[x])
+            (0..n).filter(|&y| peak(y)).map(|y| (r0 + y) as f64).min_by(|p, q| (p - a_step[x]).abs().total_cmp(&(q - a_step[x]).abs())).filter(|y| (y - a_step[x]).abs() <= reach).unwrap_or(a_step[x])
         })
         .collect();
-    let step = median_filter(&step, odd(proto_px(9.0, long)));
+    let step = median_filter(&step, odd(ref_px(9.0, long)));
     let mut moved = 0;
     for x in 0..w {
         if !far[x] {
@@ -477,7 +476,7 @@ pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool],
         // sky (B's weak edges, picked by nearness where the placement is
         // unmeasured, stand up to the reach above it in blocks); a step of
         // A's farther below is the foot of a ridge, as above.
-        let a_row = night[x].round() as usize;
+        let a_row = a_step[x].round() as usize;
         let s = if a_row > b_row && (a_row - b_row) as f64 <= reach {
             a_row
         } else if kept.is_some() {
