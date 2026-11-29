@@ -209,8 +209,10 @@ pub(super) fn render_frame(
     // anything reads the mosaic: the grain source, the cleaner and the develop
     // itself. The helper leaves any sensor without a 2×2 integer mosaic alone.
     let hot_sites = crate::denoise::hot_pixels::map_for(&mut rawimage)?;
+    // Diagnostics go to stderr: stdout belongs to the command that develops
+    // (a `--json` report must parse whole).
     if hot_sites > 0 {
-        println!("mapped {hot_sites} isolated hot pixels stronger than 20 local sigma");
+        eprintln!("mapped {hot_sites} isolated hot pixels stronger than 20 local sigma");
     }
     // The exposure's noise reading for the colour stage (its noise model): a
     // property of the exposure, read ONCE per source off the sensor's
@@ -245,7 +247,7 @@ pub(super) fn render_frame(
     // the stage runs on a master.
     let flat = denoise.and(reading.as_ref()).and_then(|r| sensor_flat(&rawimage, r));
     if let Some(opts) = denoise {
-        println!("AI denoise (RAW mosaic, DRUNet) on {}x{} ...", rawimage.width, rawimage.height);
+        eprintln!("AI denoise (RAW mosaic, DRUNet) on {}x{} ...", rawimage.width, rawimage.height);
         match crate::denoise::denoise_mosaic(opts, &mut rawimage).context("AI denoise")? {
             crate::denoise::MosaicDenoise::Denoised => mosaic_denoised = true,
             crate::denoise::MosaicDenoise::NotApplicable(why) => diag.warn(format!(
@@ -304,7 +306,7 @@ pub(super) fn render_frame(
     // --- AI denoise on the demosaiced pixels: the FALLBACK for a sensor the
     // mosaic path could not take (see above), before tone/sharpen.
     if let Some(opts) = denoise.filter(|_| !mosaic_denoised) {
-        println!("AI denoise ({}) on {}x{} ...", opts.model, w, h);
+        eprintln!("AI denoise ({}) on {}x{} ...", opts.model, w, h);
         crate::denoise::denoise_buffer(opts, &mut data, w, h).context("AI denoise")?;
     }
 
@@ -1221,7 +1223,7 @@ pub fn render_baked_to_image(
     drop(rgb);
 
     if let Some(opts) = denoise {
-        println!("AI denoise ({}) on {}x{} ...", opts.model, w, h);
+        eprintln!("AI denoise ({}) on {}x{} ...", opts.model, w, h);
         crate::denoise::denoise_buffer(opts, &mut data, w, h).context("AI denoise")?;
     }
 
