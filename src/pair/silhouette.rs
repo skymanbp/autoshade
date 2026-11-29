@@ -306,6 +306,63 @@ fn log_rows_blurred(f: &Frame, r0: usize, r1: usize, sx: f64, sy: f64) -> Vec<f3
     out
 }
 
+/// A's horizon step held to one contour (the far-plain rule's `night`): a
+/// skyline does not jump. Over each run of columns whose skyline is the far
+/// horizon (`horizon`), from the run's middle outward, a column whose step
+/// lies farther than `reach` from its neighbour's is re-read inside
+/// `reach` of the neighbour's row — its strongest drop there (`drops`, A's
+/// log-luminance drop on rows `r0…`) when that drop stands above the
+/// column's own noise (1.4826 × the MAD of its drop profile), else the
+/// neighbour's row carried on. A drop of 2–5 σ is evidence enough within
+/// a window of ±`reach`, though not over the whole column: on the night
+/// pair the ridge's top fades to that in the frame's last 30 columns, the
+/// per-column pick falls to the ridge's foot 80 px lower, and the running
+/// median, its window cut at the frame's edge, keeps the wrong picks there.
+fn continuous(night: &[f64], horizon: &[bool], drops: &[f32], w: usize, r0: usize, reach: f64) -> Vec<f64> {
+    let n = drops.len() / w;
+    let mut out = night.to_vec();
+    let reread = |x: usize, prev: f64| -> f64 {
+        let col: Vec<f32> = (0..n).map(|y| drops[y * w + x]).collect();
+        let mut v = col.clone();
+        v.sort_by(f32::total_cmp);
+        let med = v[v.len() / 2];
+        let mut dev: Vec<f32> = col.iter().map(|d| (d - med).abs()).collect();
+        dev.sort_by(f32::total_cmp);
+        let sigma = 1.4826 * dev[dev.len() / 2];
+        let (lo, hi) = (((prev - reach).floor().max(r0 as f64)) as usize, ((prev + reach).ceil() as usize).min(r0 + n - 1));
+        (lo..=hi)
+            .map(|y| (y, col[y - r0]))
+            .filter(|&(_, d)| d > sigma)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or(prev, |(y, _)| y as f64)
+    };
+    let mut x = 0;
+    while x < w {
+        if !horizon[x] {
+            x += 1;
+            continue;
+        }
+        let start = x;
+        while x < w && horizon[x] {
+            x += 1;
+        }
+        let mid = (start + x) / 2;
+        for dir in [1i64, -1] {
+            let mut prev = out[mid];
+            let mut c = mid as i64 + dir;
+            while c >= start as i64 && c < x as i64 {
+                let cu = c as usize;
+                if (out[cu] - prev).abs() > reach {
+                    out[cu] = reread(cu, prev);
+                }
+                prev = out[cu];
+                c += dir;
+            }
+        }
+    }
+    out
+}
+
 /// A running median of `v` over `n` neighbours (odd, clamped at the ends).
 fn median_filter(v: &[f64], n: usize) -> Vec<f64> {
     let r = n / 2;
@@ -328,7 +385,8 @@ fn median_filter(v: &[f64], n: usize) -> Vec<f64> {
 /// B's own horizon step: among the rows where B's log luminance (blurred
 /// 6 px across, 1.5 px down) drops by more than 0.03 over 4 rows at a local
 /// maximum, the one nearest A's own step (the first drop over 0.15, refined
-/// to its maximum within 8 rows, a running median over 41 columns), within
+/// to its maximum within 8 rows, a running median over 41 columns, held to
+/// one contour by [`continuous`]), within
 /// [`FAR_STEP_REACH`] of the long edge, else A's step; a running median over
 /// 9 columns. Rows above the step are sky, rows below ground, where B
 /// covers — only where the step is not below B's own first ground row (the
@@ -388,6 +446,8 @@ pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool],
     let odd = |v: f64| (v.round() as usize) | 1;
     let night = median_filter(&night, odd(proto_px(41.0, long)));
     let reach = FAR_STEP_REACH * long as f64;
+    let horizon: Vec<bool> = fa.iter().map(&inside).collect();
+    let night = continuous(&night, &horizon, &da, w, r0, reach);
     let step: Vec<f64> = (0..w)
         .map(|x| {
             let col = |y: usize| db[y * w + x];

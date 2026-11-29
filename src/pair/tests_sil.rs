@@ -134,3 +134,33 @@ fn pair_the_far_plain_rule_never_lowers_b_silhouette() {
     assert!(left.iter().all(|&y| y == 100), "B's own row 100 where A's step is lower: {left:?}");
     assert!((100..900).step_by(50).all(|x| (99..=101).contains(&first(x))), "the rule holds B on its step elsewhere");
 }
+
+
+/// A far ridge on the horizon: its top (row 100) a strong drop in A except
+/// over the 40 columns at the frame's left edge, where it fades below the
+/// rule's threshold, while its foot (row 112) stays strong everywhere. B has
+/// both edges, and B's silhouette there reads the ridge as sky down to its
+/// foot. A's step is held to one contour, re-read near its neighbours' row,
+/// so it stays on the ridge's top to the frame's edge, and the rule lifts
+/// B's silhouette there to row 100. Catches: the night pair's corner slot,
+/// where the per-column pick fell to the ridge's foot and the running
+/// median, its window cut at the edge, kept it.
+#[test]
+fn pair_the_far_plain_step_stays_on_the_ridge_top_to_the_frame_edge() {
+    let (w, h) = (960, 240);
+    let lum = |a: f32| [a; 3].map(|v| super::pixel::enc([v; 3])[0]);
+    let a_px: Vec<[f32; 3]> = (0..w * h).map(|k| {
+        let (x, y) = (k % w, k / w);
+        lum(if y < 100 { 0.30 } else if y < 112 { if x < 40 { 0.27 } else { 0.15 } } else { 0.04 })
+    }).collect();
+    let b_px: Vec<[f32; 3]> = (0..w * h).map(|k| lum(if k / w < 100 { 0.5 } else if k / w < 112 { 0.3 } else { 0.08 })).collect();
+    let f = |px| super::types::Frame { px, w, h, baked: None };
+    let (a, b) = (f(a_px), f(b_px));
+    let side: Vec<bool> = (0..w * h).map(|k| k / w >= 100).collect();
+    let mut sil: Vec<bool> = (0..w * h).map(|k| k / w >= if k % w < 40 { 112 } else { 100 }).collect();
+    let covered = vec![true; w * h];
+    super::silhouette::far_plain(&a, &b, &covered, &side, &mut sil, true);
+    let first = |x: usize| (0..h).find(|&y| sil[y * w + x]).unwrap_or(h);
+    let edge: Vec<usize> = (0..38).map(first).collect();
+    assert!(edge.iter().all(|&y| (99..=101).contains(&y)), "the ridge's top to the frame's edge: {edge:?}");
+}
