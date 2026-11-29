@@ -499,7 +499,7 @@ impl AutoShadeApp {
             let other = o.note.args.iter().find(|(k, _)| *k == "other").map_or("", |(_, v)| v.as_str());
             let caption = trf(
                 lang,
-                "Where photo {other} and this one disagree: red is seen from another viewpoint, yellow is lit differently, blue is different content, violet lies outside photo {other}.",
+                "Where photo {other} and this one disagree: red is seen from another viewpoint, yellow is lit differently, blue is different content, pale grey has too little detail to compare, violet lies outside photo {other}.",
                 &[("other", other)],
             );
             let pair = &mut self.workshop_run.pair;

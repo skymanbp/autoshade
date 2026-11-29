@@ -180,8 +180,15 @@ pub mod keys {
     /// An area lines up in outline only or not at all: `other`, `area`.
     pub const PAIR_NO_TEXTURE: &str = "workshop.pair_no_texture";
     /// Part of an area is seen from another viewpoint: `other`, `area`,
-    /// `share` (per cent of the area).
+    /// `share` (per cent of the area), `px` (how far its detail sits in the
+    /// other photo).
     pub const CANNOT_VIEWPOINT: &str = "workshop.cannot_viewpoint";
+    /// Part of an area shows other detail in the other photo, at no shift
+    /// that matches it: `other`, `area`, `share`.
+    pub const PAIR_OTHER_DETAIL: &str = "workshop.pair_other_detail";
+    /// Part of an area has too little detail above the noise to compare the
+    /// photos there: `other`, `area`, `share`.
+    pub const PAIR_NO_DETAIL: &str = "workshop.pair_no_detail";
     /// Part of an area is lit differently: `other`, `area`, `share`.
     pub const CANNOT_LIGHT: &str = "workshop.cannot_light";
     /// Part of an area lies outside the other photo: `other`, `area`,
@@ -256,7 +263,15 @@ pub fn english(n: &Note) -> String {
         keys::PAIR_NO_TEXTURE => {
             format!("The {} of photo {} does not line up pixel for pixel, so its detail cannot be borrowed; it can only be put in whole.", a("area"), a("other"))
         }
-        keys::CANNOT_VIEWPOINT => format!("About {} % of the {} is seen from another viewpoint in photo {}; no step can undo that.", a("share"), a("area"), a("other")),
+        keys::CANNOT_VIEWPOINT => format!(
+            "About {} % of the {} is seen from another viewpoint in photo {}: the same detail sits about {} px away there; no step can undo that.",
+            a("share"),
+            a("area"),
+            a("other"),
+            a("px")
+        ),
+        keys::PAIR_OTHER_DETAIL => format!("About {} % of the {} shows different detail in photo {}: no nearby shift matches it.", a("share"), a("area"), a("other")),
+        keys::PAIR_NO_DETAIL => format!("About {} % of the {} has too little detail above the noise to compare the two photos there.", a("share"), a("area")),
         keys::CANNOT_LIGHT => format!("About {} % of the {} is lit differently in photo {}; matching the light cannot fully fix that.", a("share"), a("area"), a("other")),
         keys::PAIR_UNCOVERED => format!("{} % of the {} lies outside photo {} and keeps this photo's pixels.", a("share"), a("area"), a("other")),
         keys::COMPOSITED => format!("Put the {} of photo {} into a new card, \"{}\" ({} % of the frame).", a("area"), a("other"), a("card"), a("share")),

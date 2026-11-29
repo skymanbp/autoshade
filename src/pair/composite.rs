@@ -72,7 +72,8 @@ fn stop() -> Result<(), Refusal> {
 }
 
 /// The program's own caveats for `area`: no texture below tier `Pixel`, each
-/// viewpoint or light disagreement in the area, the area's share B does not
+/// disagreement in the area (a viewpoint, light, other detail, or too little
+/// detail to compare), the area's share B does not
 /// cover, the skyline the alignment could not measure, and what the dehaze
 /// and the light match could not do.
 fn caveats(area: Area, align: &AlignReport, check: &CheckReport, uncovered: f32, haze: Option<&HazeReport>, light: Option<&LightReport>) -> Vec<Caveat> {
@@ -82,9 +83,10 @@ fn caveats(area: Area, align: &AlignReport, check: &CheckReport, uncovered: f32,
     }
     for d in check.disagree.iter().filter(|d| d.area == area && d.share > 0.0) {
         match d.kind {
-            DisagreeKind::Geometry => out.push(Caveat::Viewpoint { area, share: d.share }),
+            DisagreeKind::Geometry => out.push(Caveat::Viewpoint { area, share: d.share, px: d.px }),
             DisagreeKind::Light => out.push(Caveat::Light { area, share: d.share }),
-            DisagreeKind::Content => {}
+            DisagreeKind::Content => out.push(Caveat::OtherDetail { area, share: d.share }),
+            DisagreeKind::NoDetail => out.push(Caveat::NoDetail { area, share: d.share }),
         }
     }
     if uncovered >= UNCOVERED_MIN {

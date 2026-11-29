@@ -151,8 +151,8 @@ pub mod caption {
     pub fn map(canvas: &str, other: &str) -> String {
         format!(
             "the map of where {canvas} and {other} disagree, on {canvas} shown grey: red where {other} sees it from another \
-             viewpoint, yellow where it is lit differently, blue where the content itself differs, violet where {other} does not \
-             reach; only the areas asked about are marked"
+             viewpoint, yellow where it is lit differently, blue where the content itself differs, flat pale grey where there is \
+             too little detail to compare, violet where {other} does not reach; only the areas asked about are marked"
         )
     }
 }

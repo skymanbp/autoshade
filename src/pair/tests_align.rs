@@ -231,6 +231,59 @@ fn pair_check_maps_the_injected_disagreement() {
     assert!(facts.len() < 600, "{} bytes", facts.len());
 }
 
+/// Where neither photo has detail above its noise — the lowest rows of A
+/// and the rows of B they map to made one flat colour with each photo's own
+/// grain — the map says NoDetail and the report names it, while the injected
+/// parallax and unrelated patches are still judged. Catches: a tile without
+/// signal read as a different picture, or as parallax from a coarser
+/// scale's agreement.
+#[test]
+fn pair_check_says_where_there_is_no_detail_to_compare() {
+    let mut fx = generate(&Spec::default());
+    let s = fx.truth.spec.clone();
+    // Uniform grain of standard deviation `sigma`, one draw per pixel.
+    let grain = |k: usize, salt: u64, sigma: f32| {
+        let mut z = (k as u64 ^ salt).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        z ^= z >> 29;
+        z = z.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        ((z >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * sigma * 12f32.sqrt()
+    };
+    // Each photo's own mean colour there, so the flat rows make no edge.
+    let flat = |f: &mut Frame, inside: &dyn Fn(usize) -> bool, sigma: f32, salt: u64| {
+        let ks: Vec<usize> = (0..f.w * f.h).filter(|&k| inside(k)).collect();
+        let mean: [f32; 3] = std::array::from_fn(|c| ks.iter().map(|&k| f.px[k][c]).sum::<f32>() / ks.len().max(1) as f32);
+        for &k in &ks {
+            let n = grain(k, salt, sigma);
+            f.px[k] = mean.map(|v| v + n);
+        }
+    };
+    let (w, ha, wb) = (s.size_a.0, s.size_a.1, s.size_b.0);
+    let from = ha * 3 / 4;
+    flat(&mut fx.pair.a, &|k| k / w >= from, s.noise_a, 1);
+    // B where it shows A's flat rows.
+    flat(&mut fx.pair.b, &|k| s.b_to_a(((k % wb) as f32 + 0.5, (k / wb) as f32 + 0.5)).is_some_and(|(_, y)| y >= from as f32 - 2.0), s.noise_b, 2);
+    let areas = [Area::Ground];
+    let m = masks(&fx, &areas, None);
+    let p = params(&areas);
+    let (aligned, _) = align(&fx.pair, &m, &p).unwrap_or_else(|e| panic!("aligns: {e:?}"));
+    let (map, check) = check(&fx.pair, &aligned, &m, &p).expect("checks");
+    // A's flat rows more than a tile (32 px here) from any texture.
+    let deep: Vec<usize> = (0..w * ha).filter(|&k| k / w >= from + 32 && aligned.covered[k]).collect();
+    let count = |kind: DisagreeKind| deep.iter().filter(|&&k| map.kind[k] == Some(kind)).count();
+    let (none, judged) = (count(DisagreeKind::NoDetail), count(DisagreeKind::Geometry) + count(DisagreeKind::Content));
+    eprintln!("{} deep flat px: {none} no detail, {judged} geometry or content; {:?}", deep.len(), check.disagree);
+    assert!(deep.len() > 500, "the flat rows: {}", deep.len());
+    // The bottom tiles' search windows leave the frame, so they are not
+    // measured at all (no kind); every flat pixel that is judged is NoDetail.
+    let marked = deep.iter().filter(|&&k| map.kind[k].is_some()).count();
+    assert!(none * 2 > deep.len() && none * 10 >= marked * 9, "the flat rows read as no detail: {none} of {} ({marked} marked)", deep.len());
+    assert!(judged * 20 <= deep.len(), "and not as a viewpoint or other content: {judged}");
+    assert!(check.disagree.iter().any(|d| d.area == Area::Ground && d.kind == DisagreeKind::NoDetail && d.px.is_nan()), "the report names it");
+    let par: Vec<usize> = (0..w * ha).filter(|&k| fx.truth.parallax_a.v[k] > 0.0 && aligned.covered[k] && k / w < from).collect();
+    let geo = par.iter().filter(|&&k| map.kind[k] == Some(DisagreeKind::Geometry)).count();
+    assert!(geo * 2 > par.len(), "the parallax is still judged: {geo} of {}", par.len());
+}
+
 /// `frame` averaged 2 × 2 (the last odd row or column dropped).
 fn halve(f: &Frame) -> Frame {
     let (w, h) = (f.w / 2, f.h / 2);

@@ -75,8 +75,15 @@ pub enum Caveat {
     /// `Pixel`), so only a whole replacement was possible.
     NoTexture { area: Area },
     /// Part of the area was seen from another viewpoint (a `Geometry`
-    /// disagreement), which no pixel block undoes. `share` of the area.
-    Viewpoint { area: Area, share: f32 },
+    /// disagreement: its detail found again at a shift of `px`, A's
+    /// full-resolution px), which no pixel block undoes. `share` of the area.
+    Viewpoint { area: Area, share: f32, px: f32 },
+    /// Part of the area shows other detail in B (a `Content` disagreement:
+    /// measurable, but no shift finds it). `share` of the area.
+    OtherDetail { area: Area, share: f32 },
+    /// Part of the area has too little detail above the noise for the two
+    /// photos to be compared there (`NoDetail`). `share` of the area.
+    NoDetail { area: Area, share: f32 },
     /// Part of the area is lit differently (a `Light` disagreement the light
     /// match cannot reach, such as a moved shadow). `share` of the area.
     Light { area: Area, share: f32 },

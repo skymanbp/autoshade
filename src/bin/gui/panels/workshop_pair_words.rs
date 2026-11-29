@@ -111,7 +111,9 @@ pub(crate) fn pair_note_text(lang: Lang, n: &Note) -> String {
             trf(lang, "Measured photo {other} on this one: {regions}; the exposures differ by {ev} EV.", &[("other", a("other")), ("regions", regions), ("ev", a("ev"))])
         }
         keys::PAIR_NO_TEXTURE => trf(lang, "In photo {other}, {area} does not line up pixel for pixel, so its detail cannot be borrowed; it can only be put in whole.", &three),
-        keys::CANNOT_VIEWPOINT => trf(lang, "About {share} % of {area} is seen from another viewpoint in photo {other}; no step can undo that.", &three),
+        keys::CANNOT_VIEWPOINT => trf(lang, "About {share} % of {area} is seen from another viewpoint in photo {other}: the same detail sits about {px} px away there; no step can undo that.", &[("other", a("other")), ("area", area), ("share", a("share")), ("px", a("px"))]),
+        keys::PAIR_OTHER_DETAIL => trf(lang, "About {share} % of {area} shows different detail in photo {other}: no nearby shift matches it.", &three),
+        keys::PAIR_NO_DETAIL => trf(lang, "About {share} % of {area} has too little detail above the noise to compare the two photos there.", &three),
         keys::CANNOT_LIGHT => trf(lang, "About {share} % of {area} is lit differently in photo {other}; matching the light cannot fully fix that.", &three),
         keys::PAIR_UNCOVERED => trf(lang, "{share} % of {area} lies outside photo {other} and keeps this photo's pixels.", &three),
         keys::COMPOSITED => trf(

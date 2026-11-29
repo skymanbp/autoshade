@@ -166,7 +166,8 @@ pub fn composite_files(cfg: &crate::config::Config, sink: &dyn crate::diag::Sink
 
 /// The map over the picture `a` (A, or the composite made on it): the
 /// picture in grey, each disagreement in its colour (red a viewpoint, yellow
-/// light, blue content), and violet where B does not reach, as a JPEG at
+/// light, blue content, a flat pale grey too little detail to compare), and
+/// violet where B does not reach, as a JPEG at
 /// [`MAP_EDGE`]. A picture of another size than the map is read at the
 /// nearest pixel.
 pub fn map_jpeg(a: &pair::Frame, map: &Map) -> Result<Vec<u8>> {
@@ -184,6 +185,9 @@ pub fn map_jpeg(a: &pair::Frame, map: &Map) -> Result<Vec<u8>> {
             Some(DisagreeKind::Geometry) => [0.92, 0.16, 0.16],
             Some(DisagreeKind::Light) => [0.95, 0.80, 0.12],
             Some(DisagreeKind::Content) => [0.16, 0.36, 0.92],
+            // Flat: it covers the picture's own texture, which is what
+            // could not be compared there.
+            Some(DisagreeKind::NoDetail) => return image::Rgb([212, 212, 216]),
         };
         image::Rgb(tint.map(|c: f32| ((0.75 * c + 0.25 * grey).clamp(0.0, 1.0) * 255.0) as u8))
     });
@@ -237,22 +241,33 @@ fn skyline_note(align: &AlignReport) -> Option<Note> {
     align.skyline_estimated().map(|s| note(keys::PAIR_SKYLINE_ESTIMATED, vec![("share", pct(s))]))
 }
 
+/// One disagreement's line: what was measured there.
+fn disagree_note(other: &str, area: Area, kind: DisagreeKind, share: f32, px: f32) -> Note {
+    let mut args = vec![("other", other.to_string()), ("area", area.name().to_string()), ("share", pct(share))];
+    let key = match kind {
+        DisagreeKind::Geometry => {
+            args.push(("px", if px.is_finite() { format!("{px:.0}") } else { "?".to_string() }));
+            keys::CANNOT_VIEWPOINT
+        }
+        DisagreeKind::Light => keys::CANNOT_LIGHT,
+        DisagreeKind::Content => keys::PAIR_OTHER_DETAIL,
+        DisagreeKind::NoDetail => keys::PAIR_NO_DETAIL,
+    };
+    note(key, args)
+}
+
 /// The program's lines after a measure: each area that does not line up
-/// pixel for pixel, each viewpoint or light disagreement, each area that B
-/// does not wholly cover, and the part of the skyline the fit could not be
-/// measured on.
+/// pixel for pixel, each disagreement as what was measured (a shift, a
+/// light, other detail, too little detail), each area that B does not
+/// wholly cover, and the part of the skyline the fit could not be measured
+/// on.
 pub fn measure_caveats(other: &str, align: &AlignReport, check: &CheckReport) -> Vec<Note> {
     let mut out = Vec::new();
     for r in align.regions.iter().filter(|r| r.tier != Tier::Pixel) {
         out.push(note(keys::PAIR_NO_TEXTURE, vec![("other", other.to_string()), ("area", r.area.name().to_string())]));
     }
     for d in &check.disagree {
-        let key = match d.kind {
-            DisagreeKind::Geometry => keys::CANNOT_VIEWPOINT,
-            DisagreeKind::Light => keys::CANNOT_LIGHT,
-            DisagreeKind::Content => continue,
-        };
-        out.push(note(key, vec![("other", other.to_string()), ("area", d.area.name().to_string()), ("share", pct(d.share))]));
+        out.push(disagree_note(other, d.area, d.kind, d.share, d.px));
     }
     for r in align.regions.iter().filter(|r| r.covered < 0.995) {
         out.push(note(keys::PAIR_UNCOVERED, vec![("other", other.to_string()), ("area", r.area.name().to_string()), ("share", pct(1.0 - r.covered))]));
@@ -272,7 +287,9 @@ fn caveat_note(other: &str, c: &Caveat, share: f32) -> Note {
     };
     match *c {
         Caveat::NoTexture { area } => named(keys::PAIR_NO_TEXTURE, area, None),
-        Caveat::Viewpoint { area, share } => named(keys::CANNOT_VIEWPOINT, area, Some(share)),
+        Caveat::Viewpoint { area, share, px } => disagree_note(other, area, DisagreeKind::Geometry, share, px),
+        Caveat::OtherDetail { area, share } => disagree_note(other, area, DisagreeKind::Content, share, f32::NAN),
+        Caveat::NoDetail { area, share } => disagree_note(other, area, DisagreeKind::NoDetail, share, f32::NAN),
         Caveat::Light { area, share } => named(keys::CANNOT_LIGHT, area, Some(share)),
         Caveat::Uncovered { area, share } => named(keys::PAIR_UNCOVERED, area, Some(share)),
         Caveat::SkylineEstimated { share } => note(keys::PAIR_SKYLINE_ESTIMATED, vec![("share", pct(share))]),

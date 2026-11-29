@@ -73,7 +73,7 @@ fn faked(calls: Arc<AtomicUsize>) -> PairTools<'static> {
                 replaced_share: 0.58,
                 seam_de: 1.2,
                 clipped_px: 0,
-                caveats: vec![Caveat::Viewpoint { area: job.params.area, share: 0.12 }],
+                caveats: vec![Caveat::Viewpoint { area: job.params.area, share: 0.12, px: 6.0 }],
             };
             Ok(Composited { picture: image::open(job.a)?, baked: None, report, map: None, memory: Default::default() })
         }),

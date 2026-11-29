@@ -70,7 +70,7 @@
             replaced_share: 0.48,
             seam_de: 1.2,
             clipped_px: 0,
-            caveats: vec![wsp::Caveat::Viewpoint { area: wsp::Area::Ground, share: 0.3 }],
+            caveats: vec![wsp::Caveat::Viewpoint { area: wsp::Area::Ground, share: 0.3, px: 41.0 }],
         }
     }
 
@@ -648,6 +648,9 @@
         report.grain = None;
         report.haze = None;
         report.caveats = vec![
+            Caveat::Viewpoint { area, share: 0.29, px: 58.8 },
+            Caveat::OtherDetail { area, share: 0.35 },
+            Caveat::NoDetail { area, share: 0.18 },
             Caveat::SkylineEstimated { share: 0.243 },
             Caveat::HazeLeft { area, share: 0.33 },
             Caveat::NoHaze { area },
@@ -661,7 +664,7 @@
             Caveat::LightOneRatio { area, flat: None, best: None },
             Caveat::LightsKeptOut { count: 30 },
         ];
-        let numbers = ["24", "33", "", "2", "", "1", "0.071", "B", "", "0.412", "42", "30"];
+        let numbers = ["59", "35", "18", "24", "33", "", "2", "", "1", "0.071", "B", "", "0.412", "42", "30"];
         let notes = wsr::composite_caveats("B", &report);
         assert_eq!(notes.len(), numbers.len());
         let mut lines: Vec<(String, String)> = Vec::new();

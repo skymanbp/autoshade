@@ -94,8 +94,13 @@ pub enum DisagreeKind {
     /// The content is the same and in place but lit differently (a shadow
     /// that moved, a lamp).
     Light,
-    /// The content itself differs (something came or went).
+    /// The content itself differs (something came or went): measurable,
+    /// but no shift finds it again.
     Content,
+    /// Neither photo has detail above its noise there, so nothing could be
+    /// compared.
+    #[serde(rename = "no_detail")]
+    NoDetail,
 }
 
 /// One kind of disagreement inside one area.

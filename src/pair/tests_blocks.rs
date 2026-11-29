@@ -470,7 +470,8 @@ fn pair_composite_caveats_follow_the_fixture() {
     let parallax = ground_share(&fx, &fx.truth.parallax_a.v);
     let uncovered_truth = ground_share(&fx, &fx.truth.covered_a.iter().map(|&c| if c { 0.0 } else { 1.0 }).collect::<Vec<_>>());
     assert!(rep.caveats.contains(&Caveat::NoTexture { area: Area::Ground }));
-    assert!(rep.caveats.contains(&Caveat::Viewpoint { area: Area::Ground, share: parallax }));
+    assert!(rep.caveats.contains(&Caveat::Viewpoint { area: Area::Ground, share: parallax, px: 6.0 }));
+    assert!(rep.caveats.iter().any(|c| matches!(c, Caveat::OtherDetail { area: Area::Ground, .. })), "the unrelated patch is said as other detail");
     let unc = rep.caveats.iter().find_map(|c| match c { Caveat::Uncovered { area: Area::Ground, share } => Some(*share), _ => None }).expect("an uncovered caveat");
     println!("uncovered: block {unc:.4}, truth {uncovered_truth:.4}");
     assert!(uncovered_truth > 0.005 && (unc - uncovered_truth).abs() < 0.01);

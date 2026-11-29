@@ -8,9 +8,12 @@
 //! alignment's tiers to the number.
 //!
 //! The map is the contract's tile map, one tile per 512 px of a 9568 px
-//! frame (`align::measure::tile_px`), each tile judged at the finest scale
-//! whose noise ceiling is at least 0.5:
+//! frame (`align::measure::tile_px`), each tile judged at the contract's mid
+//! scale (`r4_sheets.py`'s map: `SCALES[1]`), its similarities over its
+//! noise ceiling:
 //!
+//! * **NoDetail** (grey, "too noisy"): the ceiling is under 0.5 — neither
+//!   photo has detail above its noise there, so nothing can be compared;
 //! * **agrees** (the contract's green): normalised zero-shift similarity
 //!   ≥ 0.8 — the content is in place; no kind;
 //! * **Light**: agrees, but its brightness ratio B/A differs from the
@@ -20,19 +23,20 @@
 //!   light match moves the whole area by one gain field, and a step of
 //!   half a stop inside one area is a pattern, not an exposure;
 //! * **Geometry** (amber, "agrees only after a shift"): not in place, but
-//!   the normalised peak ≥ 0.8 inside the search at this scale or at a
-//!   coarser one — the same
-//!   content, elsewhere: a moved viewpoint decorrelates the fine scales
-//!   first;
-//! * **Content** (red, "different picture"): no scale agrees;
-//! * no kind where no scale's ceiling reaches 0.5 (grey, "too noisy") or B
-//!   does not reach.
+//!   the normalised peak ≥ 0.8 inside the search, off its edge — the same
+//!   content found again at a measured shift: parallax;
+//! * **Content** (red, "different picture"): measurable, but no shift in
+//!   the search agrees;
+//! * no kind where B does not reach. A coarser scale is not consulted: a
+//!   blurred picture of a place correlates with almost anything of its
+//!   brightness layout, so its agreement is no evidence of a shift.
 //!
 //! A tile of 512 px marks far more than the disagreeing pixels when only
-//! part of it disagrees, so inside a Geometry or Content tile judged at the
-//! fine scale a pixel keeps the kind only where the local zero-shift
-//! similarity at that scale (a window of an eighth of a tile), over the
-//! tile's ceiling, is under the same 0.8.
+//! part of it disagrees, so inside a Geometry or Content tile whose fine
+//! scale is measurable a pixel keeps the kind only where the local
+//! zero-shift similarity at the fine scale (a window of an eighth of a
+//! tile), over the tile's fine ceiling, is under the same 0.8. A pixel that
+//! any measurable tile covers is never NoDetail.
 //!
 //! **Only what was asked.** The map and the report cover the asked-for
 //! areas ([`Params::areas`]) and the band along their borders (a quarter of
@@ -57,14 +61,17 @@ const MIN_NAMED: f32 = 0.01;
 /// more is lit differently.
 const LIGHT_EV: f64 = 0.5;
 
-/// One tile's verdict: its kind, the scale it was judged at, the shift
-/// there (frame px) and its ceiling.
+/// The scale every tile is judged at: the contract's mid scale.
+const JUDGED: usize = 1;
+
+/// One tile's verdict: its kind, the shift at the judged scale (frame px),
+/// and the fine scale's noise ceiling (0 where it is not measured), which
+/// trims the tile to its disagreeing pixels.
 #[derive(Clone, Copy)]
 struct Verdict {
     kind: Option<DisagreeKind>,
-    scale: usize,
     shift: f64,
-    ceiling: f64,
+    fine_ceiling: f64,
 }
 
 /// The mean of `p` over the `(2r + 1)²` box around each pixel (clamped at
@@ -105,16 +112,17 @@ fn local_ncc(a: &Plane, b: &Plane, r: usize) -> Vec<f32> {
         .collect()
 }
 
-/// Each tile's verdict against the pair's exposure `ev`.
+/// Each tile's verdict against the pair's exposure `ev` (module docs).
 fn verdicts(maps: &Maps, ev: f64, px: f64) -> Vec<Verdict> {
     // `px` is A's full-resolution px per working px: the shift is reported in
     // the module's units.
     (0..maps.rows * maps.cols)
         .map(|i| {
-            let usable: Vec<usize> = (0..3).filter(|&s| maps.sims[s][i].is_some_and(|m| m.ceiling >= 0.5)).collect();
-            let Some(&s0) = usable.first() else { return Verdict { kind: None, scale: 0, shift: f64::NAN, ceiling: 0.0 } };
-            let m = maps.sims[s0][i].expect("a usable scale has numbers");
-            let mut shift = m.shift() * px;
+            let fine_ceiling = maps.sims[0][i].map_or(0.0, |m| m.ceiling);
+            let Some(m) = maps.sims[JUDGED][i] else { return Verdict { kind: None, shift: f64::NAN, fine_ceiling } };
+            if m.ceiling < 0.5 {
+                return Verdict { kind: Some(DisagreeKind::NoDetail), shift: f64::NAN, fine_ceiling };
+            }
             // In place: the zero-shift similarity already agrees. A peak a
             // little higher a few px over is the flat NCC surface of a tile
             // with little texture, not a move (amber is "agrees ONLY after a
@@ -122,16 +130,12 @@ fn verdicts(maps: &Maps, ev: f64, px: f64) -> Vec<Verdict> {
             let kind = if m.norm_zero() >= 0.8 {
                 let ratio = (maps.mean_b[i] / maps.mean_a[i]).log2();
                 (ratio.is_finite() && (ratio - ev).abs() > LIGHT_EV).then_some(DisagreeKind::Light)
-            } else if let Some(at) = usable.iter().rev().find_map(|&s| maps.sims[s][i].filter(|m| m.norm_peak() >= 0.8 && !m.edge)) {
-                // The shift at the coarsest scale where the content is found
-                // again: a finer scale's search may not reach that far, and a
-                // periodic texture aliases a long shift there to a short one.
-                shift = at.shift() * px;
+            } else if m.norm_peak() >= 0.8 && !m.edge {
                 Some(DisagreeKind::Geometry)
             } else {
                 Some(DisagreeKind::Content)
             };
-            Verdict { kind, scale: s0, shift, ceiling: m.ceiling }
+            Verdict { kind, shift: m.shift() * px, fine_ceiling }
         })
         .collect()
 }
@@ -171,16 +175,13 @@ pub fn check(pair: &PairFrames, aligned: &Aligned, masks: &Masks, params: &Param
     };
     let any_asked = (0..maps.rows * maps.cols).any(tile_asked);
 
-    // The pair's exposure: over the tiles that agree at their finest usable
-    // scale, B's linear light over A's; over every measured tile when none
-    // agrees. Only tiles in the asked region count, when any is.
+    // The pair's exposure: over the tiles that agree at the judged scale,
+    // B's linear light over A's; over every measured tile when none agrees.
+    // Only tiles in the asked region count, when any is.
     let pick = |agreeing: bool| -> (f64, f64) {
         (0..maps.rows * maps.cols)
             .filter(|&i| !any_asked || tile_asked(i))
-            .filter(|&i| {
-                let first = (0..3).find_map(|s| maps.sims[s][i].filter(|m| m.ceiling >= 0.5));
-                first.is_some_and(|m| !agreeing || m.norm_zero() >= 0.8)
-            })
+            .filter(|&i| maps.sims[JUDGED][i].filter(|m| m.ceiling >= 0.5).is_some_and(|m| !agreeing || m.norm_zero() >= 0.8))
             .filter(|&i| maps.mean_a[i].is_finite() && maps.mean_b[i].is_finite())
             .fold((0.0, 0.0), |(sa, sb), i| (sa + maps.mean_a[i], sb + maps.mean_b[i]))
     };
@@ -202,11 +203,13 @@ pub fn check(pair: &PairFrames, aligned: &Aligned, masks: &Masks, params: &Param
     let local = local_ncc(&bandpass(&wa.lum, s1, s2), &bandpass(&bf, s1, s2), (maps.tile / 8).max(2));
     // Where tiles overlap, the most specific finding wins: content found
     // elsewhere (Geometry) over a tile that is only part different (Content,
-    // the mixed tiles along a patch's edge), either over a lighting change.
+    // the mixed tiles along a patch's edge), either over a lighting change,
+    // and any measurement over none.
     let rank = |k: DisagreeKind| match k {
         DisagreeKind::Geometry => 3,
         DisagreeKind::Content => 2,
         DisagreeKind::Light => 1,
+        DisagreeKind::NoDetail => 0,
     };
     let span = |v: usize, n: usize| -> std::ops::RangeInclusive<usize> {
         let hi = (v / maps.step).min(n.saturating_sub(1));
@@ -221,6 +224,7 @@ pub fn check(pair: &PairFrames, aligned: &Aligned, masks: &Masks, params: &Param
             }
             let (x, y) = (k % w, k / w);
             let mut best: Option<(DisagreeKind, f64)> = None;
+            let mut measured = false;
             for r in span(y, maps.rows) {
                 for c in span(x, maps.cols) {
                     let (ox, oy) = maps.origin(r * maps.cols + c);
@@ -228,10 +232,12 @@ pub fn check(pair: &PairFrames, aligned: &Aligned, masks: &Masks, params: &Param
                         continue;
                     }
                     let v = verdict[r * maps.cols + c];
+                    if maps.sims[JUDGED][r * maps.cols + c].is_some_and(|m| m.ceiling >= 0.5) {
+                        measured = true;
+                    }
                     let Some(kind) = v.kind else { continue };
                     let keep = match kind {
-                        DisagreeKind::Light => true,
-                        _ if v.scale == 0 => (local[k] as f64) / v.ceiling.max(1e-6) < 0.8,
+                        DisagreeKind::Geometry | DisagreeKind::Content if v.fine_ceiling >= 0.5 => (local[k] as f64) / v.fine_ceiling < 0.8,
                         _ => true,
                     };
                     if keep && best.is_none_or(|(b, _)| rank(kind) > rank(b)) {
@@ -239,7 +245,7 @@ pub fn check(pair: &PairFrames, aligned: &Aligned, masks: &Masks, params: &Param
                     }
                 }
             }
-            best
+            best.filter(|(kind, _)| !(measured && *kind == DisagreeKind::NoDetail))
         })
         .collect();
 
@@ -250,7 +256,7 @@ pub fn check(pair: &PairFrames, aligned: &Aligned, masks: &Masks, params: &Param
         if total <= 0.0 {
             continue;
         }
-        for kind in [DisagreeKind::Geometry, DisagreeKind::Light, DisagreeKind::Content] {
+        for kind in [DisagreeKind::Geometry, DisagreeKind::Light, DisagreeKind::Content, DisagreeKind::NoDetail] {
             let (mut wsum, mut shifts) = (0.0f64, Vec::new());
             for (k, hit) in work_map.iter().enumerate() {
                 if let Some((kk, s)) = hit
@@ -265,7 +271,7 @@ pub fn check(pair: &PairFrames, aligned: &Aligned, masks: &Masks, params: &Param
             }
             let share = (wsum / total) as f32;
             if share >= MIN_NAMED {
-                let px = if kind == DisagreeKind::Content { f32::NAN } else { median(&shifts) as f32 };
+                let px = if matches!(kind, DisagreeKind::Content | DisagreeKind::NoDetail) { f32::NAN } else { median(&shifts) as f32 };
                 disagree.push(Disagreement { area: m.area, kind, share, px });
             }
         }
