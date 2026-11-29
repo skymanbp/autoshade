@@ -1,6 +1,6 @@
-//! The dehaze's two measurements against a known answer: the ground plane's
-//! fit on a pair hazed by a known plane, and the colour line of a face
-//! shaded but not hazed.
+//! The dehaze against a known answer: the ground plane's fit on a pair hazed
+//! by a known plane, the colour line of a face shaded but not hazed, and
+//! the cells of A's sky that B's ground is placed over.
 
 use super::dehaze::{colour_line, estimate};
 use super::fixtures::{generate, Similarity, Spec};
@@ -61,10 +61,43 @@ fn pair_the_ground_plane_fit_lands_on_the_true_plane() {
     };
     for (name, guide) in [("true", sky), ("grown", grown)] {
         let masks = Masks { w, h, sky: Some(guide), subject: None, region: None };
-        let (_, detail, _) = estimate(&fx.pair.a, &fx.pair.b, &ok, &masks, &placed);
+        let (_, detail, _) = estimate(&fx.pair.a, &fx.pair.b, &ok, &masks, &placed, true);
         let p = detail.plane.unwrap_or_else(|| panic!("{name}: no plane fitted: {:?}", detail.outcome));
         eprintln!("{name}: c {:.1} (true {c:.1}), y0 {:.1} (true {y0:.1}), delta {:.3}, rms {:.4}, rows {}, horizon {:?}, {:?}", p.c_px, p.y0, p.delta, p.rms, p.rows, detail.horizon_row, detail.outcome);
         assert!(((p.c_px as f64) / c - 1.0).abs() <= 0.15, "{name}: c {} against {c}", p.c_px);
         assert!((p.y0 as f64 - y0).abs() <= 12.0, "{name}: y0 {} against {y0}", p.y0);
     }
+}
+
+/// B's ground placed 24 px up over A's sky (as the far-plain rule places
+/// it below the night's dim horizon): on a ground cut those cells take the
+/// ground's haze; with the same placement read as no ground cut (B's sky
+/// placed too) they stay sky cells and keep theirs. Catches: B's hazy
+/// ground left in cells A's light reads as sky, which the light match's
+/// colour gains then turned red (the night pair's left far plain, c5).
+#[test]
+fn pair_a_cell_of_a_sky_under_b_ground_takes_the_ground_haze() {
+    let spec = Spec { size_a: (1440, 960), size_b: (1440, 960), transform: Similarity { scale: 1.0, rotation_deg: 0.0, shift: [0.0, 0.0] }, t_top: 0.5, ..Spec::default() };
+    let fx = generate(&spec);
+    let (w, h) = (fx.pair.a.w, fx.pair.a.h);
+    let sky = fx.truth.sky_a.clone();
+    let ground: Vec<bool> = sky.v.iter().map(|&s| s < 0.5).collect();
+    let to_ground = super::align::img::distance(&ground, w, h);
+    let placed: Vec<f32> = (0..w * h).map(|k| if to_ground[k] <= 24.0 { 1.0 } else { 0.0 }).collect();
+    let masks = Masks { w, h, sky: Some(sky.clone()), subject: None, region: None };
+    let ok = vec![true; w * h];
+    // Band cells: 8–16 px above A's skyline in columns whose skyline lies
+    // well below the horizon (the valleys), away from any butte.
+    let first: Vec<usize> = (0..w).map(|x| (0..h).find(|&y| ground[y * w + x]).unwrap_or(h)).collect();
+    let mut sorted = first.clone();
+    sorted.sort_unstable();
+    let hz = sorted[w / 2];
+    let band: Vec<(usize, usize)> = (0..w).filter(|&x| first[x] > hz + 40 && first[x] < h - 40).map(|x| (x, first[x] - 12)).collect();
+    assert!(band.len() > 50, "valley columns: {}", band.len());
+    let mean_at = |field: &Option<super::dehaze::HazeField>| field.as_ref().map_or(0.0, |f| band.iter().map(|&(x, y)| f.at(x, y)).sum::<f32>() / band.len() as f32);
+    let (cut, _, _) = estimate(&fx.pair.a, &fx.pair.b, &ok, &masks, &placed, true);
+    let (not_cut, _, _) = estimate(&fx.pair.a, &fx.pair.b, &ok, &masks, &placed, false);
+    let (with, without) = (mean_at(&cut), mean_at(&not_cut));
+    eprintln!("haze taken in the band: ground cut {with:.3}, not a cut {without:.3}");
+    assert!(with > 0.05 && without < 0.01, "ground cut {with}, not a cut {without}");
 }

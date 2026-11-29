@@ -38,8 +38,13 @@
 //! minimum (0.545 on a face the script leaves at 0).
 //!
 //! Departures: A's sky stands in for B's silhouette (the block cuts nothing
-//! on B), and no haze is removed from sky cells (A's sky share ≥ 0.5), whose
-//! plane value above the horizon would be the whole airlight.
+//! on B), and no haze is removed from sky cells — half or more of the cell
+//! A's sky with B's ground (a ground cut's placement) not placed over it —
+//! whose plane value above the horizon would be the whole airlight. A cell
+//! B's ground is placed over takes the ground's haze wherever A's own sky
+//! line runs: on the night pair's left far plain cells A's light reads as
+//! sky carry B's placed ground, and left with their haze the light match's
+//! colour gains turned them red.
 
 use super::types::{Component, HazeDetail, HazeOutcome, PlaneFit};
 use super::grain::noise_model;
@@ -172,9 +177,11 @@ pub(super) fn colour_line(cells: &[[f32; 3]], air: &[[f32; 3]], hmax: f64) -> (b
 
 /// Estimate B's haze from `b` (B on A's frame, LINEAR conversion inside),
 /// valid where `b_ok`, against A's sky read from A (`a`) with the sky in
-/// `masks` as its guide (module docs), the removal weighted over `placed`.
-/// `None` field when nothing is removed.
-pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, placed: &[f32]) -> (Option<HazeField>, HazeDetail, [f32; 3]) {
+/// `masks` as its guide (module docs), the removal weighted over `placed`;
+/// `ground_cut` when `placed` is a ground cut's (B's ground placed), so that a
+/// cell of A's sky B's ground is placed over is no sky cell. `None` field
+/// when nothing is removed.
+pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, placed: &[f32], ground_cut: bool) -> (Option<HazeField>, HazeDetail, [f32; 3]) {
     let (w, h) = (b.w, b.h);
     let Some(guide) = masks.sky.as_ref() else { return (None, HazeDetail::none(HazeOutcome::NoSky), [0.0; 3]) };
     let sky_px = super::silhouette::silhouette(a, &guide.v);
@@ -237,7 +244,10 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
     });
     let airlight: Vec<[f32; 3]> = (0..w).map(|x| [col[0][x], col[1][x], col[2][x]]).collect();
 
-    // 2. Cells: B's mean, P5 and A's sky share over B's valid ground pixels.
+    // 2. Cells: B's mean over B's valid ground pixels, its P5 over all of
+    // B's valid pixels (the script's noise floor reads the whole cell), and
+    // the share of the cell that is A's sky with B's ground not placed over
+    // it.
     let (cw, ch) = (w.div_ceil(CELL), h.div_ceil(CELL));
     let nc = cw * ch;
     let mut cnt = vec![0usize; nc];
@@ -251,20 +261,27 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
         for i in 0..cw {
             let q = j * cw + i;
             let mut px: [Vec<f32>; 3] = Default::default();
+            let mut all: [Vec<f32>; 3] = Default::default();
             let mut s = 0.0;
             for y in j * CELL..((j + 1) * CELL).min(h) {
                 let x0 = i * CELL;
                 for (dx, al) in airlight[x0..((i + 1) * CELL).min(w)].iter().enumerate() {
                     let k = y * w + x0 + dx;
                     area[q] += 1;
-                    s += sky_px[k] as u8 as f32;
+                    s += (sky_px[k] && !(ground_cut && placed[k] >= 0.5)) as u8 as f32;
                     wplaced[q] += placed[k];
                     for (acc, v) in a_cell[q].iter_mut().zip(al) {
                         *acc += v;
                     }
-                    if b_ok[k] && !is_sky(k) && !rim[k] {
-                        for (list, v) in px.iter_mut().zip(lin(b.px[k])) {
+                    if b_ok[k] {
+                        let z = lin(b.px[k]);
+                        for (list, v) in all.iter_mut().zip(z) {
                             list.push(v);
+                        }
+                        if !is_sky(k) && !rim[k] {
+                            for (list, v) in px.iter_mut().zip(z) {
+                                list.push(v);
+                            }
                         }
                     }
                 }
@@ -275,7 +292,11 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
             if cnt[q] > 0 {
                 for c in 0..3 {
                     mean[q][c] = px[c].iter().sum::<f32>() / cnt[q] as f32;
-                    p5[q][c] = quantile(&mut px[c], 0.05);
+                }
+            }
+            if !all[0].is_empty() {
+                for c in 0..3 {
+                    p5[q][c] = quantile(&mut all[c], 0.05);
                 }
             }
         }
@@ -374,7 +395,8 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
     detail.limited = vec![false; nc];
     let (mut lim_n, mut ok_n, mut left) = (0usize, 0usize, Vec::new());
     for q in 0..nc {
-        if cnt[q] == 0 {
+        // Every cell with a pixel of B takes the floor, as the script's does.
+        if p5[q][0].is_nan() {
             continue;
         }
         let floor = (0..3).map(|c| (p5[q][c] - K_FLOOR * noise.sigma(c, p5[q][c])) / a_cell[q][c].max(1e-12)).fold(f32::INFINITY, f32::min).clamp(0.0, 1.0);
@@ -467,7 +489,7 @@ pub(super) fn report(params: &Params, field: Option<&HazeField>, airlight: [f32;
 /// [`dehaze`] with what it measured and left, on `work` in place, B read
 /// from `b` where `b_ok`, mixed over `outside`.
 pub(super) fn dehaze_in(b: &Frame, b_ok: &[bool], outside: &Outside<'_>, work: &mut Work, masks: &Masks, params: &Params, removal: Removal) -> (HazeReport, Option<HazeField>) {
-    let (field, detail, airlight) = estimate(outside.a, b, b_ok, masks, &work.placed.v);
+    let (field, detail, airlight) = estimate(outside.a, b, b_ok, masks, &work.placed.v, params.area == super::types::Area::Ground);
     if let Some(f) = &field {
         remove(work, outside, f, removal);
     }
