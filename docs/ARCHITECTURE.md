@@ -1776,7 +1776,12 @@ runs the `claude` CLI with `--input-format stream-json --output-format
 stream-json --verbose` and the pictures as base64 image blocks on stdin, a
 strict schema as `--json-schema`, the answer read from the final `result`
 event's `structured_output` (else `result`) — `advisor/claude_vision.rs`,
-with the verifier's isolation flags and run mechanics. A call with a standing
+with the verifier's isolation flags and run mechanics. Through a `.cmd` / `.bat`
+shim the schema never rides the command line: it goes into the system-prompt
+file after the system text, under a one-line reply rule, without
+`--json-schema`, and the strict parser is the gate; a direct launch keeps it on
+argv while the line's upper bound stays under 32,767 characters
+(`claude_vision::schema_route`). A call with a standing
 SYSTEM text (`VisionRequest::system`: the AI edit's role and rules,
 `advisor::edits_words::system_text`) sends it on every path as the same text
 — the Responses `instructions`, a Chat system message, the CLI's

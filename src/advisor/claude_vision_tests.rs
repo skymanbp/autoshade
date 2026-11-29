@@ -148,8 +148,87 @@ fn a_structured_run_answers_the_result_events_structured_output() {
     assert!(stdin.contains(&jpeg_b64()) && stdin.contains(&png_b64()), "the frames go on stdin");
     assert!(stdin.find(&jpeg_b64()) < stdin.find(&png_b64()), "IMAGE 1 first");
     let argv = std::fs::read_to_string(dir.join("argv.txt")).unwrap();
-    assert!(argv.contains("--json-schema") && argv.contains("properties"), "{argv}");
+    // The stand-in is a `.bat` on Windows, a shim: its schema goes by the
+    // system file (pinned in `a_shim_never_gets_the_schema_on_its_command_line`);
+    // a direct launch keeps it on argv (the exact argv is pinned in
+    // `the_vision_child_is_the_isolated_verifier_child_with_stream_json_io`).
+    match p.schema_route_for(&two_frames(true), None) {
+        SchemaRoute::Argv => assert!(argv.contains("--json-schema") && argv.contains("properties"), "{argv}"),
+        SchemaRoute::File => assert!(!argv.contains("--json-schema"), "{argv}"),
+    }
     assert!(!argv.contains(&jpeg_b64()), "no picture on argv: {argv}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The schema's route, one rule: a shim never takes the schema on its
+/// command line, whatever its length; a direct launch keeps it there while
+/// the line's upper bound is under 32,767, and takes the file above it; the
+/// bound is `Σ (2·len + 3)` over the program and the arguments.
+///
+/// MUTATION: let a short shim line keep the schema, compare with `<=`, or
+/// count each argument once — one of the rows goes red.
+#[test]
+fn the_schema_route_is_one_rule() {
+    assert_eq!(line_bound(10, &[16_369, 0]), 32_767);
+    assert_eq!(line_bound(4, &[1, 2]), 11 + 5 + 7);
+    for (launch, args, want) in [
+        (Launch::Shim, vec![10, 20], SchemaRoute::File),
+        (Launch::Direct, vec![10, 20], SchemaRoute::Argv),
+        (Launch::Direct, vec![16_368, 0], SchemaRoute::Argv),
+        (Launch::Direct, vec![16_369, 0], SchemaRoute::File),
+        (Launch::Direct, vec![40_000], SchemaRoute::File),
+    ] {
+        assert_eq!(schema_route(launch, 10, &args), want, "{launch:?} {args:?} (bound {})", line_bound(10, &args));
+    }
+    assert_eq!(Launch::of("claude"), Launch::Direct);
+    assert_eq!(Launch::of("C:/tools/claude.exe"), Launch::Direct);
+    let shim = if cfg!(windows) { Launch::Shim } else { Launch::Direct };
+    assert_eq!((Launch::of("C:/npm/claude.cmd"), Launch::of("D:/x/claude.BAT")), (shim, shim));
+    // This machine's kind of install: an `.exe` keeps every schema the
+    // analysis role sends on argv, as before the rule.
+    let p = provider("C:/tools/claude.exe", Some("high"));
+    assert_eq!(p.schema_route_for(&two_frames(true), Some("high")), SchemaRoute::Argv);
+}
+
+/// Through a `.bat` stand-in (a shim, run by `cmd.exe`): no `--json-schema`
+/// among its arguments, and the system file holds the system text, then the
+/// reply rule and the schema; the answer is the result event's text, which
+/// the caller's strict parser reads.
+///
+/// MUTATION: put the schema back on argv for a shim, or write the file
+/// without the schema — this goes red.
+#[cfg(windows)]
+#[test]
+fn a_shim_never_gets_the_schema_on_its_command_line() {
+    let dir = crate::test_dir("claude-vision-shim");
+    let out_file = dir.join("out.jsonl");
+    std::fs::write(&out_file, "{\"type\":\"result\",\"is_error\":false,\"result\":\"{\\\"a\\\":7}\"}\n").unwrap();
+    let (argv, sys) = (dir.join("argv.txt"), dir.join("sys.txt"));
+    let bin = crate::write_stand_in(
+        &dir,
+        "claude",
+        &format!(
+            "@echo off\r\necho %* > \"{argv}\"\r\n:next\r\nif \"%~1\"==\"--system-prompt-file\" copy /y \"%~2\" \"{sys}\" > nul\r\nif \"%~1%~2\"==\"\" goto done\r\nshift\r\ngoto next\r\n:done\r\nfindstr \"^\" > nul\r\ntype \"{out}\"\r\nexit /b 0\r\n",
+            argv = argv.display(),
+            sys = sys.display(),
+            out = out_file.display(),
+        ),
+        "",
+    );
+    let p = provider(&bin, None);
+    let mut req = two_frames(true);
+    req.system = Some("THE STANDING TEXT".into());
+    assert_eq!(p.schema_route_for(&req, None), SchemaRoute::File);
+    let text = p.vision(&req, 30, None).expect("the stand-in answers");
+    assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), json!({ "a": 7 }));
+    let args = std::fs::read_to_string(&argv).unwrap();
+    assert!(!args.contains("--json-schema") && args.contains("--system-prompt-file"), "{args}");
+    let schema = req.schema.as_ref().unwrap().1.to_string();
+    assert_eq!(std::fs::read_to_string(&sys).unwrap(), format!("THE STANDING TEXT\n\n{SCHEMA_RULE}\n{schema}"));
+    // No system text: the file holds the rule and the schema alone.
+    req.system = None;
+    assert_eq!(ClaudeProvider::system_text(&req, SchemaRoute::File).unwrap(), format!("{SCHEMA_RULE}\n{schema}"));
+    assert_eq!(ClaudeProvider::system_text(&req, SchemaRoute::Argv), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
