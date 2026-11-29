@@ -184,7 +184,7 @@ fn pair_the_far_plain_contour_never_stands_above_a_step() {
     let lum = |a: f32| [a; 3].map(|v| super::pixel::enc([v; 3])[0]);
     let noise = |k: usize| 1.0 + 0.004 * ((k.wrapping_mul(2_654_435_761) % 1000) as f32 / 1000.0 - 0.5);
     let a_row = |x: usize| (200.0 + 4.0 * (x as f32 * std::f32::consts::TAU / 2400.0).sin()).round() as usize;
-    let two = |x: usize| (x / 300) % 2 == 0;
+    let two = |x: usize| (x / 300).is_multiple_of(2);
     let a_px: Vec<[f32; 3]> = (0..w * h).map(|k| lum(if k / w < a_row(k % w) { 0.30 } else { 0.04 } * noise(k))).collect();
     let b_px: Vec<[f32; 3]> = (0..w * h)
         .map(|k| {
