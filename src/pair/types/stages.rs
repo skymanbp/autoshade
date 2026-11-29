@@ -98,9 +98,6 @@ pub enum Caveat {
     HazeLeft { area: Area, share: f32 },
     /// The dehaze found no haze over the area, so it removed none.
     NoHaze { area: Area },
-    /// The dehaze measured no haze on `faces` steep faces above the horizon
-    /// (no clear colour-line minimum), so it removed none there.
-    FacesKeptHaze { faces: usize },
     /// The dehaze did not run, and why (a [`HazeOutcome`] other than
     /// `Removed` and `NoHaze`).
     HazeNotRun { area: Area, why: HazeOutcome },
@@ -214,19 +211,19 @@ pub struct PlaneFit {
     pub rows: usize,
 }
 
-/// One rock component above the horizon and its colour line.
+/// One object standing nearer than the ground plane (the dehaze's step 3),
+/// of 20 cells or more.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Component {
     /// Its column and row span, A px.
     pub x: [usize; 2],
     pub y: [usize; 2],
     pub cells: usize,
-    /// The haze removed on it (0 when the minimum is not clear).
-    pub h_b: f32,
-    pub clear: bool,
-    pub resid_at_0: f32,
-    pub resid_at_min: f32,
-    pub h_at_min: f32,
+    /// The row its columns reach the plane at, A px (the median of its
+    /// feet's cell centres).
+    pub foot: f32,
+    /// Its one haze: the plane's at `foot`.
+    pub h: f32,
 }
 
 /// What the dehaze measured, removed and left.

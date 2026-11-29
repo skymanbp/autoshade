@@ -116,11 +116,6 @@ fn caveats(area: Area, align: &AlignReport, check: &CheckReport, uncovered: f32,
             HazeOutcome::NoHaze => out.push(Caveat::NoHaze { area }),
             why => out.push(Caveat::HazeNotRun { area, why }),
         }
-        // A face whose colour line was measured but showed no clear minimum.
-        let faces = d.components.iter().filter(|c| !c.clear && c.resid_at_0.is_finite()).count();
-        if faces > 0 {
-            out.push(Caveat::FacesKeptHaze { faces });
-        }
     }
     if let Some(l) = light {
         let d = &l.detail;

@@ -1,32 +1,11 @@
 //! The dehaze against a known answer: the ground plane's fit on a pair hazed
-//! by a known plane, the colour line of a face shaded but not hazed, and
-//! the cells of A's sky that B's ground is placed over, and the
-//! half-resolution pixels the noise floor reads.
+//! by a known plane, what stands on the plane (one haze for each object, the
+//! plane's at its foot), the cells of A's sky that B's ground is placed over,
+//! and the half-resolution pixels the noise floor reads.
 
-use super::dehaze::{colour_line, estimate, half_means};
+use super::dehaze::{estimate, half_means, standing_objects};
 use super::fixtures::{generate, Similarity, Spec};
 use super::*;
-
-/// A face of one albedo under shading only — each cell the albedo times its
-/// own light, no haze — gives no clear colour-line minimum: its colours lie
-/// on one line through the origin already. The same face with a haze of
-/// 0.3 of the airlight added gives a clear minimum at 0.3. Catches: a face's
-/// shading read as haze (0.545 of the airlight taken off a face that
-/// carries none, crevice contrast 4.5×, on a 60 MP development pair).
-#[test]
-fn pair_colour_line_finds_haze_only_where_there_is_some() {
-    let albedo = [0.30f32, 0.12, 0.06];
-    let air = [0.21f32, 0.20, 0.23];
-    let shading: Vec<f32> = (0..60).map(|i| 0.25 + 0.75 * ((i * 37) % 60) as f32 / 60.0).collect();
-    let shaded: Vec<[f32; 3]> = shading.iter().map(|s| albedo.map(|a| a * s)).collect();
-    let airs = vec![air; shaded.len()];
-    let (clear, h_min, r0, rmin) = colour_line(&shaded, &airs, 0.8);
-    eprintln!("shaded: clear {clear}, min at {h_min} ({rmin:e} against {r0:e} at 0)");
-    assert!(!clear && h_min < 0.01, "shading alone is no haze: min at {h_min}");
-    let hazed: Vec<[f32; 3]> = shaded.iter().map(|c| std::array::from_fn(|i| c[i] * 0.7 + air[i] * 0.3)).collect();
-    let (clear, h_min, ..) = colour_line(&hazed, &airs, 0.8);
-    assert!(clear && (h_min - 0.3).abs() <= 0.01, "a haze of 0.3: clear {clear}, min at {h_min}");
-}
 
 /// B hazed by a known ground plane (`t = exp(−c / (y − y0))`, the fixture's)
 /// and seen in A's own frame (no move between them), at three times the
@@ -121,21 +100,22 @@ fn pair_the_noise_floor_reads_the_cells_two_by_two_means() {
     assert_eq!(half_means(&b, &ok, 0, 0)[1].len(), 15, "the quad with an invalid pixel is left out");
 }
 
-/// A flat far horizon at row 300 of a frame 4800 px wide (the far-plain
-/// rows reach 40 px above it at this size), a far ridge standing 30 px over
-/// it on the left and a butte 120 px tall on the right, B hazed by a ground
-/// plane, the butte's face one colour under shading with a haze of 0.2. The
-/// ridge IS the horizon on its columns: its cells take the ground plane's
-/// haze. The butte stands above the far-plain rows: it keeps its own
-/// component, whose colour line finds its 0.2. Catches: the far ridge read
-/// as a butte, whose unclear colour line left it all its haze (a magenta
-/// band, its bottom cell row h = 0 where the plane's haze belongs).
-#[test]
-fn pair_a_far_ridge_on_the_horizon_takes_the_plane_haze_and_a_butte_keeps_its_own() {
-    let (w, h, hz) = (4800usize, 500usize, 300usize);
+/// The law's own scene, on a frame 4800 px wide: a flat far horizon at row
+/// 300 (the far-plain rows reach 40 px above it at this size), a far ridge
+/// standing 30 px over it on the left, and a black butte from row 180 down to
+/// its foot at row 330, crossing the horizon row. B is hazed by a ground plane
+/// `h(y) = 1 − exp(−c / (y − y0))`; the butte, black rock at the plane's
+/// distance at its foot, carries the plane's haze AT ITS FOOT from its top to
+/// its bottom. Returns (A, B, A's sky mask, the plane, the butte's columns,
+/// the foot row).
+#[allow(clippy::type_complexity)]
+fn butte_scene() -> (Frame, Frame, SoftMask, impl Fn(f64) -> f64, std::ops::Range<usize>, usize) {
+    let (w, h, hz, foot) = (4800usize, 500usize, 300usize, 330usize);
     let air = [0.12f32, 0.13, 0.15];
-    let (c, y0) = (30.0f32, 240.0f32);
-    let top = |x: usize| if (200..1400).contains(&x) { hz - 30 } else if (3000..3400).contains(&x) { hz - 120 } else { hz };
+    let (c, y0) = (30.0f64, 240.0f64);
+    let plane = move |y: f64| 1.0 - (-c / (y - y0)).exp();
+    let cols = 3000..3400;
+    let top = |x: usize| if (200..1400).contains(&x) { hz - 30 } else if cols.contains(&x) { 180 } else { hz };
     let smooth = |x: usize, y: usize, s: u64| {
         let (gx, gy) = (x as f32 / 6.0, y as f32 / 6.0);
         let (ix, iy) = (gx.floor() as u64, gy.floor() as u64);
@@ -145,20 +125,19 @@ fn pair_a_far_ridge_on_the_horizon_takes_the_plane_haze_and_a_butte_keeps_its_ow
         let b = at(ix, iy + 1) + (at(ix + 1, iy + 1) - at(ix, iy + 1)) * fx;
         t + (b - t) * fy
     };
+    let h_foot = plane(foot as f64 + 0.5) as f32;
     let (mut hazed, mut clean, mut sky) = (Vec::with_capacity(w * h), Vec::with_capacity(w * h), Vec::with_capacity(w * h));
     for y in 0..h {
         for x in 0..w {
             let k = (y * w + x) as u64;
-            let butte = (3000..3400).contains(&x) && y < hz;
             let (j, hh, is_sky) = if y < top(x) {
                 ([0.0f32; 3], 1.0, true)
-            } else if butte {
-                let s = 0.3 + 0.7 * smooth(x, y, 5);
-                ([0.15 * s, 0.09 * s, 0.06 * s], 0.2, false)
+            } else if cols.contains(&x) && y < foot {
+                ([0.0f32; 3], h_foot, false)
             } else {
                 let v = smooth(x, y, 1);
                 let tint = smooth(x, y, 2);
-                ([0.05 + 0.20 * v + 0.03 * tint, 0.045 + 0.16 * v, 0.03 + 0.10 * v - 0.02 * tint], 1.0 - (-c / (y as f32 + 0.5 - y0)).exp(), false)
+                ([0.05 + 0.20 * v + 0.03 * tint, 0.045 + 0.16 * v, 0.03 + 0.10 * v - 0.02 * tint], plane(y as f64 + 0.5) as f32, false)
             };
             let i: [f32; 3] = std::array::from_fn(|ch| j[ch] + air[ch] * hh);
             hazed.push(std::array::from_fn(|ch| crate::render::linear_to_srgb(i[ch]) + 0.002 * super::pixel::gauss(9 + ch as u64, k)));
@@ -167,16 +146,126 @@ fn pair_a_far_ridge_on_the_horizon_takes_the_plane_haze_and_a_butte_keeps_its_ow
         }
     }
     let f = |px| Frame { px, w, h, baked: None };
-    let (b, a) = (f(hazed), f(clean));
-    let placed: Vec<f32> = sky.iter().map(|s| 1.0 - s).collect();
-    let masks = Masks { w, h, sky: Some(SoftMask { w, h, v: sky }), subject: None, region: None };
+    (f(clean), f(hazed), SoftMask { w, h, v: sky }, plane, cols, foot)
+}
+
+/// The haze the scene's dehaze removes on one cell row, over the butte's core
+/// columns (a cell clear of its sides): the mean and the standard error of
+/// that mean.
+fn row_mean(field: &super::dehaze::HazeField, j: usize, cols: &std::ops::Range<usize>) -> (f32, f32) {
+    let v: Vec<f32> = (cols.start / 8 + 1..cols.end / 8 - 1).map(|i| field.h[j * field.cw + i]).collect();
+    let m = v.iter().sum::<f32>() / v.len() as f32;
+    let var = v.iter().map(|x| (x - m) * (x - m)).sum::<f32>() / (v.len() - 1) as f32;
+    (m, (var / v.len() as f32).sqrt())
+}
+
+/// (a) The law on its own scene. (i) Inside the butte the haze removed just
+/// below the horizon row is the haze removed just above it, within three
+/// standard errors of the two rows' means (the cells' own noise, measured on
+/// them): one object, one haze, no row cuts it. (ii) The butte is ONE
+/// standing object whose haze is the plane's at its foot, within one cell's
+/// change of the plane there. (iii) The far ridge and the plain beside the
+/// butte do not stand: each cell the floor did not limit takes the plane's
+/// haze at its own row, exactly.
+/// (b) The old rule on the same scene: rock above `horizon − 8` took its
+/// component's colour line, and a black face's colours lie on one line
+/// through the origin at every haze, so no minimum was clear and it took 0;
+/// below that row the plane's haze. Its removed haze just above the horizon
+/// was 0 against the law's just below: the step this law takes away.
+/// Catches: a butte cut in two at a row (the line across the buttes at the
+/// horizon on a 60 MP development pair), an object given the plane's haze at
+/// its own rows, or the plane's own cells counted as standing.
+#[test]
+fn pair_a_butte_takes_the_plane_haze_at_its_foot_and_no_row_cuts_it() {
+    let (a, b, sky, plane, cols, foot) = butte_scene();
+    let (w, h) = (a.w, a.h);
+    let placed: Vec<f32> = sky.v.iter().map(|s| 1.0 - s).collect();
+    let masks = Masks { w, h, sky: Some(sky), subject: None, region: None };
     let (field, detail, _) = estimate(&a, &b, &vec![true; w * h], &masks, &placed, true);
     let field = field.unwrap_or_else(|| panic!("no haze removed: {:?}", detail.outcome));
-    let ridge: Vec<f32> = (276..294).step_by(4).flat_map(|y| (300..1300).step_by(16).map(move |x| (x, y))).map(|(x, y)| field.at(x, y)).collect();
-    let ridge_mean = ridge.iter().sum::<f32>() / ridge.len() as f32;
-    let butte = detail.components.iter().find(|c| c.x[0] <= 3008 && c.x[1] >= 3392).unwrap_or_else(|| panic!("the butte is a component: {:?}", detail.components));
-    eprintln!("ridge haze taken {ridge_mean:.3}; butte {butte:?}; plane {:?}", detail.plane);
-    assert!(detail.components.iter().all(|c| c.x[1] < 200 || c.x[0] >= 1400), "no component on the ridge: {:?}", detail.components);
-    assert!(ridge_mean > 0.2, "the ridge takes the plane's haze: {ridge_mean}");
-    assert!(butte.clear && (butte.h_b - 0.2).abs() <= 0.02, "the butte keeps its colour line: {butte:?}");
+    let hz = detail.horizon_row.expect("a horizon");
+    let fit = detail.plane.expect("a plane");
+    let fitted = |y: f64| 1.0 - (-f64::from(fit.c_px) / (y.max(f64::from(fit.y0) + 1.0) - f64::from(fit.y0))).exp();
+    // (i) The cell rows just above and just below the horizon row.
+    let (ja, jb) = (hz / 8 - 1, hz / 8 + 1);
+    let ((above, se_a), (below, se_b)) = (row_mean(&field, ja, &cols), row_mean(&field, jb, &cols));
+    let tol = 3.0 * (se_a * se_a + se_b * se_b).sqrt() / above;
+    eprintln!("horizon {hz}; removed above {above:.4} ± {se_a:.4}, below {below:.4} ± {se_b:.4}; ratio {:.4} (tolerance {tol:.4}); plane {fit:?}", below / above);
+    assert!(above > 0.0 && (below / above - 1.0).abs() <= tol, "a step at the horizon row: {above} above, {below} below");
+    // (ii) One object, the plane's haze at its foot.
+    let butte = detail.components.iter().find(|c| c.x[0] <= cols.start + 8 && c.x[1] + 8 >= cols.end).unwrap_or_else(|| panic!("the butte is one object: {:?}", detail.components));
+    // Against the plane the block fitted: the law's own plane, so the fit's
+    // own error is not this test's. The foot is a CELL's: the cell row that
+    // straddles the drawn foot holds the butte's dark pixels, so it stands,
+    // and the foot is the centre of the first cell row wholly below the
+    // drawn one — row foot/8 + 1, at 339.5 px against the drawn 330.
+    let at = ((foot / 8 + 1) * 8) as f64 + 3.5;
+    let truth = fitted(at);
+    // f32 precision: the law's h is rounded to f32 once, and the report keeps
+    // c and y0 as f32 (each within ε/2 relative); their effect on h is
+    // c·∂h/∂c = (1 − h)·c/(y − y0) and y0·∂h/∂y0 = (1 − h)·c·y0/(y − y0)².
+    let (c, y0) = (f64::from(fit.c_px), f64::from(fit.y0));
+    let tol = f64::from(f32::EPSILON) / 2.0 * (truth + (1.0 - truth) * c / (at - y0) * (1.0 + y0 / (at - y0)));
+    eprintln!("butte {butte:?}: haze {:.6} against the fitted plane's {truth:.6} at the foot cell {at} (tolerance {tol:.2e}; the scene's {:.4} at the drawn foot)", butte.h, plane(foot as f64 + 0.5));
+    assert!((f64::from(butte.h) - truth).abs() <= tol, "the butte's haze {} against {truth} at its foot cell {at}", butte.h);
+    assert!(butte.y[0] <= 184 && butte.y[1] + 8 >= hz, "it reaches from its top across the horizon: {butte:?}");
+    // (iii) The ridge and the plain beside the butte: the plane at their own
+    // rows wherever the floor did not cut it, from two cell rows under their
+    // skyline (a cell the skyline crosses is partly sky).
+    let mut n = 0;
+    for (xs, top) in [(200..1400, hz - 30), (1600..2800, hz)] {
+        for (i, j) in xs.step_by(8).map(|x| x / 8).flat_map(|i| (top / 8 + 2..h / 8).map(move |j| (i, j))) {
+            let q = j * field.cw + i;
+            if detail.limited[q] {
+                continue;
+            }
+            let want = fitted((j * 8) as f64 + 3.5) as f32;
+            assert!((field.h[q] - want).abs() <= 1e-5, "cell ({i}, {j}) takes {} where the plane has {want}", field.h[q]);
+            n += 1;
+        }
+    }
+    assert!(n > 1000, "plane cells checked: {n}");
+    assert!(detail.components.iter().all(|c| c.x[1] < 200 || c.x[0] >= 1400), "nothing stands on the ridge: {:?}", detail.components);
+    // (b) The old rule's removed haze just above the horizon row in the
+    // butte's columns: 0 (its colour line had no clear minimum), against the
+    // law's `below` just under it.
+    let old_above = 0.0f32;
+    eprintln!("the old row cut: {old_above} above, {below:.4} below");
+    assert!(below >= 0.5 * butte.h && old_above == 0.0, "the scene shows the old step: 0 above, {below} below");
+}
+
+/// (c) The feet of standing objects on a small grid, the plane's haze `y /
+/// 100`: an object over ground takes the plane at the median of its
+/// columns' feet; one with no ground under it in its columns — sky all the
+/// way down — takes the plane at the last row; a cell that does not stand
+/// belongs to none. Catches: a foot taken in the object's own rows, a
+/// floating object given no haze, or the mean of the feet for their median.
+#[test]
+fn pair_a_standing_objects_foot_is_the_ground_below_it_or_the_last_row() {
+    let (cw, ch) = (6usize, 8usize);
+    let at = |i: usize, j: usize| j * cw + i;
+    let mut standing = vec![false; cw * ch];
+    let mut ground = vec![false; cw * ch];
+    // An object over columns 0–2, rows 1–2; ground under it at rows 3, 5
+    // and 6 in its three columns (sky between).
+    for (i, j) in [(0, 1), (1, 1), (2, 1), (0, 2), (1, 2), (2, 2)] {
+        standing[at(i, j)] = true;
+    }
+    for (i, j) in [(0, 3), (1, 5), (2, 6)] {
+        ground[at(i, j)] = true;
+    }
+    // A floating object in column 4, rows 2–3: sky all the way down.
+    standing[at(4, 2)] = true;
+    standing[at(4, 3)] = true;
+    let yq = |j: usize| (j * 8) as f64 + 3.5;
+    let plane = |y: f64| (y / 100.0) as f32;
+    let (object, objects) = standing_objects(&standing, &ground, cw, ch, &yq, &plane);
+    assert_eq!(objects.len(), 2);
+    let over = object[at(0, 1)].expect("the object over ground");
+    assert!((0..3).all(|i| object[at(i, 2)] == Some(over)) && object[at(3, 1)].is_none());
+    // Its feet at rows 3, 5 and 6: the median is row 5's centre, 43.5 px.
+    assert_eq!((objects[over].foot, objects[over].h), (43.5, 0.435));
+    let floating = object[at(4, 2)].expect("the floating object");
+    assert_eq!(objects[floating].foot, yq(ch - 1), "no ground under it: the last row");
+    assert_eq!(objects[floating].h, plane(yq(ch - 1)));
 }

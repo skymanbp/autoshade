@@ -349,7 +349,6 @@ fn caveat_note(other: &str, c: &Caveat, share: f32) -> Note {
         Caveat::SkylineEstimated { share } => note(keys::PAIR_SKYLINE_ESTIMATED, vec![("share", pct(share))]),
         Caveat::HazeLeft { area, share } => named(keys::HAZE_LEFT, area, Some(share)),
         Caveat::NoHaze { area } => named(keys::NO_HAZE, area, None),
-        Caveat::FacesKeptHaze { faces } => note(keys::FACES_KEPT_HAZE, vec![("faces", faces.to_string())]),
         Caveat::HazeNotRun { area, why } => match why {
             HazeOutcome::NoAirlight => named(keys::HAZE_NO_HORIZON_SKY, area, None),
             HazeOutcome::TooFewRows { rows } => note(keys::HAZE_FEW_ROWS, vec![("area", s(area.name())), ("rows", rows.to_string())]),

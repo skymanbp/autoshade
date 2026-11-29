@@ -1,8 +1,9 @@
 //! The pixel blocks and the composite against scenes with a known answer:
 //! the synthetic pair (`fixtures`) aligned by its true transform, and scenes
 //! built here for what the pair does not carry — a haze that follows the
-//! dehaze's ground plane under a sky of pure airlight, buttes for the
-//! colour line, and a smooth light difference large enough to cross-validate.
+//! dehaze's ground plane under a sky of pure airlight, and a smooth light
+//! difference large enough to cross-validate. What stands on the plane is
+//! tested in `tests_haze.rs`.
 
 use super::composite::composite_aligned;
 use super::dehaze::{dehaze_in, Removal};
@@ -168,7 +169,7 @@ fn pair_grain_adds_nothing_where_b_already_exceeds_a() {
 /// patches, haze `h(y) = 1 − exp(−c / (y − y0))` laid ADDITIVELY in linear
 /// light, `I = J + A·h`, and grain. Returns (hazed, clean J encoded, sky mask,
 /// the truth h per pixel).
-fn haze_scene(w: usize, h: usize, hz: usize, buttes: bool) -> (Frame, Frame, SoftMask, Vec<f32>) {
+fn haze_scene(w: usize, h: usize, hz: usize) -> (Frame, Frame, SoftMask, Vec<f32>) {
     let air = [0.12f32, 0.13, 0.15];
     let (c, y0) = (10.0f32, hz as f32 - 15.0);
     let mut hazed = Vec::with_capacity(w * h);
@@ -187,15 +188,7 @@ fn haze_scene(w: usize, h: usize, hz: usize, buttes: bool) -> (Frame, Frame, Sof
     for y in 0..h {
         for x in 0..w {
             let k = (y * w + x) as u64;
-            let in_butte = |x0: usize, x1: usize| buttes && (x0..x1).contains(&x) && y + 60 >= hz && y < hz;
-            let (j, hh, is_sky) = if in_butte(100, 180) {
-                // A face lit by shading only: one colour scaled.
-                let s = 0.3 + 0.7 * smooth(x, y, 5);
-                ([0.15 * s, 0.09 * s, 0.06 * s], 0.2, false)
-            } else if in_butte(400, 480) {
-                // A face of independently varying channels: no colour line.
-                ([0.02 + 0.2 * smooth(x, y, 6), 0.02 + 0.2 * smooth(x, y, 7), 0.02 + 0.2 * smooth(x, y, 8)], 0.0, false)
-            } else if y < hz {
+            let (j, hh, is_sky) = if y < hz {
                 ([0.0; 3], 1.0, true)
             } else {
                 let dark = (x / 16) % 9 == 4;
@@ -253,7 +246,7 @@ fn de_unlimited(out: &Frame, clean: &Frame, det: &HazeDetail, hz: usize) -> (f32
 #[test]
 fn pair_dehaze_subtracts_in_linear_light_and_reports_what_it_left() {
     let hz = 140;
-    let scene = haze_scene(640, 400, hz, false);
+    let scene = haze_scene(640, 400, hz);
     let (work, rep, det, field) = run_dehaze(&scene, Removal::Subtract);
     println!("report {rep:?}");
     println!("plane {:?}; limited {:.3}, left median {:.3} p90 {:.3}; modelled {:.3} removed {:.3} left share {:.3}", det.plane, det.limited_share, det.left_median, det.left_p90, det.modelled_mean, det.removed_mean, det.left_share);
@@ -272,24 +265,6 @@ fn pair_dehaze_subtracts_in_linear_light_and_reports_what_it_left() {
         println!("{removal:?}: ΔE median {m2:.2} p95 {p2:.2} max {x2:.2}");
         assert!(p2 > 2.0 && p2 > 2.0 * p95, "{removal:?} must fail: p95 {p2}");
     }
-}
-
-/// A butte whose face is one colour scaled by shading gets its haze from the
-/// colour line; a face of independent channels has no clear minimum, and
-/// the block removes nothing there and says so.
-#[test]
-fn pair_dehaze_colour_line_on_buttes() {
-    // Wide enough that each row keeps the dehaze's minimum 50 cells once the
-    // butte columns (each butte's span ± its height) are left out.
-    let scene = haze_scene(1280, 400, 140, true);
-    let (_, _, det, _) = run_dehaze(&scene, Removal::Subtract);
-    for c in &det.components {
-        println!("{c:?}");
-    }
-    let lined = det.components.iter().find(|c| c.x[0] <= 104 && c.x[1] >= 168).expect("the shaded butte is a component");
-    let mixed = det.components.iter().find(|c| c.x[0] <= 404 && c.x[1] >= 476).expect("the mixed butte is a component");
-    assert!(lined.clear && (lined.h_b - 0.2).abs() <= 0.02, "the colour line finds 0.2: {lined:?}");
-    assert!(!mixed.clear && mixed.h_b == 0.0, "no clear minimum, none removed: {mixed:?}");
 }
 
 /// The synthetic pair's sky at the horizon is its own haze light, so the
@@ -323,7 +298,7 @@ fn pair_dehaze_on_the_synthetic_pair_reads_its_haze_light_and_says_why_it_stops(
 /// nothing is removed.
 #[test]
 fn pair_dehaze_refuses_a_fit_on_its_bound() {
-    let (b, clean, sky, _) = haze_scene(640, 400, 140, false);
+    let (b, clean, sky, _) = haze_scene(640, 400, 140);
     // The same scene with no haze: B is the clean radiance plus grain.
     let b = Frame { px: b.px.iter().zip(&clean.px).enumerate().map(|(k, (_, c))| std::array::from_fn(|ch| c[ch] + 0.002 * gauss(9 + ch as u64, k as u64))).collect(), ..b };
     // Keep B's sky the airlight, as in the hazed scene.

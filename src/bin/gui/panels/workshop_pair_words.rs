@@ -132,8 +132,6 @@ pub(crate) fn pair_note_text(lang: Lang, n: &Note) -> String {
         }
         keys::HAZE_LEFT => trf(lang, "{share} % of the haze found on {area} was left in place: taking off more would bring out noise.", &[("share", a("share")), ("area", area)]),
         keys::NO_HAZE => trf(lang, "No haze was found on {area}, so none was taken off.", &[("area", area)]),
-        keys::FACES_KEPT_HAZE if ws::one(a("faces")) => trf(lang, "No haze was taken off {faces} steep face: its colours gave no clear measure of it.", &[("faces", a("faces"))]),
-        keys::FACES_KEPT_HAZE => trf(lang, "No haze was taken off {faces} steep faces: their colours gave no clear measure of it.", &[("faces", a("faces"))]),
         keys::HAZE_NO_SKY => tr(lang, "The haze was not taken off: this photo has no sky to read its colour from.").into(),
         keys::HAZE_NO_HORIZON_SKY => trf(lang, "The haze was not taken off: photo {other} shows no sky just above the horizon to read its colour from.", &[("other", a("other"))]),
         keys::HAZE_FEW_ROWS if ws::one(a("rows")) => trf(lang, "The haze was not taken off: only {rows} row of ground could be measured, and it takes 3.", &[("rows", a("rows"))]),

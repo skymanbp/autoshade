@@ -420,37 +420,6 @@ pub(super) fn fit_bounded(res: &dyn Fn(&[f64]) -> Vec<f64>, x0: &[f64], lo: &[f6
     x
 }
 
-/// The largest eigenvalue of a symmetric 3 × 3 matrix (cyclic Jacobi).
-pub(super) fn eig_max3(mut m: [[f64; 3]; 3]) -> f64 {
-    for _ in 0..50 {
-        let off = m[0][1].abs() + m[0][2].abs() + m[1][2].abs();
-        if off < 1e-300 {
-            break;
-        }
-        for (p, q) in [(0, 1), (0, 2), (1, 2)] {
-            if m[p][q].abs() < 1e-300 {
-                continue;
-            }
-            let theta = (m[q][q] - m[p][p]) / (2.0 * m[p][q]);
-            let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
-            let t = if theta == 0.0 { 1.0 } else { t };
-            let (c, s) = (1.0 / (t * t + 1.0).sqrt(), t / (t * t + 1.0).sqrt());
-            let mut r = m;
-            for k in 0..3 {
-                r[k][p] = c * m[k][p] - s * m[k][q];
-                r[k][q] = s * m[k][p] + c * m[k][q];
-            }
-            let r2 = r;
-            for k in 0..3 {
-                r[p][k] = c * r2[p][k] - s * r2[q][k];
-                r[q][k] = s * r2[p][k] + c * r2[q][k];
-            }
-            m = r;
-        }
-    }
-    m[0][0].max(m[1][1]).max(m[2][2])
-}
-
 /// Cholesky factor `l` (lower) of a symmetric positive-definite 3 × 3 matrix,
 /// with `1e-6` added on the diagonal.
 pub(super) fn cholesky3(m: [[f64; 3]; 3]) -> [[f32; 3]; 3] {

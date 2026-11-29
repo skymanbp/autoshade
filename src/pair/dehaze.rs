@@ -14,14 +14,21 @@
 //!    A fit rms over 0.05 removes nothing, and so does a fit whose `c`,
 //!    `y0` or `δ` ends on the edge of its searched range (a fit pinned to
 //!    the edge of any search range is not trusted).
-//! 3. **Buttes**: each rock component above the horizon whose top stands
-//!    above the rows the far-plain rule reads (a far ridge whose top lies in
-//!    them IS the horizon there, and is ground) gets `h_b` from its
-//!    COLOUR LINE — `argmin_h` over `[0, h_plane(horizon)]` (0.005 steps) of
-//!    the squared distances of `{I − A·h}` to their best line through the
-//!    origin — only when the minimum is clear (residual < 0.5 × the residual
-//!    at 0); otherwise no haze is measured there and none removed. A measured
-//!    `h_b` caps the ground in the component's own columns.
+//!    The rock components above the horizon whose top stands above the rows
+//!    the far-plain rule reads (a far ridge whose top lies in them IS the
+//!    horizon there, and is ground) mark their columns, ± their height, as
+//!    butte columns, which the row profile leaves out.
+//! 3. **What stands on the plane**: every non-sky cell with a P5 is
+//!    STANDING when `min_c (P5_c + 3·σ_c(P5_c)) / A_c < h_plane(its row)`:
+//!    since `I = J·t + A·h ≥ A·h`, a cell whose darkest light, raised by the
+//!    noise margin, is under the haze alone the plane has at its row stands
+//!    nearer. The 4-connected components of the standing cells are OBJECTS,
+//!    each with ONE haze: the plane's at the median, over its columns, of the
+//!    FOOT of its lowest cell there (the first cell below that is not sky,
+//!    has a P5 and is not standing; the last row when there is none). The
+//!    plane's haze belongs to the plane, not to what stands on it: no row
+//!    cuts a butte. Every other non-sky cell takes the plane's haze at its
+//!    row; a sky cell, none.
 //! 4. **Noise floor** (k = 3): per cell `h ≤ min_c (P5_c − 3·σ_c(P5_c)) / A_c`,
 //!    P5 the 5th percentile of the cell's 2 × 2 means (half-resolution
 //!    pixels), σ B's own pixel noise at that level
@@ -36,9 +43,7 @@
 //! read directly, its horizon landed 27 px high, so the plane's row
 //! profile started in rows of hazy horizon and the fit ran to `h ≈ 0.94` at
 //! the horizon (against 0.77 in an independent reference measurement on the
-//! same pair), and its butte cells took in B's sky, whose colour IS the
-//! airlight, so the colour line found a false clear minimum (0.545 on a
-//! face the reference measurement leaves at 0).
+//! same pair).
 //!
 //! Departures: A's sky stands in for B's silhouette (the block cuts nothing
 //! on B), and no haze is removed from sky cells — half or more of the cell
@@ -51,7 +56,7 @@
 
 use super::types::{Component, HazeDetail, HazeOutcome, PlaneFit};
 use super::grain::noise_model;
-use super::pixel::{apply_all, blur, cell_bilinear, eig_max3, fit_bounded, lin, quantile, Outside};
+use super::pixel::{apply_all, blur, cell_bilinear, fit_bounded, lin, quantile, Outside};
 use super::types::{Frame, HazeReport, Masks, PairFrames, Params, Refusal, Work};
 use crate::render::linear_to_srgb;
 
@@ -61,8 +66,6 @@ pub(super) const CELL: usize = 8;
 const K_FLOOR: f32 = 3.0;
 /// The ground-plane fit's rms above which nothing is removed.
 const MAX_FIT_RMS: f32 = 0.05;
-/// The colour line's clear-minimum ratio.
-const CLEAR: f64 = 0.5;
 
 /// The haze the block removes, on the cell grid, and the airlight per pixel
 /// column (linear).
@@ -148,34 +151,51 @@ pub(super) fn components(on: &[bool], cw: usize, ch: usize) -> Vec<Vec<usize>> {
     out
 }
 
-/// A component's colour line (module docs, step 3): over its cells' mean
-/// colours `cells` and their airlight `air`, the squared distances of
-/// `{I − A·h}` to their best line through the origin for `h` on a grid of
-/// 0.005 up to `hmax`; `(clear, h at the minimum, residual at 0, residual
-/// at the minimum)`, clear when the minimum is under [`CLEAR`] × the
-/// residual at 0.
-pub(super) fn colour_line(cells: &[[f32; 3]], air: &[[f32; 3]], hmax: f64) -> (bool, f64, f64, f64) {
-    let steps = (hmax / 0.005 + 1e-9).floor().max(0.0) as usize;
-    let resid = |hh: f64| {
-        let mut m = [[0.0f64; 3]; 3];
-        let mut tot = 0.0;
-        for (c, a) in cells.iter().zip(air) {
-            let xv: [f64; 3] = std::array::from_fn(|i| c[i] as f64 - a[i] as f64 * hh);
-            for r in 0..3 {
-                tot += xv[r] * xv[r];
-                for s in 0..3 {
-                    m[r][s] += xv[r] * xv[s];
-                }
+/// One standing object (module docs, step 3): its cells, the row its
+/// columns reach the plane at (px, the median of its feet's cell centres),
+/// and its one haze.
+pub(super) struct Standing {
+    pub cells: Vec<usize>,
+    pub foot: f64,
+    pub h: f32,
+}
+
+/// The standing objects of a `cw × ch` cell grid (module docs, step 3): the
+/// 4-connected components of `standing`, each with the plane's haze at the
+/// median over its columns of the foot of its lowest cell there — the first
+/// `ground` cell below it in the column, the last row when there is none.
+/// `yq` is a cell row's centre, px; `plane` the plane's haze at a row. Each
+/// cell's object, and the objects.
+pub(super) fn standing_objects(standing: &[bool], ground: &[bool], cw: usize, ch: usize, yq: &dyn Fn(usize) -> f64, plane: &dyn Fn(f64) -> f32) -> (Vec<Option<usize>>, Vec<Standing>) {
+    // Each cell's foot row: the first ground cell below it, by column.
+    let mut foot = vec![ch - 1; cw * ch];
+    for i in 0..cw {
+        let mut next = ch - 1;
+        for j in (0..ch).rev() {
+            foot[j * cw + i] = next;
+            if ground[j * cw + i] {
+                next = j;
             }
         }
-        // A sum of squared distances: never below 0, though rounding can
-        // take `tot − σ₁²` a hair under it when the colours lie on a line
-        // through the origin exactly (and then no minimum is clear).
-        (tot - eig_max3(m)).max(0.0)
-    };
-    let curve: Vec<f64> = (0..=steps).map(|i| resid(i as f64 * 0.005)).collect();
-    let j = (0..curve.len()).min_by(|&a, &b| curve[a].total_cmp(&curve[b])).unwrap_or(0);
-    (curve[j] < CLEAR * curve[0], j as f64 * 0.005, curve[0], curve[j])
+    }
+    let mut object = vec![None; cw * ch];
+    let objects = components(standing, cw, ch)
+        .into_iter()
+        .enumerate()
+        .map(|(o, cells)| {
+            // Each column's lowest cell of the object.
+            let mut lowest = std::collections::BTreeMap::new();
+            for &q in &cells {
+                object[q] = Some(o);
+                let row = lowest.entry(q % cw).or_insert(q / cw);
+                *row = (*row).max(q / cw);
+            }
+            let mut feet: Vec<f32> = lowest.iter().map(|(&i, &j)| yq(foot[j * cw + i]) as f32).collect();
+            let at = f64::from(quantile(&mut feet, 0.5));
+            Standing { cells, foot: at, h: plane(at) }
+        })
+        .collect();
+    (object, objects)
 }
 
 /// The 2 × 2 means (linear) of `b` over the cell whose top-left pixel is
@@ -330,14 +350,10 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
     }
     let okc: Vec<bool> = (0..nc).map(|q| cnt[q] as f32 > 0.5 * area[q] as f32).collect();
     let yq = |j: usize| (j * CELL) as f64 + 3.5;
-    // 3. Rock components above the horizon and the butte columns.
-    // A component whose top lies within the rows the far-plain rule reads
-    // is a far ridge that IS the horizon there, the haziest ground in the
-    // frame: its cells take the ground plane and the noise floor, not a
-    // colour line (whose unclear verdict would leave it all its haze). A
-    // butte stands above those rows and keeps its component whole — read
-    // per column instead, a low butte's sloping shoulders fell into the
-    // rows and split it.
+    // 3. Rock components above the horizon, and the butte columns the row
+    // profile leaves out. A component whose top lies within the rows the
+    // far-plain rule reads is a far ridge that IS the horizon there, ground;
+    // a butte stands above them and keeps its component whole.
     let rows = super::silhouette::far_rows(hz as f64, w, h);
     let rock: Vec<bool> = (0..nc).map(|q| skyshare[q] < 0.5 && yq(q / cw) < (hz - 8) as f64).collect();
     let comps: Vec<Vec<usize>> = components(&rock, cw, ch)
@@ -389,46 +405,32 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
         return (None, HazeDetail { outcome: HazeOutcome::PoorGroundFit { rms }, ..detail }, airlight_med);
     }
     let (c_f, y0_f) = (sol[0], sol[1]);
-    // 5. The colour line of each component.
-    let hmax = hmodel(hzf + 8.0, c_f, y0_f);
-    let mut cap = vec![1.0f32; cw];
-    let mut compmap = vec![f32::NAN; nc];
-    for c in &comps {
-        let (x0, x1, y0, y1) = span(c);
-        let cells: Vec<usize> = c.iter().copied().filter(|&q| okc[q]).collect();
-        let mut comp = Component { x: [x0 * CELL, x1 * CELL + CELL - 1], y: [y0 * CELL, y1 * CELL + CELL - 1], cells: cells.len(), h_b: 0.0, clear: false, resid_at_0: f32::NAN, resid_at_min: f32::NAN, h_at_min: f32::NAN };
-        if cells.len() >= 20 {
-            let colours: Vec<[f32; 3]> = cells.iter().map(|&q| mean[q]).collect();
-            let air: Vec<[f32; 3]> = cells.iter().map(|&q| a_cell[q]).collect();
-            let (clear, h_min, r0, rmin) = colour_line(&colours, &air, hmax);
-            comp.clear = clear;
-            comp.h_b = if clear { h_min as f32 } else { 0.0 };
-            (comp.resid_at_0, comp.resid_at_min, comp.h_at_min) = (r0 as f32, rmin as f32, h_min as f32);
-        }
-        if comp.clear {
-            for v in cap.iter_mut().take(x1 + 1).skip(x0) {
-                *v = v.min(comp.h_b);
-            }
-        }
-        for &q in c {
-            compmap[q] = comp.h_b;
-        }
-        detail.components.push(comp);
-    }
-    let modelled: Vec<f32> = (0..nc)
-        .map(|q| {
-            if skyshare[q] >= 0.5 {
-                0.0
-            } else if compmap[q].is_finite() {
-                compmap[q]
-            } else {
-                (hmodel(yq(q / cw).max(y0_f + 1.0), c_f, y0_f) as f32).min(cap[q % cw])
-            }
-        })
-        .collect();
-    // 6. The noise floor, from B's own noise at each cell's P5.
+    let plane = |y: f64| hmodel(y.max(y0_f + 1.0), c_f, y0_f) as f32;
+    // 5. B's own noise at each cell's P5: what the standing test and the
+    // floor read.
     let rows = |lo: usize, hi: usize| b.px[lo * w..hi * w].iter().map(|&p| lin(p)).collect::<Vec<_>>();
     let noise = noise_model(w, h, &rows, &|k| b_ok[k] && !is_sky(k));
+    // A cell's darkest light over the airlight, its P5 moved by `k` of B's
+    // noise there.
+    let darkest = |q: usize, k: f32| (0..3).map(|c| (p5[q][c] + k * noise.sigma(c, p5[q][c])) / a_cell[q][c].max(1e-12)).fold(f32::INFINITY, f32::min);
+    // 6. What stands nearer than the plane, and its one haze.
+    let sky_cell = |q: usize| skyshare[q] >= 0.5;
+    let read = |q: usize| !sky_cell(q) && !p5[q][0].is_nan();
+    let standing: Vec<bool> = (0..nc).map(|q| read(q) && darkest(q, K_FLOOR) < plane(yq(q / cw))).collect();
+    let ground: Vec<bool> = (0..nc).map(|q| read(q) && !standing[q]).collect();
+    let (object, objects) = standing_objects(&standing, &ground, cw, ch, &yq, &plane);
+    let modelled: Vec<f32> = (0..nc)
+        .map(|q| match object[q] {
+            _ if sky_cell(q) => 0.0,
+            Some(o) => objects[o].h,
+            None => plane(yq(q / cw)),
+        })
+        .collect();
+    for o in objects.iter().filter(|o| o.cells.len() >= 20) {
+        let (x0, x1, y0, y1) = span(&o.cells);
+        detail.components.push(Component { x: [x0 * CELL, x1 * CELL + CELL - 1], y: [y0 * CELL, y1 * CELL + CELL - 1], cells: o.cells.len(), foot: o.foot as f32, h: o.h });
+    }
+    // 7. The noise floor, from B's own noise at each cell's P5.
     let mut hq = modelled.clone();
     detail.limited = vec![false; nc];
     let (mut lim_n, mut ok_n, mut left) = (0usize, 0usize, Vec::new());
@@ -437,7 +439,7 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
         if p5[q][0].is_nan() {
             continue;
         }
-        let floor = (0..3).map(|c| (p5[q][c] - K_FLOOR * noise.sigma(c, p5[q][c])) / a_cell[q][c].max(1e-12)).fold(f32::INFINITY, f32::min).clamp(0.0, 1.0);
+        let floor = darkest(q, -K_FLOOR).clamp(0.0, 1.0);
         if okc[q] {
             ok_n += 1;
             if floor < hq[q] {

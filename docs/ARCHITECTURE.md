@@ -9443,14 +9443,17 @@ and A's step, A's only within the reach below B's: B's ground is placed only
 where both photos say ground. The dehaze reads the same rows
 (`in_far_rows`): a rock component whose top lies in them is a far ridge on
 the horizon and is treated as ground, while a butte standing above them keeps
-its own haze measurement.
+its columns out of the ground plane's row profile.
 
 **The other blocks in brief.** The dehaze ([`dehaze.rs`](../src/pair/dehaze.rs))
 reads the airlight from B's sky just above the far horizon, fits a ground
-plane `h(y)` on 8 px cells, measures each butte's haze from its colour line
-only when the minimum is clear, and caps every cell at a noise floor read on
-the cell's 2 × 2 means (`half_means`); the rest of the modelled haze is left
-in place and reported. The light match ([`light.rs`](../src/pair/light.rs))
+plane `h(y)` on 8 px cells, and gives everything that stands nearer than the
+plane — a cell whose darkest light, raised by three of B's noise σ, is under
+the plane's haze at its row (`I ≥ A·h`) — one haze per standing object, the
+plane's at the median row where the object's columns reach the plane
+(`standing_objects`); it caps every cell at a noise floor read on the cell's
+2 × 2 means (`half_means`); the rest of the modelled haze is left in place
+and reported. The light match ([`light.rs`](../src/pair/light.rs))
 fits a gain field and A's own haze light jointly at the scale chosen by 5-fold
 cross-validation, leaves A's own lights and hot pixels out of the fit, and
 puts A's lights back over the placed area afterwards (`restore_lights`). The

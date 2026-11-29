@@ -220,8 +220,6 @@ pub mod keys {
     pub const HAZE_LEFT: &str = "workshop.haze_left";
     /// No haze was found on the area: `area`.
     pub const NO_HAZE: &str = "workshop.no_haze";
-    /// No haze was measured on some steep faces: `faces`.
-    pub const FACES_KEPT_HAZE: &str = "workshop.faces_kept_haze";
     /// The haze was not taken off, one key per reason: no sky on this photo;
     /// none just above the horizon on the other (`other`); too few ground
     /// rows (`rows`); the ground does not fade like haze (`misfit`); the fit
@@ -308,8 +306,6 @@ pub fn english(n: &Note) -> String {
         keys::PAIR_SKYLINE_ESTIMATED => format!("Along {} % of the skyline there was nothing to measure the fit on, so the position there is estimated.", a("share")),
         keys::HAZE_LEFT => format!("{} % of the haze found on the {} was left in place: taking off more would bring out noise.", a("share"), a("area")),
         keys::NO_HAZE => format!("No haze was found on the {}, so none was taken off.", a("area")),
-        keys::FACES_KEPT_HAZE if one(a("faces")) => format!("No haze was taken off {} steep face: its colours gave no clear measure of it.", a("faces")),
-        keys::FACES_KEPT_HAZE => format!("No haze was taken off {} steep faces: their colours gave no clear measure of it.", a("faces")),
         keys::HAZE_NO_SKY => "The haze was not taken off: this photo has no sky to read its colour from.".into(),
         keys::HAZE_NO_HORIZON_SKY => format!("The haze was not taken off: photo {} shows no sky just above the horizon to read its colour from.", a("other")),
         keys::HAZE_FEW_ROWS if one(a("rows")) => format!("The haze was not taken off: only {} row of ground could be measured, and it takes 3.", a("rows")),

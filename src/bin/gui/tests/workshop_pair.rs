@@ -657,7 +657,6 @@
             Caveat::SkylineEstimated { share: 0.243 },
             Caveat::HazeLeft { area, share: 0.33 },
             Caveat::NoHaze { area },
-            Caveat::FacesKeptHaze { faces: 2 },
             Caveat::HazeNotRun { area, why: HazeOutcome::FitOnBound { parameter: "c" } },
             Caveat::HazeNotRun { area, why: HazeOutcome::TooFewRows { rows: 1 } },
             Caveat::HazeNotRun { area, why: HazeOutcome::PoorGroundFit { rms: 0.0712 } },
@@ -667,7 +666,7 @@
             Caveat::LightOneRatio { area, flat: None, best: None },
             Caveat::LightsKeptOut { count: 30 },
         ];
-        let numbers = ["59", "35", "18", "24", "33", "", "2", "", "1", "0.071", "B", "", "0.412", "42", "30"];
+        let numbers = ["59", "35", "18", "24", "33", "", "", "1", "0.071", "B", "", "0.412", "42", "30"];
         let notes = wsr::composite_caveats("B", &[], &report);
         assert_eq!(notes.len(), numbers.len());
         let mut lines: Vec<(String, String)> = Vec::new();

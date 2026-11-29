@@ -359,9 +359,8 @@ program itself adds plain lines, not the AI's guesses:
   photo's pixels;
 - the share of the skyline where there was nothing to measure the fit on, so
   the position there is estimated, not measured;
-- how much haze was taken off, how much was left because taking more would
-  bring out noise, and the steep faces whose colours gave no clear measure of
-  it;
+- how much haze was taken off, and how much was left because taking more
+  would bring out noise;
 - the grain before and after, and how many of the canvas photo's own lights
   were kept out of the light match.
 
