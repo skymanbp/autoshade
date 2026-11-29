@@ -8454,7 +8454,7 @@ the sky zone's gains — cyan cores the correction had never been read from.
 A quarter turn permutes the field's cells with every other coordinate in
 `orient_recipe_coords` and swaps its two axis lengths (a 12×8 grid over a
 landscape frame is an 8×12 grid over the portrait one); the five parameters are
-photometric and ride unchanged. `gui::export::paste_payload` drops it from the
+photometric and ride unchanged. `paste::paste_payload` drops it from the
 foreign arm and counts it, like a bitmap mask. `pipeline::carry_over_unrepresentable`
 carries it through a refine, because no response schema can state ninety-six
 vertices.
@@ -9480,7 +9480,18 @@ window and the CLI session,
 `PLANNER_PICTURES_MAX` (8) per call — the canvas, the photo as opened, the
 turn's maps (`TurnPictures`, one per measured photo), then the other bench
 photos, alone while they fit, else the ones named this turn alone and the
-rest on labelled contact sheets of 12. [`src/workshop/run_pair.rs`](../src/workshop/run_pair.rs)
+rest on labelled contact sheets of 12. `Step::Each` (always
+`Weight::Confirm`) runs the steps of `INNER_STEPS` on every other photo of the
+bench or the folder: [`src/workshop/each.rs`](../src/workshop/each.rs)
+`run_each` opens ONE headless `Session` per photo, in order on one worker,
+and saves each through the session's `save` — the store's gated write a
+paste makes (`backup_saved_develop`, then `commit_analyzed_develop` under the
+develop lock); a `look` copies the canvas card's develop through
+[`src/paste.rs`](../src/paste.rs), the paste's own shaping, moved out of the
+window so the CLI shares it. The window's `workshop_each.rs` leaves out every
+target the navigation stash holds unsaved work for, resolves the export
+folder once, and lands through the two-photo steps' message; the CLI's
+`--folder` names the folder. [`src/workshop/run_pair.rs`](../src/workshop/run_pair.rs)
 runs them through `PairTools`, a set of closures tests replace with fakes; its
 production set calls `measure_files` and `composite_files`, the two
 functions that load both photos and run the blocks. The CLI's `pair` command
@@ -9509,9 +9520,11 @@ all under `src/pair/`. The Workshop's steps are tested over a loopback stub of
 the analysis role and faked blocks in
 [`src/workshop/tests_pair.rs`](../src/workshop/tests_pair.rs) and, for three
 photos and more, [`src/workshop/tests_multi.rs`](../src/workshop/tests_multi.rs),
+and for `each`, [`src/workshop/tests_each.rs`](../src/workshop/tests_each.rs);
 the window's in
-[`src/bin/gui/tests/workshop_pair.rs`](../src/bin/gui/tests/workshop_pair.rs) and
-[`src/bin/gui/tests/workshop_pair_multi.rs`](../src/bin/gui/tests/workshop_pair_multi.rs),
+[`src/bin/gui/tests/workshop_pair.rs`](../src/bin/gui/tests/workshop_pair.rs),
+[`src/bin/gui/tests/workshop_pair_multi.rs`](../src/bin/gui/tests/workshop_pair_multi.rs) and
+[`src/bin/gui/tests/workshop_each.rs`](../src/bin/gui/tests/workshop_each.rs),
 the command's parsing and output in `src/cli_pair.rs`, and
 [`tests/pair_cli_json.rs`](../tests/pair_cli_json.rs) runs `autoshade pair
 … --json` as a process and parses its whole output. None of them calls a

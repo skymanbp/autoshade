@@ -216,6 +216,7 @@ and settings.
 | "turn that look into sliders" | reverse-fit of the latest generated card, into a new ◭ card |
 | "export a small jpg", "save" | Export (to the Destination in Settings — set to ask each time, the save window opens; closing it ends the message there) and Save develop |
 | "undo that", "go back to the original card", "start over" | undo / redo, switching cards, Reset |
+| "give the other photos on the bench this look", "brighten every photo of the folder and export them" | each: the same steps on every other photo of the bench or of the folder, one after another (see **Every photo at once** below) |
 
 It can also simply answer, ask you a question back, or say plainly that
 something is not one of the things it can do, and offer the nearest thing it
@@ -223,7 +224,8 @@ can.
 
 **What asks first.** Anything that spends paid calls beyond the one sentence,
 takes long, or makes a new card waits for you: AI denoise, the stacks, a
-composite, heal, generative fill, Generate image and reverse-fit. The workshop
+composite, heal, generative fill, Generate image, reverse-fit, and work over
+many photos. The workshop
 shows them on one plan card — the steps in plain words and the most paid calls
 they may make — with **Continue** and **Cancel**; nothing of it runs before you
 answer, and Cancel runs none of it. Everything else runs at once, and undo
@@ -261,11 +263,29 @@ and every AI step — calls, not money. **New conversation** starts the talk and
 the count over; the photo, its edits and its cards stay as they are. A
 conversation is not kept when the app closes.
 
+**Every photo at once.** "Give the other photos this look", "brighten every
+photo of the folder and export them": the workshop runs the same steps on
+every OTHER photo of the bench, or of the folder the library strip shows —
+never on the photo on the canvas; to change that one too, say so and it does
+the steps there first. The steps it can run on each photo are: this photo's
+look (copied as Paste copies it, the crop left out), a change of the look in
+words (one pass, no Refine), the develop's own controls, the aspect and the
+turn, AI denoise, Export and Save; each photo's develop is saved when its
+steps are done, and its earlier develop is kept as a version, as a paste
+keeps it. It always waits on a plan card, which names how many photos and the
+most paid calls they may make together. A photo with changes the window holds
+unsaved is left out and counted, so they are never written over. The exports
+go to the Destination in Settings; set to ask each time, the workshop asks for
+a folder once, before it starts. The top bar shows how far it has got, and
+**Stop** stops it between photos and inside one; the photos already done keep
+their new develop. It ends with one line: how many were done, left out, and
+failed, with the first failure's reason. One photo that does not work does
+not stop the others.
+
 **What it cannot do yet.** Borrowing only the detail of one photo into
-another; working through a whole folder; anything painted by hand — brush
+another; anything painted by hand — brush
 masks, picked colours, the clone stamp; the lens blur and the Portraits panel's face, skin and eye tools;
-renaming or deleting cards, versions, copy / paste of a develop and batch
-work; Normal's one-click looks; building the reference library; reading or
+renaming or deleting cards and versions; Normal's one-click looks; building the reference library; reading or
 writing a Lightroom `.xmp`; and the generated image's own AI adjust. The
 CLI's `workshop` command runs the same conversation without a window ([CLI reference](#cli-reference)).
 
@@ -1361,7 +1381,7 @@ autoshade correspond <source> <target> [-o|--out FILE]
 autoshade retouch <src> --mask FILE [--prompt TEXT] [--quality low|medium|high|auto] [--full-res] [-o|--out FILE]
 autoshade heal <src> [--mask FILE] [--no-auto] [--full-res] [-o|--out FILE]
 autoshade stack <frame1> <frame2> [frame3 ...] [--kind hdr|fuse|focus|noise] [--no-align] [--long-edge N] [-o|--out FILE]
-autoshade workshop <photo> --say TEXT [--say TEXT ...] [--bench FILE ...] [--box L,T,R,B] [--yes]
+autoshade workshop <photo> --say TEXT [--say TEXT ...] [--bench FILE ...] [--box L,T,R,B] [--yes] [--folder DIR]
 autoshade pair measure <A> <B> [--a-master FILE] [--area all|sky|ground|subject|box ...] [--box L,T,R,B] [--json]
 autoshade pair composite <A> <B> [--a-master FILE] [--fill FILE ...] [--area all|sky|ground|subject|box] [--no-light] [--no-grain] [--no-dehaze] [--box L,T,R,B] [--json]
 autoshade serve <dir> [-p|--port N]
@@ -1416,7 +1436,9 @@ prints what the workshop said, the steps it chose and how each ended, and the
 requests the conversation sent. The steps that would wait for a confirmation in
 the window are listed and not run unless `--yes` is given. New masters and
 exports go to the Delivery folder; the develop is written to the store only by
-a `save` step.
+a `save` step — and by an `each`, which saves each photo it runs on.
+`--folder` names the folder an `each` over the folder works through (its
+photos other than the photograph); without it such an `each` is refused.
 `pair` runs the Workshop's two-photo steps on their own, through the same
 functions the window uses ([Two photos in the Workshop](#two-photos-in-the-workshop)).
 A is the photo the other one is put on, and every output is in A's frame and
