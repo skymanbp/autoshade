@@ -605,6 +605,10 @@ enum Command {
         /// Also run the steps that wait for a confirmation.
         #[arg(long)]
         yes: bool,
+        /// The folder an `each` over the folder works through (its photos
+        /// other than the photograph).
+        #[arg(long)]
+        folder: Option<PathBuf>,
     },
     /// The workshop's two-photo blocks on their own: measure (B on A, and
     /// where they disagree) or composite (B's area into A as a new master in
@@ -727,10 +731,10 @@ fn main() -> Result<()> {
         }
         Command::Heal { src, mask, no_auto, full_res, out } => heal_cmd(&src, mask, no_auto, full_res, out),
         Command::Serve { dir, port } => serve::serve(&dir, port),
-        Command::Workshop { photo, says, bench, region, yes } => {
+        Command::Workshop { photo, says, bench, region, yes, folder } => {
             let cfg = Config::load();
             let tools = autoshade::workshop::run::Tools::production(&cfg, autoshade::diag::stderr());
-            let args = autoshade::workshop::run::Args { photo: &photo, says: &says, bench: &bench, yes, region };
+            let args = autoshade::workshop::run::Args { photo: &photo, says: &says, bench: &bench, yes, region, folder: folder.as_deref() };
             autoshade::workshop::run::cli(&cfg, &tools, &args, &mut std::io::stdout())
         }
         Command::Pair { action } => cli_pair::run(action),

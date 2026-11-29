@@ -31,6 +31,9 @@ use crate::recipe::EditRecipe;
 pub mod pair;
 use pair::Again;
 
+#[path = "each.rs"]
+pub mod each;
+
 /// One card of the session's strip: its name, its develop, and the master
 /// its pixels come from (`None`: the photograph itself).
 #[derive(Debug, Clone)]
@@ -129,6 +132,11 @@ pub struct Session {
     opened: Option<(EditRecipe, Vec<u8>)>,
     /// The turn's pictures for the planner (`pair::TurnPictures`).
     turn_pictures: pair::TurnPictures,
+    /// The folder an `each` over the folder runs through (`--folder`).
+    pub folder: Option<PathBuf>,
+    /// Where `export` writes (`None`: the delivery folder) — an `each`'s
+    /// photos write to the destination it resolved once.
+    pub export_dir: Option<PathBuf>,
     undo: Vec<(Vec<Card>, usize)>,
     redo: Vec<(Vec<Card>, usize)>,
 }
@@ -188,6 +196,8 @@ impl Session {
             pictures: PictureCache::default(),
             opened: None,
             turn_pictures: pair::TurnPictures::default(),
+            folder: None,
+            export_dir: None,
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -472,6 +482,7 @@ impl Session {
                 .with_card(card))
             }
             Step::Measure { .. } | Step::Composite { .. } => self.pair_step(tools, step),
+            Step::Each { .. } | Step::Look {} => self.each_step(cfg, tools, step),
             Step::Heal { auto } => {
                 let src = self.source();
                 let mask = if *auto {
@@ -544,7 +555,7 @@ impl Session {
             }
             Step::Export { format, long_edge, quality } => {
                 let format = format.unwrap_or(Format::Jpeg);
-                let out = crate::pipeline::claim_numbered(&crate::pipeline::default_out(&self.photo, "workshop", format.ext()))?;
+                let out = crate::pipeline::claim_numbered(&self.deliverable(format.ext()))?;
                 let src = self.source();
                 let mut recipe = self.card().recipe.clone();
                 let _ = crate::pipeline::resolve_develop_masks(cfg, &self.photo, &src, &mut recipe);
@@ -651,6 +662,8 @@ pub struct Args<'a> {
     pub bench: &'a [PathBuf],
     pub yes: bool,
     pub region: Option<Region>,
+    /// The folder an `each` over the folder runs through.
+    pub folder: Option<&'a Path>,
 }
 
 /// `autoshade workshop`: open the session, run each `--say` as one user
@@ -665,8 +678,12 @@ pub fn cli(cfg: &Config, tools: &Tools<'_>, args: &Args<'_>, out: &mut dyn std::
             anyhow::bail!("--bench {} does not exist", b.display());
         }
     }
+    if let Some(f) = args.folder.filter(|f| !f.is_dir()) {
+        anyhow::bail!("--folder {} is not a folder", f.display());
+    }
     let mut s = Session::open(args.photo, args.bench.to_vec(), tools)?;
     s.region = args.region;
+    s.folder = args.folder.map(Path::to_path_buf);
     let cancel = Cancel::new();
     for (k, said) in args.says.iter().enumerate() {
         writeln!(out, "you: {said}")?;
@@ -691,7 +708,7 @@ pub fn cli(cfg: &Config, tools: &Tools<'_>, args: &Args<'_>, out: &mut dyn std::
         }
         if !turn.waiting.is_empty() {
             let calls = turn.waiting.iter().fold(Spend::default(), |a, st| {
-                let c = st.paid_calls_at_most();
+                let c = s.paid_calls_of(st);
                 Spend { analysis: a.analysis + c.analysis, image: a.image + c.image }
             });
             writeln!(

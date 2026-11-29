@@ -116,7 +116,12 @@ be there, null removes what is there.\n\
 - export: writes a file; format, long_edge and quality null for the defaults.\n\
 - save: saves the develop.\n\
 - undo and redo walk n steps of the history; use_card switches to the card of that name; reset \
-goes back to the photograph as it opened.\n\n\
+goes back to the photograph as it opened.\n\
+- each: runs steps on every OTHER photo of over — bench (the other photos on the bench) or folder \
+(the other photos of the folder) — one photo after another, and saves each photo's develop when \
+its steps are done. Its steps may be look (gives that photo this card's look, its crop left out), \
+adjust with refine false, set, frame (aspect and turn only), denoise, export and save. The \
+photograph itself is not among them: to change it too, put the same steps before the each.\n\n\
 Answer with no steps when the message needs none. When you need to know something from the \
 photographer first, put the question in ask and give no steps. When what is asked is not \
 something these steps can do, say so in cannot, plainly, and offer the nearest thing they can \

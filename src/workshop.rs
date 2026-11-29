@@ -31,7 +31,7 @@
 //! | Brush masks, mask components, raster refine, range sample, eyedropper, point colour, clone stamp | not covered in v1: hand-painted / picked on the canvas |
 //! | Lens blur, Portraits panel (faces, skin, eyes, background) | not covered in v1: no step yet; `adjust` takes the words, not the depth or face tools |
 //! | Rename / delete / apply-to-original card, save as version, versions list | not covered in v1: card bookkeeping stays in the strip |
-//! | Copy / paste develop, batch paste / render, Normal's apply-to-folder | not covered in v1: batch over a folder |
+//! | Copy / paste develop, batch paste / render, Normal's apply-to-folder | `each {over: bench / folder, steps}` — `look` copies the canvas card's develop as a paste does, crop left out; `export` renders each photo |
 //! | Normal one-click presets, match my references | not covered in v1: `adjust` in words is the workshop's way |
 //! | Reference library build, extract style prompt, .xmp import / export | not covered in v1: library and Lightroom bookkeeping, not an edit of the photo |
 //! | Generated-image adjust (✨ Adjust) | not covered in v1: `fill {found}` on the generated card is the nearest |
@@ -40,7 +40,7 @@ use crate::rationale::Note;
 
 #[path = "workshop/step.rs"]
 mod step;
-pub use step::{reply_schema, step_schema, Area, FillTarget, Format, Region, SetValue, StackWord, Start, Step, Weight, MAX_HISTORY_STEPS, STEP_NAMES};
+pub use step::{reply_schema, step_schema, Area, FillTarget, Format, Over, Region, SetValue, StackWord, Start, Step, Weight, INNER_STEPS, MAX_HISTORY_STEPS, STEP_NAMES};
 
 #[path = "workshop/transcript.rs"]
 mod transcript;
@@ -238,6 +238,16 @@ pub mod keys {
     pub const LIGHT_ONE_RATIO_SMALL: &str = "workshop.light_one_ratio_small";
     /// Lights of this photo were kept out of the light match: `count`.
     pub const LIGHTS_KEPT_OUT: &str = "workshop.lights_kept_out";
+    /// A `look` gave the photo the canvas card's develop.
+    pub const LOOKED: &str = "workshop.looked";
+    /// An `each` ran: `photos` (how many it was to run on), `done`,
+    /// `left_out` (unsaved changes held in the window), `failed`, and `why`
+    /// (the first failure's reason, when one failed).
+    pub const EACH_DONE: &str = "workshop.each_done";
+    /// An `each` was stopped: `done` of `photos`.
+    pub const EACH_STOPPED: &str = "workshop.each_stopped";
+    /// An `each` over the folder with no folder given (the CLI's `--folder`).
+    pub const EACH_NO_FOLDER: &str = "workshop.each_no_folder";
 }
 
 /// The English of a workshop note (the CLI's; the window translates the key).
@@ -310,6 +320,19 @@ pub fn english(n: &Note) -> String {
         keys::LIGHT_ONE_RATIO_SMALL => format!("The light of the {} was matched with one ratio per colour: at {} % of the frame it is too small to test a finer match.", a("area"), a("share")),
         keys::LIGHTS_KEPT_OUT if one(a("count")) => format!("{} light of this photo was kept out of the light match.", a("count")),
         keys::LIGHTS_KEPT_OUT => format!("{} lights of this photo were kept out of the light match.", a("count")),
+        keys::LOOKED => "The photo has the look of the canvas card now.".into(),
+        keys::EACH_DONE => {
+            let mut s = format!("Done on {} of {} photo(s).", a("done"), a("photos"));
+            if a("left_out") != "0" {
+                s.push_str(&format!(" {} left out: they have unsaved changes in the window.", a("left_out")));
+            }
+            if a("failed") != "0" {
+                s.push_str(&format!(" {} failed; the first: {}.", a("failed"), a("why")));
+            }
+            s
+        }
+        keys::EACH_STOPPED => format!("Stopped after {} of {} photo(s); the finished ones keep their new develop.", a("done"), a("photos")),
+        keys::EACH_NO_FOLDER => "There is no folder to work through: start the workshop with --folder to name one.".into(),
         other => other.to_string(),
     }
 }
@@ -360,3 +383,7 @@ mod tests_pair;
 #[cfg(test)]
 #[path = "workshop/tests_multi.rs"]
 mod tests_multi;
+
+#[cfg(test)]
+#[path = "workshop/tests_each.rs"]
+mod tests_each;

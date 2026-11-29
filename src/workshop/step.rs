@@ -105,6 +105,16 @@ impl Format {
     }
 }
 
+/// Which other photos an `each` runs on: the bench photos, or the photos of
+/// the folder (the window's gallery; the CLI's `--folder`) — never the canvas
+/// photo itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Over {
+    Bench,
+    Folder,
+}
+
 /// One step of a reply.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
@@ -153,13 +163,24 @@ pub enum Step {
     UseCard { name: String },
     /// Back to the photograph's initial develop.
     Reset {},
+    /// Run `steps` on every other photo of `over`, one photo after another,
+    /// each saved when its steps are done ([`INNER_STEPS`] only).
+    Each { over: Over, steps: Vec<Step> },
+    /// Inside an `each` only: give the photo the canvas card's develop, as a
+    /// paste does, its crop left out.
+    Look {},
 }
 
 /// Every step's tag, in schema order. The schema, the weight table test and
 /// the catalogue the planner reads all walk this list.
-pub const STEP_NAMES: [&str; 17] = [
+pub const STEP_NAMES: [&str; 18] = [
     "adjust", "set", "frame", "denoise", "stack", "measure", "composite", "heal", "fill", "reimagine", "fit", "export", "save", "undo", "redo", "use_card", "reset",
+    "each",
 ];
+
+/// The steps an `each` may run on each photo, in its schema's order: `look`
+/// (only here) and the steps that need nothing but the photo itself.
+pub const INNER_STEPS: [&str; 7] = ["look", "adjust", "set", "frame", "denoise", "export", "save"];
 
 /// The most an `undo` / `redo` may walk in one step.
 pub const MAX_HISTORY_STEPS: u32 = 50;
@@ -189,6 +210,8 @@ impl Step {
             Step::Redo { .. } => "redo",
             Step::UseCard { .. } => "use_card",
             Step::Reset {} => "reset",
+            Step::Each { .. } => "each",
+            Step::Look {} => "look",
         }
     }
 
@@ -209,6 +232,9 @@ impl Step {
             Step::Undo { .. } | Step::Redo { .. } | Step::UseCard { .. } | Step::Reset {} => Weight::Direct,
             Step::Denoise {} | Step::Stack { .. } | Step::Composite { .. } => Weight::Confirm,
             Step::Heal { .. } | Step::Fill { .. } | Step::Reimagine { .. } | Step::Fit {} => Weight::Confirm,
+            // Many photos' develops written to the store: always shown first.
+            Step::Each { .. } => Weight::Confirm,
+            Step::Look {} => Weight::Direct,
         }
     }
 
@@ -224,8 +250,37 @@ impl Step {
             Step::Heal { auto } => analysis(usize::from(*auto)),
             // One image call; the size ladder may re-post once.
             Step::Fill { .. } | Step::Reimagine { .. } => Spend { analysis: 0, image: 2 },
+            // One photo's worth: [`Step::paid_calls_for`] counts the photos.
+            Step::Each { steps, .. } => steps.iter().map(Step::paid_calls_at_most).fold(Spend::default(), |a, c| Spend { analysis: a.analysis + c.analysis, image: a.image + c.image }),
             _ => Spend::default(),
         }
+    }
+
+    /// The most paid model calls this step can make over `photos` photos: an
+    /// `each`'s one photo's worth times the photos; any other step's own.
+    pub fn paid_calls_for(&self, photos: usize) -> crate::advisor::spend::Spend {
+        let one = self.paid_calls_at_most();
+        match self {
+            Step::Each { .. } => crate::advisor::spend::Spend { analysis: one.analysis * photos as u64, image: one.image * photos as u64 },
+            _ => one,
+        }
+    }
+
+    /// Why this step cannot run inside an `each`, or `None` when it can.
+    fn inner_refusal(&self) -> Option<String> {
+        let why = match self {
+            Step::Look {} | Step::Set { .. } | Step::Denoise {} | Step::Export { .. } | Step::Save {} => return None,
+            Step::Adjust { refine: false, .. } => return None,
+            Step::Adjust { refine: true, .. } => "an adjust there makes one pass: refine is not available on many photos",
+            Step::Frame { crop: None, straighten_deg: None, .. } => return None,
+            Step::Frame { .. } => "a frame there changes only the aspect and the turn: a crop or a straighten belongs to one photo",
+            Step::Each { .. } => "an each cannot stand inside another",
+            Step::Measure { .. } | Step::Composite { .. } | Step::Stack { .. } => "it names another photo",
+            Step::Heal { .. } | Step::Fill { .. } => "it works on a box or spots found on one photo",
+            Step::Reimagine { .. } | Step::Fit {} => "it makes or reads a generated picture",
+            Step::Undo { .. } | Step::Redo { .. } | Step::UseCard { .. } | Step::Reset {} => "it walks one photo's history or cards",
+        };
+        Some(format!("a {} cannot run inside an each: {why}", self.name()))
     }
 
     /// The step refused when it falls outside what the program can run:
@@ -306,7 +361,13 @@ impl Step {
             }
             Step::Undo { n } | Step::Redo { n } => (*n == 0 || *n > MAX_HISTORY_STEPS).then(|| format!("a history walk is 1..{MAX_HISTORY_STEPS} steps")),
             Step::UseCard { name } => words("the card name", name, NAME_MAX),
-            Step::Denoise {} | Step::Heal { .. } | Step::Fit {} | Step::Save {} | Step::Reset {} => None,
+            Step::Denoise {} | Step::Heal { .. } | Step::Fit {} | Step::Save {} | Step::Reset {} | Step::Look {} => None,
+            Step::Each { steps, .. } => {
+                if steps.is_empty() {
+                    return Some("an each names no steps".into());
+                }
+                steps.iter().find_map(|s| s.inner_refusal().or_else(|| s.refusal().map(|why| format!("inside the each, {why}"))))
+            }
         }
     }
 
@@ -350,9 +411,12 @@ impl Step {
 }
 
 /// A reply's steps refused together, beyond each step's own
-/// [`Step::refusal`]: one photo measured twice in one run of consecutive
-/// measures (the run measures each once, together).
+/// [`Step::refusal`]: a `look` outside an `each`, and one photo measured twice
+/// in one run of consecutive measures (the run measures each once, together).
 pub fn reply_refusal(steps: &[Step]) -> Option<String> {
+    if steps.iter().any(|s| matches!(s, Step::Look {})) {
+        return Some("a look runs only inside an each".into());
+    }
     let mut run: Vec<String> = Vec::new();
     for s in steps {
         let Step::Measure { other, .. } = s else {
@@ -426,17 +490,22 @@ pub fn step_schema() -> Value {
             _ => Vec::new(),
         }
     };
+    let variant = |name: &str, fields: Vec<(&'static str, Value)>| {
+        let mut props = serde_json::Map::new();
+        props.insert("step".into(), words(&[name]));
+        let mut required = vec![json!("step")];
+        for (k, v) in fields {
+            required.push(json!(k));
+            props.insert(k.into(), v);
+        }
+        json!({"type": "object", "additionalProperties": false, "required": required, "properties": props})
+    };
+    let inner: Vec<Value> = INNER_STEPS.iter().map(|name| variant(name, fields(name))).collect();
     let variants: Vec<Value> = STEP_NAMES
         .iter()
-        .map(|name| {
-            let mut props = serde_json::Map::new();
-            props.insert("step".into(), words(&[name]));
-            let mut required = vec![json!("step")];
-            for (k, v) in fields(name) {
-                required.push(json!(k));
-                props.insert(k.into(), v);
-            }
-            json!({"type": "object", "additionalProperties": false, "required": required, "properties": props})
+        .map(|name| match *name {
+            "each" => variant(name, vec![("over", words(&["bench", "folder"])), ("steps", json!({"type": "array", "items": {"anyOf": inner.clone()}}))]),
+            _ => variant(name, fields(name)),
         })
         .collect();
     json!({"anyOf": variants})

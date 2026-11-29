@@ -435,6 +435,9 @@ impl Session {
         if let Some(why) = self.bench_refusal(step) {
             return Some(refused(why));
         }
+        if let Some(o) = self.each_preflight(step) {
+            return Some(o);
+        }
         let Step::Stack { frames, .. } = step else { return None };
         let part = crate::pipeline::photo_base_part(&self.photo);
         frames.iter().find_map(|f| {

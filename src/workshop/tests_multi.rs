@@ -355,3 +355,28 @@ fn a_message_names_bench_photos_by_their_capitals() {
     assert_eq!(mentioned("把 B 的地面换进来"), ["B"]);
     assert!(mentioned("make it a bit brighter").is_empty());
 }
+
+/// What the program does TODAY with a whole-frame composite where B does not
+/// reach the whole frame, then a second composite from a copy of B: the
+/// second is refused by the aligner, "the skyline fits in more than one
+/// place", as an ordinary failed step whose line says so, and no second card
+/// is made. The suspected cause — the first card holds B's warped skyline
+/// beside A's own where B does not reach, so a copy of B fits two places —
+/// is not measured here. Pins the behaviour so a change to it is seen.
+#[test]
+fn a_second_composite_after_a_whole_frame_one_is_refused_as_ambiguous() {
+    let (dir, a, b, c) = three("two-skylines");
+    let cfg = stub_cfg("http://127.0.0.1:1");
+    let tl = Tools { pair: PairTools::production(&cfg, crate::diag::silent()), ..tools() };
+    let mut s = Session::with(&a, vec![b, c], EditRecipe::default());
+    let whole = |other: &str| Step::Composite { other: other.into(), area: Area::All, light: true, grain: true, dehaze: false, fill: Vec::new() };
+    let o = s.execute(&cfg, &tl, &whole("B"));
+    assert!(o.ok && o.new_card.as_deref() == Some("Composite 1"), "{}", english(&o.note));
+    let o = s.execute(&cfg, &tl, &whole("C"));
+    let line = english(&o.note);
+    assert!(!o.ok && o.new_card.is_none(), "{line}");
+    assert!(line.starts_with("That did not work: the skyline fits in more than one place"), "{line}");
+    assert_eq!(s.cards.len(), 2, "no second card");
+    let _ = std::fs::remove_file(s.cards[1].origin.clone().unwrap());
+    let _ = std::fs::remove_dir_all(dir);
+}

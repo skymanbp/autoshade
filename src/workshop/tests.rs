@@ -127,6 +127,7 @@ fn every_step() -> Vec<Step> {
         Step::Redo { n: 2 },
         Step::UseCard { name: "Original".into() },
         Step::Reset {},
+        Step::Each { over: Over::Bench, steps: vec![Step::Look {}, Step::Save {}] },
     ]
 }
 
@@ -195,7 +196,7 @@ fn the_reply_parser_refuses_unknown_steps_controls_and_out_of_range_values() {
 #[test]
 fn every_step_has_its_weight_decided() {
     use Weight::{Confirm, Direct};
-    let table: [(&str, Weight); 17] = [
+    let table: [(&str, Weight); 18] = [
         ("adjust", Direct),
         ("set", Direct),
         ("frame", Direct),
@@ -213,6 +214,7 @@ fn every_step_has_its_weight_decided() {
         ("redo", Direct),
         ("use_card", Direct),
         ("reset", Direct),
+        ("each", Confirm),
     ];
     assert_eq!(table.map(|(n, _)| n), STEP_NAMES, "one weight decision per step");
     for (step, (name, weight)) in every_step().iter().zip(table) {
@@ -487,7 +489,7 @@ fn the_workshop_command_runs_a_conversation_end_to_end() {
     let cfg = stub_cfg(&url);
     let says = vec!["sharpen it, export a small copy, then make it a painting".to_string()];
     let mut out = Vec::new();
-    let args = Args { photo: &png, says: &says, bench: &[], yes: false, region: None };
+    let args = Args { photo: &png, says: &says, bench: &[], yes: false, region: None, folder: None };
     super::run::cli(&cfg, &tools(), &args, &mut out).expect("the conversation runs");
     join_stub(handle);
     let text = String::from_utf8(out).unwrap();
