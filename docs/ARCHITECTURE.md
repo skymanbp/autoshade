@@ -9338,6 +9338,168 @@ library's tests read the request's headers and each kind of reply on a stub
 bound to the loopback interface. The command line and the web server do not
 call the module.
 
+### 4.14 Two photos of one scene — `src/pair.rs`, `src/pair/`
+
+The Workshop's two-photo steps (measure, composite) are one library module,
+[`src/pair.rs`](../src/pair.rs) with its blocks under `src/pair/`. Two names
+run through it: **A** is the photo on the canvas — every output is in A's
+frame and at A's size — and **B** is the other photo, which may differ from A
+in size and lens. That difference is why none of this is a stack: the stack's
+loader refuses exactly it, and `pair::load::stack_compatible_files` is the
+stack's two checks, run as the Workshop's pre-flight before a stack's plan
+card shows. Every block runs on master pixels, before any develop, and returns
+its pixels with a report of what it measured, or a typed `Refusal` the
+Workshop turns into a sentence.
+
+**Reading the photos and the areas.** [`src/pair/load.rs`](../src/pair/load.rs)
+reads both photos the way a stack reads its frames — through A's base part
+and through sixteen bits — so a RAW B enters as its neutral pixels through
+A's camera profile and Look, and its own saved develop is not baked in.
+[`src/pair/regions.rs`](../src/pair/regions.rs) turns an `Area` — `all`,
+`box`, `sky`, `ground`, `subject` — into a soft mask on A's frame: `sky` and
+`subject` are what the segmentation sidecar cuts on A, `ground` is one minus
+the sky, and the segmenter is a closure so tests hand in a fake. The user's
+box is drawn on the frame the user sees and read on A's master frame;
+`seen_box_to_master` (the CLI) and `plate_box_to_master` (the window) are the
+one conversion (`Masks::cut` builds the masks).
+
+**The chain.** [`src/pair/composite.rs`](../src/pair/composite.rs) runs every
+stage in one pass, in this order:
+
+| stage | file | reads | returns |
+|---|---|---|---|
+| align | [`align.rs`](../src/pair/align.rs), `align/` | A, B, the areas | B warped onto A's frame, `AlignReport`: scale, rotation, the radial terms, a tier per area (pixel / outline / none), the skyline's coverage and the mapping's uncertainty |
+| fill photos | [`fill.rs`](../src/pair/fill.rs) | each fill photo, aligned on its own | one layer: B, and each fill photo only where the layer has nothing, after a gain field, a shift field and a seam; `FillReport` per photo, a refused photo left out with its refusal |
+| check | [`check.rs`](../src/pair/check.rs) | the aligned layer | the disagreement `Map` and `CheckReport`: per tile, agrees / light / geometry (agrees after a shift) / content / no detail, and the pair's exposure difference in EV |
+| replace | [`replace.rs`](../src/pair/replace.rs), [`edge.rs`](../src/pair/edge.rs), [`silhouette.rs`](../src/pair/silhouette.rs) | the aligned layer | A with B's area in, along a soft border; `ReplaceReport` |
+| dehaze | [`dehaze.rs`](../src/pair/dehaze.rs) | the replaced picture | B's haze subtracted in linear light; `HazeReport` |
+| light | [`light.rs`](../src/pair/light.rs) | the dehazed picture | the placed area relit to A's large-scale light and colour, A's own lights put back over it; `LightReport` |
+| grain | [`grain.rs`](../src/pair/grain.rs) | the relit picture | A's grain synthesised over the placed area; `GrainReport` |
+
+The dehaze comes before the light because the light's gain is fitted on
+haze-free values (A's own haze light is added back with the haze that was
+removed), and the grain comes last so no later stage rescales it. Each stage
+writes the placed layer through one mixing rule over one outside layer (A,
+with the replace's fill band), and the picture is clamped to 0..1 only at the
+end. `CompositeReport` holds every stage's report. Each block is also public
+on its own (`align`, `check`, `replace`, `dehaze`, `match_light`,
+`match_grain`, `composite`).
+
+**Units and sizes.** Every px a report states is a full-resolution px of A.
+The alignment is estimated on working copies of at most `WORK_EDGE` (2048) px
+on the long edge and applied at the frame's own size; a measure loads both
+photos at `MEASURE_EDGE` (2048 px), a composite at full size. Constants
+written in px are px of a 9568 px frame, scaled to A's long edge.
+
+**One accessor for A's region.** Every block that measures A on its own area
+reads that area through `edge::a_region`: A's own side, read from A's own
+light with the segmenter's mask only as a guide
+([`silhouette.rs`](../src/pair/silhouette.rs): the pixels within a band of the
+mask's border are decided by `t = (log L − log L_out) / (log L_in − log L_out)`
+at one half, connected to their side's core), less a rim of A's safe margin —
+`ceil(p90)` of A's own 10–90 % edge widths (`safe_margin`, `off_rim`). The
+whole frame and a box are taken as they are. The light match and the grain
+match read it; the dehaze reads the same two pieces for A's sky and its
+ground cells; the fill band (`fill_layer`) trusts A's other side only beyond
+the same margin. The segmenter's mask is a guide and not the truth because
+its border can sit tens of px off the skyline.
+
+**The border.** `edge::cut_weight` builds B's placement weight for a cut area.
+B's silhouette starts as A's and is re-read from B within `LEVEL_BOX` (20) px
+of A's border (`silhouette_of`): B's opacity on its luminance blurred at
+0.7 px at one half, the other side keeping only what connects to its core.
+The weight is soft only within `p90 / 2 + 0.5` px of B's own silhouette, `p90`
+being of B's measured 10–90 % edge widths on the third of the profiles with
+the highest contrast to noise (`edge_widths`), or half the feather when fewer
+than `MIN_PROFILES` (10) profiles can be measured. In that band B's opacity is
+read against 41 × 41 box means of B on each side of B's FINAL silhouette,
+outside its own band, so the band follows B's edge wherever B's silhouette
+lies (`levels`). The replace writes, per pixel of the band, either B unmixed
+over A or a plain mix, whichever has the smaller expected error under the
+border's own distribution of readings. Where B (and its fill photos) ends
+inside the area, the weight ramps over the border's width like any edge, and
+what B does not reach keeps A's pixels.
+
+**The far-plain rules** (`silhouette::far_plain`). On a hazy far plain B's
+ground can stay brighter than half-way to its sky for tens of px below the
+real horizon, so a silhouette read from B's levels would fall below the
+plain's edge. On a far-plain column — B's first ground row no more than 40 px
+above A's horizon row, and A's step inside the rows searched (`far_rows`:
+80 px above that row to 160 below) — B's silhouette is instead B's own horizon
+step: among B's local maxima of the log-luminance drop (over 0.03 across
+4 rows), the one nearest A's step within `FAR_STEP_REACH` (15 px), else A's
+step, with a 9-column running median. A's step is the first drop over 0.15,
+refined to its maximum within 8 rows, a 41-column running median, and held to
+one contour (`continuous`: a column jumping by more than the reach from its
+neighbour is re-read near the neighbour's row). The rule only lifts B's
+silhouette: a step below B's own first ground row is the foot of a far ridge,
+and that column keeps B's own row. Then the contour is the LOWER of B's row
+and A's step, A's only within the reach below B's: B's ground is placed only
+where both photos say ground. The dehaze reads the same rows
+(`in_far_rows`): a rock component whose top lies in them is a far ridge on
+the horizon and is treated as ground, while a butte standing above them keeps
+its own haze measurement.
+
+**The other blocks in brief.** The dehaze ([`dehaze.rs`](../src/pair/dehaze.rs))
+reads the airlight from B's sky just above the far horizon, fits a ground
+plane `h(y)` on 8 px cells, measures each butte's haze from its colour line
+only when the minimum is clear, and caps every cell at a noise floor read on
+the cell's 2 × 2 means (`half_means`); the rest of the modelled haze is left
+in place and reported. The light match ([`light.rs`](../src/pair/light.rs))
+fits a gain field and A's own haze light jointly at the scale chosen by 5-fold
+cross-validation, leaves A's own lights and hot pixels out of the fit, and
+puts A's lights back over the placed area afterwards (`restore_lights`). The
+grain match ([`grain.rs`](../src/pair/grain.rs)) measures A's grain per
+brightness bin in five Difference-of-Gaussians bands and synthesises only the
+variance each band still lacks, leaving discs around A's lights out of both
+sides (`light_discs`).
+
+**Memory.** `composite_peak_mb` estimates the composite's peak at full size
+from its buffers (58 bytes per pixel of A at the replace's peak, more for the
+alignment and each fill photo); the Workshop's `composite_memory` compares it
+with the machine's free memory before starting and refuses with `NoMemory`
+when it does not fit. The estimate is not a measurement: nothing reads the
+process's peak.
+
+**Where the Workshop calls it.** The planner has two steps for it
+([`src/workshop/step.rs`](../src/workshop/step.rs)): `Step::Measure` (an area
+list, `Weight::Direct`; the reply ends there and the planner is asked again
+with the numbers and the map, `Again::Measured`) and `Step::Composite` (one
+area, the light / grain / dehaze switches and up to three fill photos,
+`Weight::Confirm`). [`src/workshop/run_pair.rs`](../src/workshop/run_pair.rs)
+runs them through `PairTools`, a set of closures tests replace with fakes; its
+production set calls `measure_files` and `composite_files`, the two
+functions that load both photos and run the blocks. The CLI's `pair` command
+([`src/cli_pair.rs`](../src/cli_pair.rs)) and the window
+([`src/bin/gui/panels/workshop_pair.rs`](../src/bin/gui/panels/workshop_pair.rs))
+call the same two. The program's own sentences — what lines up, what was
+estimated, what no step can fix — are composed from the reports
+(`measure_caveats`, `composite_caveats`), not by the model. In the window a
+composite lands as a `VariantKind::Stacked` card named "Composite n", the undo
+of a composite card with nothing left to undo goes back to the card it came
+from (`ws_undo_composite`), each bench photo keeps its letter for the
+conversation (`slots`), and a typed "continue" confirms a waiting plan only
+when none of its steps can spend a paid call (`typed_continue` in
+[`src/workshop.rs`](../src/workshop.rs)).
+
+**Tests.** The pair blocks are tested on `pair::fixtures`, a synthetic pair
+with its ground truth (B's known transform, a patch seen from another
+viewpoint, a patch of other content, a known haze plane), and on small
+scenes built inside each test: `tests.rs` (the loader, the pre-flight, the
+masks, the refusals, the box conversion), `tests_align.rs` (the alignment and
+the check against the fixture's truth), `tests_blocks.rs` and `tests_edge.rs`
+(the pixel blocks and the border against known answers), `tests_fill.rs`,
+`tests_haze.rs`, `tests_grain.rs`, `tests_sil.rs` (A's silhouette and the
+far-plain rules) and `tests_chain.rs` (the whole chain through `composite`),
+all under `src/pair/`. The Workshop's steps are tested over a loopback stub of
+the analysis role and faked blocks in
+[`src/workshop/tests_pair.rs`](../src/workshop/tests_pair.rs), the window's in
+[`src/bin/gui/tests/workshop_pair.rs`](../src/bin/gui/tests/workshop_pair.rs),
+the command's parsing and output in `src/cli_pair.rs`, and
+[`tests/pair_cli_json.rs`](../tests/pair_cli_json.rs) runs `autoshade pair
+… --json` as a process and parses its whole output. None of them calls a
+model or the segmentation sidecar.
+
 ## 5. Why Rust — and the whole stack, named
 
 Cross-platform, no GC pauses on large-image pipelines, first-class image crates,
@@ -9398,8 +9560,9 @@ extension order. The
 library, the CLI, the web UI and the recipe format know nothing of it, so no battery, gate or saved develop forks
 on a mode.
 
-**The Workshop (2026-11-28).** A conversation over one photo, in three
-layers. The library half is [`src/workshop.rs`](../src/workshop.rs): ONE
+**The Workshop (2026-11-28).** A conversation over the canvas photo and the
+other photos on its bench, in three layers; its two-photo steps, measure and
+composite, run the pair module of §4.14. The library half is [`src/workshop.rs`](../src/workshop.rs): ONE
 analysis-role call, `workshop::plan`, reads a `View` of the state (the active
 card and its controls, the cards, the bench by label and the label on the
 canvas, the box the user drew, the undo depth), a bounded `Transcript` and the

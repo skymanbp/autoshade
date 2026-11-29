@@ -179,9 +179,10 @@ cannot carry it.
 
 ## Workshop mode
 
-The Workshop is a conversation about one photo. You type what you would like
-done, in your own words; the AI works out which of the app's own tools to use
-and in what order, and the app runs them on the photo on the canvas. Nothing
+The Workshop is a conversation about the photo on the canvas, and about the
+other photos you put beside it. You type what you would like done, in your own
+words; the AI works out which of the app's own tools to use and in what order,
+and the app runs them on the photo on the canvas. Nothing
 in it is a black box: every change is an ordinary edit you can undo, or an
 ordinary version card in the strip, and any card can be opened in the
 Landscape mode and taken further with the sliders.
@@ -207,6 +208,8 @@ and settings.
 | "crop it to 3:2", "straighten it", "turn it right" | crop, aspect, straighten, quarter turns |
 | "clean up the noise" | AI denoise, into a new ◈ card |
 | "merge it with B as an HDR" | the four stacks — HDR, exposure fusion, focus and noise — with the bench photos you name, into a new ▦ card |
+| "how well does B line up with this one?", "does B's sky fit?" | measure: B laid on the canvas photo, and a map of where the two disagree (see [Two photos](#two-photos-in-the-workshop) below) |
+| "put B's sky into this photo", "use the ground from B, and C where B does not reach" | composite: that part of B put into the canvas photo with the light, grain and haze matched, into a new ▦ card |
 | "heal the spots", "heal what is in the box" | the heal, found by the AI or in your box, on the card's own pixels |
 | "remove what is in the box", "take the wires out on the left", "a clear blue sky" | generative fill: the box you drew, the sky or the main subject (cut out by the segmentation sidecar), or the area the image model finds from your words; a layer of the card's develop |
 | "make it look like a film still" | Generate image, into a new ✨ card |
@@ -219,12 +222,21 @@ something is not one of the things it can do, and offer the nearest thing it
 can.
 
 **What asks first.** Anything that spends paid calls beyond the one sentence,
-takes long, or makes a new card waits for you: AI denoise, the stacks, heal,
-generative fill, Generate image and reverse-fit. The workshop shows them on one
-plan card — the steps in plain words and the most paid calls they may make —
-with **Continue** and **Cancel**; nothing of it runs before you answer, and
-Cancel runs none of it. Everything else runs at once, and undo covers it. A new
-message while a plan waits drops the plan.
+takes long, or makes a new card waits for you: AI denoise, the stacks, a
+composite, heal, generative fill, Generate image and reverse-fit. The workshop
+shows them on one plan card — the steps in plain words and the most paid calls
+they may make — with **Continue** and **Cancel**; nothing of it runs before you
+answer, and Cancel runs none of it. Everything else runs at once, and undo
+covers it. A new message while a plan waits drops the plan, with one exception:
+when the plan's steps make no paid call themselves (AI denoise, a stack or a
+composite) and
+the AI's answer to your message repeats exactly those steps — you typed
+"continue", say — they run as if you had clicked **Continue**. A plan that can
+spend paid calls still needs the button.
+
+Before a stack's plan card shows, the workshop checks that the photos can be
+stacked at all — the same size and the same lens frame — and says why not when
+they cannot, so you are not asked to confirm a stack that would fail.
 
 **Refine.** A change of the look runs once, with no AI check, because in a
 conversation you are the judge — say "darker still" and it goes again. When
@@ -249,15 +261,99 @@ and every AI step — calls, not money. **New conversation** starts the talk and
 the count over; the photo, its edits and its cards stay as they are. A
 conversation is not kept when the app closes.
 
-**What it cannot do yet.** Operations across two photos other than the four
-stacks (aligning two different shots, putting a part of one into another,
-borrowing light, colour, grain or texture, removing haze); working through a
-whole folder; anything painted by hand — brush masks, picked colours, the
-clone stamp; the lens blur and the Portraits panel's face, skin and eye tools;
+**What it cannot do yet.** Borrowing only the detail of one photo into
+another; working through a whole folder; anything painted by hand — brush
+masks, picked colours, the clone stamp; the lens blur and the Portraits panel's face, skin and eye tools;
 renaming or deleting cards, versions, copy / paste of a develop and batch
 work; Normal's one-click looks; building the reference library; reading or
 writing a Lightroom `.xmp`; and the generated image's own AI adjust. The
 CLI's `workshop` command runs the same conversation without a window ([CLI reference](#cli-reference)).
+
+### Two photos in the Workshop
+
+Put a second photo on the bench (**+ Add photo…**) and talk about the two:
+"how well does B line up?", "put B's sky into this photo". The second photo
+may be another size and taken with another lens; it does not need to be a
+frame of a stack. Each bench photo keeps its letter for the whole
+conversation — a photo you take off keeps its letter too, so no other photo
+is ever called by it. A **New conversation** gives the letters afresh.
+
+**Measure.** Runs at once and changes nothing. The workshop reads both photos
+at 2048 px on the long edge, lays B on the photo on the canvas and says, for
+each area you asked about, whether it lines up pixel for pixel, in outline
+only, or not at all, and by how many EV the two exposures differ. It also
+draws a map of where the two disagree, shown as a picture in the
+conversation; a click opens it large over the canvas. On the map, the photo
+in grey is where the two agree; red is the same detail seen from a slightly
+different place (it lines up only after a shift); yellow is lit differently;
+blue is different detail (something moved, or is not there in the other
+photo); flat light grey is too little detail above the noise to compare; and
+purple is the part the other photo does not reach. The AI then reads the
+numbers and the map and answers you, or goes on to the next step.
+
+**Composite.** Puts one part of B — the whole frame, the sky, the ground, the
+main subject, or the box you drew — into the photo on the canvas, as a new
+master. It waits on a plan card like the stacks. The sky, the ground and the
+subject are cut by the local segmentation sidecar, and the border between the
+two photos is read from the photos' own light: it follows the real skyline,
+and it is soft only as wide as the edges in B are soft. Then B's part is
+brought to the canvas photo's light and colour over large areas, B's haze is
+taken off where it can be measured, the canvas photo's grain is matched over
+it, and the canvas photo's own small lights (a lamp, a lit window) on that
+part are put back over it. You can ask for the light, the grain or the haze to
+be left alone. The composite starts from the card on the canvas — a denoised
+card, for example — and lands as a new ▦ card, **Composite 1**,
+**Composite 2**, …, carrying the canvas card's develop; the canvas switches
+to it. Undo on a composite card with nothing left to undo goes back to the
+card it came from; the composite card stays in the strip.
+
+**Fill photos.** When B does not reach the whole frame, name up to three more
+bench photos taken at B's moment ("and C where B does not reach"). Each is
+laid on the canvas photo on its own, matched to B where the two overlap, and
+used only where B has nothing; the workshop says how much of the frame each
+one filled and how far apart the two sat where they overlap. A fill photo
+that cannot be laid on the canvas photo is left out, and the workshop says
+why.
+
+**What it says rather than hides.** After a measure or a composite the
+program itself adds plain lines, not the AI's guesses:
+
+- an area that lines up only in outline: its detail cannot be borrowed, it
+  can only be put in whole;
+- the share of an area seen from another viewpoint in the other photo, and
+  how far the same detail sits away there — no step can undo that;
+- the share lit differently, which matching the light cannot fully fix;
+- the share showing different detail, or too little detail to compare;
+- the share of an area the other photo does not reach, which keeps the canvas
+  photo's pixels;
+- the share of the skyline where there was nothing to measure the fit on, so
+  the position there is estimated, not measured;
+- how much haze was taken off, how much was left because taking more would
+  bring out noise, and the steep faces whose colours gave no clear measure of
+  it;
+- the grain before and after, and how many of the canvas photo's own lights
+  were kept out of the light match.
+
+**What it cannot do.**
+
+- The fit hangs on the skyline: the photo on the canvas needs sky reaching
+  its top edge, and the two skylines have to match in at least 12 places.
+  Otherwise the measure says so and nothing is put in.
+- Where the skyline has nothing to measure on — a flat, featureless stretch
+  of horizon — the position is carried over from the measured parts and is
+  less certain there; the line above says how much of the skyline that is.
+- A different viewpoint and different light or shadows are stated, not
+  fixed; something that moved between the two shots shows as different
+  detail.
+- A composite needs the photo on the canvas unturned, as a stack does: turn
+  it back to 0 first.
+- It is large work at full size. Before it starts, the composite estimates
+  the memory it needs and refuses, with the two numbers, when the computer's
+  free memory does not hold it. On this development machine, a pair of
+  9504 × 6336 (60 MP) RAW photos with one fill photo, putting in the ground,
+  took 9 min 21 s to 9 min 50 s from the command line in three runs, with
+  4020 MB of memory budgeted; the peak itself is not measured. That is one
+  machine's figure, not a promise.
 
 ## 1. Open and inspect a photo
 
@@ -1254,6 +1350,8 @@ autoshade retouch <src> --mask FILE [--prompt TEXT] [--quality low|medium|high|a
 autoshade heal <src> [--mask FILE] [--no-auto] [--full-res] [-o|--out FILE]
 autoshade stack <frame1> <frame2> [frame3 ...] [--kind hdr|fuse|focus|noise] [--no-align] [--long-edge N] [-o|--out FILE]
 autoshade workshop <photo> --say TEXT [--say TEXT ...] [--bench FILE ...] [--box L,T,R,B] [--yes]
+autoshade pair measure <A> <B> [options below]
+autoshade pair composite <A> <B> [options below]
 autoshade serve <dir> [-p|--port N]
 autoshade recipe-schema
 ```
@@ -1307,6 +1405,32 @@ requests the conversation sent. The steps that would wait for a confirmation in
 the window are listed and not run unless `--yes` is given. New masters and
 exports go to the Delivery folder; the develop is written to the store only by
 a `save` step.
+`pair` runs the Workshop's two-photo steps on their own, through the same
+functions the window uses ([Two photos in the Workshop](#two-photos-in-the-workshop)):
+
+```text
+autoshade pair measure <A> <B> [--a-master FILE] [--area all|sky|ground|subject|box ...] [--box L,T,R,B] [--json]
+autoshade pair composite <A> <B> [--a-master FILE] [--fill FILE ...] [--area all|sky|ground|subject|box] [--no-light] [--no-grain] [--no-dehaze] [--box L,T,R,B] [--json]
+```
+
+A is the photo the other one is put on, and every output is in A's frame and
+at A's size; B is the other photo. Both are read as they open, with no
+develop of their own. `--a-master` takes A's pixels from another file made
+from photo A (a card's master, such as a denoise's 16-bit TIFF) while A stays
+the photo whose metadata gives the lens and the full size. `measure` lays B on
+A, prints the alignment per area, the exposure difference, the
+disagreements and the program's own sentences, and writes the map of the
+disagreement as `<A>.pair-map.jpg`; `--area` repeats for more areas (the
+whole frame when none is given). `composite` puts B's `--area` (the whole
+frame by default) into A with the light, grain and haze matched —
+`--no-light`, `--no-grain` and `--no-dehaze` leave a stage out — and writes a
+16-bit TIFF master `<A>.composite.tif` and the map; each `--fill` is another
+photo of B's moment for where B does not reach, in order (named C, D, … in the
+sentences). It also prints the memory it budgeted and the free memory then.
+`--box` is the box area as left, top, right, bottom fractions of A as it
+opens (before any crop or turn). Both commands write into the Delivery folder
+under a fresh numbered name, never over a file, print every path they wrote,
+and with `--json` print one JSON document with the full reports instead.
 A 16-bit TIFF or PNG master from `stack`, `heal` or `denoise` carries the sRGB
 profile an sRGB export carries (v1.6.3): another editor reads its colours as
 they are, and reading it back raises no untagged-16-bit warning.
