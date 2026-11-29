@@ -249,6 +249,21 @@ fn proto_px(px: f64, long: usize) -> f64 {
 /// ridge of the plain, tens of px away, alone.
 pub(super) const FAR_STEP_REACH: f64 = 15.0 / 9568.0;
 
+/// The rows the far-plain rule searches for a horizon step, for the
+/// horizon row `hz` on a `w × h` frame: from 80 px of a 9568 px frame above
+/// it to 160 below (the prototype's `hz − 80 … hz + 160`).
+pub(super) fn far_rows(hz: f64, w: usize, h: usize) -> (usize, usize) {
+    let long = w.max(h);
+    (((hz - proto_px(80.0, long)).max(3.0)) as usize, ((hz + proto_px(160.0, long)) as usize).min(h.saturating_sub(3)))
+}
+
+/// Whether a column's first ground row `y` is a step the far-plain rows can
+/// read (2 rows in from each end of `rows`): the column's skyline is the far
+/// horizon itself, not a butte standing above it.
+pub(super) fn in_far_rows(y: usize, rows: (usize, usize)) -> bool {
+    y >= rows.0 + 2 && y + 2 < rows.1
+}
+
 /// The log luminance of `f`'s rows `r0..r1` (all columns), blurred by a
 /// Gaussian of `sx` px across and `sy` px down (the prototype's
 /// `GaussianBlur(sigmaX=6, sigmaY=1.5)`), rows clamped at the frame.
@@ -316,8 +331,10 @@ fn median_filter(v: &[f64], n: usize) -> Vec<f64> {
 /// to its maximum within 8 rows, a running median over 41 columns), within
 /// [`FAR_STEP_REACH`] of the long edge, else A's step; a running median over
 /// 9 columns. Rows above the step are sky, rows below ground, where B
-/// covers. `ground` is true on the ground side in `sil` and `a_side`
-/// (A's silhouette); the far-plain columns are returned.
+/// covers — only where the step is not below B's own first ground row (the
+/// rule lifts B's silhouette; it never lowers it). `ground` is true on the
+/// ground side in `sil` and `a_side` (A's silhouette); the number of
+/// columns set is returned.
 pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool], sil: &mut [bool], ground: bool) -> usize {
     let (w, h) = (a.w, a.h);
     let long = w.max(h);
@@ -331,7 +348,7 @@ pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool],
     rows.sort_unstable();
     let hz = rows[rows.len() / 2] as f64;
     let near = proto_px(40.0, long);
-    let (r0, r1) = (((hz - proto_px(80.0, long)).max(3.0)) as usize, ((hz + proto_px(160.0, long)) as usize).min(h.saturating_sub(3)));
+    let (r0, r1) = far_rows(hz, w, h);
     if r1 <= r0 + 8 {
         return 0;
     }
@@ -340,7 +357,7 @@ pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool],
     // far below the horizon is no far plain, and its step cannot be read
     // from these rows. (B's first ground row may lie below them: that is
     // the scallop the rule corrects.)
-    let inside = |f: &Option<usize>| f.is_some_and(|y| y >= r0 + 2 && y + 2 < r1);
+    let inside = |f: &Option<usize>| f.is_some_and(|y| in_far_rows(y, (r0, r1)));
     let far: Vec<bool> = fb.iter().zip(&fa).map(|(b, a)| b.is_some_and(|y| y as f64 >= hz - near) && inside(a)).collect();
     if !far.iter().any(|&f| f) {
         return 0;
@@ -379,10 +396,16 @@ pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool],
         })
         .collect();
     let step = median_filter(&step, odd(proto_px(9.0, long)));
+    let mut moved = 0;
     for x in 0..w {
-        if !far[x] {
+        // The rule lifts B's silhouette out of the scallops of a hazy plain;
+        // a step below B's own first ground row is a deeper edge of A's (the
+        // foot of a far ridge, where the ridge's top drops by less than the
+        // threshold), and taking it would un-place a band of B's ground.
+        if !far[x] || fb[x].is_some_and(|f| step[x].round() as usize > f) {
             continue;
         }
+        moved += 1;
         let s = step[x].round() as usize;
         for y in 0..h {
             let k = y * w + x;
@@ -391,5 +414,5 @@ pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool],
             }
         }
     }
-    far.iter().filter(|&&f| f).count()
+    moved
 }

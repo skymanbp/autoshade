@@ -1,5 +1,6 @@
 //! A's silhouette read from A's light with a coarse guide, the contour
-//! measure between two silhouettes, and B's silhouette on a hazy far plain.
+//! measure between two silhouettes, and B's silhouette on a hazy far plain
+//! (lifted to its step, never lowered).
 
 use super::align::img::distance;
 use super::fixtures::{generate, Spec};
@@ -103,4 +104,33 @@ fn pair_far_plain_keeps_b_on_its_own_horizon_step() {
     eprintln!("far plain: B's edge off by {without} px without the rule, {with} px with it");
     assert!(without >= 4.0, "the hazed plain moves B's silhouette without the rule: {without}");
     assert!(with <= 2.0, "the rule keeps it on the step: {with}");
+}
+
+/// A flat horizon at row 100 in both photos; in A's columns 0–29 the
+/// horizon's own drop is faint (under the rule's 0.15) and a far ridge's
+/// foot 12 rows lower is the first strong drop, so A's step there lies
+/// below B's own first ground row. The rule lifts B's silhouette and never
+/// lowers it: B keeps its row 100 there, and elsewhere the rule holds it on
+/// its step. Catches: the rule lowering B's silhouette to a deeper edge of
+/// A's and un-placing a band of B's ground.
+#[test]
+fn pair_the_far_plain_rule_never_lowers_b_silhouette() {
+    let (w, h) = (960, 240);
+    let lum = |a: f32| [a; 3].map(|v| super::pixel::enc([v; 3])[0]);
+    let a_px: Vec<[f32; 3]> = (0..w * h).map(|k| {
+        let (x, y) = (k % w, k / w);
+        let faint = x < 30;
+        lum(if y < 100 { 0.30 } else if faint && y < 112 { 0.27 } else if faint { 0.04 } else { 0.06 })
+    }).collect();
+    let b_px: Vec<[f32; 3]> = (0..w * h).map(|k| lum(if k / w < 100 { 0.5 } else { 0.08 })).collect();
+    let f = |px| super::types::Frame { px, w, h, baked: None };
+    let (a, b) = (f(a_px), f(b_px));
+    let side: Vec<bool> = (0..w * h).map(|k| k / w >= 100).collect();
+    let mut sil = side.clone();
+    let covered = vec![true; w * h];
+    super::silhouette::far_plain(&a, &b, &covered, &side, &mut sil, true);
+    let first = |x: usize| (0..h).find(|&y| sil[y * w + x]).unwrap_or(h);
+    let left: Vec<usize> = (2..28).map(first).collect();
+    assert!(left.iter().all(|&y| y == 100), "B's own row 100 where A's step is lower: {left:?}");
+    assert!((100..900).step_by(50).all(|x| (99..=101).contains(&first(x))), "the rule holds B on its step elsewhere");
 }
