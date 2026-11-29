@@ -14,7 +14,9 @@
 //!    A fit rms over 0.05 removes nothing (the contract's stated rule), and
 //!    so does a fit whose `c`, `y0` or `δ` ends on the edge of its searched
 //!    range (the contract's rule for every search range).
-//! 3. **Buttes**: each rock component above the horizon gets `h_b` from its
+//! 3. **Buttes**: each rock component above the horizon whose top stands
+//!    above the rows the far-plain rule reads (a far ridge whose top lies in
+//!    them IS the horizon there, and is ground) gets `h_b` from its
 //!    COLOUR LINE — `argmin_h` over `[0, h_plane(horizon)]` (0.005 steps) of
 //!    the squared distances of `{I − A·h}` to their best line through the
 //!    origin — only when the minimum is clear (residual < 0.5 × the residual
@@ -329,8 +331,19 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
     let okc: Vec<bool> = (0..nc).map(|q| cnt[q] as f32 > 0.5 * area[q] as f32).collect();
     let yq = |j: usize| (j * CELL) as f64 + 3.5;
     // 3. Rock components above the horizon and the butte columns.
+    // A component whose top lies within the rows the far-plain rule reads
+    // is a far ridge that IS the horizon there, the haziest ground in the
+    // frame: its cells take the ground plane and the noise floor, not a
+    // colour line (whose unclear verdict would leave it all its haze). A
+    // butte stands above those rows and keeps its component whole — read
+    // per column instead, a low butte's sloping shoulders fell into the
+    // rows and split it.
+    let rows = super::silhouette::far_rows(hz as f64, w, h);
     let rock: Vec<bool> = (0..nc).map(|q| skyshare[q] < 0.5 && yq(q / cw) < (hz - 8) as f64).collect();
-    let comps: Vec<Vec<usize>> = components(&rock, cw, ch).into_iter().filter(|c| c.len() >= 20).collect();
+    let comps: Vec<Vec<usize>> = components(&rock, cw, ch)
+        .into_iter()
+        .filter(|c| c.len() >= 20 && !super::silhouette::in_far_rows(c.iter().map(|q| q / cw).min().unwrap_or(0) * CELL, rows))
+        .collect();
     let mut butte = vec![false; cw];
     let span = |c: &[usize]| {
         let (x0, x1) = (c.iter().map(|q| q % cw).min().unwrap_or(0), c.iter().map(|q| q % cw).max().unwrap_or(0));

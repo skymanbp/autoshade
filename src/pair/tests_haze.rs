@@ -120,3 +120,64 @@ fn pair_the_noise_floor_reads_the_cells_two_by_two_means() {
     ok[0] = false;
     assert_eq!(half_means(&b, &ok, 0, 0)[1].len(), 15, "the quad with an invalid pixel is left out");
 }
+
+/// A flat far horizon at row 300 of a frame 4800 px wide (the far-plain
+/// rows reach 40 px above it at this size), a far ridge standing 30 px over
+/// it on the left and a butte 120 px tall on the right, B hazed by a ground
+/// plane, the butte's face one colour under shading with a haze of 0.2. The
+/// ridge IS the horizon on its columns: its cells take the ground plane's
+/// haze. The butte stands above the far-plain rows: it keeps its own
+/// component, whose colour line finds its 0.2. Catches: the far ridge read
+/// as a butte, whose unclear colour line left it all its haze (the night
+/// pair's magenta band, its bottom cell row h = 0 where the script took the
+/// plane's haze).
+#[test]
+fn pair_a_far_ridge_on_the_horizon_takes_the_plane_haze_and_a_butte_keeps_its_own() {
+    let (w, h, hz) = (4800usize, 500usize, 300usize);
+    let air = [0.12f32, 0.13, 0.15];
+    let (c, y0) = (30.0f32, 240.0f32);
+    let top = |x: usize| if (200..1400).contains(&x) { hz - 30 } else if (3000..3400).contains(&x) { hz - 120 } else { hz };
+    let smooth = |x: usize, y: usize, s: u64| {
+        let (gx, gy) = (x as f32 / 6.0, y as f32 / 6.0);
+        let (ix, iy) = (gx.floor() as u64, gy.floor() as u64);
+        let (fx, fy) = (gx.fract(), gy.fract());
+        let at = |i: u64, j: u64| super::pixel::unit(s, i * 100_003 + j) as f32;
+        let t = at(ix, iy) + (at(ix + 1, iy) - at(ix, iy)) * fx;
+        let b = at(ix, iy + 1) + (at(ix + 1, iy + 1) - at(ix, iy + 1)) * fx;
+        t + (b - t) * fy
+    };
+    let (mut hazed, mut clean, mut sky) = (Vec::with_capacity(w * h), Vec::with_capacity(w * h), Vec::with_capacity(w * h));
+    for y in 0..h {
+        for x in 0..w {
+            let k = (y * w + x) as u64;
+            let butte = (3000..3400).contains(&x) && y < hz;
+            let (j, hh, is_sky) = if y < top(x) {
+                ([0.0f32; 3], 1.0, true)
+            } else if butte {
+                let s = 0.3 + 0.7 * smooth(x, y, 5);
+                ([0.15 * s, 0.09 * s, 0.06 * s], 0.2, false)
+            } else {
+                let v = smooth(x, y, 1);
+                let tint = smooth(x, y, 2);
+                ([0.05 + 0.20 * v + 0.03 * tint, 0.045 + 0.16 * v, 0.03 + 0.10 * v - 0.02 * tint], 1.0 - (-c / (y as f32 + 0.5 - y0)).exp(), false)
+            };
+            let i: [f32; 3] = std::array::from_fn(|ch| j[ch] + air[ch] * hh);
+            hazed.push(std::array::from_fn(|ch| crate::render::linear_to_srgb(i[ch]) + 0.002 * super::pixel::gauss(9 + ch as u64, k)));
+            clean.push(j.map(crate::render::linear_to_srgb));
+            sky.push(if is_sky { 1.0 } else { 0.0 });
+        }
+    }
+    let f = |px| Frame { px, w, h, baked: None };
+    let (b, a) = (f(hazed), f(clean));
+    let placed: Vec<f32> = sky.iter().map(|s| 1.0 - s).collect();
+    let masks = Masks { w, h, sky: Some(SoftMask { w, h, v: sky }), subject: None, region: None };
+    let (field, detail, _) = estimate(&a, &b, &vec![true; w * h], &masks, &placed, true);
+    let field = field.unwrap_or_else(|| panic!("no haze removed: {:?}", detail.outcome));
+    let ridge: Vec<f32> = (276..294).step_by(4).flat_map(|y| (300..1300).step_by(16).map(move |x| (x, y))).map(|(x, y)| field.at(x, y)).collect();
+    let ridge_mean = ridge.iter().sum::<f32>() / ridge.len() as f32;
+    let butte = detail.components.iter().find(|c| c.x[0] <= 3008 && c.x[1] >= 3392).unwrap_or_else(|| panic!("the butte is a component: {:?}", detail.components));
+    eprintln!("ridge haze taken {ridge_mean:.3}; butte {butte:?}; plane {:?}", detail.plane);
+    assert!(detail.components.iter().all(|c| c.x[1] < 200 || c.x[0] >= 1400), "no component on the ridge: {:?}", detail.components);
+    assert!(ridge_mean > 0.2, "the ridge takes the plane's haze: {ridge_mean}");
+    assert!(butte.clear && (butte.h_b - 0.2).abs() <= 0.02, "the butte keeps its colour line: {butte:?}");
+}
