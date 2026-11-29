@@ -33,7 +33,7 @@ pub struct EditRecipe {
     ///
     /// This is deliberately NOT folded into [`version`](Self::version).
     /// `version` is the CURVE's provenance and is transplanted between
-    /// recipes on purpose — `paste_recipe_for` (gui/persist.rs), the Analyze
+    /// recipes on purpose — `paste_recipe_for` (paste.rs), the Analyze
     /// writer (`pipeline::produce_recipe`), the quit-time generated-variant
     /// re-stamp (gui/actions.rs) and `photo_calibration` all copy the TARGET
     /// photo's `version` onto a recipe whose geometry came from somewhere
