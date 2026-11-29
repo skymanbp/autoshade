@@ -1,8 +1,9 @@
 //! The dehaze against a known answer: the ground plane's fit on a pair hazed
 //! by a known plane, the colour line of a face shaded but not hazed, and
-//! the cells of A's sky that B's ground is placed over.
+//! the cells of A's sky that B's ground is placed over, and the
+//! half-resolution pixels the noise floor reads.
 
-use super::dehaze::{colour_line, estimate};
+use super::dehaze::{colour_line, estimate, half_means};
 use super::fixtures::{generate, Similarity, Spec};
 use super::*;
 
@@ -100,4 +101,22 @@ fn pair_a_cell_of_a_sky_under_b_ground_takes_the_ground_haze() {
     let (with, without) = (mean_at(&cut), mean_at(&not_cut));
     eprintln!("haze taken in the band: ground cut {with:.3}, not a cut {without:.3}");
     assert!(with > 0.05 && without < 0.01, "ground cut {with}, not a cut {without}");
+}
+
+/// The noise floor's pixels are the cell's 2 × 2 means, as the prototype's
+/// half-resolution frame: a checkerboard of 0.1 and 0.3 (linear) reads 0.2
+/// in each of the 16 means, not its 0.1 pixels; a quad with an invalid
+/// pixel is left out. Catches: the P5 of single pixels, which sits a whole
+/// pixel's noise lower and flips the floor from cell to cell.
+#[test]
+fn pair_the_noise_floor_reads_the_cells_two_by_two_means() {
+    let (w, h) = (16, 16);
+    let px: Vec<[f32; 3]> = (0..w * h).map(|k| [if (k % w + k / w) % 2 == 0 { 0.1f32 } else { 0.3 }; 3].map(|v| super::pixel::enc([v; 3])[0])).collect();
+    let b = Frame { px, w, h, baked: None };
+    let mut ok = vec![true; w * h];
+    let means = half_means(&b, &ok, 0, 0);
+    assert_eq!(means[0].len(), 16);
+    assert!(means.iter().flatten().all(|&m| (m - 0.2).abs() < 1e-3), "{:?}", means[0]);
+    ok[0] = false;
+    assert_eq!(half_means(&b, &ok, 0, 0)[1].len(), 15, "the quad with an invalid pixel is left out");
 }

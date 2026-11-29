@@ -21,7 +21,8 @@
 //!    at 0); otherwise no haze is measured there and none removed. A measured
 //!    `h_b` caps the ground in the component's own columns.
 //! 4. **Noise floor** (k = 3): per cell `h ≤ min_c (P5_c − 3·σ_c(P5_c)) / A_c`,
-//!    P5 the cell's 5th-percentile pixel, σ B's own noise at that level
+//!    P5 the 5th percentile of the cell's 2 × 2 means (the prototype's
+//!    half-resolution pixels), σ B's own pixel noise at that level
 //!    ([`super::grain::noise_model`]). The rest of the modelled haze is LEFT
 //!    in place and reported.
 //!
@@ -175,6 +176,36 @@ pub(super) fn colour_line(cells: &[[f32; 3]], air: &[[f32; 3]], hmax: f64) -> (b
     (curve[j] < CLEAR * curve[0], j as f64 * 0.005, curve[0], curve[j])
 }
 
+/// The 2 × 2 means (linear) of `b` over the cell whose top-left pixel is
+/// `(x0, y0)`, each from four pixels all valid in `b_ok` and inside the
+/// frame: the prototype's half-resolution pixels, whose 5th percentile its
+/// noise floor reads (`r4_haze_relight.py`, `D2`).
+pub(super) fn half_means(b: &Frame, b_ok: &[bool], x0: usize, y0: usize) -> [Vec<f32>; 3] {
+    let (w, h) = (b.w, b.h);
+    let mut out: [Vec<f32>; 3] = Default::default();
+    for y in (y0..(y0 + CELL).min(h)).step_by(2) {
+        for x in (x0..(x0 + CELL).min(w)).step_by(2) {
+            if x + 1 >= w || y + 1 >= h {
+                continue;
+            }
+            let ks = [y * w + x, y * w + x + 1, (y + 1) * w + x, (y + 1) * w + x + 1];
+            if !ks.iter().all(|&k| b_ok[k]) {
+                continue;
+            }
+            let mut m = [0.0f32; 3];
+            for &k in &ks {
+                for (acc, v) in m.iter_mut().zip(lin(b.px[k])) {
+                    *acc += v / 4.0;
+                }
+            }
+            for (list, v) in out.iter_mut().zip(m) {
+                list.push(v);
+            }
+        }
+    }
+    out
+}
+
 /// Estimate B's haze from `b` (B on A's frame, LINEAR conversion inside),
 /// valid where `b_ok`, against A's sky read from A (`a`) with the sky in
 /// `masks` as its guide (module docs), the removal weighted over `placed`;
@@ -243,8 +274,9 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
     });
     let airlight: Vec<[f32; 3]> = (0..w).map(|x| [col[0][x], col[1][x], col[2][x]]).collect();
 
-    // 2. Cells: B's mean over B's valid ground pixels, its P5 over all of
-    // B's valid pixels (the script's noise floor reads the whole cell), and
+    // 2. Cells: B's mean over B's valid ground pixels, its P5 over the
+    // cell's 2 × 2 means of B's valid pixels (the script's noise floor reads
+    // the whole cell at half resolution, `D2`), and
     // the share of the cell that is A's sky with B's ground not placed over
     // it.
     let (cw, ch) = (w.div_ceil(CELL), h.div_ceil(CELL));
@@ -260,7 +292,6 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
         for i in 0..cw {
             let q = j * cw + i;
             let mut px: [Vec<f32>; 3] = Default::default();
-            let mut all: [Vec<f32>; 3] = Default::default();
             let mut s = 0.0;
             for y in j * CELL..((j + 1) * CELL).min(h) {
                 let x0 = i * CELL;
@@ -272,15 +303,9 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
                     for (acc, v) in a_cell[q].iter_mut().zip(al) {
                         *acc += v;
                     }
-                    if b_ok[k] {
-                        let z = lin(b.px[k]);
-                        for (list, v) in all.iter_mut().zip(z) {
+                    if b_ok[k] && inner[k] {
+                        for (list, v) in px.iter_mut().zip(lin(b.px[k])) {
                             list.push(v);
-                        }
-                        if !is_sky(k) && !rim[k] {
-                            for (list, v) in px.iter_mut().zip(z) {
-                                list.push(v);
-                            }
                         }
                     }
                 }
@@ -293,9 +318,10 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
                     mean[q][c] = px[c].iter().sum::<f32>() / cnt[q] as f32;
                 }
             }
-            if !all[0].is_empty() {
-                for c in 0..3 {
-                    p5[q][c] = quantile(&mut all[c], 0.05);
+            let half = half_means(b, b_ok, i * CELL, j * CELL);
+            if !half[0].is_empty() {
+                for (c, mut v) in half.into_iter().enumerate() {
+                    p5[q][c] = quantile(&mut v, 0.05);
                 }
             }
         }
