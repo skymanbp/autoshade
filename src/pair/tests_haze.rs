@@ -11,8 +11,8 @@ use super::*;
 /// own light, no haze — gives no clear colour-line minimum: its colours lie
 /// on one line through the origin already. The same face with a haze of
 /// 0.3 of the airlight added gives a clear minimum at 0.3. Catches: a face's
-/// shading read as haze (the round-3 fault: 0.545 of the airlight taken off
-/// a face the prototype leaves at 0, crevice contrast 4.5×).
+/// shading read as haze (0.545 of the airlight taken off a face that
+/// carries none, crevice contrast 4.5×, on a 60 MP development pair).
 #[test]
 fn pair_colour_line_finds_haze_only_where_there_is_some() {
     let albedo = [0.30f32, 0.12, 0.06];
@@ -38,8 +38,8 @@ fn pair_colour_line_finds_haze_only_where_there_is_some() {
 /// plane. The fit lands on the true `c` (within 15 %) and `y0` (within
 /// 12 px), whether the sky's
 /// guide is the true sky or one whose ground reaches 30 px up into the sky
-/// (as the segmenter's mask comes on the night pair, its horizon 15–35 px
-/// high). Catches: a horizon taken from
+/// (as the segmenter's mask came on a 60 MP development pair,
+/// its horizon 15–35 px up). Catches: a horizon taken from
 /// the guide, whose row profile then starts in the hazy horizon and drives
 /// the plane to the end of its range.
 #[test]
@@ -71,11 +71,11 @@ fn pair_the_ground_plane_fit_lands_on_the_true_plane() {
 }
 
 /// B's ground placed 24 px up over A's sky (as the far-plain rule places
-/// it below the night's dim horizon): on a ground cut those cells take the
+/// it below a dim horizon): on a ground cut those cells take the
 /// ground's haze; with the same placement read as no ground cut (B's sky
 /// placed too) they stay sky cells and keep theirs. Catches: B's hazy
 /// ground left in cells A's light reads as sky, which the light match's
-/// colour gains then turned red (the night pair's left far plain, c5).
+/// colour gains then turned red.
 #[test]
 fn pair_a_cell_of_a_sky_under_b_ground_takes_the_ground_haze() {
     let spec = Spec { size_a: (1440, 960), size_b: (1440, 960), transform: Similarity { scale: 1.0, rotation_deg: 0.0, shift: [0.0, 0.0] }, t_top: 0.5, ..Spec::default() };
@@ -103,7 +103,7 @@ fn pair_a_cell_of_a_sky_under_b_ground_takes_the_ground_haze() {
     assert!(with > 0.05 && without < 0.01, "ground cut {with}, not a cut {without}");
 }
 
-/// The noise floor's pixels are the cell's 2 × 2 means, as the prototype's
+/// The noise floor's pixels are the cell's 2 × 2 means, a
 /// half-resolution frame: a checkerboard of 0.1 and 0.3 (linear) reads 0.2
 /// in each of the 16 means, not its 0.1 pixels; a quad with an invalid
 /// pixel is left out. Catches: the P5 of single pixels, which sits a whole
@@ -128,9 +128,8 @@ fn pair_the_noise_floor_reads_the_cells_two_by_two_means() {
 /// ridge IS the horizon on its columns: its cells take the ground plane's
 /// haze. The butte stands above the far-plain rows: it keeps its own
 /// component, whose colour line finds its 0.2. Catches: the far ridge read
-/// as a butte, whose unclear colour line left it all its haze (the night
-/// pair's magenta band, its bottom cell row h = 0 where the script took the
-/// plane's haze).
+/// as a butte, whose unclear colour line left it all its haze (a magenta
+/// band, its bottom cell row h = 0 where the plane's haze belongs).
 #[test]
 fn pair_a_far_ridge_on_the_horizon_takes_the_plane_haze_and_a_butte_keeps_its_own() {
     let (w, h, hz) = (4800usize, 500usize, 300usize);

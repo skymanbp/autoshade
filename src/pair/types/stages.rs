@@ -150,12 +150,12 @@ pub enum Border {
     Fallback { half_width: f32, profiles: usize },
 }
 
-/// The counts the contract asks of a replace, beside the replace report.
+/// The counts a replace reports beside the replace report.
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct ReplaceDetail {
     pub border: Border,
     /// Pixels whose bytes differ from A outside the region (`p = 0` and not
-    /// in the fill band): the contract's refusal count, which must be 0.
+    /// in the fill band): a count that must be 0.
     pub differ_outside: usize,
     /// Pixels with `0 < p < 1`.
     pub soft_px: usize,
@@ -320,7 +320,7 @@ pub struct GrainDetail {
     pub ratio_before: Vec<Vec<Vec<Option<f32>>>>,
     pub ratio_after: Vec<Vec<Vec<Option<f32>>>>,
     /// The (channel, band, bin) cells where the placed grain already met A's
-    /// and nothing was added (the contract's refusal rule).
+    /// and nothing was added: grain is only ever added, never taken away.
     pub held: Vec<(usize, usize, usize)>,
     /// The band variance synthesised per channel, band and bin.
     pub added: Vec<Vec<Vec<f32>>>,

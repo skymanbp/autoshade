@@ -6,17 +6,16 @@
 //! and whose `ca_r`, `ca_b` and `auto_lateral_ca` are off (`recipe.rs`), so
 //! `render::lens::with_auto_lateral_ca` returns at its first test and
 //! `geometry_profile` finds nothing to apply. So B's red and blue are
-//! corrected here, as the prototype corrects the dusk frame (`r4_ca.py`):
-//! one radial scale per channel against green, about the frame's centre,
-//! estimated from the frame and applied inside the warp.
+//! corrected here: one radial scale per channel against green, about the
+//! frame's centre, estimated from the frame and applied inside the warp.
 //!
-//! The prototype estimated on the raw photosite planes, where no demosaic
-//! mixes the channels; a master has been demosaiced, so here the estimate
-//! reads the demosaiced channels (in linear light).
+//! A master has been demosaiced, so the estimate reads the demosaiced
+//! channels (in linear light), where the demosaic has already mixed them
+//! a little; raw photosite planes would keep them apart.
 //!
 //! Why not `stack::align::warp_rgb`: it reads a frame of the destination's
 //! own size through a 2-D warp, bilinear, one shared position for the three
-//! channels. B has its own size, the contract warps it cubic, and each
+//! channels. B has its own size, the align block warps it cubic, and each
 //! channel is read at its own radial scale.
 
 use rayon::prelude::*;
@@ -27,7 +26,7 @@ use crate::pair::LateralColour;
 use super::tiles::{ncc_surface, shift_info};
 use crate::pair::Frame;
 
-/// B's red and blue radial scales against green (`r4_ca.py`): per tile the
+/// B's red and blue radial scales against green: per tile the
 /// band-passed green found in red (and in blue) by NCC with its information
 /// matrix, kept when the peak is over 0.6; the model `d = (s − 1)(p − C)`
 /// solved by information-weighted least squares with three Huber passes
@@ -36,8 +35,8 @@ use crate::pair::Frame;
 pub(crate) fn lateral_colour(b: &Frame) -> Option<LateralColour> {
     let (w, h) = (b.w, b.h);
     let long = w.max(h) as f64;
-    // The prototype's 128 px tiles, ±4 px search and DoG 1/3 px were half
-    // resolution of a 9568 px frame; here in this frame's px.
+    // 128 px tiles, a ±4 px search and DoG 1/3 px at half resolution of a
+    // 9568 px frame, scaled here to this frame's px.
     let k = long / 4784.0;
     let tile = (((128.0 * k) / 8.0).round() as usize * 8).clamp(32, 256);
     let search = ((4.0 * k).round() as usize).max(4);

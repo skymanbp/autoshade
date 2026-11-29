@@ -93,7 +93,7 @@ fn ideal(inside: &dyn Fn(usize) -> [f32; 3]) -> impl Fn(usize, f32, [f32; 3]) ->
 }
 
 /// A rock of one colour against the sky, over a 3 px soft edge: the
-/// contract's premise holds, and the block's blend stays as good as the
+/// unmixing's premise holds, and the block's blend stays as good as the
 /// unmixing, far better than a plain mix (which drags B's red sky in).
 #[test]
 fn pair_replace_unmixes_on_a_one_colour_ground() {
@@ -111,7 +111,7 @@ fn pair_replace_unmixes_on_a_one_colour_ground() {
     assert!(blend <= unmixed && blend < 0.25 * plain, "choice {blend}, unmixed {unmixed}, plain {plain}");
 }
 
-/// Lane A's fixture, its ground textured to the finest scale, B recoloured
+/// The fixture, its ground textured to the finest scale, B recoloured
 /// to `(1 − s)·z + s·red` (`z` the pixel as the fixture made it, `s` the sky
 /// share): the inside the soft edge should recover is `z`. Against the ideal
 /// `(1 − p)·z_O + p·z` the block's choice is far better than the pure
@@ -290,7 +290,7 @@ fn pair_light_leaves_out_as_own_lights() {
     };
     let (on, det_on, work_on) = run(true);
     let (off, det_off, _) = run(false);
-    // Each light is put back over B, as the prototype restores them: at its
+    // Each light is put back over B, as the block restores them: at its
     // centre the picture carries A's light (within 20 %).
     for &(cx, cy) in &town {
         let k = cy * w + cx;
@@ -327,14 +327,14 @@ fn pair_standalone_dehaze_and_light_say_what_they_need() {
 
 
 /// A hazy far horizon in B: sky 0.23 to ground 0.19 (linear) over a ramp of
-/// 30 rows, pixel noise 0.01 — a fifth of the contrast, as the night pair's
-/// dusk has it. B's silhouette is one contour: no pixel of the sky side
-/// cut off from the sky, the contour's row moving by at most 2 px from one
-/// column to the next in the median, and the soft band no deeper than its
-/// two half-widths and a few rows. Catches: the silhouette read pixel by
-/// pixel from the unblurred luminance, whose contour wandered over 30 rows
-/// and whose soft band followed every wander (a speckled fringe along the
-/// whole far skyline on the night pair, c7).
+/// 30 rows, pixel noise 0.01 — a fifth of the contrast, as measured on a
+/// 60 MP development pair. B's silhouette is one contour: no pixel of the
+/// sky side cut off from the sky, the contour's row moving by at most 2 px
+/// from one column to the next in the median, and the soft band no deeper
+/// than its two half-widths and a few rows. Catches: the silhouette read
+/// pixel by pixel from the unblurred luminance, whose contour wandered over
+/// 30 rows and whose soft band followed every wander (a speckled fringe
+/// along the whole far skyline).
 #[test]
 fn pair_b_silhouette_on_a_hazy_horizon_is_one_contour() {
     let (w, h) = (960usize, 240usize);
@@ -383,7 +383,8 @@ fn pair_b_silhouette_on_a_hazy_horizon_is_one_contour() {
 /// hazy horizon (0.23 to 0.19 over 30 rows) that is longer than their two
 /// outlines together: the edge width is the buttes', the sharp edges, not
 /// the haze's ramp. Catches: the width taken over every profile, which the
-/// far horizon widened on the night pair (p90 11 px against the script's 8).
+/// far horizon widened on a 60 MP development pair (p90 11 px, against 8 px
+/// on the buttes' outlines alone).
 #[test]
 fn pair_the_edge_width_is_read_on_the_sharp_edges() {
     let (w, h) = (960usize, 320usize);

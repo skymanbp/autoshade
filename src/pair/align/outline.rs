@@ -1,8 +1,7 @@
-//! The automatic start (Block 1, step 1): no feature matches and no
+//! The automatic start (align, step 1): no feature matches and no
 //! hand-picked point — the two photos' sky/land outlines, turned into
 //! elevation-against-azimuth profiles, slid against each other over a grid of
-//! B's scale correction, tilt and roll (`r4_lib.skyline_profile`,
-//! `coarse_search`, `coarse_solution`, `coarse_map_A_to_B`).
+//! B's scale correction, tilt and roll.
 
 use rayon::prelude::*;
 
@@ -20,9 +19,9 @@ pub(crate) struct Outline {
 }
 
 /// The outline at bin `bin` of the working luminance `l`: Otsu sky on the
-/// binned picture (blur 1 px at that bin), first non-sky row per column
-/// (`r4_lib.skyline_profile`). The working frames carry no "no data", so the
-/// prototype's no-data columns do not arise.
+/// binned picture (blur 1 px at that bin), first non-sky row per column.
+/// The working frames carry no "no data", so no column is missing for want
+/// of data.
 pub(crate) fn skyline(l: &Plane, bin: usize) -> Outline {
     let lb = l.bin(bin);
     let sky = sky_otsu(&lb, 1.0);
@@ -37,7 +36,7 @@ pub(crate) fn skyline(l: &Plane, bin: usize) -> Outline {
     Outline { x, y }
 }
 
-/// The grid the start searches, as the contract states it.
+/// The grid the start searches.
 pub(crate) struct Grid {
     pub scales: Vec<f64>,
     pub tilts: Vec<f64>,
@@ -85,7 +84,7 @@ fn az_el(r: [f64; 3]) -> (f64, f64) {
 
 /// The upper envelope of an outline (its highest land point per azimuth bin
 /// of `step`) on a regular grid from the first to the last filled bin, gaps
-/// linearly interpolated (`r4_lib.profile_on_grid`). Returns the grid's first
+/// linearly interpolated. Returns the grid's first
 /// azimuth and the profile.
 fn profile(pts: &[(f64, f64)], step: f64) -> Option<(f64, Vec<f64>)> {
     let lo = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
@@ -185,7 +184,7 @@ fn points_b(o: &Outline, kind: Kind, cb: [f64; 2], s: f64, t: f64, r: f64) -> Ve
 /// The search: every grid point, B's profile slid along A's; cost = 1 − NCC
 /// of the high-passed profiles over the overlap (at least `min_overlap` of
 /// A's range); the median elevation offset of the best placement kept as
-/// the extra tilt. Then the contract's refusals, in its order: an optimum on
+/// the extra tilt. Then the refusals, in this order: an optimum on
 /// a searched edge, an outline similarity under 0.8, a placement that is not
 /// unique ((1 − NCC) best > 0.5 × that of the best placement whose pan
 /// differs by over 10 % of A's azimuth range). No placement with the overlap
@@ -313,10 +312,10 @@ pub(crate) fn search(oa: &Outline, ob: &Outline, kind: Kind, ca: [f64; 2], cb: [
     Ok(start)
 }
 
-/// The start as a model with no radial term (`r4_align` step 1.4): the
-/// coarse rotation, read straight into the model's own parameters — the
-/// prototype fits the same thing by least squares on the outline points,
-/// which with the radial terms at zero reproduces it exactly.
+/// The start as a model with no radial term: the coarse rotation, read
+/// straight into the model's own parameters — a least-squares fit of the
+/// model on the outline points, with the radial terms at zero, would
+/// reproduce it exactly.
 ///
 /// `base` is the model with every parameter at zero, carrying the frames'
 /// centres, half diagonals and focal priors.

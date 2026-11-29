@@ -1,8 +1,8 @@
 //! `autoshade pair measure|composite A B`: the workshop's two-photo blocks on
 //! their own, through the same functions the workshop's steps and the window
 //! call (`workshop::run::pair::{measure_files, composite_files}`), printing
-//! the blocks' full reports and the program's own sentences — to compare the
-//! numbers with the Python prototype's on the same inputs.
+//! the blocks' full reports and the program's own sentences — to check the
+//! numbers on real photos outside the workshop.
 //!
 //! Both write into the delivery folder under fresh numbered names, never over
 //! a file: `measure` its map (`<A>.pair-map.jpg`), `composite` its 16-bit TIFF

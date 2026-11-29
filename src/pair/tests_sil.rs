@@ -63,11 +63,11 @@ fn pair_contour_measures_the_distance_between_silhouettes() {
 }
 
 /// B's far plain hazed toward its sky for 24 px below the horizon (brighter
-/// than half-way, as a dusk plain is): read from B's levels, B's silhouette
+/// than half-way): read from B's levels, B's silhouette
 /// drops below the plain's edge on the far-plain columns; with the
-/// prototype's far-plain rule it stays on the edge (B's own horizon step),
+/// far-plain rule it stays on the edge (B's own horizon step),
 /// within 2 px. Catches: the scalloped band under the far horizon that the
-/// fill band then filled with A's sky (the night pair's c4).
+/// fill band then filled with A's sky.
 #[test]
 fn pair_far_plain_keeps_b_on_its_own_horizon_step() {
     let fx = generate(&Spec::default());
@@ -143,7 +143,7 @@ fn pair_the_far_plain_rule_never_lowers_b_silhouette() {
 /// both edges, and B's silhouette there reads the ridge as sky down to its
 /// foot. A's step is held to one contour, re-read near its neighbours' row,
 /// so it stays on the ridge's top to the frame's edge, and the rule lifts
-/// B's silhouette there to row 100. Catches: the night pair's corner slot,
+/// B's silhouette there to row 100. Catches: a slot in the corner,
 /// where the per-column pick fell to the ridge's foot and the running
 /// median, its window cut at the edge, kept it.
 #[test]
@@ -177,7 +177,7 @@ fn pair_the_far_plain_step_stays_on_the_ridge_top_to_the_frame_edge() {
 /// never jumps by more than 2 rows (that row and B's 1 row below A's step);
 /// with B's row alone the contour stands 5-6 rows above it there.
 /// Catches: B's ground placed above A's skyline in blocks wherever B's
-/// nearer edge is the upper one (the night pair's c8 staircase).
+/// nearer edge is the upper one (a staircase).
 #[test]
 fn pair_the_far_plain_contour_never_stands_above_a_step() {
     let (w, h) = (4800, 400);
@@ -219,7 +219,7 @@ fn pair_the_far_plain_contour_never_stands_above_a_step() {
 /// read along it, so every column has soft pixels in its band — no hard
 /// column next to a soft one. Catches: the levels read about A's silhouette,
 /// which left a band farther than the level box from A's silhouette hard
-/// (the night pair's c8 blocks).
+/// (in blocks).
 #[test]
 fn pair_the_far_plain_soft_band_runs_along_b_silhouette() {
     let (w, h) = (4800, 400);

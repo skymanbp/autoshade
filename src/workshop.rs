@@ -1,4 +1,4 @@
-//! The AI WORKSHOP (phase 1: one photo, chat-driven). The user types a
+//! The AI WORKSHOP (one photo or more, chat-driven). The user types a
 //! sentence; ONE analysis-role call — the planner ([`plan`]) — answers a
 //! strict-JSON [`Reply`]: what to say and an ordered list of [`Step`]s. The
 //! PROGRAM runs the steps with the app's existing functions; the model never
@@ -28,10 +28,10 @@
 //! | Undo / redo / reset / switch card | `undo`, `redo`, `reset`, `use_card` |
 //! | Compare, zoom, clipping, shortcuts, hide panels, settings | not covered in v1: views of the window, not edits |
 //! | Open photo / folder, library walk, mode page | not covered in v1: the bench is filled by the window |
-//! | Brush masks, mask components, raster refine, range sample, eyedropper, point colour, clone stamp | not covered in v1: hand-painted / picked on the canvas (contract §6) |
+//! | Brush masks, mask components, raster refine, range sample, eyedropper, point colour, clone stamp | not covered in v1: hand-painted / picked on the canvas |
 //! | Lens blur, Portraits panel (faces, skin, eyes, background) | not covered in v1: no step yet; `adjust` takes the words, not the depth or face tools |
 //! | Rename / delete / apply-to-original card, save as version, versions list | not covered in v1: card bookkeeping stays in the strip |
-//! | Copy / paste develop, batch paste / render, Normal's apply-to-folder | not covered in v1: batch over a folder (contract §6) |
+//! | Copy / paste develop, batch paste / render, Normal's apply-to-folder | not covered in v1: batch over a folder |
 //! | Normal one-click presets, match my references | not covered in v1: `adjust` in words is the workshop's way |
 //! | Reference library build, extract style prompt, .xmp import / export | not covered in v1: library and Lightroom bookkeeping, not an edit of the photo |
 //! | Generated-image adjust (✨ Adjust) | not covered in v1: `fill {found}` on the generated card is the nearest |
@@ -129,7 +129,7 @@ pub fn bench_index(label: &str) -> Option<usize> {
     (bench_letter(i) == want).then_some(i)
 }
 
-/// Decision 1 of phase 2, a typed "continue". A plan is waiting (`held`),
+/// A typed "continue". A plan is waiting (`held`),
 /// and the reply to the user's next message starts with exactly the held
 /// steps again, unchanged: those steps count as CONFIRMED — but only when
 /// none of them can make a paid call ([`Step::paid_calls_at_most`]).

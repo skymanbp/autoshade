@@ -1,4 +1,4 @@
-//! The Workshop's two columns (spec-phase1.md §5, 2026-11-28): the BENCH on
+//! The Workshop's two columns: the BENCH on
 //! the left — the photos in play, called A, B, C… — and the CHAT on the
 //! right, around the canvas and the version strip every mode shares.
 //!
@@ -36,7 +36,7 @@ pub(crate) enum PlanAnswer {
 }
 
 /// A plan the workshop wants a yes for before it acts (paid, slow, or a new
-/// master — spec §2's CONFIRM steps): its steps in plain words and how many
+/// master — the CONFIRM steps): its steps in plain words and how many
 /// paid calls it needs. Its two buttons stand while `answer` is `None`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PlanCard {
@@ -87,7 +87,7 @@ impl BenchPhoto {
     }
 }
 
-/// Everything the Workshop's panels show — the data lane WIRE fills.
+/// Everything the Workshop's panels show — the data the driver fills.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct WorkshopView {
     pub(crate) lines: Vec<Line>,

@@ -2607,7 +2607,7 @@ mod tests {
 
     /// `workshop` takes its messages, its bench and its box, refuses a run
     /// without a message and a box off the frame. Catches: a flag renamed
-    /// away from the contract's spelling (`--say`, `--bench`, `--yes`), or a
+    /// away from its documented spelling (`--say`, `--bench`, `--yes`), or a
     /// bad box reaching the executor.
     #[test]
     fn the_workshop_command_parses_its_contract_flags() {

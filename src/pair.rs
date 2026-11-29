@@ -1,5 +1,5 @@
 //! Two photographs of one scene: put B on A, say how well it landed, and move
-//! B's pixels into A (the AI Workshop's two-photo blocks, phase 2).
+//! B's pixels into A (the AI Workshop's two-photo blocks).
 //!
 //! A is the canvas photo: every output is in A's frame and at A's size. B is
 //! the other one, read through A's base settings ([`load`]), and it may
@@ -21,7 +21,7 @@
 //! | [`match_grain`] | the relit picture | [`GrainReport`] |
 //! | [`composite`] | — | all of the above in one pass, [`CompositeReport`] |
 //!
-//! The order is the prototype's: the dehaze comes before the light gain
+//! The order is fixed: the dehaze comes before the light gain
 //! because the gain is fitted on haze-free values (and A's own haze light is
 //! added back with the haze that was removed); grain comes last so that no
 //! later stage rescales it. Every report carries what its block measured,

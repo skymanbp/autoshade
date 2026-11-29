@@ -1,15 +1,15 @@
 //! The two-photo composite: every stage in one pass, in memory.
 //!
-//! The order is the prototype's (`r4_composite.py`),
-//! `O = G·(B − A_B·h) + a·h`, then grain, then the mix over A: align → check
+//! The order follows `O = G·(B − A_B·h) + a·h`, then grain, then the mix
+//! over A: align → check
 //! → replace → dehaze → light → grain. The dehaze comes before the light gain
 //! because the gain is fitted on haze-free values (`G = blur(N − a·h) /
 //! blur(B_d)`, `B_d` the dehazed B) and A's own haze light is added back with
 //! the same `h`; grain comes last so no later stage rescales it. Each stage
 //! writes B's placed layer through one exact mixing rule
 //! (`pixel::apply_rows`) over one outside layer (A, with the replace's fill
-//! band), so running the stages on the mixed picture equals the prototype's
-//! mix at the end.
+//! band), so running the stages on the mixed picture equals running them on
+//! B's layer alone and mixing it over A at the end.
 //!
 //! [`Params::light`], [`Params::grain`] and [`Params::dehaze`] switch their
 //! stages off; a stage switched off leaves the picture exactly as it was. The
@@ -204,9 +204,10 @@ pub const MAP_KEEP_EDGE: usize = 2048;
 /// measured, and the check's map comes back at [`MAP_KEEP_EDGE`]. The pair
 /// is taken whole so that B's own frame can go once B is warped onto A.
 ///
-/// Each fill photo is aligned to A by block 1 on its own and merged into
-/// B's layer ([`super::fill`]) before anything reads that layer, in their
-/// order; one that block 1 refuses, or that reaches nowhere B does not, is
+/// Each fill photo is aligned to A by the align block on its own and merged
+/// into B's layer ([`super::fill`]) before anything reads that layer, in
+/// their order; one that the alignment refuses, or that reaches nowhere B
+/// does not, is
 /// left out with its refusal ([`CompositeReport::fills_refused`]) and the
 /// composite goes on without it.
 pub fn composite(mut pair: PairFrames, fills: Vec<FillFrame>, masks: &Masks, params: &Params) -> Result<(Work, CompositeReport, Map), Refusal> {
@@ -218,7 +219,7 @@ pub fn composite(mut pair: PairFrames, fills: Vec<FillFrame>, masks: &Masks, par
     let (mut reports, mut refused) = (Vec::new(), Vec::new());
     for (photo, fill) in fills.into_iter().enumerate() {
         stop()?;
-        // The fill photo stands in for B while block 1 places it.
+        // The fill photo stands in for B while the alignment places it.
         let b = std::mem::replace(&mut pair.b, fill.frame);
         let (optics, scale) = (std::mem::replace(&mut pair.optics[1], fill.optics), std::mem::replace(&mut pair.full_scale[1], fill.full_scale));
         let got = super::align(&pair, masks, params);

@@ -1,5 +1,5 @@
 //! Fill photos in the whole chain: a second photo of B's moment that covers
-//! where B does not, a photo block 1 refuses, and the soft edge where the
+//! where B does not, a photo the align refuses, and the soft edge where the
 //! layer ends.
 
 use super::fixtures::{generate, Spec, SyntheticPair};
@@ -12,7 +12,7 @@ fn masks(fx: &SyntheticPair) -> Masks {
 }
 
 /// B narrower than A's view of it (470 px where 528 would reach across A):
-/// A's left 15 px and right 37 px are not in B. (Block 1 aligns this; a B
+/// A's left 15 px and right 37 px are not in B. (The align handles this; a B
 /// moved 30 px or more aside, for the same uncovered share, leaves too
 /// little of the fixture's skyline in common and is refused as ambiguous.)
 fn narrow_b() -> Spec {
@@ -30,7 +30,7 @@ fn params() -> Params {
 /// after the shift field to within 1 px in the median, the ground B missed
 /// shrinks to what neither reaches, and the layer weighs the fill only
 /// where B ends. A photo of noise next to it is
-/// left out with block 1's refusal and the composite goes on. Catches: a
+/// refused, left out, and the composite goes on. Catches: a
 /// fill pasted without its gain (a step in brightness), a fill that
 /// overrides B where B reaches, a refused fill that stops the composite.
 #[test]
@@ -105,7 +105,7 @@ fn pair_where_b_ends_the_placement_ramps_like_any_border() {
 }
 
 
-/// The fill photo's refinement reads it bicubically, as the script does: on
+/// The fill photo's refinement reads it bicubically: on
 /// white noise a read half-way between pixels in both directions keeps 0.41
 /// of the noise's variance (Catmull-Rom), against 0.25 for a bilinear read,
 /// and a read on the pixels keeps it whole. Catches: the bilinear read whose

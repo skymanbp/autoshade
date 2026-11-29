@@ -1,26 +1,24 @@
-//! Block 6, the consistency check: where A and aligned B cannot be trusted
-//! to agree, by kind, and what that leaves possible (`blocks.md`, "Block 6:
-//! Consistency check"). It never refuses on what it finds; it reports.
+//! The consistency check: where A and aligned B cannot be trusted to agree,
+//! by kind, and what that leaves possible. It never refuses on what it
+//! finds; it reports.
 //!
 //! The check measures A against aligned B itself, with the same assessment
 //! `align` decides its tiers from (`align::tiers::assess`, on the same
 //! working copy), so its "can replace" and "can borrow texture" are the
 //! alignment's tiers to the number.
 //!
-//! The map is the contract's tile map, one tile per 512 px of a 9568 px
-//! frame (`align::measure::tile_px`), each tile judged at the contract's mid
-//! scale (`r4_sheets.py`'s map: `SCALES[1]`), its similarities over its
-//! noise ceiling:
+//! The map is a tile map, one tile per 512 px of a 9568 px frame
+//! (`align::measure::tile_px`), each tile judged at the similarity maps' mid
+//! scale, its similarities over its noise ceiling:
 //!
 //! * **NoDetail** (grey, "too noisy"): the ceiling is under 0.5 — neither
 //!   photo has detail above its noise there, so nothing can be compared;
-//! * **agrees** (the contract's green): normalised zero-shift similarity
+//! * **agrees** (green): normalised zero-shift similarity
 //!   ≥ 0.8 — the content is in place; no kind;
 //! * **Light**: agrees, but its brightness ratio B/A differs from the
-//!   pair's ([`CheckReport::ev`]) by more than half a stop. The contract
-//!   names the lighting difference among the things no block fixes but
-//!   gives it no threshold; half a stop is the stated default here — a
-//!   light match moves the whole area by one gain field, and a step of
+//!   pair's ([`CheckReport::ev`]) by more than half a stop. A lighting
+//!   difference is among the things no block fixes; half a stop is the
+//!   default threshold here — a light match moves the whole area by one gain field, and a step of
 //!   half a stop inside one area is a pattern, not an exposure;
 //! * **Geometry** (amber, "agrees only after a shift"): not in place, but
 //!   the normalised peak ≥ 0.8 inside the search, off its edge — the same
@@ -61,7 +59,7 @@ const MIN_NAMED: f32 = 0.01;
 /// more is lit differently.
 const LIGHT_EV: f64 = 0.5;
 
-/// The scale every tile is judged at: the contract's mid scale.
+/// The scale every tile is judged at: the similarity maps' mid scale.
 const JUDGED: usize = 1;
 
 /// One tile's verdict: its kind, the shift at the judged scale (frame px),

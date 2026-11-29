@@ -1,8 +1,8 @@
-//! Region replace (contract Block 2, `r4_prep.py` / `r4_composite.py`): B's
-//! pixels into A over the area, along the area's border.
+//! Region replace: B's pixels into A over the area, along the area's
+//! border.
 //!
-//! **Placement weight** `p` (1 = take B, 0 = keep A; the contract's opacity
-//! is `a = 1 − p`):
+//! **Placement weight** `p` (1 = take B, 0 = keep A; A's opacity is
+//! `a = 1 − p`):
 //! * `all` — 1 wherever B covers A.
 //! * `box` — a box has no content edge, so its border is a linear ramp
 //!   [`Params::feather_px`] wide inside the box's edge.
@@ -21,10 +21,10 @@
 //! levels `Ī`, `Ō` (8 px normalised blurs of B over `p = 1` and `p = 0`)
 //! with texture `I = Ī + ε_I`, `O = Ō + ε_O`, per-channel variances summed
 //! to `S_I`, `S_O`:
-//! * the contract's UNMIXED estimate `U = (1 − p̂)·z_O + D − (1 − p̂)·Ō`
+//! * the UNMIXED estimate `U = (1 − p̂)·z_O + D − (1 − p̂)·Ō`
 //!   (`p̂·inside` with `inside = (D − (1 − p̂)·Ō) / p̂`) has the error
-//!   `U − T = −δ·(z_O − Ō) + (1 − p)·ε_O`; where `p̂ < 0.1` the contract takes
-//!   the inside level instead, `U = (1 − p̂)·z_O + p̂·Ī`, error
+//!   `U − T = −δ·(z_O − Ō) + (1 − p)·ε_O`; where `p̂ < 0.1` it takes the
+//!   inside level instead, `U = (1 − p̂)·z_O + p̂·Ī`, error
 //!   `−δ·(z_O − Ī) − p̂·ε_I`;
 //! * the PLAIN mix `P = (1 − p̂)·z_O + p̂·D` has the error
 //!   `P − T = −δ·(z_O − D) − p(1 − p)·(I − O)`: the foreign fraction of B's
@@ -74,7 +74,7 @@ use super::regions::MIN_SHARE;
 use super::types::{Aligned, Area, Frame, Masks, PairFrames, Params, Refusal, ReplaceReport, SoftMask, Work};
 
 /// Where `p̂` is under this, the inside comes from the local level rather
-/// than the division (the contract's `a > 0.9`).
+/// than the division (A's opacity `a > 0.9`).
 const UNMIX_MIN: f32 = 0.1;
 /// The unmixing blur, px.
 const UNMIX_SIGMA: f32 = 8.0;
@@ -283,7 +283,7 @@ pub(super) fn check_size(a: &Frame, w: usize, h: usize) -> Result<(), Refusal> {
     }
 }
 
-/// [`replace`] with the contract's counts and the fill band's layer, the
+/// [`replace`] with the detail's counts and the fill band's layer, the
 /// soft edge written by `rule`.
 pub(super) fn replace_with(pair: &PairFrames, aligned: &Aligned, masks: &Masks, params: &Params, rule: Unmix) -> Result<Replaced, Refusal> {
     let a = &pair.a;
@@ -394,7 +394,7 @@ pub(super) fn replace_with(pair: &PairFrames, aligned: &Aligned, masks: &Masks, 
     Ok((Work { picture, placed, content_edge }, report, outside.fill))
 }
 
-/// [`replace`] with the contract's counts and the fill band's layer.
+/// [`replace`] with the detail's counts and the fill band's layer.
 pub(super) fn replace_detail(pair: &PairFrames, aligned: &Aligned, masks: &Masks, params: &Params) -> Result<Replaced, Refusal> {
     replace_with(pair, aligned, masks, params, Unmix::Choose)
 }

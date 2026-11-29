@@ -1,5 +1,5 @@
-//! The SPEND LEDGER and the CANCEL flag of every model request (the AI
-//! workshop's contract, 2026-11-28; usable by any caller).
+//! The SPEND LEDGER and the CANCEL flag of every model request (made for
+//! the AI workshop; usable by any caller).
 //!
 //! The ledger counts the model requests actually SENT, by role, at the send
 //! points themselves: each POST of [`super::post_ai_json_with`] (the analysis

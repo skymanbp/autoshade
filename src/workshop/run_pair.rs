@@ -1,4 +1,4 @@
-//! The executor's two-photo steps (phase 2): `measure` and `composite`, the
+//! The executor's two-photo steps: `measure` and `composite`, the
 //! bench checks every step naming another photo passes before it runs or is
 //! held, the stack's pre-flight, and the lines the PROGRAM says itself from
 //! the pair blocks' reports.

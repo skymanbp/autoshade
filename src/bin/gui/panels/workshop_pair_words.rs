@@ -1,7 +1,7 @@
-//! The Workshop's two-photo lines in the user's language (phase 2): each
+//! The Workshop's two-photo lines in the user's language: each
 //! area, each pair step, each fit, each refusal of the pair blocks and each
 //! line the program says itself after a measure or a composite — the
-//! window's twin of `workshop::english` for the phase-2 keys. Every line is
+//! window's twin of `workshop::english` for the two-photo keys. Every line is
 //! built from the reports' numbers, never from the model's words.
 
 use crate::panels::workshop_pair::upper;
@@ -103,7 +103,7 @@ pub(crate) fn refusal_words(lang: Lang, r: &Refusal) -> String {
 }
 
 /// The two-photo notes in the app's language — `note_text`'s arms for the
-/// phase-2 keys, the window's twin of [`ws::english`]. Any other key is the
+/// two-photo keys, the window's twin of [`ws::english`]. Any other key is the
 /// library's English.
 pub(crate) fn pair_note_text(lang: Lang, n: &Note) -> String {
     let a = |k: &str| n.args.iter().find(|(name, _)| *name == k).map_or("", |(_, v)| v.as_str());

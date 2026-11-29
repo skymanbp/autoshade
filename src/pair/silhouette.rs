@@ -1,7 +1,6 @@
-//! A cut area's silhouette on A, read from A's own light — the prototype's
-//! `t = (log L − log L_out) / (log L_in − log L_out)` at one half
-//! (`r4_prep.py`, `bands` and `sky_mask`) — with the segmenter's mask as the
-//! guide only.
+//! A cut area's silhouette on A, read from A's own light —
+//! `t = (log L − log L_out) / (log L_in − log L_out)` at one half — with
+//! the segmenter's mask as the guide only.
 //!
 //! The mask is cut on a frame of at most [`super::regions::SEGMENT_EDGE`] px
 //! and resized to A's: its half-way contour can sit tens of px off the
@@ -19,8 +18,7 @@
 //!   normalised Gaussian of σ = `R`: the guide is trusted only away from its
 //!   own border.
 //! * **In the band** a pixel is on the area's side when `t ≥ 1/2` on its
-//!   luminance blurred at 1 px (the prototype's blur on the night frame);
-//!   where the two levels differ by less than [`MIN_CONTRAST`] (natural log)
+//!   luminance blurred at 1 px; where the two levels differ by less than [`MIN_CONTRAST`] (natural log)
 //!   the mask keeps the pixel, as the light cannot tell the sides apart.
 //! * **Connectivity**: a pixel of the band on the area's side by `t` stays
 //!   there only when it connects to the area's core (the mask's side outside
@@ -163,7 +161,7 @@ pub(super) fn silhouette(f: &Frame, guide: &[f32]) -> Vec<bool> {
 }
 
 /// The contour-to-contour distance of two silhouettes on one frame
-/// (`r4_align.py` step 4, at full resolution): each border point of `a`
+/// (at full resolution): each border point of `a`
 /// measured to the nearest border point of `b` and back, where `covered`
 /// (and a point of `b` not at B's data edge), over the raised outline —
 /// above the median horizon (each column's first change of side from the
@@ -228,8 +226,8 @@ pub(super) fn contour_raised(a: &[bool], b: &[bool], covered: &[bool], w: usize,
 }
 
 /// How far above the median horizon the raised outline starts, as a share
-/// of the long edge: the prototype's 20 half-resolution px of a 9568 px
-/// frame (`r4_align.py`, `hz_h - 20`), so the far horizon's own line — where
+/// of the long edge: 40 px of a 9568 px frame, so the far horizon's own
+/// line — where
 /// a hazy plain blurs the two skylines apart by tens of px — stays out of
 /// the buttes' number.
 pub(super) const RAISED_MARGIN: f64 = 40.0 / 9568.0;
@@ -237,21 +235,23 @@ pub(super) const RAISED_MARGIN: f64 = 40.0 / 9568.0;
 /// The farthest a contour distance is searched, px.
 pub(super) const CONTOUR_REACH: f32 = 64.0;
 
-/// px of a 9568 px frame (the prototype's) at a frame of long edge `long`.
+/// px of a 9568 px frame (the frame the constants were measured on) at a
+/// frame of long edge `long`.
 fn proto_px(px: f64, long: usize) -> f64 {
     px * long as f64 / 9568.0
 }
 
 /// How far B's horizon step may lie from A's on a far-plain column, as a
-/// share of the long edge: 15 px of a 9568 px frame (`r4_prep.py`). On the
-/// night pair the two steps differ by 2 px in the median and 11 px at the
-/// 95th percentile, so this reach takes B's own edge and leaves the next
+/// share of the long edge: 15 px of a 9568 px frame. Measured on a 60 MP
+/// development pair, the two steps differ by 2 px in the median and 11 px
+/// at the 95th percentile, so this reach takes B's own edge and leaves the
+/// next
 /// ridge of the plain, tens of px away, alone.
 pub(super) const FAR_STEP_REACH: f64 = 15.0 / 9568.0;
 
 /// The rows the far-plain rule searches for a horizon step, for the
 /// horizon row `hz` on a `w × h` frame: from 80 px of a 9568 px frame above
-/// it to 160 below (the prototype's `hz − 80 … hz + 160`).
+/// it to 160 below.
 pub(super) fn far_rows(hz: f64, w: usize, h: usize) -> (usize, usize) {
     let long = w.max(h);
     (((hz - proto_px(80.0, long)).max(3.0)) as usize, ((hz + proto_px(160.0, long)) as usize).min(h.saturating_sub(3)))
@@ -265,8 +265,7 @@ pub(super) fn in_far_rows(y: usize, rows: (usize, usize)) -> bool {
 }
 
 /// The log luminance of `f`'s rows `r0..r1` (all columns), blurred by a
-/// Gaussian of `sx` px across and `sy` px down (the prototype's
-/// `GaussianBlur(sigmaX=6, sigmaY=1.5)`), rows clamped at the frame.
+/// Gaussian of `sx` px across and `sy` px down, rows clamped at the frame.
 fn log_rows_blurred(f: &Frame, r0: usize, r1: usize, sx: f64, sy: f64) -> Vec<f32> {
     let (w, h) = (f.w, f.h);
     let kernel = |s: f64| -> Vec<f32> {
@@ -306,18 +305,19 @@ fn log_rows_blurred(f: &Frame, r0: usize, r1: usize, sx: f64, sy: f64) -> Vec<f3
     out
 }
 
-/// A's horizon step held to one contour (the far-plain rule's `night`): a
-/// skyline does not jump. Over each run of columns whose skyline is the far
-/// horizon (`horizon`), from the run's middle outward, a column whose step
-/// lies farther than `reach` from its neighbour's is re-read inside
-/// `reach` of the neighbour's row — its strongest drop there (`drops`, A's
-/// log-luminance drop on rows `r0…`) when that drop stands above the
-/// column's own noise (1.4826 × the MAD of its drop profile), else the
-/// neighbour's row carried on. A drop of 2–5 σ is evidence enough within
-/// a window of ±`reach`, though not over the whole column: on the night
-/// pair the ridge's top fades to that in the frame's last 30 columns, the
-/// per-column pick falls to the ridge's foot 80 px lower, and the running
-/// median, its window cut at the frame's edge, keeps the wrong picks there.
+/// A's horizon step held to one contour (the far-plain rule's step on A,
+/// `night`): a skyline does not jump. Over each run of columns whose
+/// skyline is the far horizon (`horizon`), from the run's middle outward, a
+/// column whose step lies farther than `reach` from its neighbour's is
+/// re-read inside `reach` of the neighbour's row — its strongest drop there
+/// (`drops`, A's log-luminance drop on rows `r0…`) when that drop stands
+/// above the column's own noise (1.4826 × the MAD of its drop profile),
+/// else the neighbour's row carried on. A drop of 2–5 σ is evidence enough
+/// within a window of ±`reach`, though not over the whole column: on a
+/// 60 MP development pair a ridge's top fades to that in the frame's last
+/// 30 columns, the per-column pick falls to the ridge's foot 80 px lower,
+/// and the running median, its window cut at the frame's edge, keeps the
+/// wrong picks there.
 fn continuous(night: &[f64], horizon: &[bool], drops: &[f32], w: usize, r0: usize, reach: f64) -> Vec<f64> {
     let n = drops.len() / w;
     let mut out = night.to_vec();
@@ -375,8 +375,8 @@ fn median_filter(v: &[f64], n: usize) -> Vec<f64> {
         .collect()
 }
 
-/// The prototype's far-plain rule (`r4_prep.py`, the dusk silhouette on the
-/// far plain): B's hazy far plain stays brighter than half-way to its sky for
+/// The far-plain rule: a hazy far plain stays brighter than half-way to its
+/// sky for
 /// tens of px below the true horizon, so a silhouette read from B's levels
 /// there falls below the plain's edge in scallops, and the band between is
 /// filled with A's sky. On a far-plain column — B's own first ground row no
@@ -412,8 +412,8 @@ pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool],
     if r1 <= r0 + 8 {
         return 0;
     }
-    // A far-plain column also has A's step inside the rows searched: the
-    // prototype's plain is flat, so its every column does; a valley's floor
+    // A far-plain column also has A's step inside the rows searched: on a
+    // flat plain every column does; a valley's floor
     // far below the horizon is no far plain, and its step cannot be read
     // from these rows. (B's first ground row may lie below them: that is
     // the scallop the rule corrects.)

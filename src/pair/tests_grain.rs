@@ -33,8 +33,8 @@ fn worst(a: &[Table], b: &[Table], bands: std::ops::Range<usize>) -> f32 {
 /// grain of A's ground per brightness bin — is the same as with an exact
 /// guide, within 10 % in the 4–8 and 8–16 px bands. Catches: the target
 /// read from the guide itself, whose brightest bins then hold tiles that
-/// straddle the skyline (the night pair's top bin at 3× its first, against
-/// the script's 1.5×).
+/// straddle the skyline (on a 60 MP development pair the top bin read 3× its
+/// first, against 1.5× with the region read from A's light).
 #[test]
 fn pair_grain_target_does_not_follow_a_guide_drawn_too_high() {
     let fx = generate(&Spec { airlight: [0.0; 3], horizon: [0.6, 0.35, 0.12], ..Spec::default() });

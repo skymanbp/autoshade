@@ -1,7 +1,7 @@
 //! The pixel blocks and the composite against scenes with a known answer:
 //! the synthetic pair (`fixtures`) aligned by its true transform, and scenes
 //! built here for what the pair does not carry — a haze that follows the
-//! contract's ground plane under a sky of pure airlight, buttes for the
+//! dehaze's ground plane under a sky of pure airlight, buttes for the
 //! colour line, and a smooth light difference large enough to cross-validate.
 
 use super::composite::composite_aligned;
@@ -48,7 +48,7 @@ pub(super) fn ground_share(fx: &SyntheticPair, m: &[f32]) -> f32 {
     (num / den) as f32
 }
 
-/// The reports lane B's blocks would make on the fixture, from its truth:
+/// The reports the align and check blocks would make on the fixture, from its truth:
 /// the ground lines up in outline only (the parallax patch), with a
 /// viewpoint disagreement over the patch and a content one over the
 /// unrelated patch.
@@ -83,7 +83,7 @@ pub(super) fn outside_of<'a>(pair: &'a PairFrames, masks: &Masks, params: &Param
 
 /// The fixture's ground replaced: before the grain match B's grain is the
 /// fixture's ratio below A's; after it, every band, channel and brightness
-/// bin the contract measures is within [0.8, 1.25]. One seed is one field.
+/// bin the grain match measures is within [0.8, 1.25]. One seed is one field.
 #[test]
 fn pair_grain_matches_every_band_to_a() {
     // No haze, under the sky the fixture had at its skyline before its sky
@@ -163,7 +163,7 @@ fn pair_grain_adds_nothing_where_b_already_exceeds_a() {
     }
 }
 
-/// A scene the contract's dehaze is built for, on A's frame: a flat horizon
+/// A scene the dehaze is built for, on A's frame: a flat horizon
 /// at `hz`, B's sky there pure airlight, ground radiance `J` with a few black
 /// patches, haze `h(y) = 1 − exp(−c / (y − y0))` laid ADDITIVELY in linear
 /// light, `I = J + A·h`, and grain. Returns (hazed, clean J encoded, sky mask,
@@ -279,7 +279,7 @@ fn pair_dehaze_subtracts_in_linear_light_and_reports_what_it_left() {
 /// the block removes nothing there and says so.
 #[test]
 fn pair_dehaze_colour_line_on_buttes() {
-    // Wide enough that each row keeps the contract's 50 cells once the
+    // Wide enough that each row keeps the dehaze's minimum 50 cells once the
     // butte columns (each butte's span ± its height) are left out.
     let scene = haze_scene(1280, 400, 140, true);
     let (_, _, det, _) = run_dehaze(&scene, Removal::Subtract);
@@ -292,10 +292,10 @@ fn pair_dehaze_colour_line_on_buttes() {
     assert!(!mixed.clear && mixed.h_b == 0.0, "no clear minimum, none removed: {mixed:?}");
 }
 
-/// Lane A's fixture's sky at the horizon is its own haze light, so the
+/// The synthetic pair's sky at the horizon is its own haze light, so the
 /// block reads that light from B's sky above the horizon (within 10 %; the
 /// sky 8–40 px up is a little bluer); its rows hold fewer than the
-/// contract's 50 ground cells, so it removes nothing, leaves the picture as
+/// 50 ground cells the dehaze needs, so it removes nothing, leaves the picture as
 /// it was, and says why — too few rows for the ground plane.
 #[test]
 fn pair_dehaze_on_the_lane_a_fixture_reads_its_haze_light_and_says_why_it_stops() {
@@ -318,8 +318,8 @@ fn pair_dehaze_on_the_lane_a_fixture_reads_its_haze_light_and_says_why_it_stops(
     }
 }
 
-/// A ground-plane fit that ends on the edge of its searched range is the
-/// contract's refusal: with no haze laid on the scene, `c` ends on 0 and
+/// A ground-plane fit that ends on the edge of its searched range is
+/// refused: with no haze laid on the scene, `c` ends on 0 and
 /// nothing is removed.
 #[test]
 fn pair_dehaze_refuses_a_fit_on_its_bound() {
@@ -412,7 +412,7 @@ fn pair_light_picks_its_scale_by_held_out_prediction() {
     }
 }
 
-/// The lane A fixture is one 512 px block: too few to fold five ways, so the
+/// The fixture is one 512 px block: too few to fold five ways, so the
 /// light match is one ratio per channel, and says why.
 #[test]
 fn pair_light_on_a_small_frame_is_one_ratio_and_says_why() {

@@ -1,5 +1,5 @@
 // One part of the GUI's tests (src/bin/gui/tests.rs includes it): the
-// Workshop mode (spec-phase1.md §5, 2026-11-28) — its screen, the chat panel
+// Workshop mode — its screen, the chat panel
 // as a view over plain data, the intents it emits, and the bench.
 
     use crate::panels::workshop::{Activity, BenchPhoto, Intent, Line, PlanAnswer, PlanCard, StepState, CHAT_LAID};
@@ -120,7 +120,7 @@
     /// strip under the canvas ending at the chat's edge — and NO controls
     /// column (no panel of that id, and the canvas runs from the bench's edge
     /// to the chat's). The canvas keeps a sane share of the window. The
-    /// toolbar is the reduced one the contract lists; the canvas says what a
+    /// toolbar is the reduced Workshop one; the canvas says what a
     /// dragged box is for, and draws no tool hint.
     ///
     /// MUTATIONS THIS CATCHES: the controls column drawn in the Workshop too
@@ -173,7 +173,7 @@
                 let img = pane.image.expect("the picture was drawn");
                 assert!((img.center().x - bx.center().x).abs() <= 0.5, "{at}: picture not centred across its box");
                 assert!((img.center().y - bx.center().y).abs() <= 0.5, "{at}: picture not centred down its box");
-                // The toolbar the contract lists, and nothing of the full one.
+                // The Workshop's toolbar, and nothing of the full one.
                 let drawn: Vec<String> = crate::buttons::DRAWN.with_borrow(|d| d.iter().map(|b| b.label.clone()).collect());
                 for want in [
                     Mode::Workshop.name(lang),
@@ -602,7 +602,7 @@
         assert_eq!(app.workshop.emitted.last(), Some(&Intent::AddPhoto));
     }
 
-    // ── the driver end to end (lane WIRE): the real `workshop_run.rs` over a
+    // ── the driver end to end: the real `workshop_run.rs` over a
     // synthetic photo on disk, both model roles on a loopback stub. No real
     // model is ever called: the stub is the only endpoint the config names,
     // and its listener closes when its script is used up. ──
@@ -1261,7 +1261,7 @@
         assert_eq!(out.platform_output.copied_text, text, "the reply was copied");
     }
 
-    // ── round 2 (lane WIRE): control names, fill by name, Ask every time,
+    // ── control names, fill by name, Ask every time,
     // the box's frame, a worker's panic ──
 
     /// Every control a `set` step may change has a name the app's own slider
@@ -1570,8 +1570,8 @@
         assert_eq!(reply_bubble(&reply(" ", None, Some(""))), None);
     }
 
-    /// A reply that fills `say`, `ask` and `cannot` (what a real model did,
-    /// 2026-11-28) is ONE workshop bubble in the window, while the next
+    /// A reply that fills `say`, `ask` and `cannot` (what a real model did)
+    /// is ONE workshop bubble in the window, while the next
     /// planner request still reads all three; a reply with nothing to say and
     /// no steps draws no bubble and ends the turn.
     ///

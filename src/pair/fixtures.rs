@@ -136,7 +136,7 @@ impl Camera {
     }
 }
 
-/// What to make. [`Spec::default`] is the pair the spec names: ×1.1, 2°, a
+/// What to make. [`Spec::default`] is the standard test pair: ×1.1, 2°, a
 /// shift, B larger than A in pixels and of another aspect.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spec {
@@ -198,12 +198,12 @@ impl Default for Spec {
             parallax: Rect { left: 0.14, top: 0.64, right: 0.34, bottom: 0.86 },
             parallax_shift: [6.0, 0.0],
             unrelated: Rect { left: 0.62, top: 0.62, right: 0.82, bottom: 0.84 },
-            // A bright dusk haze: the sky at the skyline is this light, well
+            // A bright haze: the sky at the skyline is this light, well
             // above the ground, so the skyline keeps its contrast.
             airlight: HAZE_LIGHT,
             horizon: HAZE_LIGHT,
             // Light haze on the ground under a bright sky: B's hazed ground
-            // stays well below its sky, as at dusk.
+            // stays well below its sky, as under a low sun.
             t_top: 0.85,
             t_bottom: 0.95,
             noise_a: 0.02,
@@ -304,7 +304,7 @@ fn is_sky(x: f32, y: f32, height: f32) -> bool {
 /// the ground.
 const SKY_TOP: [f32; 3] = [0.52, 0.62, 0.86];
 
-/// The default haze light, linear R, G, B: a bright dusk haze.
+/// The default haze light, linear R, G, B: a bright haze.
 pub const HAZE_LIGHT: [f32; 3] = [0.42, 0.46, 0.55];
 
 /// The scene's radiance at scene point `(x, y)` of a scene `height` units

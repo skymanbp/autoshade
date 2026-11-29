@@ -1,9 +1,9 @@
-//! Fill photos (contract Block 2, step 2; `r4_prep.py`, the fill frame): more
-//! photos of B's moment that reach where B does not, placed into ONE layer
-//! with B before any later stage reads it.
+//! Fill photos (the fill-photos block): more photos of B's moment that
+//! reach where B does not, placed into ONE layer with B before any later
+//! stage reads it.
 //!
-//! Each fill photo is put on A's frame by block 1 ([`super::align`]) on its
-//! own — a photo that block 1 refuses is left out, its refusal kept — and
+//! Each fill photo is put on A's frame by the align block ([`super::align`])
+//! on its own — a photo that align refuses is left out, its refusal kept — and
 //! then matched onto the layer so far over their overlap:
 //!
 //! 1. **Gain**: a smooth per-channel gain field `blur(D)/blur(F)` over the
@@ -59,7 +59,7 @@ pub struct FillReport {
     /// Whether the shift field was kept: only when it leaves the two no
     /// farther apart in the median.
     pub refined: bool,
-    /// Its own placement on A by block 1: the area's tier, the skyline's
+    /// Its own placement on A by align: the area's tier, the skyline's
     /// tile residual (A's full-resolution px) and the share of A's skyline
     /// measured.
     pub align_tier: Option<super::types::Tier>,
@@ -138,7 +138,7 @@ fn tile_shifts(d: &Frame, f: &Frame, ov: &[bool], tile: usize, step: usize, sear
 
 /// `px` (a `w × h` frame, encoded) read at `(x, y)` (pixel centres at whole
 /// numbers) bicubically in linear light — Catmull-Rom, the first warp's
-/// kernel, the script's INTER_CUBIC — the border replicated. A bilinear read
+/// kernel — the border replicated. A bilinear read
 /// keeps a quarter of the noise's variance where it lands half-way between
 /// pixels and all of it on them, a grid in the noise at the warp's beat that
 /// the noise floor then reads; this kernel keeps 0.41 of it there.
@@ -239,7 +239,7 @@ pub(super) fn merge(layer: &mut Aligned, fill: Aligned, photo: usize) -> Option<
     };
     let edges: Vec<Option<usize>> = (0..lines).map(|line| (0..len).find(|&p| layer.covered[at(line, p)])).collect();
     let (lo, hi) = (scaled(24.0, w, h) as usize, scaled(600.0, w, h) as usize);
-    // 2. Shift, from tiles over the whole overlap, as the script reads them.
+    // 2. Shift, from tiles over the whole overlap.
     let tile = (scaled(128.0, w, h).round() as usize).max(16);
     let step = (tile / 2).max(8);
     let search = (scaled(16.0, w, h).round() as usize).max(4);
@@ -255,7 +255,7 @@ pub(super) fn merge(layer: &mut Aligned, fill: Aligned, photo: usize) -> Option<
             fy[c] += dy;
             fw[c] += 1.0;
         }
-        // The script's normalised convolution: 250 px, or 1000 px when 250
+        // A normalised convolution: 250 px, or 1000 px when 250
         // leaves a cell without weight; the field is the blurred shifts
         // over the blurred weights (floored at 1e-6) either way.
         let mut sg = scaled(250.0, w, h) / CELL as f32;

@@ -1549,7 +1549,7 @@ impl AutoShadeApp {
     pub(crate) fn upd_strips_and_side_panels(&mut self, ctx: &egui::Context) {
         // The Workshop's chat stands the full height on the right, from the
         // toolbar to the status bar: registered before the strip, so the
-        // strip ends at its edge (spec-phase1.md §5's sketch).
+        // strip ends at its edge.
         if !self.panels_hidden && self.mode.shell().chat_panel {
             chat_side_panel(ctx, |ui| self.workshop_chat(ui));
         }

@@ -1,4 +1,4 @@
-//! The pair blocks' contract: what goes in, what comes out, and every way a
+//! The pair blocks' types: what goes in, what comes out, and every way a
 //! block says no.
 //!
 //! Units, once for the whole module. **Pixels** (`px`) in a report are
@@ -266,7 +266,7 @@ pub struct FillFrame {
     pub full_scale: f64,
 }
 
-/// A fill photo block 1 would not place (or that does not reach past B),
+/// A fill photo the align block would not place (or that does not reach past B),
 /// left out of the composite: its place among the fill photos, from 0, and
 /// why.
 #[derive(Debug, Clone, PartialEq, Serialize)]

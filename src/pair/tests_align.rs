@@ -142,7 +142,7 @@ fn pair_align_a_focal_prior_off_by_ten_percent_reaches_the_same_solution() {
 }
 
 /// An unrelated pair is refused by one of the start's outline rules (which
-/// one fires first is the contract's order: edge, similarity, uniqueness),
+/// one fires first is the rules' order: edge, similarity, uniqueness),
 /// and a pair whose best fit
 /// lies past the searched scale (a prior half the truth's focal length off)
 /// is refused on the edge; each refusal is its own kind, with its numbers.

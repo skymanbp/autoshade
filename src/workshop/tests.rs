@@ -441,7 +441,7 @@ fn a_cancel_kills_a_slow_claude_child() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The planner's texts keep the prompt-hygiene rules (contract §2): the
+/// The planner's texts keep the prompt-hygiene rules: the
 /// user's words go in as written, the reply's language is named, and
 /// nothing tells the model to change less or leave it to the program.
 /// Catches: a prompt that grows a restraint sentence, a request that drops

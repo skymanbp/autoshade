@@ -1,5 +1,5 @@
-//! Additive dehaze (contract Block 5, `r4_haze_relight.py`): B's haze
-//! estimated from B itself and SUBTRACTED, in LINEAR light.
+//! Additive dehaze: B's haze estimated from B itself and SUBTRACTED, in
+//! LINEAR light.
 //!
 //! Model (Koschmieder), `I = J·t + A·(1 − t)`, haze fraction `h = 1 − t`. The
 //! block removes `A·h` — `B − A_B(x)·h` — and never divides by `t`: the
@@ -11,9 +11,9 @@
 //! 2. **Ground plane**: on 8 px cells, the per-row 5th percentile of the dark
 //!    channel `min_c(I_c / A_c)` below the horizon (butte columns excluded)
 //!    is fitted by `D(y) = h + (1 − h)·δ`, `h(y) = 1 − exp(−c / (y − y0))`.
-//!    A fit rms over 0.05 removes nothing (the contract's stated rule), and
-//!    so does a fit whose `c`, `y0` or `δ` ends on the edge of its searched
-//!    range (the contract's rule for every search range).
+//!    A fit rms over 0.05 removes nothing, and so does a fit whose `c`,
+//!    `y0` or `δ` ends on the edge of its searched range (a fit pinned to
+//!    the edge of any search range is not trusted).
 //! 3. **Buttes**: each rock component above the horizon whose top stands
 //!    above the rows the far-plain rule reads (a far ridge whose top lies in
 //!    them IS the horizon there, and is ground) gets `h_b` from its
@@ -23,31 +23,31 @@
 //!    at 0); otherwise no haze is measured there and none removed. A measured
 //!    `h_b` caps the ground in the component's own columns.
 //! 4. **Noise floor** (k = 3): per cell `h ≤ min_c (P5_c − 3·σ_c(P5_c)) / A_c`,
-//!    P5 the 5th percentile of the cell's 2 × 2 means (the prototype's
-//!    half-resolution pixels), σ B's own pixel noise at that level
+//!    P5 the 5th percentile of the cell's 2 × 2 means (half-resolution
+//!    pixels), σ B's own pixel noise at that level
 //!    ([`super::grain::noise_model`]). The rest of the modelled haze is LEFT
 //!    in place and reported.
 //!
-//! **The sky and the ground the cells read** are the prototype's: A's sky
-//! read from A's own light ([`super::silhouette`], the script's night
-//! silhouette `Sn`, with the segmenter's mask as its guide), and the cells
-//! average only ground pixels farther than A's safe margin from that sky
-//! (`ceil(p90)` of A's 10–90 % edge width, the script's relight mask `Wg`).
-//! The segmenter's mask itself sits 15–35 px off the skyline on the night
-//! pair: read directly, its horizon lands 27 px high, so the plane's row
-//! profile starts in rows of hazy horizon and the fit runs to `h ≈ 0.94` at
-//! the horizon (the script's 0.77), and its butte cells take in B's sky,
-//! whose colour IS the airlight, so the colour line finds a false clear
-//! minimum (0.545 on a face the script leaves at 0).
+//! **The sky and the ground the cells read**: A's sky read from A's own
+//! light ([`super::silhouette`], with the segmenter's mask as its guide),
+//! and the cells average only ground pixels farther than A's safe margin
+//! from that sky (`ceil(p90)` of A's 10–90 % edge width). The segmenter's
+//! mask itself sat 15–35 px off the skyline on a 60 MP development pair:
+//! read directly, its horizon landed 27 px high, so the plane's row
+//! profile started in rows of hazy horizon and the fit ran to `h ≈ 0.94` at
+//! the horizon (against 0.77 in an independent reference measurement on the
+//! same pair), and its butte cells took in B's sky, whose colour IS the
+//! airlight, so the colour line found a false clear minimum (0.545 on a
+//! face the reference measurement leaves at 0).
 //!
 //! Departures: A's sky stands in for B's silhouette (the block cuts nothing
 //! on B), and no haze is removed from sky cells — half or more of the cell
 //! A's sky with B's ground (a ground cut's placement) not placed over it —
 //! whose plane value above the horizon would be the whole airlight. A cell
 //! B's ground is placed over takes the ground's haze wherever A's own sky
-//! line runs: on the night pair's left far plain cells A's light reads as
-//! sky carry B's placed ground, and left with their haze the light match's
-//! colour gains turned them red.
+//! line runs: where cells of a far plain that A's light reads as sky carry
+//! B's placed ground, left with their haze the light match's colour gains
+//! turned them red (seen on a 60 MP development pair).
 
 use super::types::{Component, HazeDetail, HazeOutcome, PlaneFit};
 use super::grain::noise_model;
@@ -180,8 +180,8 @@ pub(super) fn colour_line(cells: &[[f32; 3]], air: &[[f32; 3]], hmax: f64) -> (b
 
 /// The 2 × 2 means (linear) of `b` over the cell whose top-left pixel is
 /// `(x0, y0)`, each from four pixels all valid in `b_ok` and inside the
-/// frame: the prototype's half-resolution pixels, whose 5th percentile its
-/// noise floor reads (`r4_haze_relight.py`, `D2`).
+/// frame: half-resolution pixels, whose 5th percentile the noise floor
+/// reads.
 pub(super) fn half_means(b: &Frame, b_ok: &[bool], x0: usize, y0: usize) -> [Vec<f32>; 3] {
     let (w, h) = (b.w, b.h);
     let mut out: [Vec<f32>; 3] = Default::default();
@@ -277,8 +277,8 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
     let airlight: Vec<[f32; 3]> = (0..w).map(|x| [col[0][x], col[1][x], col[2][x]]).collect();
 
     // 2. Cells: B's mean over B's valid ground pixels, its P5 over the
-    // cell's 2 × 2 means of B's valid pixels (the script's noise floor reads
-    // the whole cell at half resolution, `D2`), and
+    // cell's 2 × 2 means of B's valid pixels (the noise floor reads the
+    // whole cell at half resolution), and
     // the share of the cell that is A's sky with B's ground not placed over
     // it.
     let (cw, ch) = (w.div_ceil(CELL), h.div_ceil(CELL));
@@ -433,7 +433,7 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
     detail.limited = vec![false; nc];
     let (mut lim_n, mut ok_n, mut left) = (0usize, 0usize, Vec::new());
     for q in 0..nc {
-        // Every cell with a pixel of B takes the floor, as the script's does.
+        // Every cell with a pixel of B takes the floor.
         if p5[q][0].is_nan() {
             continue;
         }

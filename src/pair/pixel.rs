@@ -38,9 +38,9 @@ pub(super) fn luma(z: [f32; 3]) -> f32 {
     REC709[0] * z[0] + REC709[1] * z[1] + REC709[2] * z[2]
 }
 
-/// The contract's luminance, `0.25·R + 0.5·G + 0.25·B` of linear light: what
+/// The blocks' luminance, `0.25·R + 0.5·G + 0.25·B` of linear light: what
 /// B's opacity, the edge widths, A's lights and the light match's held-out
-/// error are read from, so those numbers are the prototype's quantities.
+/// error are read from, so those numbers all measure one quantity.
 pub(super) const LUM121: [f32; 3] = [0.25, 0.5, 0.25];
 
 pub(super) fn lum121(z: [f32; 3]) -> f32 {
@@ -73,7 +73,7 @@ pub(super) fn strips(h: usize, rows: usize, halo: usize) -> Vec<(usize, usize, u
 }
 
 /// The `q` quantile with linear interpolation between order statistics (the
-/// default rule of numpy, which the prototype used). `NaN` when empty.
+/// default rule of numpy). `NaN` when empty.
 pub(super) fn quantile(v: &mut [f32], q: f32) -> f32 {
     if v.is_empty() {
         return f32::NAN;
@@ -252,7 +252,7 @@ pub(super) fn seam_de(picture: &Frame, placed: &SoftMask, content_edge: &[bool])
 
 /// A cell grid's value at pixel `(x, y)`: bilinear between cell centres
 /// (cells `cell` px square, centres at `cell·i + cell/2`), clamped at the
-/// grid's edge — the resize the prototype made with `cv2.INTER_LINEAR`.
+/// grid's edge — the bilinear resize of OpenCV's `INTER_LINEAR`.
 pub(super) fn cell_bilinear(grid: &[f32], cw: usize, ch: usize, cell: f32, x: usize, y: usize) -> f32 {
     let fx = ((x as f32 + 0.5) / cell - 0.5).clamp(0.0, (cw - 1) as f32);
     let fy = ((y as f32 + 0.5) / cell - 0.5).clamp(0.0, (ch - 1) as f32);
@@ -452,7 +452,7 @@ pub(super) fn eig_max3(mut m: [[f64; 3]; 3]) -> f64 {
 }
 
 /// Cholesky factor `l` (lower) of a symmetric positive-definite 3 × 3 matrix,
-/// with `1e-6` on the diagonal as the prototype added.
+/// with `1e-6` added on the diagonal.
 pub(super) fn cholesky3(m: [[f64; 3]; 3]) -> [[f32; 3]; 3] {
     let mut l = [[0.0f64; 3]; 3];
     for i in 0..3 {

@@ -1,6 +1,6 @@
 // One part of the GUI's tests (src/bin/gui/tests.rs includes it): the
-// Workshop's two-photo steps in the window (spec-phase2.md, lane G,
-// 2026-11-28) — measure and composite through FAKED pair tools, the
+// Workshop's two-photo steps in the window — measure and composite
+// through FAKED pair tools, the
 // planner's captioned pictures, the map in the chat, the typed continue, the
 // stack's pre-flight and facts, the bench letters, and the box of a turned
 // photo. The real driver over a synthetic photo, the planner on a loopback
@@ -366,7 +366,7 @@
     }
 
     /// Undo after a composite goes back to the card it came from; the
-    /// composite card stays in the strip (decision 2).
+    /// composite card stays in the strip.
     ///
     /// MUTATION THIS CATCHES: the composite card's empty history refusing the
     /// undo ("nothing to undo"), or the card deleted.
@@ -398,7 +398,7 @@
     /// it re-emits the held steps unchanged and they make no paid call, they
     /// run without the button — the card says go ahead. A held step that can
     /// make a paid call is not confirmed by typing: the old card is dropped
-    /// and a new one waits (decision 1).
+    /// and a new one waits.
     ///
     /// MUTATIONS THIS CATCHES: the typed message dropping the plan as before
     /// (no composite); `typed_continue` bypassed for a paid step (the refined
@@ -456,8 +456,7 @@
     }
 
     /// A stack's numbers — the worst frame's travel, the uncovered share, the
-    /// HDR headroom — reach the transcript the planner reads (they were
-    /// dropped before phase 2). A real tripod stack of two same-size frames.
+    /// HDR headroom — reach the transcript the planner reads. A real tripod stack of two same-size frames.
     ///
     /// MUTATION THIS CATCHES: the landing's facts left `null`.
     #[test]
@@ -576,7 +575,7 @@
         }
     }
 
-    /// Every new line has its Chinese and its English: each phase-2 note, each
+    /// Every new line has its Chinese and its English: each two-photo note, each
     /// refusal, each area and each step in words differs between the two
     /// languages, leaves no placeholder unfilled, and the areas read 天空 /
     /// 地面 / 主体 / 你画的框 / 整张.

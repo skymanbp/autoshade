@@ -1,5 +1,5 @@
-//! Borrow light and colour (contract Block 3, `r4_haze_relight.py`): the
-//! placed area follows A's large-scale light and colour, in LINEAR light.
+//! Borrow light and colour (the light-match block): the placed area
+//! follows A's large-scale light and colour, in LINEAR light.
 //!
 //! On 8 px cells of the pixels that are B's wholly and lie in A's region of
 //! the same kind ([`super::edge::a_region`]: read from A's own light, off
@@ -18,22 +18,19 @@
 //! light A's noise carries into `G` is reported (the relative noise of the
 //! blurred A at s*, from A's own noise measured on A).
 //!
-//! **A's own lights** (`r2_relight.py`, the list `r4_haze_relight.py` masks)
-//! are left out of every cell: B relit by a first gain at 150 px is compared
-//! with A, both blurred at 3 px, in the contract's luminance; a candidate
+//! **A's own lights** (point sources in A that B does not share) are left
+//! out of every cell: B relit by a first gain at 150 px is compared with A,
+//! both blurred at 3 px, in the pair luminance (below); a candidate
 //! pixel is over B's relit level by 8 × the noise of that blur and over twice
 //! it; its compact components (8–320 px) are lights when their peak
 //! signal-to-noise exceeds twice the 90th percentile of all compact
-//! candidates (the night's own lit patches form a continuum, lights are its
+//! candidates (a scene's own lit patches form a continuum, lights are its
 //! outliers); each is masked as a disc of twice `max(2, ⌊√(area/π)⌋ + 3)` px.
 //! A's hot pixels (over their 5 × 5 median by 8 σ) are left out too.
 //!
-//! Luminance is the contract's `0.25·R + 0.5·G + 0.25·B` (of linear sRGB;
-//! the prototype's was of camera RGB) wherever the prototype read one: the
-//! held-out error, the noise carried, the light test. The prototype's
-//! far-plain band (rows hz … hz + 150) was held out only so its own
-//! acceptance number would be a prediction; it is that pair's check, not
-//! part of the block.
+//! Luminance is `0.25·R + 0.5·G + 0.25·B` of linear sRGB wherever the block
+//! reads one: the held-out error, the noise carried, the light test. No band
+//! of the frame is held out beyond the cross-validation folds.
 
 use rayon::prelude::*;
 
@@ -203,8 +200,8 @@ fn permutation(n: usize) -> Vec<usize> {
     v
 }
 
-/// The blur the light test compares A and relit B at, px (the prototype's
-/// 1.5 half-resolution px).
+/// The blur the light test compares A and relit B at, px (1.5 px at half
+/// resolution).
 const LIGHT_SIGMA: f32 = 3.0;
 /// The first gain's scale for the light test, px.
 const LIGHT_GAIN_PX: f32 = 150.0;
@@ -281,7 +278,7 @@ fn find_lights(pair: &PairFrames, work: &Work, noise: &NoiseModel, g0: &Grid, mq
 
 /// A's own lights over `work`'s placed area (module docs), their centres
 /// and areas in px of A: the list the light match leaves out, for the grain
-/// match to leave out too (`r4_grain.py`, discs around the restored lights).
+/// match to leave out too (as discs around the restored lights).
 pub(super) fn own_lights(pair: &PairFrames, work: &Work, masks: &Masks, params: &Params) -> Result<Vec<[f32; 3]>, Refusal> {
     let (w, h) = (work.picture.w, work.picture.h);
     let region = super::edge::a_region(&pair.a, masks, params.area)?;
@@ -295,8 +292,7 @@ pub(super) fn own_lights(pair: &PairFrames, work: &Work, masks: &Masks, params: 
 /// The ring around a light the background is read in, px wide.
 const LIGHT_RING: f32 = 8.0;
 
-/// A's own lights put back over B's placed pixels, as the prototype
-/// restores them (`r4_composite.py`, `light_add`): each light's excess over
+/// A's own lights put back over B's placed pixels: each light's excess over
 /// A's local background (the median of A in a ring `r … r + 8` px around it,
 /// `r = √(area/π) + 2`), clipped at 0, added in LINEAR light inside a soft
 /// disc `k = clip((r − d)/2 + ½, 0, 1)`, weighted by B's placement there (where
@@ -502,8 +498,8 @@ pub(super) fn match_light_in(pair: &PairFrames, outside: &Outside<'_>, work: &mu
 /// [`super::dehaze`] with the same pair, masks and params). If it was, A's own
 /// haze light is added back with the haze that was removed, which the block
 /// re-estimates from B aligned on A ([`super::align`], whose refusal it
-/// returns); if not, nothing was removed and the gain alone is fitted, as the
-/// contract's model has it with `h = 0`.
+/// returns); if not, nothing was removed and the gain alone is fitted, the
+/// model above with `h = 0`.
 pub fn match_light(pair: &PairFrames, work: &Work, masks: &Masks, params: &Params) -> Result<(Work, LightReport), Refusal> {
     super::replace::check_size(&pair.a, work.picture.w, work.picture.h)?;
     let haze = if params.dehaze {

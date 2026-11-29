@@ -1,8 +1,7 @@
-//! Block 1, align: B put on A's frame with an accuracy report and a tier
-//! per area — the port of the night-pair prototype (`blocks.md`, "Block 1:
-//! Align"; `r4_align.py`, `r4_lib.py`, `r3_lib.py`).
+//! The align block: B put on A's frame with an accuracy report and a tier
+//! per area.
 //!
-//! The stages, in the contract's order: the automatic start from the two
+//! The stages, in order: the automatic start from the two
 //! skyline profiles ([`outline`]); the wide refinement, the final multi-scale
 //! fit and the radial terms by BIC ([`tiles`]); the joint refit with the land
 //! when its content agrees; the skyline coverage and the mapping's
@@ -100,7 +99,7 @@ pub(crate) fn mask_to_work(v: &[f32], (mw, mh): (usize, usize), (fw, fh): (usize
 }
 
 /// A's sky on its working copy: the segmenter's (through [`Masks::sky`],
-/// held at half weight) when it was cut, else the prototype's Otsu sky at
+/// held at half weight) when it was cut, else an Otsu sky at
 /// 2 px of blur; of either, the part connected to the top edge.
 pub(crate) fn sky_work(masks: &Masks, a: &Frame, wc: &WorkCopy) -> Vec<bool> {
     let (w, h) = (wc.lum.w, wc.lum.h);
@@ -137,7 +136,7 @@ fn form(pair: &PairFrames) -> (Kind, f64) {
 }
 
 /// The outline grid's bin for a working copy: about 598 px wide (bin 8 of
-/// half resolution on the prototype's 9568 px frames).
+/// half resolution on a 9568 px frame).
 fn outline_bin(long: usize) -> usize {
     ((long as f64 / 598.0).round() as usize).max(1)
 }
@@ -165,8 +164,8 @@ fn cancelled() -> Result<(), Refusal> {
 
 /// Put B on A's frame and report, per asked-for area ([`Params::areas`]),
 /// how well it landed, with everything the block measured
-/// ([`AlignReport::detail`]); a refusal carries the contract's reason
-/// (`blocks.md`, "Refusal (numbers)") as its own [`Refusal`] kind.
+/// ([`AlignReport::detail`]); a refusal carries its reason, with the
+/// numbers behind it, as its own [`Refusal`] kind.
 pub fn align(pair: &PairFrames, masks: &Masks, params: &Params) -> Result<(Aligned, AlignReport), Refusal> {
     cancelled()?;
     let (a, b) = (&pair.a, &pair.b);
@@ -331,8 +330,8 @@ pub fn align(pair: &PairFrames, masks: &Masks, params: &Params) -> Result<(Align
         })
         .collect();
 
-    // Both skylines read from their own light, as the prototype measures
-    // them: the segmenter's sky is a guide whose border can sit tens of px
+    // Both skylines read from their own light: the segmenter's sky is a
+    // guide whose border can sit tens of px
     // off the picture's (`super::silhouette`), which this number would
     // report instead of the alignment.
     let (contour_raised, contour_all) = contours(&wa.lum, &bw, &cov_w, &img::sky_otsu(&wa.lum, 2.0), ua);
@@ -397,7 +396,7 @@ pub fn align(pair: &PairFrames, masks: &Masks, params: &Params) -> Result<(Align
     Ok((aligned, report))
 }
 
-/// Contour-to-contour distance of the two skylines (`r4_align` step 4) on
+/// Contour-to-contour distance of the two skylines on
 /// the working copy (so to within one working px; the replace measures it
 /// at full resolution on the silhouettes it uses), frame px: A's sky the
 /// Otsu sky of its own light, B's sky cut on aligned B (Otsu on its blurred log luminance;

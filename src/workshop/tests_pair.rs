@@ -367,7 +367,7 @@ fn bench_letters_and_their_inverse_agree() {
 /// (held-out errors, or the area's share), A's lights kept out, and the
 /// skyline the fit could not be measured on — after a composite and, for
 /// the skyline, after a measure. Plain words: no jargon. Catches: a caveat
-/// with no line, a line without its number, or a prototype's term leaking.
+/// with no line, a line without its number, or an internal term leaking.
 #[test]
 fn the_program_says_what_each_stage_could_not_do_in_its_numbers() {
     use crate::pair::HazeOutcome;

@@ -66,7 +66,7 @@ fn pair_the_whole_chain_on_the_fixture_meets_its_truth() {
     let changed_outside = (0..a.px.len()).filter(|&k| work.placed.v[k] <= 0.0 && work.picture.px[k].map(f32::to_bits) != a.px[k].map(f32::to_bits)).count();
     assert!(changed_outside <= rep.replace.detail.fill_px, "only the fill band changes outside the area: {changed_outside} > {}", rep.replace.detail.fill_px);
     // The grain at matched brightness, per channel, band and bin (the
-    // contract's measure; the summary ratio is printed beside it).
+    // measure it is held to; the summary ratio is printed beside it).
     let g = rep.grain.as_ref().expect("the grain ran");
     let cells: Vec<f32> = g.detail.ratio_after.iter().flatten().flatten().flatten().copied().collect();
     let (lo, hi) = cells.iter().fold((f32::INFINITY, 0.0f32), |(l, h), &r| (l.min(r), h.max(r)));
@@ -79,7 +79,7 @@ fn pair_the_whole_chain_on_the_fixture_meets_its_truth() {
     }
     let mut sorted = cells.clone();
     let median = super::pixel::quantile(&mut sorted, 0.5);
-    // The median cell is held to the contract's [0.8, 1.25]; single cells of
+    // The median cell is held to [0.8, 1.25]; single cells of
     // the coarser bands in the brightest bin follow the fixture's textures
     // (the unrelated patch's stripes fall there), not its grain, and are
     // printed above.

@@ -105,7 +105,7 @@ impl Format {
     }
 }
 
-/// One step of a reply (contract §2, v1).
+/// One step of a reply.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Step {
@@ -192,7 +192,7 @@ impl Step {
         }
     }
 
-    /// The weight the PROGRAM gives this step (contract §2): CONFIRM for a
+    /// The weight the PROGRAM gives this step: CONFIRM for a
     /// paid call, a slow step or a new master; DIRECT for the rest. An
     /// `adjust` without refine is the answer to the sentence and DIRECT; with
     /// refine it runs the judged loop and is CONFIRM.

@@ -1,4 +1,4 @@
-//! The Workshop's DRIVER (lane WIRE, 2026-11-28; spec-phase1.md §1–§3): it
+//! The Workshop's DRIVER: it
 //! connects the chat (`workshop.rs`, a view over plain data) to the library's
 //! planner (`autoshade::workshop::plan`) and runs the planner's steps through
 //! the app's own actions (`workshop_steps.rs`).
@@ -179,8 +179,8 @@ impl ModelScope {
 /// blank line, unless that text already holds it. A blank field counts as
 /// absent. `say` is dropped beside `cannot` because the reply schema makes
 /// `say` mandatory: a model answering through `cannot` must still fill `say`,
-/// and restates the refusal there (a real run, 2026-11-28, said the same thing
-/// in all three fields). The transcript keeps all three for the planner.
+/// and restates the refusal there (a real run said the same thing in all
+/// three fields). The transcript keeps all three for the planner.
 pub(crate) fn reply_bubble(r: &Reply) -> Option<String> {
     fn field(t: Option<&str>) -> Option<&str> {
         t.map(str::trim).filter(|t| !t.is_empty())

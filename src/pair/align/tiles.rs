@@ -1,14 +1,12 @@
-//! The refinement (Block 1, steps 2–4): tiles of A matched in B under the
+//! The refinement (align, steps 2–4): tiles of A matched in B under the
 //! current model, each giving a correspondence and a 2 × 2 information
 //! matrix from the curvature of its NCC surface; a robust least-squares fit
 //! of the model to them; the coarse-to-fine schedule, the final multi-scale
-//! fit, the radial-term choice by BIC and the uncertainty of the mapping
-//! (`r4_align.tiles`, `fit_p`, `run_fit`, `final_fit`, `map_sigma`;
-//! `r4_lib.ncc_shift_info`).
+//! fit, the radial-term choice by BIC and the uncertainty of the mapping.
 //!
 //! Why not `stack::align::solve` for this stage: it solves a free affine plus
 //! a smooth local field between two frames of one size by gradient descent
-//! on log luma. The contract's model is a camera rotation, a focal ratio and
+//! on log luma. The align model is a camera rotation, a focal ratio and
 //! one radial term per lens, fitted to tile matches that each say which
 //! direction they constrain — a free affine would absorb what the tiers must
 //! measure (a moved viewpoint), and the local field would hide it outright.
@@ -29,15 +27,15 @@ pub(crate) struct Stage {
 }
 
 /// The four refinement bins for a working copy whose long edge is `long`
-/// px: the coarsest puts the copy at about 598 px wide (the prototype's
-/// bin 8 of half resolution on a 9568 px frame), each next one half that,
+/// px: the coarsest puts the copy at about 598 px wide (bin 8 of half
+/// resolution on a 9568 px frame), each next one half that,
 /// none finer than the copy itself.
 pub(crate) fn bins(long: usize) -> [usize; 4] {
     let b0 = ((long as f64 / 598.0).round() as usize).max(1);
     [b0, (b0 / 2).max(1), (b0 / 4).max(1), (b0 / 8).max(1)]
 }
 
-/// The prototype's schedule (`SCHED`): three ever-narrower wide searches at
+/// The refinement schedule: three ever-narrower wide searches at
 /// the coarsest bin (capture range ±48 coarse px), then two at each finer
 /// bin; tiles of 32, 48, 64 and 96 px of their bin.
 pub(crate) fn schedule(b: [usize; 4]) -> Vec<Stage> {
@@ -45,7 +43,7 @@ pub(crate) fn schedule(b: [usize; 4]) -> Vec<Stage> {
     vec![s(b[0], 32, 48), s(b[0], 32, 24), s(b[0], 32, 12), s(b[1], 48, 16), s(b[1], 48, 8), s(b[2], 64, 8), s(b[2], 64, 6), s(b[3], 96, 6)]
 }
 
-/// The final multi-scale fit's levels (`FINAL_LEVELS`), one per distinct
+/// The final multi-scale fit's levels, one per distinct
 /// bin: where a small copy makes two bins one, the first (smaller-tile) row
 /// is kept — the same pixels measured twice would count twice.
 pub(crate) fn final_stages(b: [usize; 4]) -> Vec<Stage> {
@@ -64,7 +62,7 @@ pub(crate) struct Pyr {
     levels: Vec<(usize, Plane, Plane)>,
 }
 
-/// The tiles' band-pass, DoG 1/4 px of their bin (the prototype's `s1, s2`).
+/// The tiles' band-pass, DoG 1/4 px of their bin.
 const BAND: (f32, f32) = (1.0, 4.0);
 
 impl Pyr {
@@ -143,8 +141,8 @@ fn argmax(r: &[f32]) -> (usize, f32) {
     r.iter().enumerate().fold((0, f32::MIN), |b, (i, &v)| if v > b.1 { (i, v) } else { b })
 }
 
-/// The shift of the NCC peak with its information matrix
-/// (`r4_lib.ncc_shift_info`): the negative Hessian of the surface at the
+/// The shift of the NCC peak with its information matrix: the negative
+/// Hessian of the surface at the
 /// peak, eigenvalues clipped at 0, and a Newton step inside the constrained
 /// subspace clipped to ±1 px. Along a straight edge one eigenvalue is about
 /// 0, so such a tile constrains only the normal direction. `(dx, dy, peak,
@@ -182,7 +180,7 @@ pub(crate) fn shift_info(r: &[f32], s: usize) -> (f64, f64, f64, [[f64; 2]; 2], 
     (x as f64 + d[0] - s as f64, y as f64 + d[1] - s as f64, pk as f64, w, false)
 }
 
-/// The prototype's per-axis parabolic peak (`r3_lib.ncc_peak`), for the
+/// The NCC peak refined by a parabola along each axis separately, for the
 /// similarity maps: `(peak, dx, dy, at_edge)`.
 pub(crate) fn peak_parabolic(r: &[f32], s: usize) -> (f64, f64, f64, bool) {
     let side = 2 * s + 1;
@@ -214,7 +212,7 @@ fn allow_at(allow: &[bool], aw: usize, ah: usize, f: usize) -> Plane {
 }
 
 /// Every tile of `stage` whose central half touches `allow`, matched in B
-/// under `model` (`r4_align.tiles`): B is binned, read onto A's grid of the
+/// under `model`: B is binned, read onto A's grid of the
 /// bin through the model (bilinear; a pixel within one level px of B's edge
 /// counts as no data), band-passed like A; a tile is used when 90 % of its
 /// search window has data, its peak is inside the search, and it constrains
@@ -492,7 +490,7 @@ pub(crate) fn spread(v: &[f64], k: f64) -> Spread {
     Spread { n: v.len(), median: (super::img::median(v) * k) as f32, p90: (super::img::quantile(v, 0.9) * k) as f32 }
 }
 
-/// The coarse-to-fine refinement (`run_fit`): each stage re-measures under
+/// The coarse-to-fine refinement: each stage re-measures under
 /// the model so far and refits on the tiles with a peak over 0.6. Fewer than
 /// 12 such tiles at the first stage refuses (`Err` with the count); at a
 /// later stage the previous fit is kept and the schedule stops there.
@@ -518,7 +516,7 @@ pub(crate) fn run(pyr: &Pyr, model: &Model, allow: &[bool], aw: usize, ah: usize
     Ok((model, log))
 }
 
-/// The final multi-scale fit (`final_fit`): every final level re-measured
+/// The final multi-scale fit: every final level re-measured
 /// under the current model and fitted together (weight peak² / bin²),
 /// `iters` times. Returns the fit, its tiles and their residuals.
 #[allow(clippy::too_many_arguments)]
@@ -547,7 +545,7 @@ pub(crate) fn bic(f: &Fit) -> f64 {
 
 /// The 1-sigma displacement of the mapping at each of `pts` (working px),
 /// propagated from the full covariance of the free parameters, correlations
-/// included (`map_sigma`): `C = pinv(JᵀJ) · Σf² / dof`.
+/// included: `C = pinv(JᵀJ) · Σf² / dof`.
 pub(crate) fn sigma(f: &Fit, pts: &[[f64; 2]]) -> Vec<f64> {
     let m = f.m;
     let n = f.fun.len();

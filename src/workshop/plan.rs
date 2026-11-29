@@ -269,7 +269,7 @@ pub fn parse_reply(text: &str, secrets: &[&str]) -> Result<Reply, AdvisorError> 
     Ok(Reply { say, steps, ask: words("ask")?, cannot: words("cannot")? })
 }
 
-/// ONE planner call on the analysis role (contract §4), the phase-1 form.
+/// ONE planner call on the analysis role, the short form.
 /// `user_text` is the photographer's new message; empty, the call is a
 /// RE-PLAN after a failure ([`Cause::Failed`]). `frames` are JPEGs at the
 /// advisor's preview edge: IMAGE 1 the active card's rendition, IMAGE 2

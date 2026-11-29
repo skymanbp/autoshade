@@ -1,6 +1,6 @@
 //! What the aligner measured ([`super::super::align`]): the compact
 //! [`AlignReport`] the workshop words and the planner reads, and inside it
-//! [`AlignDetail`], every number the contract asks the block to report.
+//! [`AlignDetail`], every number the block reports.
 //! Pixels are full-resolution px of photo A (the module's units) unless a
 //! field says otherwise.
 
@@ -194,7 +194,7 @@ pub struct Coverage {
     pub unmeasured_x: Vec<[f32; 2]>,
 }
 
-/// B's lateral colour (Block 2 step 1, applied in the warp): channel `c` is
+/// B's lateral colour (estimated on B, applied in the warp): channel `c` is
 /// read at `C + s_c (u − C)` about B's centre.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct LateralColour {
@@ -271,7 +271,7 @@ pub struct AlignDetail {
     pub radial: Vec<RadialFit>,
     pub model: ModelOut,
     /// The final fit's skyline tiles (all levels), along each tile's
-    /// constrained direction — the prototype's "skyline residual".
+    /// constrained direction.
     pub skyline_residual: Spread,
     /// The same skyline re-measured on aligned B (what the tiers use, and
     /// what `check` measures again).

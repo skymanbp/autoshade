@@ -1,5 +1,5 @@
-//! The Workshop's PICTURE lines (phase 2, lane G, 2026-11-28; spec-phase2.md
-//! decision 3): a picture the program shows in the chat — a measure's map —
+//! The Workshop's PICTURE lines: a picture the program shows in the chat
+//! — a measure's map —
 //! drawn at the chat's width under its caption, and on a click shown large
 //! over the canvas until a second click or Esc. The large view is a layer
 //! over the canvas: the photo, its develop and its cards are not touched.

@@ -1,4 +1,4 @@
-//! The Workshop's STEPS in the window (lane WIRE, 2026-11-28): each step of
+//! The Workshop's STEPS in the window: each step of
 //! the planner's reply run through the action the app's own button runs —
 //! the AI analysis worker with its judge switch, the retouch panel's
 //! starters, the reverse-fit, the export, Ctrl+S, the undo history and the

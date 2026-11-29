@@ -1,14 +1,14 @@
-//! The tier of each asked-for area (Block 1, step 7), and the one
+//! The tier of each asked-for area (align, step 7), and the one
 //! assessment of A against aligned B that both `align` and `check` make, so
 //! the two blocks state the same tiers from the same numbers.
 //!
-//! The contract's tier rule, per area, at the finest scale whose median
+//! The tier rule, per area, at the finest scale whose median
 //! noise ceiling is at least 0.5 (`s*`):
 //!
 //! * **Pixel**: median normalised peak and zero-shift similarity ≥ 0.8, and
 //!   the shift of the agreeing tiles median ≤ 1 px, p90 ≤ 2 px.
 //! * **Outline**: otherwise, when the area's border can be placed. The
-//!   contract's areas (sky, skyline, ground) are all bounded by the skyline,
+//!   standard areas (sky, skyline, ground) are all bounded by the skyline,
 //!   and for them that is its rule: the skyline residual p90 within A's own
 //!   10–90 % edge width p90. An area the app adds (a box, the subject) can
 //!   be bounded by other content; that part of its border is placed when

@@ -30,8 +30,8 @@ impl Plane {
         self.v[y * self.w + x]
     }
 
-    /// The `f × f` box mean; a trailing partial block is dropped, as the
-    /// prototype's `binn` drops it, so level pixel `j` covers exactly
+    /// The `f × f` box mean; a trailing partial block is dropped, so level
+    /// pixel `j` covers exactly
     /// `[j f, (j + 1) f)`.
     pub fn bin(&self, f: usize) -> Plane {
         if f <= 1 {
@@ -80,7 +80,7 @@ impl Plane {
     }
 }
 
-/// The prototype's band-pass: the difference of two Gaussian blurs divided by
+/// The band-pass: the difference of two Gaussian blurs divided by
 /// the wider one, `(G_s1 − G_s2) / max(G_s2, 1e-6 · max G_s2)` — a local
 /// contrast, so a gain between the two photos cancels.
 pub(crate) fn bandpass(p: &Plane, s1: f32, s2: f32) -> Plane {
@@ -152,8 +152,8 @@ pub(crate) fn area_down(w: usize, h: usize, f: f64, get: impl Fn(usize) -> f32 +
 }
 
 /// Otsu's threshold over the finite values, on a 256-bin histogram: the
-/// level that maximises the between-class variance (bin centres, as the
-/// prototype's `otsu`).
+/// level that maximises the between-class variance, returned as a bin
+/// centre.
 pub(crate) fn otsu(values: &[f32]) -> f32 {
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
     for &v in values.iter().filter(|v| v.is_finite()) {
@@ -219,9 +219,9 @@ pub(crate) fn top_component(mask: &[bool], w: usize, h: usize) -> Vec<bool> {
     out
 }
 
-/// The sky by the prototype's rule: Otsu on the log of the blurred
-/// luminance, the bright side, and of that the component touching the top
-/// edge (`r3_lib.sky_mask`).
+/// The sky read from the picture's own light: Otsu on the log of the
+/// blurred luminance, the bright side, and of that the component touching
+/// the top edge.
 pub(crate) fn sky_otsu(l: &Plane, blur: f32) -> Vec<bool> {
     let lg: Vec<f32> = l.blur(blur).v.iter().map(|v| v.max(1e-3).ln()).collect();
     let thr = otsu(&lg);
@@ -262,8 +262,7 @@ pub(crate) fn boundary(m: &[bool], w: usize, h: usize) -> Vec<bool> {
 }
 
 /// The sky's boundary inside the frame: [`boundary`] with every pixel within
-/// 4 px of the frame's edge cleared (the prototype's `bndA_h[:4] = … =
-/// False`) — the sky's top row is not its outline.
+/// 4 px of the frame's edge cleared — the sky's top row is not its outline.
 pub(crate) fn sky_boundary(m: &[bool], w: usize, h: usize) -> Vec<bool> {
     let mut b = boundary(m, w, h);
     for (k, v) in b.iter_mut().enumerate() {

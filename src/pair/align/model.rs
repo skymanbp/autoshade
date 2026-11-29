@@ -3,8 +3,8 @@
 //!
 //! Two forms, one parameter vector `p` of six:
 //!
-//! * **Rotation** (both focal lengths known): the prototype's model
-//!   (`r3_lib.RotMapF`) — a rotation of the camera about its entrance pupil
+//! * **Rotation** (both focal lengths known): a rotation of the camera
+//!   about its entrance pupil
 //!   (`p[0..3]`, a rotation vector in radians), one focal-ratio correction
 //!   (`exp(p[3])` times the metadata's focal ratio) and one radial term per
 //!   lens (`p[4]` for A, `p[5]` for B), each normalised by its frame's half
@@ -93,7 +93,7 @@ fn dist(p: [f64; 2], k: f64, c: [f64; 2], rn: f64) -> [f64; 2] {
     [c[0] + q[0] * g * rn, c[1] + q[1] * g * rn]
 }
 
-/// Its inverse, by the prototype's eight fixed-point steps.
+/// Its inverse, by eight fixed-point steps.
 fn undist(p: [f64; 2], k: f64, c: [f64; 2], rn: f64) -> [f64; 2] {
     let q0 = [(p[0] - c[0]) / rn, (p[1] - c[1]) / rn];
     let mut q = q0;

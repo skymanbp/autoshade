@@ -1,21 +1,19 @@
-//! A cut area's border (`r4_prep.py`): the 10–90 % width of an edge, B's
-//! own silhouette near A's border, B's opacity on its soft edge with the
-//! uncertainty of that opacity, and the fill band.
+//! A cut area's border: the 10–90 % width of an edge, B's own silhouette
+//! near A's border, B's opacity on its soft edge with the uncertainty of
+//! that opacity, and the fill band.
 //!
-//! Everything is read from the contract's luminance [`lum121`] of LINEAR
-//! light.
+//! Everything is read from the luminance [`lum121`] of LINEAR light.
 //!
 //! **B's silhouette.** The block cuts nothing on B, so B's silhouette starts
 //! as A's (read from A's own light, [`super::silhouette`]) and is re-read
 //! from B itself wherever both sides' local levels exist: within
 //! [`LEVEL_BOX`] px of A's border, a pixel is on the area's side when B's
 //! opacity, on B's luminance blurred at 0.7 px, is at least one half, and
-//! the other side keeps only what connects to its core (the prototype's
-//! dusk silhouette).
+//! the other side keeps only what connects to its core.
 //!
 //! **Opacity.** `p̂ = (L − L_out) / (L_in − L_out)` from 41 × 41 box means of
-//! each side of B's own final silhouette, away from its soft band (the
-//! script's alpha), clamped to 0..=1, soft only within B's measured edge
+//! each side of B's own final silhouette, away from its soft band, clamped
+//! to 0..=1, soft only within B's measured edge
 //! half-width of that silhouette. Each side's
 //! local texture spread `σ²_in`, `σ²_out` (the same boxes' variance of `L`)
 //! perturbs `L = p·L_in + (1 − p)·L_out` by `p·ε_in + (1 − p)·ε_out`, so
@@ -24,8 +22,8 @@
 //! distribution of the true mixing along the border (an empirical-Bayes
 //! prior) — what the replace weighs its two estimators with.
 //!
-//! **Fill band** (contract Block 2, step 3, "A's sky reflected inward about
-//! the nearest safe-sky pixel"): A's other side is trusted only beyond a safe
+//! **Fill band** (A's sky reflected inward about the nearest safe-sky
+//! pixel): A's other side is trusted only beyond a safe
 //! margin, `ceil(p90)` of A's own 10–90 % edge width; A's own edge pixels
 //! carry some of A's area. Wherever B's pixel is not wholly B's area and A is
 //! not safely its other side — A's soft edge, and where B's silhouette lies
@@ -41,7 +39,7 @@ use rayon::prelude::*;
 use super::pixel::{blur, lin, lum121, mad_sigma, near_other, quantile, strips, Outside};
 use super::types::{Area, Frame, Masks, Params, Refusal, SoftMask};
 
-/// Edge profiles sampled, at most (the prototype's `nmax`).
+/// Edge profiles sampled, at most.
 const PROFILES: usize = 3000;
 /// The fewest profiles a 90th percentile is read from: below ten samples it
 /// is the largest one.
@@ -78,8 +76,8 @@ fn lum_blur2(f: &Frame, x: usize, y: usize) -> f32 {
 }
 
 /// The pixel noise of `f`'s luminance: 1.4826 MAD of `L − G3(L)` over each
-/// side's valid pixels, the flatter side's (the prototype read it on a flat
-/// sky band).
+/// side's valid pixels, the flatter side's (a flat side shows the noise and
+/// little texture).
 fn flat_noise(f: &Frame, valid: &[bool], hard: &[bool]) -> f32 {
     let w = f.w;
     let (mut side_in, mut side_out) = (Vec::new(), Vec::new());
@@ -106,10 +104,11 @@ fn flat_noise(f: &Frame, valid: &[bool], hard: &[bool]) -> f32 {
 /// plateaus the medians beyond 10 px on each side, only profiles with a
 /// contrast over 4 × the pixel noise — and of those, the third with the
 /// highest contrast to noise. A soft edge's width is the optics' blur, so
-/// it is measured on edges that are real edges: the prototype takes the
-/// buttes' outlines only (`r4_prep.py`, above the horizon less 40 px),
-/// that photo's layout; a broad hazy horizon, low in contrast, would widen
-/// it (11 px at p90 on the night pair against the script's 8).
+/// it is measured on edges that are real edges, such as the outlines of
+/// buttes against the sky; a broad hazy horizon, low in contrast, would
+/// widen it (11 px at p90 on a 60 MP development pair against 8 in an
+/// independent reference measurement on the same pair, read on the butte
+/// outlines only).
 pub(super) fn edge_widths(f: &Frame, valid: &[bool], hard: &[bool]) -> Vec<f32> {
     let (w, h) = (f.w, f.h);
     let mut border = Vec::new();
@@ -287,7 +286,7 @@ pub(super) fn cut_weight(b: &Frame, covered: &[bool], hard: &[bool], half: f32, 
     }
     let moved = (0..w * h).filter(|&k| sil[k] != hard[k]).count();
     // The soft band's levels split by B's own final silhouette and read
-    // along it, away from its band (the script's alpha): read about A's
+    // along it, away from its band: read about A's
     // border instead, a band lying farther than the level box from A's
     // silhouette had no levels and stayed hard, and one nearer counted B's
     // ground between the two silhouettes as sky.
@@ -412,8 +411,7 @@ fn levels(b: &Frame, covered: &[bool], side: &[bool], exclude: &[bool], want: &[
     est
 }
 
-/// The prototype's blur of B's luminance for its silhouette, px
-/// (`r4_prep.py`, the dusk's `GaussianBlur(Ld, 0.7)`).
+/// The Gaussian blur of B's luminance its silhouette is read from, px.
 const SIL_SIGMA: f32 = 0.7;
 
 /// B's luminance at `(x, y)` blurred by a Gaussian of [`SIL_SIGMA`]
@@ -435,12 +433,12 @@ fn lum_blur07(f: &Frame, x: usize, y: usize) -> f32 {
 }
 
 /// B's silhouette re-read where both local levels exist (`est`, within
-/// `ring` of A's border `hard`), as the prototype reads the dusk's: the
-/// opacity of B's luminance blurred at 0.7 px at one half, and the other
-/// side only where it connects to that side's core (the pixels of A's other
-/// side outside the ring; the script's `sky_mask`, the sky connected to the
-/// top). Read pixel by pixel from the unblurred luminance, a low-contrast
-/// hazy horizon (noise a fifth of the contrast on the night pair) put B's
+/// `ring` of A's border `hard`), read as follows: the opacity of B's
+/// luminance blurred at 0.7 px at one half, and the other side only where
+/// it connects to that side's core (the pixels of A's other side outside
+/// the ring). Read pixel by pixel from the unblurred luminance, a
+/// low-contrast hazy horizon (noise a fifth of the contrast, measured on a
+/// 60 MP development pair) put B's
 /// contour anywhere over 30 rows, and the soft band followed every wander:
 /// a fringe of single pixels flipping between sky and ground.
 fn silhouette_of(b: &Frame, hard: &[bool], ring: &[bool], est: &HashMap<usize, Est>) -> Vec<bool> {
@@ -478,7 +476,7 @@ fn silhouette_of(b: &Frame, hard: &[bool], ring: &[bool], est: &HashMap<usize, E
 }
 
 /// A's safe margin at the border of `side` on `a`: `ceil(p90)` of A's own
-/// 10–90 % edge widths there (the script's `m_safe`); `None` when too few
+/// 10–90 % edge widths there; `None` when too few
 /// profiles measure it.
 pub(super) fn safe_margin(a: &Frame, side: &[bool]) -> Option<u32> {
     let mut widths = edge_widths(a, &vec![true; a.w * a.h], side);
@@ -486,19 +484,19 @@ pub(super) fn safe_margin(a: &Frame, side: &[bool]) -> Option<u32> {
 }
 
 /// `side` less its rim: the pixels of `side` farther than `margin` px from
-/// the other side (the script's `binary_erosion(side, m_safe)`).
+/// the other side (a binary erosion of `side` by `margin`).
 pub(super) fn off_rim(side: &[bool], w: usize, h: usize, margin: f32) -> Vec<bool> {
     let rim = near_other(side, w, h, margin);
     side.iter().zip(&rim).map(|(s, r)| *s && !r).collect()
 }
 
-/// A's region of `area` as the truth a block measures A on — the script's
-/// night masks: for a cut area, A's own side read from A's light with the
-/// segmenter's mask as its guide ([`super::silhouette`]), less a rim of A's
-/// safe margin along the other side (the script's `Wg`); the whole frame
-/// and a box as they are (fully in). The segmenter's mask itself sits
-/// 15–35 px off the skyline on the night pair: read as truth it puts A's
-/// sky glow into A's ground (the grain's brightest bins, the light's grid).
+/// A's region of `area` as the truth a block measures A on: for a cut
+/// area, A's own side read from A's light with the segmenter's mask as its
+/// guide ([`super::silhouette`]), less a rim of A's safe margin along the
+/// other side; the whole frame and a box as they are (fully in). The
+/// segmenter's mask itself sat 15–35 px off the skyline on a 60 MP
+/// development pair: read as truth it puts A's sky glow into A's ground
+/// (the grain's brightest bins, the light's grid).
 pub(super) fn a_region(a: &Frame, masks: &Masks, area: Area) -> Result<Vec<bool>, Refusal> {
     let mask = masks.get(area)?;
     if !is_cut(area) {

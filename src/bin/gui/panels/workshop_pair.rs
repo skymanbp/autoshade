@@ -1,5 +1,5 @@
-//! The Workshop's TWO-PHOTO steps in the window (phase 2, lane G,
-//! 2026-11-28; spec-phase2.md §2–§3): `measure` and `composite` run on a
+//! The Workshop's TWO-PHOTO steps in the window: `measure` and
+//! `composite` run on a
 //! worker through the library's [`PairTools`], the planner's captioned
 //! pictures (the canvas, the photo as opened, each other bench photo, a
 //! measure's map), the map as a picture in the chat that opens large over
@@ -46,7 +46,7 @@ pub(crate) struct PairState {
     /// re-plan: the planner's caption, the JPEG, the picture.
     map: Option<(String, Vec<u8>, Arc<egui::ColorImage>)>,
     /// Each composite card a step made: its id, and the id and index of the
-    /// card it came from — what an undo on it goes back to (decision 2).
+    /// card it came from — what an undo on it goes back to.
     composites: Vec<(String, String, usize)>,
     /// The frame's context, for the large picture over the canvas.
     pub(crate) ctx: Option<egui::Context>,
@@ -542,7 +542,7 @@ impl AutoShadeApp {
     }
 
     /// The undo of a composite card with nothing left to undo on it: back to
-    /// the card it came from (decision 2; the composite card stays). Whether
+    /// the card it came from (the composite card stays). Whether
     /// it went back.
     pub(crate) fn ws_undo_composite(&mut self, ctx: &egui::Context) -> bool {
         let Some(cur) = self.variants.get(self.active).map(|v| v.id.clone()).filter(|id| !id.is_empty()) else { return false };

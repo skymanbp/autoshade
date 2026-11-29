@@ -1,4 +1,4 @@
-//! The SYNCHRONOUS executor: the turn loop of contract §1 run headlessly
+//! The SYNCHRONOUS executor: the workshop's turn loop run headlessly
 //! against the store — what `autoshade workshop` runs, and how the feature
 //! is tested without a window. The desktop app runs the steps through its
 //! own actions and uses only [`super::plan`], the steps, the transcript, the
@@ -208,7 +208,7 @@ impl Session {
         name
     }
 
-    /// One user message, the turn loop of contract §1: the planner, the
+    /// One user message, the turn loop: the planner, the
     /// steps it asks for in order — DIRECT ones at once, CONFIRM ones (and
     /// everything after the first) only with `yes` or a typed continue
     /// ([`super::typed_continue`]) — and the planner again when a step

@@ -1,14 +1,15 @@
-//! Match grain (contract Block 4, `r4_grain.py` / `r3_grain.py`): measure the
-//! grain of A's own region of the same kind as a function of brightness and
-//! spatial band, and synthesise to that measurement over the placed area.
+//! Match grain (the grain-match block): measure the grain of A's own region
+//! of the same kind as a function of brightness and spatial band, and
+//! synthesise to that measurement over the placed area.
 //! A's region is read from A's own light and kept off its rim
-//! ([`super::edge::a_region`], the script's night ground), and A's own lights
-//! (the light block's list) are left out of both sides' statistics within
-//! 40 px of a 9568 px frame. Read from the segmenter's mask instead, the
-//! brightest bins filled with tiles straddling the skyline, whose 4–16 px
-//! amplitude is A's edge, not its grain: the target's top bin rose to 3× its
-//! first (the script's 1.5×) and the band 8–16 px noise added there showed
-//! as a lattice of blotches under the far horizon.
+//! ([`super::edge::a_region`]), and A's own lights (the light block's list)
+//! are left out of both sides' statistics within 40 px of a 9568 px frame.
+//! Read from the segmenter's mask instead, the brightest bins filled with
+//! tiles straddling the skyline, whose 4–16 px amplitude is A's edge, not
+//! its grain: on a 60 MP development pair the target's top bin rose to 3×
+//! its first (against 1.5× in an independent reference measurement on the
+//! same pair) and the band 8–16 px noise added there showed as a lattice of
+//! blotches under the far horizon.
 //!
 //! All of it is in LINEAR light ([`lin`]): the signal-dependent grain model
 //! lives where raw noise does. Only [`GrainReport`]'s single ratio is taken on
@@ -191,8 +192,8 @@ fn band_std(k: usize) -> f32 {
 }
 
 /// The estimator's leakage: `l[j][k]` = the estimator² of band `j` on band-`k`
-/// noise of unit variance (1024² white field, its 960² interior measured, as
-/// the prototype simulated it), and each band's exact std on white noise.
+/// noise of unit variance (1024² white field, its 960² interior measured),
+/// and each band's exact std on white noise.
 pub(super) struct Leak {
     pub l: Vec<Vec<f64>>,
     pub std: [f32; 5],
@@ -224,7 +225,8 @@ pub(super) fn leak() -> &'static Leak {
 /// measured from the frame itself: per tile the band 0–1 px amplitude and the
 /// channel's median, the 10th percentile in 8 quantile bins of that median,
 /// and σ = amplitude / (√l₀₀ · std₀) — the estimator's response to white
-/// noise of σ. The stand-in for the raw noise model the prototype read.
+/// noise of σ. It stands in for a raw (photosite) noise model, which the
+/// rendered frames do not carry.
 pub(super) struct NoiseModel {
     pts: [Vec<(f32, f32)>; 3],
 }
@@ -440,7 +442,7 @@ fn luma_grain(t: &Tiles) -> f32 {
 }
 
 /// The radius of the disc left out around each of A's lights, px of a
-/// 9568 px frame (`r4_grain.py`: 40 px around the restored lights).
+/// 9568 px frame.
 const LIGHT_DISC: f32 = 40.0;
 
 /// The pixels within [`LIGHT_DISC`] (scaled to the frame) of a light centre.
@@ -468,8 +470,8 @@ pub(super) const SEED: u64 = 0x6a2a_1e5d_2026_1128;
 /// from `seed`.
 pub(super) fn match_grain_in(pair: &PairFrames, outside: &Outside<'_>, work: &mut Work, masks: &Masks, params: &Params, seed: u64) -> Result<GrainReport, Refusal> {
     let (w, h) = (work.picture.w, work.picture.h);
-    // A's region read from A's own light, off its rim (the script's night
-    // ground `Wg`), and A's own lights left out of both sides' statistics.
+    // A's region read from A's own light, off its rim, and A's own lights
+    // left out of both sides' statistics.
     let region = super::edge::a_region(&pair.a, masks, params.area)?;
     let lit = light_discs(&super::light::own_lights(pair, work, masks, params)?, w, h);
     let a = &pair.a;

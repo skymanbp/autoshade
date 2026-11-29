@@ -1,5 +1,5 @@
 //! The mode-select page and the four modes' shells (design 2026-10-22, the
-//! user's rulings of 2026-10-23; the Workshop, 2026-11-28).
+//! user's rulings of 2026-10-23).
 //!
 //! Every launch opens on this page, before the workspace: four cards —
 //! Landscape, Portraits, Normal, Workshop — and a click enters the workspace
@@ -16,8 +16,7 @@
 //! the sidebar (`panels/portrait.rs`, v1.14.0); Normal draws its own four-group sidebar (`panels/normal.rs`) in place of
 //! the shared panels, and hides the workspace's tools (design §4); the
 //! Workshop draws the bench and the chat (`panels/workshop.rs`) around the
-//! shared canvas and strip, with no controls column at all
-//! (spec-phase1.md §5).
+//! shared canvas and strip, with no controls column at all.
 
 use super::*;
 
@@ -32,7 +31,7 @@ pub(crate) enum Mode {
     Landscape,
     Portraits,
     Normal,
-    /// Chat-driven (spec-phase1.md, 2026-11-28): the user says what to do and
+    /// Chat-driven: the user says what to do and
     /// the program does it with the app's own functions.
     Workshop,
 }

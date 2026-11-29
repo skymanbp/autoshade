@@ -1,6 +1,6 @@
 //! The measurements made on A and aligned B side by side, at the working
-//! size — what the tiers are decided from (Block 1, step 7) and what the
-//! consistency check (Block 6) reads again: the noise model of each picture,
+//! size — what the tiers are decided from (align, step 7) and what the
+//! check block reads again: the noise model of each picture,
 //! the per-tile similarity at three scales with each tile's noise ceiling,
 //! A's own sky/land edge width, and the skyline re-measured on aligned B.
 //!
@@ -23,14 +23,14 @@ pub(crate) struct Noise {
     pub b: f64,
 }
 
-/// The noise of `l` measured from `l` itself. The prototype fits the same
-/// model to the two green photosites of each Bayer quad (`noise_model`); a
-/// master has no photosites left, so here each 8 × 8 block gives the
+/// The noise of `l` measured from `l` itself. On a raw frame the two green
+/// photosites of each Bayer quad would give it directly; a master has no
+/// photosites left, so here each 8 × 8 block gives the
 /// variance of the residual `L − mean of its 4 neighbours` (1.25 σ² for
 /// white noise), blocks are put in 16 brightness bins, and each bin's 10th
 /// percentile — the flattest blocks: texture only adds variance — is taken
 /// as its noise, corrected by the 10 % point of χ²₆₃/63 (Wilson–Hilferty).
-/// Then `a`, `b` by least squares weighted 1/var, as the prototype weights.
+/// Then `a`, `b` by least squares weighted 1/var.
 pub(crate) fn noise(l: &Plane) -> Noise {
     const B: usize = 8;
     let (w, h) = (l.w, l.h);
@@ -98,8 +98,8 @@ impl Noise {
         (self.a * s.max(0.0) as f64 + self.b) as f32
     }
 
-    /// One realisation of this noise over `l` (`sim_noise_half`: the level
-    /// read from `l` blurred at 2 px), deterministic in `seed`.
+    /// One realisation of this noise over `l` (the level read from `l`
+    /// blurred at 2 px), deterministic in `seed`.
     pub fn realise(&self, l: &Plane, seed: u64) -> Plane {
         let s = l.blur(2.0);
         let v = s.v.par_iter().enumerate().map(|(k, &lv)| gauss(seed, k as u64) * self.var(lv).sqrt()).collect();
@@ -107,11 +107,11 @@ impl Noise {
     }
 }
 
-/// The three scales of the similarity maps (`SCALES`): bin of the working
+/// The three scales of the similarity maps: bin of the working
 /// copy, DoG σ pair in that bin's px, search radius in that bin's px.
 pub(crate) const SCALES: [(&str, usize, f32, f32, usize); 3] = [("fine", 1, 1.0, 3.0, 8), ("mid", 2, 1.0, 3.0, 8), ("coarse", 8, 1.5, 4.5, 10)];
 
-/// The map's tile, working px: 512 px of a 9568 px frame (`TILE_FULL`) at
+/// The map's tile, working px: 512 px of a 9568 px frame at
 /// the copy's scale, a multiple of 16 so it bins evenly to the coarse scale,
 /// at least 32.
 pub(crate) fn tile_px(long: usize) -> usize {
@@ -165,7 +165,7 @@ impl Maps {
 }
 
 /// The similarity of A (`a`) and aligned B (`b`, on A's working grid, data
-/// where `covered`) per tile and scale (`compute_maps`): band-passed at the
+/// where `covered`) per tile and scale: band-passed at the
 /// scale, NCC at zero shift and at the peak within the search; the noise
 /// ceiling from one simulated realisation of each picture's noise passed
 /// through the same chain, `sqrt(SNR²_A/(1+SNR²_A) · SNR²_B/(1+SNR²_B))`.
@@ -245,8 +245,8 @@ pub(crate) fn maps(a: &Plane, b: &Plane, covered: &[bool], na: Noise, nb: Noise)
 
 /// A's own sky/land edge width, 10–90 %, over the boundary points of its
 /// sky standing more than 20 px above the median boundary row (the raised
-/// outline; the flat far horizon is hazy and soft), working px
-/// (`edge_width`): per point the luminance profile along the gradient,
+/// outline; the flat far horizon is hazy and soft), working px: per point
+/// the luminance profile along the gradient,
 /// `t ∈ [−12, 12]` px in quarter steps on a 1 px blur, the two plateaus the
 /// medians beyond ±8 px; a point counts when its step is over 4 σ of the
 /// blurred noise; the analysis blur is taken out in quadrature
