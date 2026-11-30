@@ -39,6 +39,10 @@
 //! merge holds A, the layer, the warped fill and one copy of it to resample
 //! from (50 bytes per A pixel). The grain's brightness plane (4) comes after
 //! the replace's flags are gone; the light and haze fits run on 8 px cells.
+//! A ground cut's dehaze also keeps its haze at every pixel (4 bytes), made
+//! while the aligned B is still held and kept through the light stage after
+//! B is gone: 4 bytes in place of the replace's flags (8), so under the
+//! replace's peak.
 
 use super::dehaze::{self, Removal};
 use super::grain;

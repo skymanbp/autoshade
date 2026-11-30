@@ -9440,7 +9440,13 @@ neighbour is re-read near the neighbour's row). The rule only lifts B's
 silhouette: a step below B's own first ground row is the foot of a far ridge,
 and that column keeps B's own row. Then the contour is the LOWER of B's row
 and A's step, A's only within the reach below B's: B's ground is placed only
-where both photos say ground. The dehaze reads the same rows
+where both photos say ground. Then nothing below the horizon line is sky:
+the far columns' contour is carried through the columns between them
+(`horizon_line`: linear between the nearest far column on each side, the
+nearest alone toward a frame end), and B's silhouette at or below it is
+ground in every column B covers — a column whose skyline on A is a butte's
+flank otherwise kept B's levels reading, which read the hazy plain beside the
+butte as sky down to its skirt. The dehaze reads the same rows
 (`in_far_rows`): a rock component whose top lies in them is a far ridge on
 the horizon and is treated as ground, while a butte standing above them keeps
 its columns out of the ground plane's row profile.
@@ -9452,8 +9458,16 @@ plane — a cell whose darkest light, raised by three of B's noise σ, is under
 the plane's haze at its row (`I ≥ A·h`) — one haze per standing object, the
 plane's at the median row where the object's columns reach the plane
 (`standing_objects`); it caps every cell at a noise floor read on the cell's
-2 × 2 means (`half_means`); the rest of the modelled haze is left in place
-and reported. The light match ([`light.rs`](../src/pair/light.rs))
+2 × 2 means (`half_means_where`); the rest of the modelled haze is left in place
+and reported. On a ground cut each placed pixel takes the haze of its own
+surface (`dehaze/ground.rs`): a cell holds ground when it holds placed
+ground and reads B's placed ground only, the plane exists only below the
+rows where its model is clamped, a ground cell without a value takes the
+nearest ring's per surface, and a pixel — read as standing or plane by the
+cell's test at its own half-resolution pixel — takes the haze of its own
+surface over its four cells, on an edge between the two the mix of their
+hazes by its own dark channel; every per-pixel reader (the removal, the
+report, the light match's haze light) reads that one plane. The light match ([`light.rs`](../src/pair/light.rs))
 fits a gain field and A's own haze light jointly at the scale chosen by 5-fold
 cross-validation, leaves A's own lights and hot pixels out of the fit, and
 puts A's lights back over the placed area afterwards (`restore_lights`). The

@@ -29,6 +29,23 @@
 //!    plane's haze belongs to the plane, not to what stands on it: no row
 //!    cuts a butte. Every other non-sky cell takes the plane's haze at its
 //!    row; a sky cell, none.
+//!
+//!    On a GROUND CUT each placed pixel takes the haze of its own surface.
+//!    A cell holds ground when it holds placed ground (B's placement over
+//!    it sums above 0), whatever share of it A reads as sky, and its P5 —
+//!    hence its standing test and its noise floor — is read over B's placed
+//!    ground only (half-resolution pixels whose four pixels are all placed
+//!    at ≥ 0.5): a sliver of ground under a cell of sky speaks for the
+//!    ground, not for B's sky. The plane exists only below the rows where
+//!    its model is clamped (`y ≤ y0 + 1`): a cell there that does not stand
+//!    has no value. A ground cell without a value takes, per surface
+//!    (standing, plane), the mean of the nearest ring of cells that have
+//!    one. Each PIXEL is then read as standing or plane by the cell's test
+//!    at its own half-resolution pixel (above the clamped rows it stands),
+//!    and takes, over its four bilinear cells, the haze of the cells of its
+//!    own surface; on an edge between the two surfaces, the mix of their
+//!    hazes by where its own dark channel lies between the two surfaces'
+//!    levels ([`ground`]). Other areas read the cells bilinearly.
 //! 4. **Noise floor** (k = 3): per cell `h ≤ min_c (P5_c − 3·σ_c(P5_c)) / A_c`,
 //!    P5 the 5th percentile of the cell's 2 × 2 means (half-resolution
 //!    pixels), σ B's own pixel noise at that level
@@ -46,19 +63,25 @@
 //! same pair).
 //!
 //! Departures: A's sky stands in for B's silhouette (the block cuts nothing
-//! on B), and no haze is removed from sky cells — half or more of the cell
-//! A's sky with B's ground (a ground cut's placement) not placed over it —
-//! whose plane value above the horizon would be the whole airlight. A cell
-//! B's ground is placed over takes the ground's haze wherever A's own sky
-//! line runs: where cells of a far plain that A's light reads as sky carry
-//! B's placed ground, left with their haze the light match's colour gains
-//! turned them red (seen on a 60 MP development pair).
+//! on B), and no haze is removed from sky cells — for a ground cut a cell
+//! with no placed ground, for other areas half or more of the cell A's sky —
+//! whose plane value above the horizon would be the whole airlight. On a
+//! ground cut a cell B's ground is placed over takes the ground's haze
+//! wherever A's own sky line runs: where cells of a far plain that A's light
+//! reads as sky carry B's placed ground, left with their haze the light
+//! match's colour gains turned them red (seen on a 60 MP development pair);
+//! and a cell more than half A's sky over the top rows of placed ground,
+//! left unremoved, put a bright rim of B's hazy horizon along the whole
+//! border (seen on the same pair), as did the cell grid read bilinearly
+//! across the outline of a butte standing on the far plain.
 
 use super::types::{Component, HazeDetail, HazeOutcome, PlaneFit};
 use super::grain::noise_model;
 use super::pixel::{apply_all, blur, cell_bilinear, fit_bounded, lin, quantile, Outside};
 use super::types::{Frame, HazeReport, Masks, PairFrames, Params, Refusal, Work};
 use crate::render::linear_to_srgb;
+
+mod ground;
 
 /// The cell, px.
 pub(super) const CELL: usize = 8;
@@ -68,19 +91,24 @@ const K_FLOOR: f32 = 3.0;
 const MAX_FIT_RMS: f32 = 0.05;
 
 /// The haze the block removes, on the cell grid, and the airlight per pixel
-/// column (linear).
+/// column (linear); on a ground cut also at every pixel of A's frame
+/// (`px`, module docs), which every per-pixel reader takes.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct HazeField {
     pub cw: usize,
     pub ch: usize,
     pub h: Vec<f32>,
     pub airlight: Vec<[f32; 3]>,
+    pub px: Option<Vec<f32>>,
 }
 
 impl HazeField {
     /// The removed haze fraction at pixel `(x, y)`.
     pub fn at(&self, x: usize, y: usize) -> f32 {
-        cell_bilinear(&self.h, self.cw, self.ch, CELL as f32, x, y)
+        match &self.px {
+            Some(p) => p[y * self.airlight.len() + x],
+            None => cell_bilinear(&self.h, self.cw, self.ch, CELL as f32, x, y),
+        }
     }
 }
 
@@ -199,10 +227,9 @@ pub(super) fn standing_objects(standing: &[bool], ground: &[bool], cw: usize, ch
 }
 
 /// The 2 × 2 means (linear) of `b` over the cell whose top-left pixel is
-/// `(x0, y0)`, each from four pixels all valid in `b_ok` and inside the
-/// frame: half-resolution pixels, whose 5th percentile the noise floor
-/// reads.
-pub(super) fn half_means(b: &Frame, b_ok: &[bool], x0: usize, y0: usize) -> [Vec<f32>; 3] {
+/// `(x0, y0)`, each from four pixels all `keep` and inside the frame:
+/// half-resolution pixels, whose 5th percentile the noise floor reads.
+pub(super) fn half_means_where(b: &Frame, keep: &dyn Fn(usize) -> bool, x0: usize, y0: usize) -> [Vec<f32>; 3] {
     let (w, h) = (b.w, b.h);
     let mut out: [Vec<f32>; 3] = Default::default();
     for y in (y0..(y0 + CELL).min(h)).step_by(2) {
@@ -211,7 +238,7 @@ pub(super) fn half_means(b: &Frame, b_ok: &[bool], x0: usize, y0: usize) -> [Vec
                 continue;
             }
             let ks = [y * w + x, y * w + x + 1, (y + 1) * w + x, (y + 1) * w + x + 1];
-            if !ks.iter().all(|&k| b_ok[k]) {
+            if !ks.iter().all(|&k| keep(k)) {
                 continue;
             }
             let mut m = [0.0f32; 3];
@@ -340,7 +367,8 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
                     mean[q][c] = px[c].iter().sum::<f32>() / cnt[q] as f32;
                 }
             }
-            let half = half_means(b, b_ok, i * CELL, j * CELL);
+            // A ground cut's P5 reads B's placed ground only (module docs).
+            let half = half_means_where(b, &|k| b_ok[k] && (!ground_cut || placed[k] >= 0.5), i * CELL, j * CELL);
             if !half[0].is_empty() {
                 for (c, mut v) in half.into_iter().enumerate() {
                     p5[q][c] = quantile(&mut v, 0.05);
@@ -413,17 +441,21 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
     // A cell's darkest light over the airlight, its P5 moved by `k` of B's
     // noise there.
     let darkest = |q: usize, k: f32| (0..3).map(|c| (p5[q][c] + k * noise.sigma(c, p5[q][c])) / a_cell[q][c].max(1e-12)).fold(f32::INFINITY, f32::min);
-    // 6. What stands nearer than the plane, and its one haze.
-    let sky_cell = |q: usize| skyshare[q] >= 0.5;
+    // 6. What stands nearer than the plane, and its one haze. On a ground
+    // cut a cell holds ground when it holds placed ground, and the plane
+    // exists only below the rows where its model is clamped (module docs).
+    let sky_cell = |q: usize| if ground_cut { wplaced[q] <= 0.0 } else { skyshare[q] >= 0.5 };
+    let plane_ok = |q: usize| !ground_cut || yq(q / cw) > y0_f + 1.0;
     let read = |q: usize| !sky_cell(q) && !p5[q][0].is_nan();
     let standing: Vec<bool> = (0..nc).map(|q| read(q) && darkest(q, K_FLOOR) < plane(yq(q / cw))).collect();
-    let ground: Vec<bool> = (0..nc).map(|q| read(q) && !standing[q]).collect();
+    let ground: Vec<bool> = (0..nc).map(|q| read(q) && !standing[q] && plane_ok(q)).collect();
     let (object, objects) = standing_objects(&standing, &ground, cw, ch, &yq, &plane);
     let modelled: Vec<f32> = (0..nc)
         .map(|q| match object[q] {
             _ if sky_cell(q) => 0.0,
             Some(o) => objects[o].h,
-            None => plane(yq(q / cw)),
+            None if plane_ok(q) => plane(yq(q / cw)),
+            None => 0.0,
         })
         .collect();
     for o in objects.iter().filter(|o| o.cells.len() >= 20) {
@@ -450,12 +482,34 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
         }
         hq[q] = hq[q].min(floor);
     }
+    // A ground cut's surfaces: each cell's own value, the nearest ring's for
+    // a ground cell without one, and the haze of every placed pixel.
+    let px = ground_cut.then(|| {
+        let own: Vec<[Option<f32>; 2]> = (0..nc)
+            .map(|q| match () {
+                _ if !read(q) => [None, None],
+                _ if standing[q] => [Some(hq[q]), None],
+                _ if plane_ok(q) => [None, Some(hq[q])],
+                _ => [None, None],
+            })
+            .collect();
+        let vals = ground::fill_rings(&own, &(0..nc).map(|q| !sky_cell(q)).collect::<Vec<_>>(), cw, ch);
+        // The cell grid (the light fit's cells): the mean of a cell's
+        // surfaces, 0 for a cell with none.
+        for q in 0..nc {
+            let v: Vec<f32> = vals[q].iter().flatten().copied().collect();
+            hq[q] = if v.is_empty() { 0.0 } else { v.iter().sum::<f32>() / v.len() as f32 };
+        }
+        let s = ground::Surfaces { b, b_ok, placed, airlight: &airlight, noise: &noise, k: K_FLOOR, plane: &plane, clamp_row: y0_f + 1.0 };
+        let lv = ground::levels(&s, cw, ch);
+        ground::field(&s, &vals, &lv, cw, ch)
+    });
     detail.limited_share = if ok_n > 0 { lim_n as f32 / ok_n as f32 } else { 0.0 };
     detail.left_median = if left.is_empty() { 0.0 } else { quantile(&mut left.clone(), 0.5) };
     detail.left_p90 = if left.is_empty() { 0.0 } else { quantile(&mut left, 0.9) };
     let (mut wm, mut wr, mut ws) = (0.0f64, 0.0f64, 0.0f64);
     for q in 0..nc {
-        if okc[q] && skyshare[q] < 0.5 && wplaced[q] > 0.0 {
+        if okc[q] && !sky_cell(q) && wplaced[q] > 0.0 {
             wm += (wplaced[q] * modelled[q]) as f64;
             wr += (wplaced[q] * hq[q]) as f64;
             ws += wplaced[q] as f64;
@@ -470,7 +524,7 @@ pub(super) fn estimate(a: &Frame, b: &Frame, b_ok: &[bool], masks: &Masks, place
         detail.outcome = HazeOutcome::NoHaze;
         return (None, detail, airlight_med);
     }
-    (Some(HazeField { cw, ch, h: hq, airlight }), detail, airlight_med)
+    (Some(HazeField { cw, ch, h: hq, airlight, px }), detail, airlight_med)
 }
 
 /// Take `field`'s haze out of the placed layer of `work` by `removal`.

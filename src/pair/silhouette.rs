@@ -391,9 +391,18 @@ fn median_filter(v: &[f64], n: usize) -> Vec<f64> {
 /// covers — only where the step is not below B's own first ground row (the
 /// rule lifts B's silhouette; it never lowers it). The contour is then the
 /// lower of B's row and A's step, A's within [`FAR_STEP_REACH`] below B's:
-/// B's ground is placed only where both pictures say ground. `ground` is true on the
-/// ground side in `sil` and `a_side` (A's silhouette); the number of
-/// columns set is returned.
+/// B's ground is placed only where both pictures say ground. Then nothing
+/// below the horizon line is sky: the far columns' final contour (their
+/// first ground row) is carried through the columns between them
+/// ([`horizon_line`]), and in every column B's silhouette at or below it is
+/// ground wherever B covers — a column whose skyline is a butte's flank on A
+/// (not a far-plain column) otherwise kept B's levels-read silhouette, which
+/// read a hazy plain beside the butte, under a brighter sky and next to the
+/// dark butte, as sky down to the butte's skirt (a sky-coloured notch
+/// beside a butte's base on a 60 MP development pair). The line only ever
+/// turns sky into ground. `ground` is true on the ground side in `sil` and
+/// `a_side` (A's silhouette); the number of columns set by the step is
+/// returned.
 pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool], sil: &mut [bool], ground: bool) -> usize {
     let (w, h) = (a.w, a.h);
     let long = w.max(h);
@@ -492,5 +501,46 @@ pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool],
             }
         }
     }
+    // Nothing below the horizon line is sky.
+    let contour: Vec<Option<f64>> = (0..w).map(|x| if far[x] { (0..h).find(|&y| sil[y * w + x] == ground).map(|y| y as f64) } else { None }).collect();
+    let line = horizon_line(&contour);
+    for (x, row) in line.iter().enumerate() {
+        let Some(c) = row else { continue };
+        for y in (c.ceil().max(0.0) as usize)..h {
+            let k = y * w + x;
+            if covered[k] {
+                sil[k] = ground;
+            }
+        }
+    }
     moved
+}
+
+/// The horizon line through every column from the far columns' contour
+/// rows (`Some` on a far column): linear between the nearest far column on
+/// each side, the nearest one alone toward a frame end, none without any
+/// far column.
+pub(super) fn horizon_line(contour: &[Option<f64>]) -> Vec<Option<f64>> {
+    let n = contour.len();
+    let mut left = vec![None; n];
+    let mut last = None;
+    for (x, c) in contour.iter().enumerate() {
+        if let Some(c) = c {
+            last = Some((x, *c));
+        }
+        left[x] = last;
+    }
+    let mut out = vec![None; n];
+    let mut next: Option<(usize, f64)> = None;
+    for (x, c) in contour.iter().enumerate().rev() {
+        if let Some(c) = c {
+            next = Some((x, *c));
+        }
+        out[x] = match (left[x], next) {
+            (Some((xl, cl)), Some((xr, cr))) if xr > xl => Some(cl + (cr - cl) * (x - xl) as f64 / (xr - xl) as f64),
+            (Some((_, c)), _) | (None, Some((_, c))) => Some(c),
+            (None, None) => None,
+        };
+    }
+    out
 }

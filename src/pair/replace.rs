@@ -34,8 +34,9 @@
 //! block takes their expectation over `p` given `p̂`: the likelihood
 //! `p̂ ~ N(p, V(p))` (the raw, unclamped ratio) times the prior of the true
 //! mixing along this stretch of the border, estimated from the band's
-//! readings within its 3 × 3 tiles of 64 px ([`super::edge`], nonparametric
-//! maximum likelihood on a grid of 101 values). Plugging `p̂` in for `p`, or a uniform prior, fails exactly where
+//! readings within its 3 × 3 tiles of 64 px ([`super::edge`]: the
+//! maximum-likelihood weights, by EM, of a pure inside, a pure outside and a
+//! uniform mixing, on a grid of 101 values). Plugging `p̂` in for `p`, or a uniform prior, fails exactly where
 //! it matters: on a sharp edge across a textured ground most pixels of the
 //! band are pure (`p` = 0 or 1) while texture moves `p̂` off them, and only
 //! the border's own distribution of readings says so.

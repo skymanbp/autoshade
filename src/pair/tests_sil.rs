@@ -245,3 +245,60 @@ fn pair_the_far_plain_soft_band_runs_along_b_silhouette() {
     let hard_cols: Vec<usize> = cols.iter().copied().filter(|&x| !soft(x)).collect();
     assert!(hard_cols.is_empty(), "{} columns without a soft band, e.g. {:?} (deep blocks: {})", hard_cols.len(), &hard_cols[..hard_cols.len().min(8)], hard_cols.iter().filter(|&&x| deep(x)).count());
 }
+
+/// A butte standing on a hazy far plain, its flank soft on A (the cut's hard
+/// side reads A's blurred flank as ground for 8 px beside it, from the
+/// butte's top) and sharp on B, beside a horizon of low contrast: B's plain
+/// just under its step is 0.9 of its sky and fades to its skirt over 24 rows.
+/// The columns beside the butte are no far-plain columns (A's first ground
+/// row there is the flank, far above the rows the rule reads), so B's
+/// silhouette there was its levels reading. With the horizon line carried
+/// through them, B's silhouette is ground on every row from one below the
+/// horizon, and every pixel farther below it than the soft band's half
+/// width is placed. Catches: a hazy plain beside a butte's base, read as sky
+/// against the dark butte down to its skirt — a sky-coloured notch.
+#[test]
+fn pair_nothing_below_the_horizon_line_beside_a_butte_is_sky() {
+    let (w, h) = (4800, 400);
+    let lum = |a: f32| [a; 3].map(|v| super::pixel::enc([v; 3])[0]);
+    let (hz, top, half) = (200usize, 60usize, 3.0f32);
+    let (b0, b1) = (2400usize, 2480usize);
+    let butte = |x: usize| (b0..b1).contains(&x);
+    // A's flank: the butte's columns blurred across by a Gaussian of 6 px.
+    let sigma = 6.0f32;
+    let r = (4.0 * sigma).ceil() as i64;
+    let kern: Vec<f32> = (-r..=r).map(|d| (-0.5 * (d as f32 / sigma).powi(2)).exp()).collect();
+    let ksum: f32 = kern.iter().sum();
+    let share: Vec<f32> = (0..w).map(|x| kern.iter().enumerate().map(|(i, kv)| if butte((x as i64 + i as i64 - r).clamp(0, w as i64 - 1) as usize) { *kv } else { 0.0 }).sum::<f32>() / ksum).collect();
+    let a_px: Vec<[f32; 3]> = (0..w * h)
+        .map(|k| {
+            let (x, y) = (k % w, k / w);
+            lum(if y >= hz { 0.04 } else if y >= top { share[x] * 0.04 + (1.0 - share[x]) * 0.30 } else { 0.30 })
+        })
+        .collect();
+    let b_px: Vec<[f32; 3]> = (0..w * h)
+        .map(|k| {
+            let (x, y) = (k % w, k / w);
+            lum(if butte(x) && y >= top {
+                0.08
+            } else if y < hz {
+                0.5
+            } else if y < hz + 24 {
+                0.45 - 0.37 * (y - hz) as f32 / 24.0
+            } else {
+                0.08
+            })
+        })
+        .collect();
+    let f = |px| super::types::Frame { px, w, h, baked: None };
+    let (a, b) = (f(a_px), f(b_px));
+    let hard: Vec<bool> = (0..w * h).map(|k| k / w >= hz || ((b0 - 8..b1 + 8).contains(&(k % w)) && k / w >= top)).collect();
+    let covered = vec![true; w * h];
+    let wt = super::edge::cut_weight(&b, &covered, &hard, half, Some((&a, true)));
+    let beside: Vec<usize> = (b0 - 8..b0).chain(b1..b1 + 8).collect();
+    let sky_below: Vec<(usize, usize)> = beside.iter().flat_map(|&x| (hz + 1..h).map(move |y| (x, y))).filter(|&(x, y)| !wt.sil[y * w + x]).collect();
+    assert!(sky_below.is_empty(), "{} pixels of sky below the horizon beside the butte, e.g. {:?}", sky_below.len(), &sky_below[..sky_below.len().min(8)]);
+    let low = hz + 1 + half.ceil() as usize;
+    let unplaced: Vec<(usize, usize, f32)> = beside.iter().flat_map(|&x| (low..h).map(move |y| (x, y))).map(|(x, y)| (x, y, wt.p[y * w + x])).filter(|&(_, _, p)| p < 0.5).collect();
+    assert!(unplaced.is_empty(), "{} pixels under half placed below the band beside the butte, e.g. {:?}", unplaced.len(), &unplaced[..unplaced.len().min(8)]);
+}
