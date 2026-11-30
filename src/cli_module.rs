@@ -18,8 +18,9 @@ use autoshade::pipeline;
 
 #[derive(clap::Subcommand)]
 pub enum ModuleCmd {
-    /// List the saved modules: name, title, parameters, the day each was
-    /// made; a file that cannot be used is listed with why.
+    /// List the modules: the built-in ones first, marked, then the saved
+    /// ones — name, title, parameters, the day each was made; a file that
+    /// cannot be used is listed with why.
     List,
     /// Check a script (a text file) or a module file (JSON) without running
     /// it: print each name's type and the planes alive at once, or the
@@ -29,7 +30,8 @@ pub enum ModuleCmd {
         file: PathBuf,
     },
     /// Run a saved module on a photo into a new 16-bit master in the
-    /// delivery folder, and print what it changed.
+    /// delivery folder, and print what it changed. A built-in module has its
+    /// own command (`module list` names it).
     Run {
         /// The module's name.
         name: String,
@@ -70,17 +72,19 @@ pub fn run_to(cfg: &Config, cmd: ModuleCmd, out: &mut dyn Write) -> Result<()> {
     match cmd {
         ModuleCmd::List => {
             let listed = custom::list();
-            if listed.is_empty() {
-                writeln!(out, "no modules in {}", custom::dir().display())?;
-            }
+            let saved = listed.iter().any(|l| !matches!(l, Listed::BuiltIn(_)));
             for l in listed {
                 match l {
+                    Listed::BuiltIn(b) => writeln!(out, "{} — \"{}\", built in; on the command line: {}", b.name, b.title, b.command)?,
                     Listed::Ok(m) => {
                         let params = m.params.iter().map(|p| format!("{} {}..{} (default {})", p.name, p.lo, p.hi, p.default)).collect::<Vec<_>>().join(", ");
                         writeln!(out, "{} — \"{}\", made {}; {}", m.name, m.title, custom::day(m.made), if params.is_empty() { "no parameters".into() } else { params })?;
                     }
                     Listed::Refused { name, why } => writeln!(out, "{name} — cannot be used: {why}")?,
                 }
+            }
+            if !saved {
+                writeln!(out, "no saved modules in {}", custom::dir().display())?;
             }
             Ok(())
         }
@@ -105,6 +109,9 @@ pub fn run_to(cfg: &Config, cmd: ModuleCmd, out: &mut dyn Write) -> Result<()> {
             }
         }
         ModuleCmd::Run { name, photo, set, area, region, a_master, json } => {
+            if let Some(b) = custom::builtin::find(&name) {
+                anyhow::bail!("\"{}\" is a built-in module: run it with `{}`", b.name, b.command);
+            }
             let m = custom::load(&name).map_err(anyhow::Error::msg)?;
             let checked = m.check().map_err(anyhow::Error::msg)?;
             let values = m.values(&set).map_err(anyhow::Error::msg)?;
@@ -216,5 +223,20 @@ mod tests {
         let _ = std::fs::remove_file(autoshade::custom::path(&name));
         let _ = std::fs::remove_file(master);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `module list` prints the built-in modules first, marked, with the
+    /// command that runs each; `module run` on a built-in's name says to use
+    /// that command and writes nothing. Catches: a built-in listed after the
+    /// saved modules or not at all, or run as a written module.
+    #[test]
+    fn module_list_puts_the_built_ins_first_and_run_points_to_their_command() {
+        let listed = run(super::ModuleCmd::List).unwrap();
+        let first = listed.lines().next().unwrap_or_default();
+        assert_eq!(first, "composite — \"Two-photo composite\", built in; on the command line: autoshade pair composite", "{listed}");
+        let photo = std::env::temp_dir().join(format!("as-cli-builtin-{}.png", std::process::id()));
+        let e = run(super::ModuleCmd::Run { name: "composite".into(), photo: photo.clone(), set: Vec::new(), area: autoshade::pair::Area::All, region: None, a_master: None, json: false }).unwrap_err();
+        assert_eq!(e.to_string(), "\"composite\" is a built-in module: run it with `autoshade pair composite`");
+        assert!(!photo.exists(), "nothing read or written");
     }
 }

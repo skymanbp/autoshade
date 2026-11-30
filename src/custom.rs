@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::formula::{self, Checked, ParamSpec};
 
+#[path = "custom/builtin.rs"]
+pub mod builtin;
+
 /// The file format this build writes and reads.
 pub const FORMAT: u32 = 1;
 
@@ -75,8 +78,12 @@ pub fn valid_name(name: &str) -> bool {
 
 /// Why `name` is refused as a module name, `None` when it is one: the one
 /// reason every entry point gives (writing, running or deleting a module, the
-/// steps' checks) — the text refused, and what a name may hold.
+/// steps' checks) — the text refused, and what a name may hold; or that it is
+/// a built-in's name, which no written module may take.
 pub fn name_refusal(name: &str) -> Option<String> {
+    if let Some(b) = builtin::find(name) {
+        return Some(format!("\"{}\" is the name of a built-in module, which cannot be written, replaced or deleted: a written module takes another name", b.name));
+    }
     let max = crate::library::NAME_MAX;
     (!valid_name(name)).then(|| format!("\"{}\" is not a module name: a name is 1 to {max} lowercase letters, digits and dashes", name.chars().take(max).collect::<String>()))
 }
@@ -184,9 +191,11 @@ impl Module {
     }
 }
 
-/// One file of the modules folder: the module, or why it cannot be used.
+/// One entry of the catalogue: a built-in module, or one file of the modules
+/// folder — the module, or why it cannot be used.
 #[derive(Debug, Clone)]
 pub enum Listed {
+    BuiltIn(&'static builtin::BuiltIn),
     Ok(Module),
     Refused { name: String, why: String },
 }
@@ -199,9 +208,15 @@ fn read(file: &Path) -> Result<Module, String> {
     Ok(m)
 }
 
-/// Every module of the folder, by name; a file that cannot be used is listed
-/// as refused, with why, and hides no other.
+/// The catalogue: the built-in modules first ([`builtin::ALL`]), then every
+/// module of the folder, by name; a file that cannot be used is listed as
+/// refused, with why, and hides no other.
 pub fn list() -> Vec<Listed> {
+    builtin::ALL.iter().map(Listed::BuiltIn).chain(written()).collect()
+}
+
+/// The written modules: every file of the folder, by name.
+fn written() -> Vec<Listed> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir())
         .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect())
         .unwrap_or_default();
@@ -219,7 +234,8 @@ pub fn list() -> Vec<Listed> {
         .collect()
 }
 
-/// The usable modules, as the planner reads them.
+/// The usable written modules, as the planner reads them (a built-in is
+/// reached through its own steps, which the planner already has).
 pub fn planner_lines() -> Vec<String> {
     list().into_iter().filter_map(|l| if let Listed::Ok(m) = l { Some(m.planner_line()) } else { None }).collect()
 }
@@ -374,3 +390,7 @@ pub fn make(cfg: &crate::config::Config, sink: &dyn crate::diag::Sink, m: &Modul
 #[cfg(test)]
 #[path = "custom/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "custom/tests_builtin.rs"]
+mod tests_builtin;

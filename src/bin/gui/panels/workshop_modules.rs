@@ -60,9 +60,10 @@ pub(crate) enum ModuleIntent {
 fn read_rows() -> Vec<Row> {
     custom::list()
         .into_iter()
-        .map(|l| match l {
-            Listed::Ok(m) => Row::Ok(m),
-            Listed::Refused { name, why } => Row::Refused { name, why },
+        .filter_map(|l| match l {
+            Listed::BuiltIn(_) => None,
+            Listed::Ok(m) => Some(Row::Ok(m)),
+            Listed::Refused { name, why } => Some(Row::Refused { name, why }),
         })
         .collect()
 }

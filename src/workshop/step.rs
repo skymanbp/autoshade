@@ -411,6 +411,10 @@ impl Step {
                 m.check().err()
             }
             Step::Tool { name, values, .. } => {
+                // A built-in runs as its own steps: the refusal names them.
+                if let Some(b) = crate::custom::builtin::find(name) {
+                    return Some(b.tool_refusal());
+                }
                 if let Some(why) = crate::custom::name_refusal(name) {
                     return Some(why);
                 }
