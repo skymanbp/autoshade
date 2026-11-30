@@ -9438,7 +9438,11 @@ refined to its maximum within 8 rows, a 41-column running median, and held to
 one contour (`continuous`: a column jumping by more than the reach from its
 neighbour is re-read near the neighbour's row). The rule only lifts B's
 silhouette: a step below B's own first ground row is the foot of a far ridge,
-and that column keeps B's own row. Then the contour is the LOWER of B's row
+and that column keeps B's own row. B's own first ground row is held to the
+same 9-column running median as the pick, within each run of far-plain
+columns, before the guard and the reach test read it, and the kept branch
+sets the column's silhouette from it: read per column, it strayed and put
+the contour on itself in that column alone. Then the contour is the LOWER of B's row
 and A's step, A's only within the reach below B's: B's ground is placed only
 where both photos say ground. Then nothing below the horizon line is sky:
 the far columns' contour is carried through the columns between them

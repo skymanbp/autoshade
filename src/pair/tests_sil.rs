@@ -302,3 +302,34 @@ fn pair_nothing_below_the_horizon_line_beside_a_butte_is_sky() {
     let unplaced: Vec<(usize, usize, f32)> = beside.iter().flat_map(|&x| (low..h).map(move |y| (x, y))).map(|(x, y)| (x, y, wt.p[y * w + x])).filter(|&(_, _, p)| p < 0.5).collect();
     assert!(unplaced.is_empty(), "{} pixels under half placed below the band beside the butte, e.g. {:?}", unplaced.len(), &unplaced[..unplaced.len().min(8)]);
 }
+
+/// A flat horizon at row 200 in both photos (4800 × 400), B's own first
+/// ground row there too — except two stray columns (x 1000, 1001) and a block
+/// of ten (x 2000..2009) where it lies 10 rows higher, beyond the reach of
+/// A's step (7.5 px), so the "never lower B" guard keeps B's row. B's own row
+/// is held to the 9-column median before the guard reads it: the two stray
+/// columns take their neighbours' row and the line stays level there; in the
+/// block, where B's row is higher over at least 5 of the 9 columns, the
+/// guard still keeps it. Catches: B's own first ground row read per column,
+/// a stray row putting the contour on itself in that column alone (two
+/// columns 15 rows above their neighbours' on a 60 MP development pair).
+#[test]
+fn pair_the_far_plain_holds_b_own_row_to_its_neighbours() {
+    let (w, h, hz) = (4800usize, 400usize, 200usize);
+    let lum = |a: f32| [a; 3].map(|v| super::pixel::enc([v; 3])[0]);
+    let a_px: Vec<[f32; 3]> = (0..w * h).map(|k| lum(if k / w < hz { 0.30 } else { 0.04 })).collect();
+    let b_px: Vec<[f32; 3]> = (0..w * h).map(|k| lum(if k / w < hz { 0.5 } else { 0.08 })).collect();
+    let f = |px| super::types::Frame { px, w, h, baked: None };
+    let (a, b) = (f(a_px), f(b_px));
+    let side: Vec<bool> = (0..w * h).map(|k| k / w >= hz).collect();
+    let high = |x: usize| x == 1000 || x == 1001 || (2000..2010).contains(&x);
+    let mut sil: Vec<bool> = (0..w * h).map(|k| k / w >= if high(k % w) { hz - 10 } else { hz }).collect();
+    let covered = vec![true; w * h];
+    super::silhouette::far_plain(&a, &b, &covered, &side, &mut sil, true);
+    let first = |x: usize| (0..h).find(|&y| sil[y * w + x]).unwrap_or(h);
+    let stray: Vec<(usize, usize)> = [1000, 1001].iter().map(|&x| (x, first(x))).collect();
+    assert!(stray.iter().all(|&(_, y)| y == first(999) && y == first(1002)), "the stray columns {stray:?} against their neighbours' {} and {}", first(999), first(1002));
+    let block: Vec<usize> = (2000..2010).map(first).collect();
+    assert!(block.iter().all(|&y| y == hz - 10), "B's higher row over the block, kept by the guard: {block:?}");
+    assert!(first(1999) == first(1998) && first(2010) == first(2011) && first(1999) >= hz - 1, "the block's neighbours: {} {} | {} {}", first(1998), first(1999), first(2010), first(2011));
+}

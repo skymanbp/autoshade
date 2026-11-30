@@ -362,6 +362,31 @@ fn continuous(a_step: &[f64], horizon: &[bool], drops: &[f32], w: usize, r0: usi
     out
 }
 
+/// `v`'s rows held to their neighbours': within each run of consecutive
+/// `runs` columns, a running median over `n` of the run's columns that have
+/// a row ([`median_filter`], its window cut at the run's ends); a column
+/// without a row, or outside the runs, keeps its own.
+fn run_median(v: &[Option<usize>], runs: &[bool], n: usize) -> Vec<Option<usize>> {
+    let mut out = v.to_vec();
+    let mut x = 0;
+    while x < v.len() {
+        if !runs[x] {
+            x += 1;
+            continue;
+        }
+        let start = x;
+        while x < v.len() && runs[x] {
+            x += 1;
+        }
+        let have: Vec<usize> = (start..x).filter(|&i| v[i].is_some()).collect();
+        let rows: Vec<f64> = have.iter().map(|&i| v[i].map_or(0.0, |r| r as f64)).collect();
+        for (&i, m) in have.iter().zip(median_filter(&rows, n)) {
+            out[i] = Some(m as usize);
+        }
+    }
+    out
+}
+
 /// A running median of `v` over `n` neighbours (odd, clamped at the ends).
 fn median_filter(v: &[f64], n: usize) -> Vec<f64> {
     let r = n / 2;
@@ -389,7 +414,12 @@ fn median_filter(v: &[f64], n: usize) -> Vec<f64> {
 /// [`FAR_STEP_REACH`] of the long edge, else A's step; a running median over
 /// 9 columns. Rows above the step are sky, rows below ground, where B
 /// covers — only where the step is not below B's own first ground row (the
-/// rule lifts B's silhouette; it never lowers it). The contour is then the
+/// rule lifts B's silhouette; it never lowers it), that row held to the same
+/// running median over 9 columns within each run of far-plain columns before
+/// the rule reads it: read per column from B's levels it strays (on a 60 MP
+/// development pair 5201 against 5225 in neighbouring columns, and two
+/// columns 15 rows above their neighbours'), and a stray row put the contour
+/// on itself in that column alone. The contour is then the
 /// lower of B's row and A's step, A's within [`FAR_STEP_REACH`] below B's:
 /// B's ground is placed only where both pictures say ground. Then nothing
 /// below the horizon line is sky: the far columns' final contour (their
@@ -401,8 +431,8 @@ fn median_filter(v: &[f64], n: usize) -> Vec<f64> {
 /// dark butte, as sky down to the butte's skirt (a sky-coloured notch
 /// beside a butte's base on a 60 MP development pair). The line only ever
 /// turns sky into ground. `ground` is true on the ground side in `sil` and
-/// `a_side` (A's silhouette); the number of columns set by the step is
-/// returned.
+/// `a_side` (A's silhouette); the number of columns whose silhouette it
+/// set is returned.
 pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool], sil: &mut [bool], ground: bool) -> usize {
     let (w, h) = (a.w, a.h);
     let long = w.max(h);
@@ -466,6 +496,7 @@ pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool],
         })
         .collect();
     let step = median_filter(&step, odd(ref_px(9.0, long)));
+    let fb = run_median(&fb, &far, odd(ref_px(9.0, long)));
     let mut moved = 0;
     for x in 0..w {
         if !far[x] {
@@ -475,7 +506,7 @@ pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool],
         // a step below B's own first ground row is a deeper edge of A's (the
         // foot of a far ridge, where the ridge's top drops by less than the
         // threshold), and taking it would un-place a band of B's ground: B's
-        // row is then its own first ground row, kept as it is.
+        // row is then its own first ground row (held to its neighbours').
         let st = step[x].round() as usize;
         let kept = fb[x].filter(|&f| st > f);
         let b_row = kept.unwrap_or(st);
@@ -486,13 +517,7 @@ pub(super) fn far_plain(a: &Frame, b: &Frame, covered: &[bool], a_side: &[bool],
         // unmeasured, stand up to the reach above it in blocks); a step of
         // A's farther below is the foot of a ridge, as above.
         let a_row = a_step[x].round() as usize;
-        let s = if a_row > b_row && (a_row - b_row) as f64 <= reach {
-            a_row
-        } else if kept.is_some() {
-            continue;
-        } else {
-            st
-        };
+        let s = if a_row > b_row && (a_row - b_row) as f64 <= reach { a_row } else { b_row };
         moved += 1;
         for y in 0..h {
             let k = y * w + x;
