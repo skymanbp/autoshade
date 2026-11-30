@@ -283,8 +283,26 @@ their new develop. It ends with one line: how many were done, left out, and
 failed, with the first failure's reason. One photo that does not work does
 not stop the others.
 
-**Custom modules (experimental).** Off until you switch it on, in the
-**Custom modules (experimental)** fold under the bench. Then you can ask the
+**Built-in modules.** The **Modules** fold under the
+bench always lists the app's own built-in modules first, marked as built in,
+whether the switch below is on or off. The first is the **Two-photo
+composite**: open its row, choose the other photo on the bench, the area of
+it to bring in (the whole photo, the sky, the ground, the main subject or your
+box), whether to match the light, match the grain and take off the haze (all
+three start on, as the composite's own defaults), and any more bench photos
+that reach where the other photo does not. **Measure** lays the other photo on
+this one and shows its lines and the map in the chat, as a measure you asked
+for in words does; nothing changes. **Run…** puts the composite on a plan card,
+and **Continue** makes the new ▦ "Composite" card, exactly as when you ask in
+words. Neither makes a planning call or any paid call, and the chat keeps a
+line of what was run, so a later message can refer to it. While it cannot run
+— one photo on the bench, no photo open, or something already running — its
+row says what it needs. A built-in module cannot be deleted or replaced, and a
+tool the workshop writes cannot take its name.
+
+**Custom modules (experimental).** Off until you switch it on — **Let the
+Workshop write and run its own tools (experimental)** in the **Modules** fold
+under the bench. Then you can ask the
 workshop for a photo-editing tool of your own — "make me a tool that lifts
 the shadows, with a slider for how much" — and it writes one: a title, a
 description, up to 6 sliders, and a short formula over the photo's pixels.
@@ -1470,7 +1488,9 @@ a `save` step — and by an `each`, which saves each photo it runs on.
 photos other than the photograph); without it such an `each` is refused.
 `--modules` switches the custom modules on for the session. `module` works on
 the custom modules without a conversation and without any model call:
-`module list` lists them, `module check <file>` checks a formula (a text file)
+`module list` lists them, the built-in modules first, marked, with the command
+that runs each (the two-photo composite is `pair composite`; `module run` on a
+built-in name says so), `module check <file>` checks a formula (a text file)
 or a module file and prints each name's type and how many image planes it
 holds at once, or why it is refused, and `module run <name> <photo>` runs a
 saved one — `--set name=value` for its sliders (the others take their

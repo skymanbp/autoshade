@@ -9535,7 +9535,20 @@ the planner's text says nothing of modules. The window's
 [`src/bin/gui/panels/workshop_modules.rs`](../src/bin/gui/panels/workshop_modules.rs)
 is the fold under the bench (the switch is a preference) and the workers,
 under the memory permit; the CLI's `module list|check|run` is
-[`src/cli_module.rs`](../src/cli_module.rs). [`src/workshop/run_pair.rs`](../src/workshop/run_pair.rs)
+[`src/cli_module.rs`](../src/cli_module.rs). Built-in modules:
+[`src/custom/builtin.rs`](../src/custom/builtin.rs) is a table (`ALL`) of
+modules whose work is a step the program already has — the first is the
+two-photo composite — each a name, its window words, its inputs (a bench
+photo, fill photos, an area, switches whose defaults are read from the
+program's own value, `pair::Params::default()`) and buttons that build the
+`Step` a planner's JSON would. `custom::list` puts them first; no written
+module may take their names (`name_refusal`), and a `tool` naming one is
+refused with its steps. They are not behind the switch. The window's
+[`src/bin/gui/panels/workshop_builtin.rs`](../src/bin/gui/panels/workshop_builtin.rs)
+draws every entry from the table at the top of the fold and hands a button's
+step to the driver as a plan of one step (`ws_run_step`, no planner call);
+`module list` prints them, and `module run` on one names its command.
+[`src/workshop/run_pair.rs`](../src/workshop/run_pair.rs)
 runs them through `PairTools`, a set of closures tests replace with fakes; its
 production set calls `measure_files` and `composite_files`, the two
 functions that load both photos and run the blocks. The CLI's `pair` command

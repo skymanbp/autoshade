@@ -36,6 +36,7 @@
 //! | Reference library build, extract style prompt, .xmp import / export | not covered in v1: library and Lightroom bookkeeping, not an edit of the photo |
 //! | Generated-image adjust (✨ Adjust) | not covered in v1: `fill {found}` on the generated card is the nearest |
 //! | Custom modules (the Workshop's own tools, behind their switch) | `make_tool`, `tool {area}`, `drop_tool` — a module is a formula ([`crate::formula`]) kept in the store ([`crate::custom`]) |
+//! | Built-in modules: the modules list's Two-photo composite row (Measure, Run…) | `measure`, `composite` — the window builds the step from the row ([`crate::custom::builtin`]) and runs it as a plan of one step, no planner call; a `tool` naming a built-in is refused with these steps' names |
 
 use crate::rationale::Note;
 
