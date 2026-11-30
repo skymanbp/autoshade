@@ -217,6 +217,7 @@ and settings.
 | "export a small jpg", "save" | Export (to the Destination in Settings — set to ask each time, the save window opens; closing it ends the message there) and Save develop |
 | "undo that", "go back to the original card", "start over" | undo / redo, switching cards, Reset |
 | "give the other photos on the bench this look", "brighten every photo of the folder and export them" | each: the same steps on every other photo of the bench or of the folder, one after another (see **Every photo at once** below) |
+| "make me a tool that lifts the shadows with a slider", "use my glow on the sky", "delete the glow tool" | custom modules, once switched on: a tool of your own, made, run and deleted (see **Custom modules** below) |
 
 It can also simply answer, ask you a question back, or say plainly that
 something is not one of the things it can do, and offer the nearest thing it
@@ -281,6 +282,32 @@ a folder once, before it starts. The top bar shows how far it has got, and
 their new develop. It ends with one line: how many were done, left out, and
 failed, with the first failure's reason. One photo that does not work does
 not stop the others.
+
+**Custom modules (experimental).** Off until you switch it on, in the
+**Custom modules (experimental)** fold under the bench. Then you can ask the
+workshop for a photo-editing tool of your own — "make me a tool that lifts
+the shadows, with a slider for how much" — and it writes one: a title, a
+description, up to 6 sliders, and a short formula over the photo's pixels.
+The app checks the formula, tries it on a small copy of the photo and shows
+the try in the chat; the photo itself does not change, and a tool whose try
+changes nothing, or fails, is not kept. A kept tool is listed in the fold;
+hover over it for its description. Run it by asking ("use my shadow lifter on
+the ground") or from the fold: open its row, set its sliders and its area —
+the whole photo, the sky, the ground, the main subject, or your box — and
+**Run…**. Either way it waits on a plan card, and **Continue** puts the result
+in a new ▦ card named after the tool ("Shadow lifter 1"). It changes only the
+area, which comes cut exactly as the other steps' areas are (a box with a
+hard edge, the sky and the subject as the segmentation cuts them); a tool that
+wants a soft edge softens it itself. A pixel the formula gives no number keeps
+the photo's own value, and the line says how many. A tool reads only the
+card's pixels and writes only its new card; it reads and writes no other
+file, uses no network, and makes no paid call when it runs — making one
+costs the one planning call of your message. When the photo is too large for
+the memory free at the time, it is refused and says how many planes it would
+hold. **✕** deletes a tool (it cannot be brought back; the cards it made stay).
+The tools are kept in the app's data folder (`modules`), one file each.
+Switched off, the workshop is told nothing of them and refuses their steps
+with a line that says where the switch is.
 
 **What it cannot do yet.** Borrowing only the detail of one photo into
 another; anything painted by hand — brush
@@ -1380,9 +1407,12 @@ autoshade correspond <source> <target> [-o|--out FILE]
 autoshade retouch <src> --mask FILE [--prompt TEXT] [--quality low|medium|high|auto] [--full-res] [-o|--out FILE]
 autoshade heal <src> [--mask FILE] [--no-auto] [--full-res] [-o|--out FILE]
 autoshade stack <frame1> <frame2> [frame3 ...] [--kind hdr|fuse|focus|noise] [--no-align] [--long-edge N] [-o|--out FILE]
-autoshade workshop <photo> --say TEXT [--say TEXT ...] [--bench FILE ...] [--box L,T,R,B] [--yes] [--folder DIR]
+autoshade workshop <photo> --say TEXT [--say TEXT ...] [--bench FILE ...] [--box L,T,R,B] [--yes] [--folder DIR] [--modules]
 autoshade pair measure <A> <B> [--a-master FILE] [--area all|sky|ground|subject|box ...] [--box L,T,R,B] [--json]
 autoshade pair composite <A> <B> [--a-master FILE] [--fill FILE ...] [--area all|sky|ground|subject|box] [--no-light] [--no-grain] [--no-dehaze] [--box L,T,R,B] [--json]
+autoshade module list
+autoshade module check <file>
+autoshade module run <name> <photo> [--set NAME=VALUE ...] [--area all|sky|ground|subject|box] [--box L,T,R,B] [--a-master FILE] [--json]
 autoshade serve <dir> [-p|--port N]
 autoshade recipe-schema
 ```
@@ -1438,6 +1468,15 @@ exports go to the Delivery folder; the develop is written to the store only by
 a `save` step — and by an `each`, which saves each photo it runs on.
 `--folder` names the folder an `each` over the folder works through (its
 photos other than the photograph); without it such an `each` is refused.
+`--modules` switches the custom modules on for the session. `module` works on
+the custom modules without a conversation and without any model call:
+`module list` lists them, `module check <file>` checks a formula (a text file)
+or a module file and prints each name's type and how many image planes it
+holds at once, or why it is refused, and `module run <name> <photo>` runs a
+saved one — `--set name=value` for its sliders (the others take their
+defaults), `--area` and `--box` as for `pair composite`, `--a-master` for
+pixels from a card's master — into a new 16-bit master in the Delivery
+folder, printing what it changed (`--json` for the numbers).
 `pair` runs the Workshop's two-photo steps on their own, through the same
 functions the window uses ([Two photos in the Workshop](#two-photos-in-the-workshop)).
 A is the photo the other one is put on, and every output is in A's frame and

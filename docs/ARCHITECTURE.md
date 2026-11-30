@@ -9494,7 +9494,30 @@ develop lock); a `look` copies the canvas card's develop through
 window so the CLI shares it. The window's `workshop_each.rs` leaves out every
 target the navigation stash holds unsaved work for, resolves the export
 folder once, and lands through the two-photo steps' message; the CLI's
-`--folder` names the folder. [`src/workshop/run_pair.rs`](../src/workshop/run_pair.rs)
+`--folder` names the folder. Custom modules: [`src/formula.rs`](../src/formula.rs)
+is a straight-line language over whole images (number, plane, image; linear
+light; the functions of `FUNCTIONS`, each a primitive the app has —
+`render::blur_plane`, `pair::rec709_luma`, the Oklab pair, the hashed noise —
+or an element-wise loop); `formula::check` parses it by recursive descent and
+types it before anything runs, and computes from liveness the peak number of
+planes alive at once, which `formula::apply`'s metered evaluator (a value
+freed at its last use) holds to; `apply` clamps `out`, blends it over the
+source by the area in linear light, and keeps the source bit for bit where
+the area is 0, where `out` is not finite, and where `out` leaves a value as
+`src` gave it. [`src/custom.rs`](../src/custom.rs) keeps the modules as
+`<store>/modules/<name>.json`, checked on every read, and runs one
+(`run_files`: the pixels read as a composite reads A, the area cut by
+`pair::regions::mask`, refused when free memory is below `estimate_mb`).
+The steps `make_tool` (DIRECT; `custom::make` tries the module at the
+advisor's preview edge before it is saved), `tool` (CONFIRM; a new master and
+card) and `drop_tool` (CONFIRM) live in
+[`src/workshop/tools.rs`](../src/workshop/tools.rs) behind the session's
+switch; off, the request's schema leaves them out (`step_schema_for`) and
+the planner's text says nothing of modules. The window's
+[`src/bin/gui/panels/workshop_modules.rs`](../src/bin/gui/panels/workshop_modules.rs)
+is the fold under the bench (the switch is a preference) and the workers,
+under the memory permit; the CLI's `module list|check|run` is
+[`src/cli_module.rs`](../src/cli_module.rs). [`src/workshop/run_pair.rs`](../src/workshop/run_pair.rs)
 runs them through `PairTools`, a set of closures tests replace with fakes; its
 production set calls `measure_files` and `composite_files`, the two
 functions that load both photos and run the blocks. The CLI's `pair` command
