@@ -9548,6 +9548,9 @@ refused with its steps. They are not behind the switch. The window's
 draws every entry from the table at the top of the fold and hands a button's
 step to the driver as a plan of one step (`ws_run_step`, no planner call);
 `module list` prints them, and `module run` on one names its command.
+[`docs/MODULES.md`](MODULES.md) is the public reference a module is written
+from (the file, the language, the limits, the built-ins); `custom::tests_doc`
+holds its function list, its given names and every limit to the code.
 [`src/workshop/run_pair.rs`](../src/workshop/run_pair.rs)
 runs them through `PairTools`, a set of closures tests replace with fakes; its
 production set calls `measure_files` and `composite_files`, the two

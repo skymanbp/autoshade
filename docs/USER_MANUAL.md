@@ -313,19 +313,15 @@ hover over it for its description. Run it by asking ("use my shadow lifter on
 the ground") or from the fold: open its row, set its sliders and its area —
 the whole photo, the sky, the ground, the main subject, or your box — and
 **Run…**. Either way it waits on a plan card, and **Continue** puts the result
-in a new ▦ card named after the tool ("Shadow lifter 1"). It changes only the
-area, which comes cut exactly as the other steps' areas are (a box with a
-hard edge, the sky and the subject as the segmentation cuts them); a tool that
-wants a soft edge softens it itself. A pixel the formula gives no number keeps
-the photo's own value, and the line says how many. A tool reads only the
-card's pixels and writes only its new card; it reads and writes no other
-file, uses no network, and makes no paid call when it runs — making one
-costs the one planning call of your message. When the photo is too large for
-the memory free at the time, it is refused and says how many planes it would
-hold. **✕** deletes a tool (it cannot be brought back; the cards it made stay).
-The tools are kept in the app's data folder (`modules`), one file each.
-Switched off, the workshop is told nothing of them and refuses their steps
-with a line that says where the switch is.
+in a new ▦ card named after the tool ("Shadow lifter 1"). A tool reads only
+the card's pixels and writes only its new card; it uses no network, and
+makes no paid call when it runs — making one costs the one planning call of
+your message. **✕** deletes a tool (it cannot be brought back; the cards it
+made stay). Switched off, the workshop is told nothing of them and refuses
+their steps with a line that says where the switch is. The module file, the
+formula language with every function and limit, the checks, the memory a
+run needs and how a built-in module joins are in
+[Workshop modules](MODULES.md).
 
 **What it cannot do yet.** Borrowing only the detail of one photo into
 another; anything painted by hand — brush
@@ -1496,7 +1492,8 @@ holds at once, or why it is refused, and `module run <name> <photo>` runs a
 saved one — `--set name=value` for its sliders (the others take their
 defaults), `--area` and `--box` as for `pair composite`, `--a-master` for
 pixels from a card's master — into a new 16-bit master in the Delivery
-folder, printing what it changed (`--json` for the numbers).
+folder, printing what it changed (`--json` for the numbers). The file and
+the language they check are in [Workshop modules](MODULES.md).
 `pair` runs the Workshop's two-photo steps on their own, through the same
 functions the window uses ([Two photos in the Workshop](#two-photos-in-the-workshop)).
 A is the photo the other one is put on, and every output is in A's frame and

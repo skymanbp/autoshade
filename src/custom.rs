@@ -406,3 +406,7 @@ mod tests;
 #[cfg(test)]
 #[path = "custom/tests_builtin.rs"]
 mod tests_builtin;
+
+#[cfg(test)]
+#[path = "custom/tests_doc.rs"]
+mod tests_doc;
