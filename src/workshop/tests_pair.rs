@@ -314,7 +314,7 @@ fn the_workshop_command_composites_a_synthetic_pair_end_to_end() {
     let says = vec!["put B's ground into this one".to_string(), "continue".to_string()];
     let bench = vec![b.clone()];
     let mut out = Vec::new();
-    let args = Args { photo: &a, says: &says, bench: &bench, yes: false, region: None, folder: None };
+    let args = Args { photo: &a, says: &says, bench: &bench, yes: false, region: None, folder: None, modules: false };
     super::run::cli(&stub_cfg(&url), &tools_with(faked(Arc::new(AtomicUsize::new(0)))), &args, &mut out).expect("the conversation runs");
     join_stub(handle);
     let text = String::from_utf8(out).unwrap();

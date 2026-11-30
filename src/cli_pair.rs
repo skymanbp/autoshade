@@ -79,7 +79,7 @@ pub enum PairCmd {
     },
 }
 
-fn parse_area(s: &str) -> Result<Area, String> {
+pub(crate) fn parse_area(s: &str) -> Result<Area, String> {
     serde_json::from_value(serde_json::Value::String(s.trim().to_lowercase())).map_err(|_| format!("`{s}` is not an area: all, sky, ground, subject or box"))
 }
 

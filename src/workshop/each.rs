@@ -51,6 +51,8 @@ pub struct EachJob<'a> {
     /// Where `export` writes, resolved once before the run (`None`: the
     /// delivery folder).
     pub export_dir: Option<PathBuf>,
+    /// The custom-modules switch, for a `tool` among the steps.
+    pub modules: bool,
 }
 
 /// What an `each` came to.
@@ -107,6 +109,7 @@ fn reason(o: &Outcome) -> String {
 fn one_photo(cfg: &Config, tools: &Tools<'_>, job: &EachJob<'_>, t: &Target) -> Result<(), Short> {
     let mut s = Session::open(&t.path, Vec::new(), tools).map_err(|e| Short::Failed(crate::rationale::error_line(&e)))?;
     s.export_dir = job.export_dir.clone();
+    s.modules = job.modules;
     let skin = job.skin_held.contains(&t.path);
     let saves = matches!(job.steps.last(), Some(Step::Save {}));
     for st in job.steps.iter().chain(std::iter::once(&Step::Save {}).filter(|_| !saves)) {
@@ -237,7 +240,7 @@ impl Session {
             return Ok(o);
         }
         let look = self.card().recipe.clone();
-        let job = EachJob { over: *over, targets: self.each_targets(*over)?, left_out: 0, steps, look: &look, skin_held: &[], export_dir: None };
+        let job = EachJob { over: *over, targets: self.each_targets(*over)?, left_out: 0, steps, look: &look, skin_held: &[], export_dir: None, modules: self.modules };
         Ok(run_each(cfg, tools, &job, &mut |_, _| {}).outcome())
     }
 }

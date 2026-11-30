@@ -115,6 +115,14 @@ pub enum Over {
     Folder,
 }
 
+/// One value a `tool` step gives a module's parameter.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolValue {
+    pub param: String,
+    pub value: f64,
+}
+
 /// One step of a reply.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
@@ -169,18 +177,30 @@ pub enum Step {
     /// Inside an `each` only: give the photo the canvas card's develop, as a
     /// paste does, its crop left out.
     Look {},
+    /// Write a custom module (`crate::custom`): checked, test-run on the
+    /// canvas at preview size, then saved; no pixel of the photo changes.
+    MakeTool { name: String, title: String, description: String, params: Vec<crate::custom::Param>, script: String, replace: bool },
+    /// Run a saved module on the active card's pixels over `area`, into a
+    /// new master and card; parameters not given take their defaults.
+    Tool { name: String, values: Vec<ToolValue>, area: Area },
+    /// Delete a saved module (the cards it made stay).
+    DropTool { name: String },
 }
+
+/// The three module steps' tags: the request leaves them out while the
+/// switch is off.
+pub const MODULE_STEPS: [&str; 3] = ["make_tool", "tool", "drop_tool"];
 
 /// Every step's tag, in schema order. The schema, the weight table test and
 /// the catalogue the planner reads all walk this list.
-pub const STEP_NAMES: [&str; 18] = [
+pub const STEP_NAMES: [&str; 21] = [
     "adjust", "set", "frame", "denoise", "stack", "measure", "composite", "heal", "fill", "reimagine", "fit", "export", "save", "undo", "redo", "use_card", "reset",
-    "each",
+    "each", "make_tool", "tool", "drop_tool",
 ];
 
 /// The steps an `each` may run on each photo, in its schema's order: `look`
 /// (only here) and the steps that need nothing but the photo itself.
-pub const INNER_STEPS: [&str; 7] = ["look", "adjust", "set", "frame", "denoise", "export", "save"];
+pub const INNER_STEPS: [&str; 8] = ["look", "adjust", "set", "frame", "denoise", "export", "save", "tool"];
 
 /// The most an `undo` / `redo` may walk in one step.
 pub const MAX_HISTORY_STEPS: u32 = 50;
@@ -212,6 +232,9 @@ impl Step {
             Step::Reset {} => "reset",
             Step::Each { .. } => "each",
             Step::Look {} => "look",
+            Step::MakeTool { .. } => "make_tool",
+            Step::Tool { .. } => "tool",
+            Step::DropTool { .. } => "drop_tool",
         }
     }
 
@@ -235,6 +258,10 @@ impl Step {
             // Many photos' develops written to the store: always shown first.
             Step::Each { .. } => Weight::Confirm,
             Step::Look {} => Weight::Direct,
+            // Writes a file and changes no pixel; its test run is the check.
+            Step::MakeTool { .. } => Weight::Direct,
+            // A new master, and a file deleted.
+            Step::Tool { .. } | Step::DropTool { .. } => Weight::Confirm,
         }
     }
 
@@ -275,6 +302,9 @@ impl Step {
             Step::Frame { crop: None, straighten_deg: None, .. } => return None,
             Step::Frame { .. } => "a frame there changes only the aspect and the turn: a crop or a straighten belongs to one photo",
             Step::Each { .. } => "an each cannot stand inside another",
+            Step::Tool { area: Area::Box, .. } => "a tool there cannot use the box: the box is drawn on one photo",
+            Step::Tool { .. } => return None,
+            Step::MakeTool { .. } | Step::DropTool { .. } => "it changes the list of modules, not a photo",
             Step::Measure { .. } | Step::Composite { .. } | Step::Stack { .. } => "it names another photo",
             Step::Heal { .. } | Step::Fill { .. } => "it works on a box or spots found on one photo",
             Step::Reimagine { .. } | Step::Fit {} => "it makes or reads a generated picture",
@@ -368,6 +398,25 @@ impl Step {
                 }
                 steps.iter().find_map(|s| s.inner_refusal().or_else(|| s.refusal().map(|why| format!("inside the each, {why}"))))
             }
+            Step::MakeTool { name, title, description, params, script, .. } => {
+                let m = crate::custom::Module {
+                    format: crate::custom::FORMAT,
+                    name: name.clone(),
+                    title: title.clone(),
+                    description: description.clone(),
+                    params: params.clone(),
+                    script: script.clone(),
+                    made: 0,
+                };
+                m.check().err()
+            }
+            Step::Tool { name, values, .. } => {
+                if !crate::custom::valid_name(name) {
+                    return Some("a module's name is a short lowercase word".into());
+                }
+                values.iter().find(|v| !crate::custom::valid_param_name(&v.param) || !v.value.is_finite()).map(|v| format!("\"{}\" = {} is not a parameter value", bounded(&v.param), v.value))
+            }
+            Step::DropTool { name } => (!crate::custom::valid_name(name)).then(|| "a module's name is a short lowercase word".into()),
         }
     }
 
@@ -393,6 +442,7 @@ impl Step {
             Step::Stack { frames, .. } => frames.iter().find_map(|f| other(f)),
             Step::Measure { other: o, areas } => other(o).or_else(|| areas.contains(&Area::Box).then(no_box).flatten()),
             Step::Composite { other: o, area, fill, .. } => other(o).or_else(|| fill.iter().find_map(|f| other(f))).or_else(|| (*area == Area::Box).then(no_box).flatten()),
+            Step::Tool { area: Area::Box, .. } => no_box(),
             _ => None,
         }
     }
@@ -486,7 +536,22 @@ pub fn step_schema() -> Value {
                 ("quality", nullable("integer")),
             ],
             "undo" | "redo" => vec![("n", json!({"type": "integer"}))],
-            "use_card" => vec![("name", json!({"type": "string"}))],
+            "use_card" | "drop_tool" => vec![("name", json!({"type": "string"}))],
+            "make_tool" => vec![
+                ("name", json!({"type": "string"})),
+                ("title", json!({"type": "string"})),
+                ("description", json!({"type": "string"})),
+                ("params", json!({"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["name", "title", "lo", "hi", "default"],
+                    "properties": {"name": {"type": "string"}, "title": {"type": "string"}, "lo": {"type": "number"}, "hi": {"type": "number"}, "default": {"type": "number"}}}})),
+                ("script", json!({"type": "string"})),
+                ("replace", json!({"type": "boolean"})),
+            ],
+            "tool" => vec![
+                ("name", json!({"type": "string"})),
+                ("values", json!({"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["param", "value"],
+                    "properties": {"param": {"type": "string"}, "value": {"type": "number"}}}})),
+                ("area", words(&AREAS)),
+            ],
             _ => Vec::new(),
         }
     };
@@ -511,17 +576,41 @@ pub fn step_schema() -> Value {
     json!({"anyOf": variants})
 }
 
-/// The strict schema of the planner's whole reply.
-pub fn reply_schema() -> Value {
+/// [`step_schema`] for a request: without the module steps, at the top and
+/// inside an `each`, while the custom-modules switch is off.
+pub fn step_schema_for(modules: bool) -> Value {
+    let mut s = step_schema();
+    if !modules {
+        let tag = |v: &Value| v["properties"]["step"]["enum"][0].as_str().map(str::to_string).unwrap_or_default();
+        if let Some(variants) = s["anyOf"].as_array_mut() {
+            variants.retain(|v| !MODULE_STEPS.contains(&tag(v).as_str()));
+            for v in variants.iter_mut() {
+                if let Some(inner) = v.pointer_mut("/properties/steps/items/anyOf").and_then(Value::as_array_mut) {
+                    inner.retain(|i| !MODULE_STEPS.contains(&tag(i).as_str()));
+                }
+            }
+        }
+    }
+    s
+}
+
+/// The strict schema of the planner's whole reply, the module steps offered
+/// only when `modules` is on.
+pub fn reply_schema_for(modules: bool) -> Value {
     json!({
         "type": "object",
         "additionalProperties": false,
         "required": ["say", "steps", "ask", "cannot"],
         "properties": {
             "say": {"type": "string"},
-            "steps": {"type": "array", "items": step_schema()},
+            "steps": {"type": "array", "items": step_schema_for(modules)},
             "ask": {"type": ["string", "null"]},
             "cannot": {"type": ["string", "null"]}
         }
     })
+}
+
+/// The strict schema of the planner's whole reply, every step offered.
+pub fn reply_schema() -> Value {
+    reply_schema_for(true)
 }

@@ -149,7 +149,7 @@ fn a_stop_after_the_first_photo_leaves_one_done() {
     });
     let steps = [Step::Look {}];
     let look = canvas_recipe();
-    let job = EachJob { over: Over::Bench, targets: targets(&files), left_out: 0, steps: &steps, look: &look, skin_held: &[], export_dir: None };
+    let job = EachJob { over: Over::Bench, targets: targets(&files), left_out: 0, steps: &steps, look: &look, skin_held: &[], export_dir: None, modules: false };
     let r = cancel.scope(|| run_each(&stub_cfg("http://127.0.0.1:1"), &tl, &job, &mut |_, _| {}));
     assert_eq!((r.done, r.stopped, r.failed.len()), (1, true, 0));
     assert!(saved(&files[0]).is_some() && saved(&files[1]).is_none() && saved(&files[2]).is_none());
@@ -170,7 +170,7 @@ fn one_failing_photo_is_reported_and_the_others_finish() {
     let steps = [Step::Look {}];
     let look = canvas_recipe();
     let mut ticks = Vec::new();
-    let job = EachJob { over: Over::Bench, targets: targets(&files), left_out: 0, steps: &steps, look: &look, skin_held: &[], export_dir: None };
+    let job = EachJob { over: Over::Bench, targets: targets(&files), left_out: 0, steps: &steps, look: &look, skin_held: &[], export_dir: None, modules: false };
     let r = run_each(&stub_cfg("http://127.0.0.1:1"), &tl, &job, &mut |d, t| ticks.push((d, t)));
     assert_eq!((r.done, r.stopped), (2, false));
     assert_eq!(ticks, [(0, 3), (1, 3), (2, 3), (3, 3)], "progress before each photo and at the end");
@@ -268,7 +268,7 @@ fn the_workshop_command_runs_an_each_over_a_folder() {
     let (url, _seen, handle) = stub_endpoint(vec![ok(reply("Every photo of the folder.", steps))]);
     let says = vec!["give the whole folder this look and export them".to_string()];
     let mut out = Vec::new();
-    let args = Args { photo: &files[0], says: &says, bench: &[], yes: true, region: None, folder: Some(&dir) };
+    let args = Args { photo: &files[0], says: &says, bench: &[], yes: true, region: None, folder: Some(&dir), modules: false };
     super::run::cli(&stub_cfg(&url), &tools(), &args, &mut out).expect("the conversation runs");
     join_stub(handle);
     let text = String::from_utf8(out).unwrap();

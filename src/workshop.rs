@@ -35,12 +35,13 @@
 //! | Normal one-click presets, match my references | not covered in v1: `adjust` in words is the workshop's way |
 //! | Reference library build, extract style prompt, .xmp import / export | not covered in v1: library and Lightroom bookkeeping, not an edit of the photo |
 //! | Generated-image adjust (✨ Adjust) | not covered in v1: `fill {found}` on the generated card is the nearest |
+//! | Custom modules (the Workshop's own tools, behind their switch) | `make_tool`, `tool {area}`, `drop_tool` — a module is a formula ([`crate::formula`]) kept in the store ([`crate::custom`]) |
 
 use crate::rationale::Note;
 
 #[path = "workshop/step.rs"]
 mod step;
-pub use step::{reply_schema, step_schema, Area, FillTarget, Format, Over, Region, SetValue, StackWord, Start, Step, Weight, INNER_STEPS, MAX_HISTORY_STEPS, STEP_NAMES};
+pub use step::{reply_schema, reply_schema_for, step_schema, step_schema_for, Area, FillTarget, Format, Over, Region, SetValue, StackWord, Start, Step, ToolValue, Weight, INNER_STEPS, MAX_HISTORY_STEPS, MODULE_STEPS, STEP_NAMES};
 
 #[path = "workshop/transcript.rs"]
 mod transcript;
@@ -246,6 +247,17 @@ pub mod keys {
     pub const EACH_STOPPED: &str = "workshop.each_stopped";
     /// An `each` over the folder with no folder given (the CLI's `--folder`).
     pub const EACH_NO_FOLDER: &str = "workshop.each_no_folder";
+    /// A module step while the custom-modules switch is off.
+    pub const TOOLS_OFF: &str = "workshop.tools_off";
+    /// A module was made: `title`, `name`, `changed` (per cent of the small
+    /// copy's pixels its try changed).
+    pub const TOOL_MADE: &str = "workshop.tool_made";
+    /// A module ran: `title`, `card`, `changed` (per cent of the pixels).
+    pub const TOOL_RAN: &str = "workshop.tool_ran";
+    /// Pixels a module's run gave no number, kept as they were: `count`.
+    pub const TOOL_NONFINITE: &str = "workshop.tool_nonfinite";
+    /// A module was deleted: `name`.
+    pub const TOOL_DROPPED: &str = "workshop.tool_dropped";
 }
 
 /// The English of a workshop note (the CLI's; the window translates the key).
@@ -329,6 +341,12 @@ pub fn english(n: &Note) -> String {
         }
         keys::EACH_STOPPED => format!("Stopped after {} of {} photo(s); the finished ones keep their new develop.", a("done"), a("photos")),
         keys::EACH_NO_FOLDER => "There is no folder to work through: start the workshop with --folder to name one.".into(),
+        keys::TOOLS_OFF => "Custom modules are switched off: turn them on under Modules in the Workshop, or start the workshop with --modules.".into(),
+        keys::TOOL_MADE => format!("Made the module \"{}\" ({}); tried on a small copy of this photo it changed {} % of the pixels. The photo itself is unchanged.", a("title"), a("name"), a("changed")),
+        keys::TOOL_RAN => format!("Ran \"{}\" into a new card, \"{}\" ({} % of the pixels changed).", a("title"), a("card"), a("changed")),
+        keys::TOOL_NONFINITE if one(a("count")) => format!("{} pixel came out as no number and kept the photo's own value.", a("count")),
+        keys::TOOL_NONFINITE => format!("{} pixels came out as no number and kept the photo's own value.", a("count")),
+        keys::TOOL_DROPPED => format!("Deleted the module \"{}\"; the cards it made stay.", a("name")),
         other => other.to_string(),
     }
 }
@@ -383,3 +401,7 @@ mod tests_multi;
 #[cfg(test)]
 #[path = "workshop/tests_each.rs"]
 mod tests_each;
+
+#[cfg(test)]
+#[path = "workshop/tests_tools.rs"]
+mod tests_tools;

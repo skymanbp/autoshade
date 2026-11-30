@@ -33,6 +33,8 @@ use pair::Again;
 
 #[path = "each.rs"]
 pub mod each;
+#[path = "tools.rs"]
+pub mod tools;
 
 /// One card of the session's strip: its name, its develop, and the master
 /// its pixels come from (`None`: the photograph itself).
@@ -137,6 +139,8 @@ pub struct Session {
     /// Where `export` writes (`None`: the delivery folder) — an `each`'s
     /// photos write to the destination it resolved once.
     pub export_dir: Option<PathBuf>,
+    /// The custom-modules switch ([`crate::custom`]; the CLI's `--modules`).
+    pub modules: bool,
     undo: Vec<(Vec<Card>, usize)>,
     redo: Vec<(Vec<Card>, usize)>,
 }
@@ -198,6 +202,7 @@ impl Session {
             turn_pictures: pair::TurnPictures::default(),
             folder: None,
             export_dir: None,
+            modules: false,
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -357,6 +362,7 @@ impl Session {
         let pictures = self.planner_pictures(tools).map_err(|e| AdvisorError::Missing(format!("the picture for the planner ({e})")))?;
         let card = self.card();
         let cards: Vec<String> = self.cards.iter().map(|c| c.name.clone()).collect();
+        let modules = self.planner_modules();
         let view = View {
             language: &self.language,
             card: &card.name,
@@ -367,6 +373,7 @@ impl Session {
             region: self.region,
             undo: self.undo.len(),
             redo: self.redo.len(),
+            modules: modules.as_deref(),
         };
         plan_with(cfg, &view, &self.transcript, cause, &pictures, cancel)
     }
@@ -483,6 +490,7 @@ impl Session {
             }
             Step::Measure { .. } | Step::Composite { .. } => self.pair_step(tools, step),
             Step::Each { .. } | Step::Look {} => self.each_step(cfg, tools, step),
+            Step::MakeTool { .. } | Step::Tool { .. } | Step::DropTool { .. } => self.tool_step(cfg, tools, step),
             Step::Heal { auto } => {
                 let src = self.source();
                 let mask = if *auto {
@@ -664,6 +672,8 @@ pub struct Args<'a> {
     pub region: Option<Region>,
     /// The folder an `each` over the folder runs through.
     pub folder: Option<&'a Path>,
+    /// The custom-modules switch.
+    pub modules: bool,
 }
 
 /// `autoshade workshop`: open the session, run each `--say` as one user
@@ -684,6 +694,7 @@ pub fn cli(cfg: &Config, tools: &Tools<'_>, args: &Args<'_>, out: &mut dyn std::
     let mut s = Session::open(args.photo, args.bench.to_vec(), tools)?;
     s.region = args.region;
     s.folder = args.folder.map(Path::to_path_buf);
+    s.modules = args.modules;
     let cancel = Cancel::new();
     for (k, said) in args.says.iter().enumerate() {
         writeln!(out, "you: {said}")?;

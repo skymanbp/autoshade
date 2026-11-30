@@ -128,6 +128,16 @@ fn every_step() -> Vec<Step> {
         Step::UseCard { name: "Original".into() },
         Step::Reset {},
         Step::Each { over: Over::Bench, steps: vec![Step::Look {}, Step::Save {}] },
+        Step::MakeTool {
+            name: "glow".into(),
+            title: "Soft glow".into(),
+            description: "A soft glow over the highlights.".into(),
+            params: vec![crate::custom::Param { name: "strength".into(), title: "Strength".into(), lo: 0.0, hi: 1.0, default: 0.5 }],
+            script: "halo = blur(max(src - 0.5, 0), 30)\nout = src + strength * halo".into(),
+            replace: false,
+        },
+        Step::Tool { name: "glow".into(), values: vec![super::ToolValue { param: "strength".into(), value: 0.8 }], area: Area::Sky },
+        Step::DropTool { name: "glow".into() },
     ]
 }
 
@@ -196,7 +206,7 @@ fn the_reply_parser_refuses_unknown_steps_controls_and_out_of_range_values() {
 #[test]
 fn every_step_has_its_weight_decided() {
     use Weight::{Confirm, Direct};
-    let table: [(&str, Weight); 18] = [
+    let table: [(&str, Weight); 21] = [
         ("adjust", Direct),
         ("set", Direct),
         ("frame", Direct),
@@ -215,6 +225,9 @@ fn every_step_has_its_weight_decided() {
         ("use_card", Direct),
         ("reset", Direct),
         ("each", Confirm),
+        ("make_tool", Direct),
+        ("tool", Confirm),
+        ("drop_tool", Confirm),
     ];
     assert_eq!(table.map(|(n, _)| n), STEP_NAMES, "one weight decision per step");
     for (step, (name, weight)) in every_step().iter().zip(table) {
@@ -426,7 +439,7 @@ fn a_cancel_kills_a_slow_claude_child() {
     let bin = crate::write_stand_in(&dir, "claude", "@echo off\r\nping -n 60 127.0.0.1 > nul\r\n", "sleep 60\n");
     let cfg = crate::config::Config { analysis_provider: "oauth".into(), analysis_model: "test-model".into(), analysis_api_key: None, claude_bin: bin, ..stub_cfg("http://127.0.0.1:1") };
     let recipe = EditRecipe::default();
-    let view = View { language: "English", card: "Original", recipe: &recipe, cards: &["Original".to_string()], bench: &[], canvas: "A", region: None, undo: 0, redo: 0 };
+    let view = View { language: "English", card: "Original", recipe: &recipe, cards: &["Original".to_string()], bench: &[], canvas: "A", region: None, undo: 0, redo: 0, modules: None };
     let cancel = Cancel::new();
     let raise = cancel.clone();
     let stopper = std::thread::spawn(move || {
@@ -458,7 +471,7 @@ fn the_planner_prompt_carries_the_message_and_no_restraint() {
         BenchPhoto { label: "A".into(), raw: true, width: 6000, height: 4000 },
         BenchPhoto { label: "B".into(), raw: false, width: 3000, height: 2000 },
     ];
-    let view = View { language: "Simplified Chinese", card: "Original", recipe: &recipe, cards: &cards, bench: &bench, canvas: "B", region: None, undo: 0, redo: 0 };
+    let view = View { language: "Simplified Chinese", card: "Original", recipe: &recipe, cards: &cards, bench: &bench, canvas: "B", region: None, undo: 0, redo: 0, modules: None };
     let (system, text) = super::planner::request_text(&view, &Transcript::new(), "把天空压暗一点");
     assert!(text.contains("把天空压暗一点") && text.contains("Simplified Chinese"));
     // The label on the canvas is the one the request names, not a fixed A.
@@ -467,9 +480,20 @@ fn the_planner_prompt_carries_the_message_and_no_restraint() {
     for banned in ["subtle", "less is more", "leave it to", "be conservative", "small change", "restrain"] {
         assert!(!all.contains(banned), "\"{banned}\" in the planner prompt");
     }
-    for name in STEP_NAMES {
+    // With the modules switch off the three module steps are neither
+    // described nor offered; on, they are, with the saved modules.
+    for name in STEP_NAMES.iter().filter(|n| !super::step::MODULE_STEPS.contains(n)) {
         assert!(system.contains(&format!("- {name}")) || system.contains(name), "{name} is described");
     }
+    assert!(!system.contains("make_tool") && !text.contains("MODULES"), "the switch is off");
+    let lines = ["glow — \"A soft glow.\"; parameters strength 0..1 (default 0.5)".to_string()];
+    let on = View { modules: Some(&lines), ..view };
+    let (system, text) = super::planner::request_text(&on, &Transcript::new(), "make me a glow");
+    for name in super::step::MODULE_STEPS {
+        assert!(system.contains(&format!("- {name}")), "{name} is described");
+    }
+    assert!(system.contains("as the area comes cut; blur it to soften the edge"), "the area is not feathered by the program");
+    assert!(text.contains("MODULES: glow — "), "{text}");
 }
 
 /// The CLI end to end on a synthetic photo with the stub: one message, the
@@ -489,7 +513,7 @@ fn the_workshop_command_runs_a_conversation_end_to_end() {
     let cfg = stub_cfg(&url);
     let says = vec!["sharpen it, export a small copy, then make it a painting".to_string()];
     let mut out = Vec::new();
-    let args = Args { photo: &png, says: &says, bench: &[], yes: false, region: None, folder: None };
+    let args = Args { photo: &png, says: &says, bench: &[], yes: false, region: None, folder: None, modules: false };
     super::run::cli(&cfg, &tools(), &args, &mut out).expect("the conversation runs");
     join_stub(handle);
     let text = String::from_utf8(out).unwrap();

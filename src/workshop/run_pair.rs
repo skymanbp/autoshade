@@ -434,7 +434,7 @@ impl Session {
         if let Some(why) = self.bench_refusal(step) {
             return Some(refused(why));
         }
-        if let Some(o) = self.each_preflight(step) {
+        if let Some(o) = self.each_preflight(step).or_else(|| self.tool_preflight(step)) {
             return Some(o);
         }
         let Step::Stack { frames, .. } = step else { return None };
@@ -469,7 +469,7 @@ impl Session {
 
     /// The user's box, given on the frame they see (the active card's
     /// develop), on A's master frame (`pair::regions::seen_box_to_master`).
-    fn master_box(&self, a: &Path) -> Option<Rect> {
+    pub(super) fn master_box(&self, a: &Path) -> Option<Rect> {
         let recipe = &self.card().recipe;
         let plate = crate::decode::frame_size_turned(a, recipe.quarter_turns).map_or((1.0, 1.0), |(w, h)| (w as f32, h as f32));
         self.region.map(|r| pair::regions::seen_box_to_master(rect(r), recipe, plate))
@@ -529,16 +529,18 @@ impl Session {
 }
 
 /// The CLI's lines for one step that ran: how it ended, the program's own
-/// lines after it, and the path of its map, written to the delivery folder.
+/// lines after it, and the path of its picture (a measure's map, a new
+/// module's try), written to the delivery folder.
 pub(super) fn print_ran(out: &mut dyn std::io::Write, photo: &Path, st: &Step, o: &Outcome) -> Result<()> {
     writeln!(out, "  ran {}: {} — {}", st.name(), if o.ok { "ok" } else { "failed" }, crate::workshop::english(&o.note))?;
     for c in &o.caveats {
         writeln!(out, "workshop: {}", crate::workshop::english(c))?;
     }
-    if let Some(map) = &o.preview {
-        let path = crate::pipeline::claim_numbered(&crate::pipeline::default_out(photo, "workshop-map", "jpg"))?;
-        std::fs::write(&path, map)?;
-        writeln!(out, "  map: {}", path.display())?;
+    if let Some(picture) = &o.preview {
+        let (kind, what) = if matches!(st, Step::MakeTool { .. }) { ("workshop-try", "try") } else { ("workshop-map", "map") };
+        let path = crate::pipeline::claim_numbered(&crate::pipeline::default_out(photo, kind, "jpg"))?;
+        std::fs::write(&path, picture)?;
+        writeln!(out, "  {what}: {}", path.display())?;
     }
     Ok(())
 }

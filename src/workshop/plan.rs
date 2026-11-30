@@ -4,7 +4,7 @@
 use base64::Engine;
 use serde_json::Value;
 
-use super::{reply_schema, settable_controls, Cancel, Step, Transcript, TRANSCRIPT_MAX_BYTES};
+use super::{settable_controls, Cancel, Step, Transcript, TRANSCRIPT_MAX_BYTES};
 use crate::advisor::analysis::AnalysisRole;
 use crate::advisor::{AdvisorError, BoundedUntrustedText, VisionFrame, VisionRequest};
 use crate::config::Config;
@@ -69,6 +69,10 @@ pub struct View<'a> {
     /// How many steps undo and redo can walk.
     pub undo: usize,
     pub redo: usize,
+    /// The saved custom modules as the planner reads them
+    /// ([`crate::custom::planner_lines`]); `None` while the switch is off,
+    /// and the three module steps are then neither described nor offered.
+    pub modules: Option<&'a [String]>,
 }
 
 /// The bounds on the reply's words.
@@ -127,6 +131,31 @@ photographer first, put the question in ask and give no steps. When what is aske
 something these steps can do, say so in cannot, plainly, and offer the nearest thing they can \
 do. say is written to the photographer in plain words, without control names or technical \
 terms: what you are going to do, or your answer.";
+
+/// The planner's standing text on custom modules, added while the switch is
+/// on: the three steps and the formula language, its functions from
+/// [`crate::formula::FUNCTIONS`].
+fn modules_text() -> String {
+    let functions = crate::formula::FUNCTIONS.iter().map(|(n, a)| format!("{n}({a})")).collect::<Vec<_>>().join("; ");
+    format!(
+        "Custom modules: tools the photographer asks you to write once and uses again, listed under MODULES.\n\
+         - make_tool: writes one. name is a short lowercase word; title and description say what it does in the \
+         photographer's words; params are at most {} numbers a slider sets (name a lowercase word, title, lo, hi, \
+         default); script is the formula below; replace is true only when the photographer asks to replace the \
+         module of that name. The app checks it and tries it on this photograph at a small size before it keeps \
+         it; the photograph does not change.\n\
+         - tool: runs a module of MODULES on the active card over area (all, sky, ground, subject, box) into a new \
+         card; values give some of its params, the others take their defaults. It may stand inside an each, \
+         without the box.\n\
+         - drop_tool: deletes a module of MODULES; the cards it made stay.\n\
+         A script is lines name = expression, the last one out = an image. Values are linear light, 1 the white. \
+         Given: src (the image), r, g, b (its channels), x and y (0..1 across and down), area (1 inside the step's \
+         area and 0 outside, as the area comes cut; blur it to soften the edge), and each param by its name. \
+         Numbers, + - * /, < > <= >= (1 or 0), parentheses, and these functions: {functions}. The app clamps out \
+         to 0..1 and puts it into the photograph by area.",
+        crate::custom::PARAMS_MAX
+    )
+}
 
 /// Why the planner is called.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,6 +242,10 @@ fn request(view: &View<'_>, transcript: &Transcript, cause: Cause<'_>, pictures:
         text.push_str(&format!("Its masks: {}.\n", masks.join(", ")));
     }
     text.push_str(&format!("\nCONTROLS a set step may change: {settable}.\n"));
+    if let Some(lines) = view.modules {
+        let saved = if lines.is_empty() { "none".to_string() } else { lines.join("; ") };
+        text.push_str(&format!("\nMODULES: {saved}.\n"));
+    }
     if !transcript.is_empty() {
         text.push_str(&format!("\nTHE CONVERSATION SO FAR\n{}\n", transcript.render(TRANSCRIPT_MAX_BYTES)));
     }
@@ -235,7 +268,11 @@ fn request(view: &View<'_>, transcript: &Transcript, cause: Cause<'_>, pictures:
         .iter()
         .map(|(_, j)| VisionFrame { b64: base64::engine::general_purpose::STANDARD.encode(j), detail: "high" })
         .collect();
-    VisionRequest { system: Some(SYSTEM.to_string()), instruction: text, frames, schema: Some(("workshop_reply", reply_schema())) }
+    let system = match view.modules {
+        Some(_) => format!("{SYSTEM}\n\n{}", modules_text()),
+        None => SYSTEM.to_string(),
+    };
+    VisionRequest { system: Some(system), instruction: text, frames, schema: Some(("workshop_reply", super::step::reply_schema_for(view.modules.is_some()))) }
 }
 
 fn refuse(why: impl Into<String>) -> AdvisorError {
@@ -267,7 +304,15 @@ pub fn parse_reply(text: &str, secrets: &[&str]) -> Result<Reply, AdvisorError> 
     };
     let mut steps = Vec::with_capacity(steps_json.len());
     for (i, s) in steps_json.into_iter().enumerate() {
-        let step: Step = serde_json::from_value(s).map_err(|e| refuse(format!("step {} is not a step the app has ({e})", i + 1)))?;
+        let mut step: Step = serde_json::from_value(s).map_err(|e| refuse(format!("step {} is not a step the app has ({e})", i + 1)))?;
+        // A module's words are kept in a file and shown again: scrubbed as
+        // say is; its own bounds are the refusal's.
+        if let Step::MakeTool { title, description, params, .. } = &mut step {
+            let scrub = |s: &mut String| *s = BoundedUntrustedText::new(s.trim(), SAY_MAX_BYTES, secrets).into_string();
+            scrub(title);
+            scrub(description);
+            params.iter_mut().for_each(|p| scrub(&mut p.title));
+        }
         if let Some(why) = step.refusal() {
             return Err(refuse(format!("step {} ({}) is refused: {why}", i + 1, step.name())));
         }

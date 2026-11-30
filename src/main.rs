@@ -24,6 +24,7 @@ use autoshade::pipeline::{
 use autoshade::recipe::{DirectionAdherence, EditRecipe, GradeStrength};
 use autoshade::stack::merge::{MergeOptions, StackKind};
 
+mod cli_module;
 mod cli_pair;
 
 #[derive(Parser)]
@@ -609,6 +610,10 @@ enum Command {
         /// other than the photograph).
         #[arg(long)]
         folder: Option<PathBuf>,
+        /// Switch the custom modules on for this session: the planner may
+        /// make, run and delete them (make_tool, tool, drop_tool).
+        #[arg(long)]
+        modules: bool,
     },
     /// The workshop's two-photo blocks on their own: measure (B on A, and
     /// where they disagree) or composite (B's area into A as a new master in
@@ -616,6 +621,13 @@ enum Command {
     Pair {
         #[command(subcommand)]
         action: cli_pair::PairCmd,
+    },
+    /// The Workshop's custom modules on their own: list them, check a script
+    /// or a module file, or run a saved module on a photo into a new master
+    /// in ./out. No model call.
+    Module {
+        #[command(subcommand)]
+        action: cli_module::ModuleCmd,
     },
     /// Start the local web UI (open the printed URL in a browser).
     Serve {
@@ -731,13 +743,14 @@ fn main() -> Result<()> {
         }
         Command::Heal { src, mask, no_auto, full_res, out } => heal_cmd(&src, mask, no_auto, full_res, out),
         Command::Serve { dir, port } => serve::serve(&dir, port),
-        Command::Workshop { photo, says, bench, region, yes, folder } => {
+        Command::Workshop { photo, says, bench, region, yes, folder, modules } => {
             let cfg = Config::load();
             let tools = autoshade::workshop::run::Tools::production(&cfg, autoshade::diag::stderr());
-            let args = autoshade::workshop::run::Args { photo: &photo, says: &says, bench: &bench, yes, region, folder: folder.as_deref() };
+            let args = autoshade::workshop::run::Args { photo: &photo, says: &says, bench: &bench, yes, region, folder: folder.as_deref(), modules };
             autoshade::workshop::run::cli(&cfg, &tools, &args, &mut std::io::stdout())
         }
         Command::Pair { action } => cli_pair::run(action),
+        Command::Module { action } => cli_module::run(action),
         Command::RecipeSchema => {
             let template = EditRecipe::default();
             println!("{}", serde_json::to_string_pretty(&template)?);
