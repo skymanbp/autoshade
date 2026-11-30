@@ -73,6 +73,14 @@ pub fn valid_name(name: &str) -> bool {
     !name.is_empty() && crate::library::valid_name(name)
 }
 
+/// Why `name` is refused as a module name, `None` when it is one: the one
+/// reason every entry point gives (writing, running or deleting a module, the
+/// steps' checks) — the text refused, and what a name may hold.
+pub fn name_refusal(name: &str) -> Option<String> {
+    let max = crate::library::NAME_MAX;
+    (!valid_name(name)).then(|| format!("\"{}\" is not a module name: a name is 1 to {max} lowercase letters, digits and dashes", name.chars().take(max).collect::<String>()))
+}
+
 /// A parameter name: a lowercase letter, then lowercase letters, digits or
 /// underscores, at most [`PARAM_NAME_MAX`].
 pub fn valid_param_name(name: &str) -> bool {
@@ -108,8 +116,8 @@ impl Module {
         if self.format != FORMAT {
             return Some(format!("the module file is format {}, and this build reads format {FORMAT}", self.format));
         }
-        if !valid_name(&self.name) {
-            return Some("a module's name is a short lowercase word (letters, digits and dashes, at most 32)".into());
+        if let Some(why) = name_refusal(&self.name) {
+            return Some(why);
         }
         if self.title.trim().is_empty() || self.title.chars().count() > TITLE_MAX_CHARS {
             return Some(format!("a module's title is 1 to {TITLE_MAX_CHARS} characters"));
@@ -218,8 +226,8 @@ pub fn planner_lines() -> Vec<String> {
 
 /// The module `name`, checked.
 pub fn load(name: &str) -> Result<Module, String> {
-    if !valid_name(name) {
-        return Err(format!("\"{}\" is not a module name", name.chars().take(32).collect::<String>()));
+    if let Some(why) = name_refusal(name) {
+        return Err(why);
     }
     let file = path(name);
     if !file.is_file() {
@@ -248,8 +256,11 @@ pub fn save(m: &Module, replace: bool) -> Result<PathBuf, String> {
 
 /// Delete the module `name` (the cards it made stay).
 pub fn delete(name: &str) -> Result<(), String> {
-    if !valid_name(name) || !path(name).is_file() {
-        return Err(format!("there is no module named \"{}\"", name.chars().take(32).collect::<String>()));
+    if let Some(why) = name_refusal(name) {
+        return Err(why);
+    }
+    if !path(name).is_file() {
+        return Err(format!("there is no module named \"{name}\""));
     }
     std::fs::remove_file(path(name)).map_err(|e| format!("the module cannot be deleted ({e})"))
 }

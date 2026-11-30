@@ -96,9 +96,7 @@ impl Session {
             match s {
                 Step::MakeTool { .. } | Step::Tool { .. } | Step::DropTool { .. } if !self.modules => Some(Outcome::failed(note(keys::TOOLS_OFF, Vec::new()))),
                 Step::Tool { name, values, .. } => custom::load(name).and_then(|m| m.values(&given(values))).err().map(refused),
-                Step::DropTool { name } if !custom::valid_name(name) || !custom::path(name).is_file() => {
-                    Some(refused(format!("there is no module named \"{}\"", name.chars().take(32).collect::<String>())))
-                }
+                Step::DropTool { name } => custom::name_refusal(name).or_else(|| (!custom::path(name).is_file()).then(|| format!("there is no module named \"{name}\""))).map(refused),
                 _ => None,
             }
         };

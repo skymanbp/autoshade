@@ -59,6 +59,30 @@ fn the_catalogue_saves_lists_replaces_and_deletes() {
     assert!(delete(&a).is_err(), "nothing left to delete");
 }
 
+/// One reason for a refused module name, wherever it is refused: writing a
+/// module (`make_tool`, the module's own check), the `tool` and `drop_tool`
+/// steps' checks, running or deleting one (`module run` loads it): a name
+/// with `_`, one with a capital and one a byte over the limit are each
+/// refused with the text and what a name may hold; a name with a dash
+/// passes. Catches: a name refused without saying what to change (a
+/// `soft_glow` module was refused only at run time, as "not a module name").
+#[test]
+fn a_refused_module_name_says_what_a_name_may_hold() {
+    let long = "a".repeat(crate::library::NAME_MAX + 1);
+    for bad in ["soft_glow", "Soft-glow", long.as_str()] {
+        let want = format!("\"{}\" is not a module name: a name is 1 to 32 lowercase letters, digits and dashes", &bad[..bad.len().min(32)]);
+        assert_eq!(name_refusal(bad).as_deref(), Some(want.as_str()), "{bad}");
+        assert_eq!(glow(bad).check().unwrap_err(), want, "make_tool: {bad}");
+        let area = crate::pair::Area::All;
+        assert_eq!(crate::workshop::Step::Tool { name: bad.into(), values: Vec::new(), area }.refusal().as_deref(), Some(want.as_str()), "tool: {bad}");
+        assert_eq!(crate::workshop::Step::DropTool { name: bad.into() }.refusal().as_deref(), Some(want.as_str()), "drop_tool: {bad}");
+        assert_eq!(load(bad).unwrap_err(), want, "module run: {bad}");
+        assert_eq!(delete(bad).unwrap_err(), want, "delete: {bad}");
+    }
+    assert_eq!(name_refusal("soft-glow"), None);
+    assert!(glow("soft-glow").check().is_ok());
+}
+
 /// The fields' rules, the values a run takes, the planner's line and the
 /// day. Catches: a parameter outside its range accepted, a missing value
 /// not taken from the default, or the planner told an unquoted description.
@@ -67,7 +91,7 @@ fn a_modules_fields_values_and_planner_line() {
     let m = glow("fields");
     assert!(m.check().is_ok());
     for (change, why) in [
-        (Box::new(|m: &mut Module| m.name = "Bad Name".into()) as Box<dyn Fn(&mut Module)>, "short lowercase word"),
+        (Box::new(|m: &mut Module| m.name = "Bad Name".into()) as Box<dyn Fn(&mut Module)>, "\"Bad Name\" is not a module name: a name is 1 to 32 lowercase letters, digits and dashes"),
         (Box::new(|m: &mut Module| m.title = "x".repeat(65)), "title is 1 to 64"),
         (Box::new(|m: &mut Module| m.description = "x".repeat(301)), "at most 300 bytes"),
         (Box::new(|m: &mut Module| m.params[0].name = "9lives".into()), "is not a lowercase letter"),

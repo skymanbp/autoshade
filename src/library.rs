@@ -68,10 +68,13 @@ pub const DEFAULT_NAME: &str = "";
 /// Normal build never replaces the library a Landscape develop follows.
 pub const NORMAL_NAME: &str = "normal";
 
+/// The longest name [`valid_name`] takes, bytes.
+pub const NAME_MAX: usize = 32;
+
 /// A library name is empty (the default file) or a short lowercase word —
 /// it becomes part of a file name, so nothing that could leave the store.
 pub fn valid_name(name: &str) -> bool {
-    name.len() <= 32 && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    name.len() <= NAME_MAX && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 /// The file a library NAME lives in: [`FILE_NAME`] for [`DEFAULT_NAME`],

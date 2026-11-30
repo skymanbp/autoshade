@@ -411,12 +411,12 @@ impl Step {
                 m.check().err()
             }
             Step::Tool { name, values, .. } => {
-                if !crate::custom::valid_name(name) {
-                    return Some("a module's name is a short lowercase word".into());
+                if let Some(why) = crate::custom::name_refusal(name) {
+                    return Some(why);
                 }
                 values.iter().find(|v| !crate::custom::valid_param_name(&v.param) || !v.value.is_finite()).map(|v| format!("\"{}\" = {} is not a parameter value", bounded(&v.param), v.value))
             }
-            Step::DropTool { name } => (!crate::custom::valid_name(name)).then(|| "a module's name is a short lowercase word".into()),
+            Step::DropTool { name } => crate::custom::name_refusal(name),
         }
     }
 

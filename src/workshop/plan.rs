@@ -139,8 +139,8 @@ fn modules_text() -> String {
     let functions = crate::formula::FUNCTIONS.iter().map(|(n, a)| format!("{n}({a})")).collect::<Vec<_>>().join("; ");
     format!(
         "Custom modules: tools the photographer asks you to write once and uses again, listed under MODULES.\n\
-         - make_tool: writes one. name is a short lowercase word; title and description say what it does in the \
-         photographer's words; params are at most {} numbers a slider sets (name a lowercase word, title, lo, hi, \
+         - make_tool: writes one. name is 1 to {} lowercase letters, digits and dashes (no spaces, no \
+         underscores); title and description say what it does in the photographer's words; params are at most {} numbers a slider sets (name a lowercase word, title, lo, hi, \
          default); script is the formula below; replace is true only when the photographer asks to replace the \
          module of that name. The app checks it and tries it on this photograph at a small size before it keeps \
          it; the photograph does not change.\n\
@@ -153,6 +153,7 @@ fn modules_text() -> String {
          area and 0 outside, as the area comes cut; blur it to soften the edge), and each param by its name. \
          Numbers, + - * /, < > <= >= (1 or 0), parentheses, and these functions: {functions}. The app clamps out \
          to 0..1 and puts it into the photograph by area.",
+        crate::library::NAME_MAX,
         crate::custom::PARAMS_MAX
     )
 }
