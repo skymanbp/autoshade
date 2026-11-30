@@ -100,79 +100,160 @@ pub(crate) fn area_word(lang: Lang, a: Area) -> &'static str {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The fold's body at this thread's latest frame: the column's inner
+    /// right edge as the body found it, and the right edge of everything the
+    /// body drew. Read by the layout test: nothing may end right of the
+    /// column (a child wider than the column widens the body, and every line
+    /// after it then wraps past the column's edge and is cut).
+    pub(crate) static FOLD_LAID: std::cell::Cell<Option<(f32, f32)>> = const { std::cell::Cell::new(None) };
+    /// How far right the fold's body reached after each of its parts, in
+    /// order, so the layout test names the first part past the column.
+    pub(crate) static FOLD_REACH: std::cell::RefCell<Vec<(&'static str, f32)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The lines each open parameter's title took, in order: a title is
+    /// shown whole, so a long one takes more than one.
+    pub(crate) static PARAM_TITLE_LINES: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+pub(crate) fn fold_reach(ui: &egui::Ui, what: &'static str) {
+    FOLD_REACH.with_borrow_mut(|r| r.push((what, ui.min_rect().right())));
+}
+
 /// The fold, under the bench: the built-in rows first, then the switch and
-/// the written modules under it.
+/// the written modules under it. Everything stays inside the column: text
+/// wraps or is cut short with its full words on hover, and a row's ✕ stands
+/// at the right edge, never past it.
 pub(crate) fn modules_fold(ui: &mut egui::Ui, lang: Lang, m: &mut ModulesView, now: &crate::panels::workshop_builtin::BenchNow, intents: &mut Vec<Intent>) {
     #[cfg(test)]
     FOLD_ROWS.with_borrow_mut(Vec::clear);
+    #[cfg(test)]
+    FOLD_REACH.with_borrow_mut(Vec::clear);
+    #[cfg(test)]
+    PARAM_TITLE_LINES.with_borrow_mut(Vec::clear);
     ui.add_space(SPACE_MD);
     card_fold(ui, egui::CollapsingHeader::new(tr(lang, "Modules")).id_salt("ws-modules").open(fold_open_in_tests()), |ui| {
-        crate::panels::workshop_builtin::builtin_rows(ui, lang, &mut m.open, &mut m.builtins, now, intents);
-        ui.separator();
-        ui.checkbox(&mut m.on, tr(lang, "Let the Workshop write and run its own tools (experimental)"))
-            .on_hover_text(tr(lang, "Photo-editing tools the Workshop writes when you ask; they run inside the app, read and write nothing else, and make no paid call when used"));
-        if !m.on {
-            #[cfg(test)]
-            fold_row("switch-off");
-            ui.label(egui::RichText::new(tr(lang, "Tools the Workshop writes are switched off: the box above turns them on. The built-in ones above work either way.")).weak());
-            return;
-        }
-        if !m.read {
-            m.rows = read_rows();
-            m.read = true;
-        }
-        if m.rows.is_empty() {
-            ui.label(egui::RichText::new(tr(lang, "No modules yet — ask the Workshop to make one.")).weak());
-        }
-        let rows = m.rows.clone();
-        for row in &rows {
-            #[cfg(test)]
-            fold_row(match row {
-                Row::Ok(module) => &module.name,
-                Row::Refused { name, .. } => name,
-            });
-            ui.horizontal(|ui| match row {
-                Row::Ok(module) => {
-                    let open = m.open.as_deref() == Some(module.name.as_str());
-                    let label = ui.selectable_label(open, &module.title).on_hover_text(&module.description);
-                    if label.clicked() {
-                        m.open = if open { None } else { Some(module.name.clone()) };
-                        m.values = module.params.iter().map(|p| p.default).collect();
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if glyph(ui, true, "✕").on_hover_text(tr(lang, "Delete this module — it cannot be brought back; the cards it made stay")).clicked() {
-                            intents.push(Intent::Module(ModuleIntent::Drop(module.name.clone())));
-                        }
-                    });
+        #[cfg(test)]
+        let right = ui.max_rect().right();
+        fold_body(ui, lang, m, now, intents);
+        #[cfg(test)]
+        FOLD_LAID.with(|l| l.set(Some((right, ui.min_rect().right()))));
+    });
+}
+
+fn fold_body(ui: &mut egui::Ui, lang: Lang, m: &mut ModulesView, now: &crate::panels::workshop_builtin::BenchNow, intents: &mut Vec<Intent>) {
+    crate::panels::workshop_builtin::builtin_rows(ui, lang, &mut m.open, &mut m.builtins, now, intents);
+    ui.separator();
+    ui.checkbox(&mut m.on, tr(lang, "Let the Workshop write and run its own tools (experimental)"))
+        .on_hover_text(tr(lang, "Photo-editing tools the Workshop writes when you ask; they run inside the app, read and write nothing else, and make no paid call when used"));
+    if !m.on {
+        #[cfg(test)]
+        fold_row("switch-off");
+        ui.label(egui::RichText::new(tr(lang, "Tools the Workshop writes are switched off: the box above turns them on. The built-in ones above work either way.")).weak());
+        return;
+    }
+    if !m.read {
+        m.rows = read_rows();
+        m.read = true;
+    }
+    if m.rows.is_empty() {
+        ui.label(egui::RichText::new(tr(lang, "No modules yet — ask the Workshop to make one.")).weak());
+    }
+    let rows = m.rows.clone();
+    for row in &rows {
+        #[cfg(test)]
+        fold_row(match row {
+            Row::Ok(module) => &module.name,
+            Row::Refused { name, .. } => name,
+        });
+        // The house row (`row_ending_in`): the ✕ at the right edge, the
+        // title in the rest of the row, cut short there (the hover says it
+        // whole, with the description).
+        match row {
+            Row::Ok(module) => {
+                let open = m.open.as_deref() == Some(module.name.as_str());
+                let (cross, label) = ui
+                    .horizontal(|ui| {
+                        row_ending_in(
+                            ui,
+                            |ui| glyph(ui, true, "✕").on_hover_text(tr(lang, "Delete this module — it cannot be brought back; the cards it made stay")),
+                            |ui| ui.selectable_label(open, &module.title).on_hover_text(format!("{}\n{}", module.title, module.description)),
+                        )
+                    })
+                    .inner;
+                if cross.clicked() {
+                    intents.push(Intent::Module(ModuleIntent::Drop(module.name.clone())));
                 }
-                Row::Refused { name, why } => {
-                    ui.label(egui::RichText::new(name).weak()).on_hover_text(trf(lang, "This module cannot be used: {why}", &[("why", why)]));
+                if label.clicked() {
+                    m.open = if open { None } else { Some(module.name.clone()) };
+                    m.values = module.params.iter().map(|p| p.default).collect();
                 }
-            });
-            let Row::Ok(module) = row else { continue };
-            if m.open.as_deref() != Some(module.name.as_str()) {
-                continue;
             }
-            ui.indent(("ws-module-open", &module.name), |ui| {
-                for (p, v) in module.params.iter().zip(m.values.iter_mut()) {
-                    ui.add(egui::Slider::new(v, p.lo..=p.hi).text(&p.title));
-                }
+            Row::Refused { name, why } => {
+                cut_text(ui, |ui| ui.label(egui::RichText::new(name).weak()).on_hover_text(trf(lang, "This module cannot be used: {why}", &[("why", why)])));
+            }
+        }
+        #[cfg(test)]
+        fold_reach(ui, "a written module's row");
+        let Row::Ok(module) = row else { continue };
+        if m.open.as_deref() != Some(module.name.as_str()) {
+            continue;
+        }
+        ui.indent(("ws-module-open", &module.name), |ui| {
+            // Each parameter: its title in full on its own line (wrapping if
+            // it must — these are the controls a module is worked with), and
+            // under it one line holding the number box at the right end and
+            // the rail in what the line leaves after the box and the spacing.
+            // The box goes first, from the right, so the rail gets the box's
+            // real width: egui sizes a number box at its text plus its
+            // padding when that is wider than `interact_size.x`, so a rail of
+            // `available - interact_size.x - item_spacing.x` would overrun
+            // the column whenever the number is. The box drags at the
+            // window's own sliders' rate (`develop.rs`: the range over 300).
+            for (p, v) in module.params.iter().zip(m.values.iter_mut()) {
+                let _title = ui.label(&p.title);
+                #[cfg(test)]
+                PARAM_TITLE_LINES.with_borrow_mut(|t| t.push((_title.rect.height() / ui.text_style_height(&egui::TextStyle::Body)).round() as usize));
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add(egui::DragValue::new(&mut *v).range(p.lo..=p.hi).speed((p.hi - p.lo) / 300.0));
+                        ui.spacing_mut().slider_width = ui.available_width();
+                        ui.add(egui::Slider::new(v, p.lo..=p.hi).show_value(false));
+                    });
+                });
+                #[cfg(test)]
+                fold_reach(ui, "a slider");
+            }
+            // The picker as the built-in rows' pickers: the column's width,
+            // its chosen words cut short there.
+            let combo_w = ui.available_width();
+            ui.scope(|ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                 egui::ComboBox::from_id_salt(("ws-module-area", &module.name))
+                    .width(combo_w)
                     .selected_text(area_word(lang, AREAS[m.area.min(AREAS.len() - 1)]))
                     .show_ui(ui, |ui| {
                         for (i, a) in AREAS.iter().enumerate() {
                             ui.selectable_value(&mut m.area, i, area_word(lang, *a));
                         }
                     });
-                let mut script = module.script.as_str();
-                ui.add(egui::TextEdit::multiline(&mut script).code_editor().desired_rows(3).interactive(false));
-                if action(ui, true, tr(lang, "Run…")).on_hover_text(tr(lang, "Put this module on the plan card; it runs when you continue")).clicked() {
-                    let values = module.params.iter().zip(&m.values).map(|(p, v)| (p.name.clone(), *v)).collect();
-                    intents.push(Intent::Module(ModuleIntent::Run { name: module.name.clone(), values, area: AREAS[m.area.min(AREAS.len() - 1)] }));
-                }
             });
-        }
-    });
+            #[cfg(test)]
+            fold_reach(ui, "the area picker");
+            let mut script = module.script.as_str();
+            // The column's width, not the text box's default (wider than it).
+            ui.add(egui::TextEdit::multiline(&mut script).code_editor().desired_rows(3).desired_width(ui.available_width()).interactive(false));
+            #[cfg(test)]
+            fold_reach(ui, "the script");
+            if action(ui, true, tr(lang, "Run…")).on_hover_text(tr(lang, "Put this module on the plan card; it runs when you continue")).clicked() {
+                let values = module.params.iter().zip(&m.values).map(|(p, v)| (p.name.clone(), *v)).collect();
+                intents.push(Intent::Module(ModuleIntent::Run { name: module.name.clone(), values, area: AREAS[m.area.min(AREAS.len() - 1)] }));
+            }
+            #[cfg(test)]
+            fold_reach(ui, "Run…");
+        });
+    }
 }
 
 /// A module step in plain words.

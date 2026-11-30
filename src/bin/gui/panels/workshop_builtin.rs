@@ -86,7 +86,9 @@ pub(crate) fn builtin_rows(ui: &mut egui::Ui, lang: Lang, open: &mut Option<Stri
         let is_open = open.as_deref() == Some(b.name);
         #[cfg(test)]
         crate::panels::workshop_modules::fold_row(b.name);
-        ui.horizontal(|ui| {
+        // Wrapped: the "built in" mark goes under the title when the column
+        // is too narrow for both on one line.
+        ui.horizontal_wrapped(|ui| {
             if ui.selectable_label(is_open, tr(lang, b.title)).on_hover_text(tr(lang, b.description)).clicked() {
                 toggled = Some(b.name);
             }
@@ -101,7 +103,8 @@ pub(crate) fn builtin_rows(ui: &mut egui::Ui, lang: Lang, open: &mut Option<Stri
         }
         ui.indent(("ws-builtin-open", b.name), |ui| {
             inputs(ui, lang, b, c, now);
-            ui.horizontal(|ui| {
+            // Wrapped, so a button that does not fit goes to the next line.
+            ui.horizontal_wrapped(|ui| {
                 for button in b.buttons {
                     let step = (button.build)(c).filter(|s| s.refusal().is_none());
                     if action(ui, need.is_none() && step.is_some(), tr(lang, button.title)).on_hover_text(tr(lang, button.hover)).clicked()
@@ -121,24 +124,33 @@ pub(crate) fn builtin_rows(ui: &mut egui::Ui, lang: Lang, open: &mut Option<Stri
 /// The open row's inputs, in the descriptor's order.
 fn inputs(ui: &mut egui::Ui, lang: Lang, b: &BuiltIn, c: &mut Choices, now: &BenchNow) {
     let others = now.others();
+    // A picker never reaches past the column: the column's width, its
+    // chosen words cut short there (the switches' words wrap instead).
+    let combo_w = ui.available_width();
     let photo_word = |l: &str| trf(lang, "Photo {letter}", &[("letter", l)]);
     let mut switch = 0;
     for input in b.inputs {
         match input {
             Input::Photo => {
                 let shown = c.photo.as_deref().map_or_else(|| tr(lang, "Choose the other photo").to_string(), photo_word);
-                egui::ComboBox::from_id_salt(("ws-builtin-photo", b.name)).selected_text(shown).show_ui(ui, |ui| {
-                    for l in &others {
-                        ui.selectable_value(&mut c.photo, Some(l.clone()), photo_word(l));
-                    }
+                ui.scope(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                    egui::ComboBox::from_id_salt(("ws-builtin-photo", b.name)).width(combo_w).selected_text(shown).show_ui(ui, |ui| {
+                        for l in &others {
+                            ui.selectable_value(&mut c.photo, Some(l.clone()), photo_word(l));
+                        }
+                    });
                 });
             }
             Input::Area => {
                 let mut at = AREAS.iter().position(|a| *a == c.area).unwrap_or(0);
-                egui::ComboBox::from_id_salt(("ws-builtin-area", b.name)).selected_text(area_word(lang, AREAS[at])).show_ui(ui, |ui| {
-                    for (i, a) in AREAS.iter().enumerate() {
-                        ui.selectable_value(&mut at, i, area_word(lang, *a));
-                    }
+                ui.scope(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                    egui::ComboBox::from_id_salt(("ws-builtin-area", b.name)).width(combo_w).selected_text(area_word(lang, AREAS[at])).show_ui(ui, |ui| {
+                        for (i, a) in AREAS.iter().enumerate() {
+                            ui.selectable_value(&mut at, i, area_word(lang, *a));
+                        }
+                    });
                 });
                 c.area = AREAS[at];
             }
