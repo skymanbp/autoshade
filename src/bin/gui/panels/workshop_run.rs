@@ -136,6 +136,13 @@ impl Driver {
         self.transcript.clone()
     }
 
+    /// A line the program itself writes in the transcript (a built-in's
+    /// button, `workshop_builtin.rs`): what the photographer ran, for the
+    /// planner of a later message.
+    pub(crate) fn program_said(&mut self, text: &str) {
+        self.transcript.said(text);
+    }
+
     /// The steps the turn has left to run, taken off its queue.
     pub(crate) fn take_queue(&mut self) -> Vec<Step> {
         self.turn.as_mut().map(|t| t.queue.drain(..).collect()).unwrap_or_default()

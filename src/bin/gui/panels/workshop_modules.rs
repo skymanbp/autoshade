@@ -1,5 +1,6 @@
 //! The Workshop's CUSTOM MODULES in the window (`autoshade::custom`): the
-//! fold under the bench — the switch "Custom modules (experimental)", one row
+//! fold "Modules" under the bench — the switch for the written modules
+//! (the one place "experimental" stands), one row
 //! per saved module (its title, its description on hover, ✕ to delete it),
 //! and the open row's parameters as sliders, its area, its script read-only
 //! and Run — and the three steps' starters and landings.
@@ -12,6 +13,9 @@
 //! memory that never comes); a `tool` lands as a ▦ card "<title> n", as a
 //! composite does. Off, the three steps are refused with one line that says
 //! where the switch is, and the planner is told nothing of modules.
+//!
+//! The built-in modules (`workshop_builtin.rs`) stand at the top of the fold
+//! whether the switch is on or off; the switch is about the written ones.
 
 use crate::panels::workshop::{Intent, Line};
 use crate::panels::workshop_pair::PairDone;
@@ -24,7 +28,7 @@ use autoshade::workshop::run::tools;
 use autoshade::workshop::{keys, Area, Outcome, Step, ToolValue};
 
 /// The areas a module run may take, in the order the fold offers them.
-const AREAS: [Area; 5] = [Area::All, Area::Sky, Area::Ground, Area::Subject, Area::Box];
+pub(crate) const AREAS: [Area; 5] = [Area::All, Area::Sky, Area::Ground, Area::Subject, Area::Box];
 
 /// One row of the fold: a module, or a file that cannot be used and why.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,6 +49,8 @@ pub(crate) struct ModulesView {
     pub(crate) open: Option<String>,
     pub(crate) values: Vec<f64>,
     pub(crate) area: usize,
+    /// The built-in rows' choices, one per built-in, in their order.
+    pub(crate) builtins: Vec<autoshade::custom::builtin::Choices>,
 }
 
 /// What the fold asks for.
@@ -54,9 +60,25 @@ pub(crate) enum ModuleIntent {
     Drop(String),
     /// Run on the open row: a `tool` step on the plan card.
     Run { name: String, values: Vec<(String, f64)>, area: Area },
+    /// A built-in's button: its step, run as a plan of one step.
+    BuiltIn { name: &'static str, step: Step },
 }
 
-/// The modules of the store as rows.
+#[cfg(test)]
+thread_local! {
+    /// The rows the fold drew at this thread's latest frame, in order: each
+    /// module's name, and "switch-off" where the line saying the switch is
+    /// off stands. Read by the window tests.
+    pub(crate) static FOLD_ROWS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+pub(crate) fn fold_row(name: &str) {
+    FOLD_ROWS.with_borrow_mut(|r| r.push(name.to_string()));
+}
+
+/// The written modules of the store as rows (the built-ins are drawn from
+/// their table, `workshop_builtin.rs`).
 fn read_rows() -> Vec<Row> {
     custom::list()
         .into_iter()
@@ -68,7 +90,7 @@ fn read_rows() -> Vec<Row> {
         .collect()
 }
 
-fn area_word(lang: Lang, a: Area) -> &'static str {
+pub(crate) fn area_word(lang: Lang, a: Area) -> &'static str {
     match a {
         Area::All => tr(lang, "the whole photo"),
         Area::Sky => tr(lang, "the sky"),
@@ -78,13 +100,21 @@ fn area_word(lang: Lang, a: Area) -> &'static str {
     }
 }
 
-/// The fold, under the bench.
-pub(crate) fn modules_fold(ui: &mut egui::Ui, lang: Lang, m: &mut ModulesView, intents: &mut Vec<Intent>) {
+/// The fold, under the bench: the built-in rows first, then the switch and
+/// the written modules under it.
+pub(crate) fn modules_fold(ui: &mut egui::Ui, lang: Lang, m: &mut ModulesView, now: &crate::panels::workshop_builtin::BenchNow, intents: &mut Vec<Intent>) {
+    #[cfg(test)]
+    FOLD_ROWS.with_borrow_mut(Vec::clear);
     ui.add_space(SPACE_MD);
-    card_fold(ui, egui::CollapsingHeader::new(tr(lang, "Custom modules (experimental)")).id_salt("ws-modules").open(fold_open_in_tests()), |ui| {
-        ui.checkbox(&mut m.on, tr(lang, "Let the Workshop write and run its own tools"))
+    card_fold(ui, egui::CollapsingHeader::new(tr(lang, "Modules")).id_salt("ws-modules").open(fold_open_in_tests()), |ui| {
+        crate::panels::workshop_builtin::builtin_rows(ui, lang, &mut m.open, &mut m.builtins, now, intents);
+        ui.separator();
+        ui.checkbox(&mut m.on, tr(lang, "Let the Workshop write and run its own tools (experimental)"))
             .on_hover_text(tr(lang, "Photo-editing tools the Workshop writes when you ask; they run inside the app, read and write nothing else, and make no paid call when used"));
         if !m.on {
+            #[cfg(test)]
+            fold_row("switch-off");
+            ui.label(egui::RichText::new(tr(lang, "Tools the Workshop writes are switched off: the box above turns them on. The built-in ones above work either way.")).weak());
             return;
         }
         if !m.read {
@@ -96,6 +126,11 @@ pub(crate) fn modules_fold(ui: &mut egui::Ui, lang: Lang, m: &mut ModulesView, i
         }
         let rows = m.rows.clone();
         for row in &rows {
+            #[cfg(test)]
+            fold_row(match row {
+                Row::Ok(module) => &module.name,
+                Row::Refused { name, .. } => name,
+            });
             ui.horizontal(|ui| match row {
                 Row::Ok(module) => {
                     let open = m.open.as_deref() == Some(module.name.as_str());
@@ -157,7 +192,7 @@ pub(crate) fn module_step_words(lang: Lang, step: &Step) -> String {
 pub(crate) fn module_note_text(lang: Lang, n: &Note) -> String {
     let a = |k: &str| n.args.iter().find(|(name, _)| *name == k).map_or("", |(_, v)| v.as_str());
     match n.key {
-        keys::TOOLS_OFF => tr(lang, "Custom modules are switched off: turn them on under Custom modules, below the bench.").into(),
+        keys::TOOLS_OFF => tr(lang, "Custom modules are switched off: turn them on under Modules, below the bench.").into(),
         keys::TOOL_MADE => trf(
             lang,
             "Made the module “{title}”; tried on a small copy of this photo it changed {changed} % of the pixels. The photo itself is unchanged.",
@@ -220,6 +255,7 @@ impl AutoShadeApp {
                 let values = values.into_iter().map(|(param, value)| ToolValue { param, value }).collect();
                 self.ws_run_step(Step::Tool { name, values, area });
             }
+            ModuleIntent::BuiltIn { name, step } => self.ws_run_builtin(name, step),
         }
     }
 

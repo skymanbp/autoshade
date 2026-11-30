@@ -566,7 +566,8 @@ pub(crate) fn bench_panel(ui: &mut egui::Ui, lang: Lang, c: &ThemeColors, st: &m
     if action_row(ui, true, tr(lang, "+ Add photo…")).clicked() {
         st.intents.push(Intent::AddPhoto);
     }
-    crate::panels::workshop_modules::modules_fold(ui, lang, &mut st.view.modules, &mut st.intents);
+    let now = crate::panels::workshop_builtin::BenchNow::of(&st.view);
+    crate::panels::workshop_modules::modules_fold(ui, lang, &mut st.view.modules, &now, &mut st.intents);
 }
 
 impl AutoShadeApp {

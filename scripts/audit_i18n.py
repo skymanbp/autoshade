@@ -92,6 +92,9 @@ RATIONALE = (REPO / "src" / "rationale.rs").read_text(encoding="utf-8")
 # the reference library's build phases are named in one table (`STAGE_LABELS`)
 LIBRARY = (REPO / "src" / "library" / "build.rs").read_text(encoding="utf-8")
 STACK = (REPO / "src" / "stack" / "merge.rs").read_text(encoding="utf-8")
+# the Workshop's built-in modules: their window words are the arguments of
+# `ui_words(...)` in their descriptor table
+BUILTIN = (REPO / "src" / "custom" / "builtin.rs").read_text(encoding="utf-8")
 
 # ── Dynamic-key registry ────────────────────────────────────────────────────
 # Every `tr(lang, <non-literal>)` call site must match one of these argument
@@ -147,6 +150,11 @@ DYNAMIC_SITES = [
     # is extracted below; the fallback spelling reads the table by index.
     (r"^CHOICES\[", "api_family_picker choices"),
     (r"^\[", "inline literal array"),
+    # Phase 3 part 5: the built-in modules' rows are drawn from their
+    # descriptors (`custom::builtin::ALL`); the key set is extracted from the
+    # descriptor table's `ui_words(...)` arguments below.
+    (r"^(?:b|button)\.(?:title|description|hover)$", "built-in module words"),
+    (r"^switch_title$", "built-in module switch titles"),
 ]
 
 # Key sets extracted mechanically from the Rust source. Each entry names an
@@ -207,6 +215,10 @@ DYNAMIC_SOURCES = [
     # the plain first-arg collector cannot see it: this kind takes the first
     # string literal ANYWHERE inside each call's parens.
     ("call_str", "gui", "persist_postponed("),
+    # The built-in modules' window words: only the `ui_words("...")`
+    # literals of the descriptor table are keys (names, step words and
+    # commands are not), so a new built-in without a zh pair fails the gate.
+    ("calls", "builtin", "ui_words("),
 ]
 
 # Dynamic keys whose Rust source offers nothing mechanical to anchor on
@@ -238,7 +250,7 @@ ALLOWED_BYPASS = {
 }
 
 SRC = {"gui": GUI, "recipe": RECIPE, "advisor": ADVISOR, "rationale": RATIONALE,
-       "library": LIBRARY, "stack": STACK}
+       "library": LIBRARY, "stack": STACK, "builtin": BUILTIN}
 
 
 def parse_literal(src: str, i: int) -> tuple[str, int]:
