@@ -7470,7 +7470,16 @@ mod tests {
         // * `src/diag.rs` = 1: the DEFAULT SINK itself. Every routed line ends
         //   here unless the caller says otherwise, and it is the only write to
         //   the process stderr the develop chain performs.
-        // * `src/pipeline.rs` = 0, `src/render.rs` = 0, `src/recipe.rs` = 0:
+        // * `src/render.rs` = 4: progress notes of the develop, not
+        //   disclosures about a photograph — the hot-pixel count and the three
+        //   "AI denoise … on W×H" start lines (`render/source.rs`). They were
+        //   `println!` until the pair CLI needed stdout for exactly one JSON
+        //   document (`pair --json`), so they moved to stderr as they were.
+        //   They say nothing the photographer has to act on, and routing them
+        //   through the sink would put them into every collector (the
+        //   window's, the batch's), where they have never been. A fifth needs
+        //   the same justification, or the sink.
+        // * `src/pipeline.rs` = 0, `src/recipe.rs` = 0:
         //   v1.2.4 finished the sweep R29-1 started. The base-look family took
         //   a `&Diag` on an `_in` form with the old signature kept as a
         //   wrapper, so the ~30 GUI/web/store call sites are unchanged while
@@ -7490,7 +7499,7 @@ mod tests {
         const CENSUS: [(&str, usize); 5] = [
             ("src/diag.rs", 1),
             ("src/pipeline.rs", 0),
-            ("src/render.rs", 0),
+            ("src/render.rs", 4),
             ("src/main.rs", 5),
             ("src/recipe.rs", 0),
         ];

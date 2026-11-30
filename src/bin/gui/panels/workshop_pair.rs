@@ -706,6 +706,7 @@ impl PairJob {
                     let _ = std::fs::remove_file(out);
                     return Err(e);
                 }
+                // baked-by-construction: the PNG master this composite has just written (`unique_out`), never a camera RAW.
                 let img = autoshade::render::thumbnail(&autoshade::decode::load_image(out)?, self.edge, self.edge);
                 Ok(Got::Composited { out: out.clone(), img, report: Box::new(done.report) })
             }

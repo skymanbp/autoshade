@@ -310,6 +310,7 @@ impl AutoShadeApp {
                                 let _ = std::fs::remove_file(out);
                                 return Err(e);
                             }
+                            // baked-by-construction: the PNG master this module run has just written (`unique_out`), never a camera RAW.
                             let img = autoshade::render::thumbnail(&autoshade::decode::load_image(out)?, edge, edge);
                             Ok(ModuleGot { facts, caveats, changed: ran.changed, preview: None, master: Some((out.clone(), img)), module })
                         }

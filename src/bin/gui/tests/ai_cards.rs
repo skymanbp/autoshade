@@ -568,7 +568,10 @@
                 }
             }
         }
-        const CENSUS: [(&str, usize); 9] = [
+        // The Workshop's box (`panels/workshop_steps.rs::ws_paint_box`, the
+        // steps that work on the user's box — a heal or a fill of the box)
+        // paints it into the owner's area as the brush would, and notifies.
+        const CENSUS: [(&str, usize); 10] = [
             ("actions.rs::load_active", 1),
             ("actions.rs::rebind_paint_canvas", 1),
             ("masks.rs::paint_imported_removals", 2),
@@ -578,6 +581,7 @@
             ("masks.rs::start_mask_brush", 1),
             ("masks.rs::unstash_owner_area", 1),
             ("panels/retouch.rs::handle_paint", 1),
+            ("panels/workshop_steps.rs::ws_paint_box", 1),
         ];
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/bin/gui");
         let mut sources = Vec::new();
@@ -618,7 +622,7 @@
         }
         let expected = CENSUS.into_iter().map(|(site, n)| (site.to_string(), n)).collect();
         assert_eq!(found, expected, "paint-buffer mutation sites changed: wire the notification door and update the census");
-        assert_eq!(found.values().sum::<usize>(), 10, "six replacements, three mutable borrows, one dirty setter");
+        assert_eq!(found.values().sum::<usize>(), 11, "six replacements, four mutable borrows, one dirty setter");
     }
 
     /// v1.5.0: the canvas preview reaches its frame through the ENGINE's tail

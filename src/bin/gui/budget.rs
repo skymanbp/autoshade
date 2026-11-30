@@ -260,14 +260,22 @@ mod tests {
         // before the model call and holds a permit for that whole worker.
         // v1.17.0 adds the canvas re-develop (`ensure_source_part`), a
         // full-frame RAW develop under the recipe's camera profile.
+        // Seventeen with the AI Workshop (phase 3): its composite worker
+        // (`workshop_pair.rs`, the `composite` and `measure` steps: both
+        // photos read at full size, twice the one-photo estimate) and its
+        // module worker (`workshop_modules.rs`, the `tool` and `make_tool`
+        // steps: the formula's own plane estimate), each holding its permit
+        // for the whole worker, the master written and read back included.
         // `budget.rs` itself is the definition and its own tests, not a wiring
         // site.
-        const CENSUS: [(&str, usize); 5] = [
+        const CENSUS: [(&str, usize); 7] = [
             ("actions.rs", 3),
             ("export.rs", 2),
             ("masks.rs", 1),
             ("retouch.rs", 7),
             ("workers.rs", 2),
+            ("workshop_modules.rs", 1),
+            ("workshop_pair.rs", 1),
         ];
         let gui_src =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("bin").join("gui");
@@ -300,7 +308,7 @@ mod tests {
             "the budget wiring moved: every heavy full-frame path takes a permit, \
              and this census is where a new one is declared",
         );
-        assert_eq!(found.values().sum::<usize>(), 15, "fifteen wiring points");
+        assert_eq!(found.values().sum::<usize>(), 17, "seventeen wiring points");
     }
 }
 
