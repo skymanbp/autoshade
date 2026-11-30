@@ -140,7 +140,7 @@ fn modules_text() -> String {
     format!(
         "Custom modules: tools the photographer asks you to write once and uses again, listed under MODULES.\n\
          - make_tool: writes one. name is 1 to {} lowercase letters, digits and dashes (no spaces, no \
-         underscores); title and description say what it does in the photographer's words; params are at most {} numbers a slider sets (name a lowercase word, title, lo, hi, \
+         underscores); title and description say what it does in the photographer's words; params are at most {} numbers a slider sets (name a lowercase word that is not a given name or a function, title, lo, hi, \
          default); script is the formula below; replace is true only when the photographer asks to replace the \
          module of that name. The app checks it and tries it on this photograph at a small size before it keeps \
          it; the photograph does not change.\n\

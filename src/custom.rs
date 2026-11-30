@@ -139,6 +139,11 @@ impl Module {
             if !valid_param_name(&p.name) {
                 return Some(format!("the parameter name \"{}\" is not a lowercase letter then letters, digits or underscores (at most {PARAM_NAME_MAX})", p.name.chars().take(32).collect::<String>()));
             }
+            // A word the formulas already give a meaning to (a given name or
+            // a function) would be shadowed by the parameter in the script.
+            if formula::GIVEN.contains(&p.name.as_str()) || formula::FUNCTIONS.iter().any(|(f, _)| *f == p.name) {
+                return Some(format!("the parameter name \"{}\" already means something in formulas (a given name or a function): give the parameter another name", p.name));
+            }
             if self.params[..i].iter().any(|q| q.name == p.name) {
                 return Some(format!("the parameter \"{}\" is named twice", p.name));
             }
@@ -200,11 +205,19 @@ pub enum Listed {
     Refused { name: String, why: String },
 }
 
-/// The module in `file`, checked.
-fn read(file: &Path) -> Result<Module, String> {
+/// The module in `file`, checked: the one door every reader of a module
+/// file goes through (the catalogue's list, `load` and so `module run` and
+/// the `tool` step, and `module check` of a module file). Refused: a file
+/// that cannot be read, is not a module, does not pass the module's check,
+/// or names another module than its own file name says.
+pub fn read_file(file: &Path) -> Result<Module, String> {
     let text = crate::store::read_text_capped(file, crate::store::MAX_STORE_JSON).map_err(|e| format!("the module file cannot be read ({e})"))?;
     let m: Module = serde_json::from_str(&text).map_err(|e| format!("the module file is not a module ({e})"))?;
     m.check()?;
+    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    if m.name != stem {
+        return Err(format!("the file names the module \"{}\"", m.name));
+    }
     Ok(m)
 }
 
@@ -225,9 +238,8 @@ fn written() -> Vec<Listed> {
         .into_iter()
         .map(|f| {
             let stem = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            match read(&f) {
-                Ok(m) if m.name == stem => Listed::Ok(m),
-                Ok(m) => Listed::Refused { why: format!("the file names the module \"{}\"", m.name), name: stem },
+            match read_file(&f) {
+                Ok(m) => Listed::Ok(m),
                 Err(why) => Listed::Refused { name: stem, why },
             }
         })
@@ -249,7 +261,7 @@ pub fn load(name: &str) -> Result<Module, String> {
     if !file.is_file() {
         return Err(format!("there is no module named \"{name}\""));
     }
-    read(&file)
+    read_file(&file)
 }
 
 fn exists(name: &str) -> String {

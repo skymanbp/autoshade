@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use autoshade::config::Config;
-use autoshade::custom::{self, Listed, Module, RunJob};
+use autoshade::custom::{self, Listed, RunJob};
 use autoshade::pair::{Area, Rect};
 use autoshade::pipeline;
 
@@ -90,12 +90,13 @@ pub fn run_to(cfg: &Config, cmd: ModuleCmd, out: &mut dyn Write) -> Result<()> {
         }
         ModuleCmd::Check { file } => {
             let text = std::fs::read_to_string(&file).map_err(|e| anyhow::anyhow!("{} cannot be read ({e})", file.display()))?;
-            // A module file is JSON; anything else is a script with no
-            // parameters.
-            let checked = match serde_json::from_str::<Module>(&text) {
-                Ok(m) => m.check(),
-                Err(_) if text.trim_start().starts_with('{') => Err("the file is JSON but not a module".to_string()),
-                Err(_) => autoshade::formula::check(&text, &[]).map_err(|r| r.to_string()),
+            // A module file is JSON, read through the catalogue's own door
+            // (custom::read_file: the same check `list` and `load` make);
+            // anything else is a script with no parameters.
+            let checked = if text.trim_start().starts_with('{') {
+                custom::read_file(&file).and_then(|m| m.check())
+            } else {
+                autoshade::formula::check(&text, &[]).map_err(|r| r.to_string())
             };
             match checked {
                 Ok(c) => {

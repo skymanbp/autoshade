@@ -111,3 +111,45 @@ fn a_modules_fields_values_and_planner_line() {
     assert_eq!(day(1_764_374_400), "2025-11-29");
     assert_eq!(day(0), "1970-01-01");
 }
+
+/// A parameter may not take a word the formulas already give a meaning to:
+/// each given name and a function's name are refused with the word and
+/// why, an ordinary name passes. Catches: a parameter named `x` that
+/// silently stood for the x plane, or one named `src` refused only by a
+/// confusing type error further on (both probed with `module check`,
+/// 2026-11-30).
+#[test]
+fn a_parameter_name_the_formulas_already_use_is_refused() {
+    let shadow = |p: &str| Module {
+        params: vec![
+            Param { name: p.into(), title: "How much".into(), lo: 0.0, hi: 1.0, default: 0.4 },
+            Param { name: "softness".into(), title: "Soft edge".into(), lo: 1.0, hi: 100.0, default: 20.0 },
+        ],
+        script: format!("l = luma(src)\ndark = 1 - smoothstep(0, 0.25, l)\nmask = blur(dark, softness)\nout = src * (1 + {p} * mask)"),
+        ..glow("shadow-lift")
+    };
+    for p in crate::formula::GIVEN.iter().copied().chain(["blur", "from_oklab"]) {
+        let want = format!("the parameter name \"{p}\" already means something in formulas (a given name or a function): give the parameter another name");
+        assert_eq!(shadow(p).check().unwrap_err(), want, "{p}");
+    }
+    assert!(shadow("lift").check().is_ok(), "an ordinary name passes");
+}
+
+/// One door for every reader of a module file: a file whose name field
+/// differs from its file name is refused by `load` (and so `module run`
+/// and the `tool` step) and by `read_file` (`module check`) with the words
+/// `list` gives it. Catches: a file the list shows as unusable that still
+/// ran when named.
+#[test]
+fn a_file_naming_another_module_is_refused_by_every_reader() {
+    let tag = std::process::id();
+    let (file, inner) = (format!("t{tag}-file"), format!("t{tag}-inner"));
+    let _gone = Gone(vec![file.clone()]);
+    std::fs::create_dir_all(dir()).unwrap();
+    std::fs::write(path(&file), serde_json::to_vec(&glow(&inner)).unwrap()).unwrap();
+    let want = format!("the file names the module \"{inner}\"");
+    assert_eq!(load(&file).unwrap_err(), want, "load");
+    assert_eq!(read_file(&path(&file)).unwrap_err(), want, "read_file");
+    let listed = list();
+    assert!(listed.iter().any(|l| matches!(l, Listed::Refused { name, why } if *name == file && *why == want)), "list");
+}
