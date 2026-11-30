@@ -243,6 +243,7 @@ pub(crate) fn step_words(lang: Lang, step: &Step) -> String {
         Step::UseCard { name } => trf(lang, "Switch to “{card}”", &[("card", name)]),
         Step::Reset {} => tr(lang, "Go back to the photo as it opened").into(),
         Step::Each { .. } | Step::Look {} => crate::panels::workshop_each::each_words(lang, step, None),
+        Step::MakeTool { .. } | Step::Tool { .. } | Step::DropTool { .. } => crate::panels::workshop_modules::module_step_words(lang, step),
     }
 }
 
@@ -286,6 +287,7 @@ pub(crate) fn note_text(lang: Lang, n: &Note) -> String {
         keys::STOPPED => tr(lang, "Stopped.").into(),
         keys::CALLS_USED_UP => tr(lang, "I stopped here: this message used all the calls it may make.").into(),
         keys::LOOKED | keys::EACH_DONE | keys::EACH_STOPPED | keys::EACH_NO_FOLDER => crate::panels::workshop_each::each_note_text(lang, n),
+        keys::TOOLS_OFF | keys::TOOL_MADE | keys::TOOL_RAN | keys::TOOL_NONFINITE | keys::TOOL_DROPPED => crate::panels::workshop_modules::module_note_text(lang, n),
         _ => crate::panels::workshop_pair::pair_note_text(lang, n),
     }
 }
@@ -593,6 +595,7 @@ impl AutoShadeApp {
             }
             Step::Each { .. } => self.ws_each_start(step),
             Step::Look {} => refused(tr(lang, "a look runs only inside an each")),
+            Step::MakeTool { .. } | Step::Tool { .. } | Step::DropTool { .. } => self.ws_module_start(step),
         }
     }
 

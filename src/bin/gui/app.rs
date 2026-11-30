@@ -2461,6 +2461,7 @@ impl eframe::App for AutoShadeApp {
                 accent: self.accent,
                 mode: self.mode,
                 update_check: self.update.prefs.clone(),
+                workshop_modules: self.workshop.view.modules.on,
             },
         );
     }

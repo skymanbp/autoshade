@@ -150,7 +150,7 @@ impl AutoShadeApp {
             None
         };
         let skin: Vec<PathBuf> = targets.iter().filter(|t| self.skin_held_for(&t.path)).map(|t| t.path.clone()).collect();
-        let (look, steps, over) = (self.recipe.clone(), steps.clone(), *over);
+        let (look, steps, over, modules) = (self.recipe.clone(), steps.clone(), *over, self.workshop.view.modules.on);
         let (maker, cfg, tx) = (self.ws_each_maker(), self.worker_config(), self.tx.clone());
         self.busy = true;
         self.status = step_words(lang, step);
@@ -161,7 +161,7 @@ impl AutoShadeApp {
         self.spawn_worker(
             move || {
                 let cfg = cfg();
-                let job = EachJob { over, targets, left_out, steps: &steps, look: &look, skin_held: &skin, export_dir };
+                let job = EachJob { over, targets, left_out, steps: &steps, look: &look, skin_held: &skin, export_dir, modules };
                 let mut progress = |done: usize, total: usize| {
                     let _ = tx.send(Msg::BatchProgress { done, total });
                 };

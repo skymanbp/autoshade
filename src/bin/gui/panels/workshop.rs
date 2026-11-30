@@ -104,6 +104,8 @@ pub(crate) struct WorkshopView {
     /// (`workshop_pair::slots`): a photo keeps it while the others come and
     /// go.
     pub(crate) letters: Vec<(PathBuf, usize)>,
+    /// The custom modules' fold (`workshop_modules.rs`).
+    pub(crate) modules: crate::panels::workshop_modules::ModulesView,
 }
 
 impl WorkshopView {
@@ -150,6 +152,8 @@ pub(crate) enum Intent {
     /// Start the conversation over: its lines, what the planner remembers,
     /// and the spend count. The photo and its cards stay as they are.
     NewConversation,
+    /// The custom modules' fold asks (`workshop_modules.rs`).
+    Module(crate::panels::workshop_modules::ModuleIntent),
 }
 
 /// The Workshop's state on the app: the view, the input box's text, and the
@@ -562,6 +566,7 @@ pub(crate) fn bench_panel(ui: &mut egui::Ui, lang: Lang, c: &ThemeColors, st: &m
     if action_row(ui, true, tr(lang, "+ Add photo…")).clicked() {
         st.intents.push(Intent::AddPhoto);
     }
+    crate::panels::workshop_modules::modules_fold(ui, lang, &mut st.view.modules, &mut st.intents);
 }
 
 impl AutoShadeApp {
@@ -632,6 +637,7 @@ impl AutoShadeApp {
             Intent::Refine => self.ws_refine(),
             Intent::Stop => self.workshop_stop(),
             Intent::NewConversation => self.ws_new_conversation(),
+            Intent::Module(m) => self.ws_module_intent(m),
             Intent::AddPhoto => {
                 if !self.busy
                     && let Some(path) = open_photo_dialog(self.mode)

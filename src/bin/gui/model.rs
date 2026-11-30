@@ -312,6 +312,9 @@ pub(crate) struct Prefs {
     /// The update check's switch, last automatic check, skipped and last
     /// found version (`update_check.rs`); an older file loads its defaults.
     pub(crate) update_check: crate::update_check::UpdatePrefs,
+    /// The Workshop's custom-modules switch (`workshop_modules.rs`), off by
+    /// default; an older file loads it off.
+    pub(crate) workshop_modules: bool,
 }
 
 impl Default for Prefs {
@@ -372,6 +375,7 @@ impl Default for Prefs {
             accent: AccentPref::Gold,
             mode: Mode::Landscape,
             update_check: crate::update_check::UpdatePrefs::default(),
+            workshop_modules: false,
         }
     }
 }

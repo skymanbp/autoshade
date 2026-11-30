@@ -542,6 +542,22 @@ impl AutoShadeApp {
         }
     }
 
+    /// A step the window itself asks for (the modules fold's Run,
+    /// `workshop_modules.rs`): a turn of its own with no planner, the step
+    /// standing on the plan card as a planner's would — the same
+    /// confirmation, worker and Stop. Not while a turn runs or with no photo.
+    pub(crate) fn ws_run_step(&mut self, step: Step) {
+        if self.workshop_run.turn.is_some() || self.src_path.is_none() {
+            return;
+        }
+        self.ws_begin(false);
+        if let Some(turn) = self.workshop_run.turn.as_mut() {
+            turn.no_replan = true;
+            turn.queue = vec![step].into();
+        }
+        self.ws_advance();
+    }
+
     /// The plan card's answer: run the held steps, or drop them.
     pub(crate) fn ws_answer_plan(&mut self, yes: bool) {
         let lang = self.lang;

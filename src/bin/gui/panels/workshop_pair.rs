@@ -183,6 +183,8 @@ pub(crate) struct PlanJob {
     /// What a stack's pre-flight reads: the canvas card's pixels and base.
     a: Option<PathBuf>,
     part: autoshade::render::BasePart,
+    /// The saved modules for the planner while the switch is on.
+    modules: Option<Vec<String>>,
 }
 
 impl PlanJob {
@@ -223,6 +225,7 @@ impl PlanJob {
                 region: job.region,
                 undo: job.undo,
                 redo: job.redo,
+                modules: job.modules.as_deref(),
             };
             let reply = ws::plan_with(&cfg, &view, &job.transcript, cause, &pictures, cancel);
             let mut refused = Vec::new();
@@ -280,6 +283,7 @@ impl AutoShadeApp {
             maker: self.ws_pair_maker(),
             a: self.active_source_path(),
             part: autoshade::render::BasePart::of(&self.recipe),
+            modules: self.ws_planner_modules(),
         }
     }
 
@@ -440,6 +444,11 @@ impl AutoShadeApp {
                 Ok(Got::Composited { out, .. }) => {
                     let _ = std::fs::remove_file(out);
                 }
+                Ok(Got::Module(m)) => {
+                    if let Some((out, _)) = &m.master {
+                        let _ = std::fs::remove_file(out);
+                    }
+                }
                 // A stopped `each`: the photos it finished keep their new
                 // develop, and the program says how many.
                 Ok(Got::Each(r)) => {
@@ -460,6 +469,7 @@ impl AutoShadeApp {
                 self.batch_progress = None;
                 r.outcome()
             }
+            Ok(Got::Module(m)) => self.ws_module_landed(ctx, *m),
             Ok(Got::Measured { align, check, map }) => {
                 let fits = |l: Lang| fits_words(l, &align);
                 let args = vec![("other", done.who.clone()), ("regions", fits(Lang::En)), ("ev", format!("{:.1}", check.ev)), ("shown", fits(lang))];
@@ -608,6 +618,8 @@ pub(crate) enum Got {
     Composited { out: PathBuf, img: image::DynamicImage, report: Box<CompositeReport> },
     /// An `each` (`workshop_each.rs`): what it came to.
     Each(Box<autoshade::workshop::run::each::EachReport>),
+    /// A module made or run (`workshop_modules.rs`).
+    Module(Box<crate::panels::workshop_modules::ModuleGot>),
 }
 
 /// A two-photo worker's message: the step, the other photo's letter, the
@@ -628,6 +640,19 @@ impl PairDone {
     /// A worker that panicked.
     pub(crate) fn failed(step: Step, e: anyhow::Error) -> Self {
         PairDone { step, who: String::new(), canvas: String::new(), got: Err(e) }
+    }
+
+    /// A module step's landing.
+    pub(crate) fn module(step: Step, got: anyhow::Result<crate::panels::workshop_modules::ModuleGot>) -> Self {
+        PairDone { step, who: String::new(), canvas: String::new(), got: got.map(|g| Got::Module(Box::new(g))) }
+    }
+}
+
+impl PairState {
+    /// The id of the next picture the chat shows.
+    pub(crate) fn next_picture(&mut self) -> u64 {
+        self.pictures_made += 1;
+        self.pictures_made
     }
 }
 

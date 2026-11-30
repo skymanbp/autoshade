@@ -38,3 +38,4 @@
     include!("tests/workshop_pair.rs");
     include!("tests/workshop_pair_multi.rs");
     include!("tests/workshop_each.rs");
+    include!("tests/workshop_modules.rs");

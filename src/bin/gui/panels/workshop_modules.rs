@@ -1,0 +1,366 @@
+//! The Workshop's CUSTOM MODULES in the window (`autoshade::custom`): the
+//! fold under the bench — the switch "Custom modules (experimental)", one row
+//! per saved module (its title, its description on hover, ✕ to delete it),
+//! and the open row's parameters as sliders, its area, its script read-only
+//! and Run — and the three steps' starters and landings.
+//!
+//! Run puts a `tool` step on the plan card exactly as a planner's `tool`
+//! stands: the same confirmation, worker and Stop. `make_tool` and `tool` run
+//! on a worker through the library's functions (`custom::make`,
+//! `custom::run_files`) under the memory permit, refused first when the
+//! machine's free memory is below the estimate (the permit would wait for
+//! memory that never comes); a `tool` lands as a ▦ card "<title> n", as a
+//! composite does. Off, the three steps are refused with one line that says
+//! where the switch is, and the planner is told nothing of modules.
+
+use crate::panels::workshop::{Intent, Line};
+use crate::panels::workshop_pair::PairDone;
+use crate::panels::workshop_picture::ChatPicture;
+use crate::panels::workshop_steps::{Await, Started};
+use crate::*;
+use autoshade::custom::{self, Listed, Module, RunJob};
+use autoshade::rationale::Note;
+use autoshade::workshop::run::tools;
+use autoshade::workshop::{keys, Area, Outcome, Step, ToolValue};
+
+/// The areas a module run may take, in the order the fold offers them.
+const AREAS: [Area; 5] = [Area::All, Area::Sky, Area::Ground, Area::Subject, Area::Box];
+
+/// One row of the fold: a module, or a file that cannot be used and why.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Row {
+    Ok(Module),
+    Refused { name: String, why: String },
+}
+
+/// What the fold shows: the switch (a preference), the modules as last read
+/// from the store, the open row with its slider values, and its area (an
+/// index of [`AREAS`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ModulesView {
+    pub(crate) on: bool,
+    pub(crate) rows: Vec<Row>,
+    /// The rows were read since the last change.
+    pub(crate) read: bool,
+    pub(crate) open: Option<String>,
+    pub(crate) values: Vec<f64>,
+    pub(crate) area: usize,
+}
+
+/// What the fold asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum ModuleIntent {
+    /// ✕ on a row: delete that module.
+    Drop(String),
+    /// Run on the open row: a `tool` step on the plan card.
+    Run { name: String, values: Vec<(String, f64)>, area: Area },
+}
+
+/// The modules of the store as rows.
+fn read_rows() -> Vec<Row> {
+    custom::list()
+        .into_iter()
+        .map(|l| match l {
+            Listed::Ok(m) => Row::Ok(m),
+            Listed::Refused { name, why } => Row::Refused { name, why },
+        })
+        .collect()
+}
+
+fn area_word(lang: Lang, a: Area) -> &'static str {
+    match a {
+        Area::All => tr(lang, "the whole photo"),
+        Area::Sky => tr(lang, "the sky"),
+        Area::Ground => tr(lang, "the ground"),
+        Area::Subject => tr(lang, "the main subject"),
+        Area::Box => tr(lang, "the box"),
+    }
+}
+
+/// The fold, under the bench.
+pub(crate) fn modules_fold(ui: &mut egui::Ui, lang: Lang, m: &mut ModulesView, intents: &mut Vec<Intent>) {
+    ui.add_space(SPACE_MD);
+    card_fold(ui, egui::CollapsingHeader::new(tr(lang, "Custom modules (experimental)")).id_salt("ws-modules").open(fold_open_in_tests()), |ui| {
+        ui.checkbox(&mut m.on, tr(lang, "Let the Workshop write and run its own tools"))
+            .on_hover_text(tr(lang, "Photo-editing tools the Workshop writes when you ask; they run inside the app, read and write nothing else, and make no paid call when used"));
+        if !m.on {
+            return;
+        }
+        if !m.read {
+            m.rows = read_rows();
+            m.read = true;
+        }
+        if m.rows.is_empty() {
+            ui.label(egui::RichText::new(tr(lang, "No modules yet — ask the Workshop to make one.")).weak());
+        }
+        let rows = m.rows.clone();
+        for row in &rows {
+            ui.horizontal(|ui| match row {
+                Row::Ok(module) => {
+                    let open = m.open.as_deref() == Some(module.name.as_str());
+                    let label = ui.selectable_label(open, &module.title).on_hover_text(&module.description);
+                    if label.clicked() {
+                        m.open = if open { None } else { Some(module.name.clone()) };
+                        m.values = module.params.iter().map(|p| p.default).collect();
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if glyph(ui, true, "✕").on_hover_text(tr(lang, "Delete this module — it cannot be brought back; the cards it made stay")).clicked() {
+                            intents.push(Intent::Module(ModuleIntent::Drop(module.name.clone())));
+                        }
+                    });
+                }
+                Row::Refused { name, why } => {
+                    ui.label(egui::RichText::new(name).weak()).on_hover_text(trf(lang, "This module cannot be used: {why}", &[("why", why)]));
+                }
+            });
+            let Row::Ok(module) = row else { continue };
+            if m.open.as_deref() != Some(module.name.as_str()) {
+                continue;
+            }
+            ui.indent(("ws-module-open", &module.name), |ui| {
+                for (p, v) in module.params.iter().zip(m.values.iter_mut()) {
+                    ui.add(egui::Slider::new(v, p.lo..=p.hi).text(&p.title));
+                }
+                egui::ComboBox::from_id_salt(("ws-module-area", &module.name))
+                    .selected_text(area_word(lang, AREAS[m.area.min(AREAS.len() - 1)]))
+                    .show_ui(ui, |ui| {
+                        for (i, a) in AREAS.iter().enumerate() {
+                            ui.selectable_value(&mut m.area, i, area_word(lang, *a));
+                        }
+                    });
+                let mut script = module.script.as_str();
+                ui.add(egui::TextEdit::multiline(&mut script).code_editor().desired_rows(3).interactive(false));
+                if action(ui, true, tr(lang, "Run…")).on_hover_text(tr(lang, "Put this module on the plan card; it runs when you continue")).clicked() {
+                    let values = module.params.iter().zip(&m.values).map(|(p, v)| (p.name.clone(), *v)).collect();
+                    intents.push(Intent::Module(ModuleIntent::Run { name: module.name.clone(), values, area: AREAS[m.area.min(AREAS.len() - 1)] }));
+                }
+            });
+        }
+    });
+}
+
+/// A module step in plain words.
+pub(crate) fn module_step_words(lang: Lang, step: &Step) -> String {
+    match step {
+        Step::MakeTool { title, .. } => trf(lang, "Make the module “{title}” and try it on a small copy", &[("title", title)]),
+        Step::Tool { name, area, .. } => {
+            let title = custom::load(name).map_or_else(|_| name.clone(), |m| m.title);
+            trf(lang, "Run “{title}” on {area}, into a new version card", &[("title", &title), ("area", area_word(lang, *area))])
+        }
+        Step::DropTool { name } => trf(lang, "Delete the module “{name}”", &[("name", name)]),
+        _ => String::new(),
+    }
+}
+
+/// The module notes in the app's language — `note_text`'s arms for them.
+pub(crate) fn module_note_text(lang: Lang, n: &Note) -> String {
+    let a = |k: &str| n.args.iter().find(|(name, _)| *name == k).map_or("", |(_, v)| v.as_str());
+    match n.key {
+        keys::TOOLS_OFF => tr(lang, "Custom modules are switched off: turn them on under Custom modules, below the bench.").into(),
+        keys::TOOL_MADE => trf(
+            lang,
+            "Made the module “{title}”; tried on a small copy of this photo it changed {changed} % of the pixels. The photo itself is unchanged.",
+            &[("title", a("title")), ("changed", a("changed"))],
+        ),
+        keys::TOOL_RAN => trf(lang, "Ran “{title}” into a new card, “{card}” ({changed} % of the pixels changed).", &[("title", a("title")), ("card", a("card")), ("changed", a("changed"))]),
+        keys::TOOL_NONFINITE if autoshade::workshop::one(a("count")) => trf(lang, "{n} pixel came out as no number and kept the photo's own value.", &[("n", a("count"))]),
+        keys::TOOL_NONFINITE => trf(lang, "{n} pixels came out as no number and kept the photo's own value.", &[("n", a("count"))]),
+        keys::TOOL_DROPPED => trf(lang, "Deleted the module “{name}”; the cards it made stay.", &[("name", a("name"))]),
+        _ => autoshade::workshop::english(n),
+    }
+}
+
+/// What a module worker came to: the module, the facts and the program's
+/// lines it measured, the share of pixels changed, and either the try
+/// (`make_tool`: the JPEG for the planner and its pixels for the chat) or the
+/// new master and the picture the canvas shows (`tool`).
+pub(crate) struct ModuleGot {
+    pub(crate) module: Module,
+    pub(crate) facts: serde_json::Value,
+    pub(crate) caveats: Vec<Note>,
+    pub(crate) changed: f32,
+    pub(crate) preview: Option<(Vec<u8>, Arc<egui::ColorImage>)>,
+    pub(crate) master: Option<(PathBuf, image::DynamicImage)>,
+}
+
+fn refused(why: impl Into<String>) -> Started {
+    Started::Now(Outcome::failed(Note::new(keys::REFUSED, vec![("why", why.into())])))
+}
+
+fn jpeg_and_pixels(img: &image::DynamicImage) -> Option<(Vec<u8>, Arc<egui::ColorImage>)> {
+    let mut j = Vec::new();
+    img.to_rgb8().write_to(&mut std::io::Cursor::new(&mut j), image::ImageFormat::Jpeg).ok()?;
+    let rgba = img.to_rgba8();
+    Some((j, Arc::new(egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))))
+}
+
+impl AutoShadeApp {
+    /// The saved modules for the planner, while the switch is on.
+    pub(crate) fn ws_planner_modules(&self) -> Option<Vec<String>> {
+        self.workshop.view.modules.on.then(custom::planner_lines)
+    }
+
+    /// The fold's asks: a delete at once (the ✕ is the user's own click), a
+    /// Run as a `tool` step on the plan card.
+    pub(crate) fn ws_module_intent(&mut self, i: ModuleIntent) {
+        match i {
+            ModuleIntent::Drop(name) => {
+                self.status = match custom::delete(&name) {
+                    Ok(()) => module_note_text(self.lang, &Note::new(keys::TOOL_DROPPED, vec![("name", name.clone())])),
+                    Err(why) => why,
+                };
+                let m = &mut self.workshop.view.modules;
+                m.read = false;
+                if m.open.as_deref() == Some(name.as_str()) {
+                    m.open = None;
+                }
+            }
+            ModuleIntent::Run { name, values, area } => {
+                let values = values.into_iter().map(|(param, value)| ToolValue { param, value }).collect();
+                self.ws_run_step(Step::Tool { name, values, area });
+            }
+        }
+    }
+
+    /// Start `make_tool`, `tool` or `drop_tool`: refused while the switch is
+    /// off; a delete at once; the other two on a worker.
+    pub(crate) fn ws_module_start(&mut self, step: &Step) -> Started {
+        let lang = self.lang;
+        if !self.workshop.view.modules.on {
+            return Started::Now(Outcome::failed(Note::new(keys::TOOLS_OFF, Vec::new())));
+        }
+        if let Step::DropTool { name } = step {
+            self.workshop.view.modules.read = false;
+            return Started::Now(match custom::delete(name) {
+                Ok(()) => Outcome::done(Note::new(keys::TOOL_DROPPED, vec![("name", name.clone())]), serde_json::json!({"module": name})),
+                Err(why) => Outcome::failed(Note::new(keys::FAILED, vec![("why", why)])),
+            });
+        }
+        let Some(a) = self.active_source_path() else { return refused("no photo is open") };
+        let a_source = self.src_path.clone().unwrap_or_else(|| a.clone());
+        let part = autoshade::render::BasePart::of(&self.recipe);
+        let (module, replace, values, area) = match step {
+            Step::MakeTool { replace, .. } => match tools::module_of(step) {
+                Some(m) => (m, *replace, Vec::new(), Area::All),
+                None => return refused("the step is not a module step"),
+            },
+            Step::Tool { name, values, area } => {
+                let m = match custom::load(name) {
+                    Ok(m) => m,
+                    Err(why) => return refused(why),
+                };
+                let v = match m.values(&tools::given(values)) {
+                    Ok(v) => v,
+                    Err(why) => return refused(why),
+                };
+                if *area == Area::Box && self.region.is_none() {
+                    return refused(tr(Lang::En, "there is no box drawn on the canvas"));
+                }
+                // The R27 gate a composite takes: the master lands in the
+                // un-turned frame.
+                if self.refuse_pixel_work_on_a_turned_photo() {
+                    let why = tr(Lang::En, "this photo is turned, and pixel repairs still work on the un-turned frame — turn it back to 0 first");
+                    return Started::Now(Outcome::failed(Note::new(keys::REFUSED, vec![("why", why.into()), ("shown", self.status.clone())])));
+                }
+                (m, false, v, *area)
+            }
+            _ => return refused("the step is not a module step"),
+        };
+        let checked = match module.check() {
+            Ok(c) => c,
+            Err(why) => return refused(why),
+        };
+        let making = matches!(step, Step::MakeTool { .. });
+        let px = if making { u64::from(custom::TRY_EDGE).pow(2) } else { autoshade::pair::load::full_pixels(&a).unwrap_or(0) };
+        if let Some(why) = custom::memory_refusal(&module, &checked, px) {
+            return Started::Now(Outcome::failed(Note::new(keys::FAILED, vec![("why", why)])));
+        }
+        let out = if making {
+            None
+        } else {
+            match unique_out(&a, autoshade::store::STACK_MASTER_TAG) {
+                Some(o) => Some(o),
+                None => return refused(tr(lang, "over 999 retouch masters for this photo — clean up the masters folder first")),
+            }
+        };
+        let (region, edge, estimate) = (self.ws_master_box(), self.canvas_edge(), custom::estimate_mb(&checked, px));
+        let cfg = self.worker_config();
+        self.busy = true;
+        self.status = module_step_words(lang, step);
+        let (epoch, flag) = self.arm_cancel();
+        let scope = self.model_scope(Some(&flag));
+        let (done_step, panic_step, out_panic) = (step.clone(), step.clone(), out.clone());
+        self.spawn_worker(
+            move || {
+                let _mem = crate::budget::heavy_permit(estimate);
+                let cfg = cfg();
+                let got = scope.run(|| -> anyhow::Result<ModuleGot> {
+                    let sink = autoshade::diag::stderr();
+                    match &out {
+                        None => {
+                            let ran = custom::make(&cfg, sink, &module, replace, &a, &a_source, &part)?;
+                            let preview = jpeg_and_pixels(&ran.picture);
+                            Ok(ModuleGot { facts: tools::facts(&module, &ran), caveats: tools::caveats(&ran), changed: ran.changed, preview, master: None, module })
+                        }
+                        Some(out) => {
+                            let mut ran = custom::run_files(&cfg, sink, &module, &checked, &values, &RunJob { a: &a, a_source: &a_source, part: &part, area, region, cap: None })?;
+                            let (facts, caveats) = (tools::facts(&module, &ran), tools::caveats(&ran));
+                            let picture = std::mem::replace(&mut ran.picture, image::DynamicImage::new_rgb8(0, 0));
+                            if let Err(e) = autoshade::pipeline::save_master(out, picture, ran.baked.as_ref()) {
+                                let _ = std::fs::remove_file(out);
+                                return Err(e);
+                            }
+                            let img = autoshade::render::thumbnail(&autoshade::decode::load_image(out)?, edge, edge);
+                            Ok(ModuleGot { facts, caveats, changed: ran.changed, preview: None, master: Some((out.clone(), img)), module })
+                        }
+                    }
+                });
+                if got.is_err()
+                    && let Some(o) = &out
+                {
+                    release_empty_claim(o);
+                }
+                Msg::WorkshopPair(epoch, Box::new(PairDone::module(done_step, got)))
+            },
+            move |e| {
+                if let Some(o) = &out_panic {
+                    release_empty_claim(o);
+                }
+                Msg::WorkshopPair(epoch, Box::new(PairDone::failed(panic_step, e)))
+            },
+        );
+        Started::Awaiting(Await::Pair(epoch))
+    }
+
+    /// A module worker landed: a try shown in the chat, or the new master as a
+    /// ▦ card "<title> n" carrying the live develop, the canvas switched to it.
+    pub(crate) fn ws_module_landed(&mut self, ctx: &egui::Context, got: ModuleGot) -> Outcome {
+        let lang = self.lang;
+        self.workshop.view.modules.read = false;
+        let ModuleGot { module, facts, caveats, changed, preview, master } = got;
+        match master {
+            None => {
+                let note = Note::new(keys::TOOL_MADE, vec![("title", module.title.clone()), ("name", module.name.clone()), ("changed", format!("{:.1}", changed * 100.0))]);
+                let mut o = Outcome::done(note, facts).with_caveats(caveats);
+                if let Some((jpeg, image)) = preview {
+                    let id = self.workshop_run.pair.next_picture();
+                    let caption = trf(lang, "“{title}” tried on a small copy of this photo", &[("title", &module.title)]);
+                    self.workshop.view.lines.push(Line::Picture(ChatPicture { id, image, caption }));
+                    o.preview = Some(jpeg);
+                }
+                o
+            }
+            Some((out, img)) => {
+                let taken = self.variants.iter().filter(|v| v.name.as_deref().is_some_and(|n| n.starts_with(&module.title))).count();
+                let name = format!("{} {}", module.title, taken + 1);
+                self.push_variant(
+                    Variant { kind: VariantKind::Stacked, id: new_variant_id(), name: Some(name.clone()), recipe: self.recipe.clone(), base: Some(Arc::new(img)), origin: Some(out), thumb: None },
+                    ctx,
+                );
+                let mut facts = facts;
+                facts["card"] = serde_json::json!(name);
+                Outcome::done(tools::ran_note_of(&module, &name, changed), facts).with_card(name).with_caveats(caveats)
+            }
+        }
+    }
+}
