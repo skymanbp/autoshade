@@ -33,8 +33,8 @@ pub(super) fn enc(z: [f32; 3]) -> [f32; 3] {
 pub(super) const REC709: [f32; 3] = [0.2126, 0.7152, 0.0722];
 
 /// Linear Rec. 709 luminance of a linear pixel (the shared types' EV and the
-/// grain report's luma).
-pub(super) fn luma(z: [f32; 3]) -> f32 {
+/// grain report's luma; the formula language's `luma`).
+pub(crate) fn luma(z: [f32; 3]) -> f32 {
     REC709[0] * z[0] + REC709[1] * z[1] + REC709[2] * z[2]
 }
 

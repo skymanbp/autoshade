@@ -54,6 +54,8 @@ mod fill;
 mod grain;
 mod light;
 mod pixel;
+/// The formula language's `luma` (`formula/eval.rs`).
+pub(crate) use pixel::luma as rec709_luma;
 mod replace;
 mod silhouette;
 pub use composite::{composite, composite_peak_mb};
