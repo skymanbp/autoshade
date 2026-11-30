@@ -1,0 +1,365 @@
+//! The Workshop's CUSTOM MODULES: photo-editing tools the photographer asks
+//! the Workshop to write, kept as named files in the store
+//! (`<store>/modules/<name>.json`). A module is a title and a description in
+//! the photographer's (the model's) words, up to [`PARAMS_MAX`] numeric
+//! parameters, and a script in the formula language ([`crate::formula`]).
+//! Every file is checked again whenever it is read: nothing on disk is
+//! trusted. Running one reads the card's master pixels as a composite reads
+//! A, runs the script, and writes a new master; it reads and writes nothing
+//! else, and makes no network call.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+
+use crate::formula::{self, Checked, ParamSpec};
+
+/// The file format this build writes and reads.
+pub const FORMAT: u32 = 1;
+
+/// The most parameters a module has.
+pub const PARAMS_MAX: usize = 6;
+
+/// The longest title, characters, and description, bytes.
+pub const TITLE_MAX_CHARS: usize = 64;
+pub const DESCRIPTION_MAX_BYTES: usize = 300;
+
+/// The longest parameter name.
+pub const PARAM_NAME_MAX: usize = 24;
+
+/// The long edge a new module is tried at before it is kept, px: the
+/// advisor's preview edge, the size the planner sees the photograph at.
+pub const TRY_EDGE: u32 = crate::pipeline::ADVISOR_PREVIEW_EDGE;
+
+/// One numeric parameter.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Param {
+    pub name: String,
+    pub title: String,
+    pub lo: f64,
+    pub hi: f64,
+    pub default: f64,
+}
+
+/// A saved module.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Module {
+    pub format: u32,
+    pub name: String,
+    pub title: String,
+    pub description: String,
+    pub params: Vec<Param>,
+    pub script: String,
+    /// When it was made, seconds since 1970 (UTC).
+    pub made: u64,
+}
+
+/// The folder the modules live in.
+pub fn dir() -> PathBuf {
+    crate::store::store_root().join("modules")
+}
+
+/// The file of the module `name`.
+pub fn path(name: &str) -> PathBuf {
+    dir().join(format!("{name}.json"))
+}
+
+/// A module name: a short lowercase word ([`crate::library::valid_name`]),
+/// not empty.
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty() && crate::library::valid_name(name)
+}
+
+/// A parameter name: a lowercase letter, then lowercase letters, digits or
+/// underscores, at most [`PARAM_NAME_MAX`].
+pub fn valid_param_name(name: &str) -> bool {
+    let mut c = name.chars();
+    name.len() <= PARAM_NAME_MAX
+        && c.next().is_some_and(|f| f.is_ascii_lowercase())
+        && c.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+}
+
+/// Now, seconds since 1970.
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// The calendar day (UTC) of `secs` since 1970, as YYYY-MM-DD (the civil
+/// date from a day count, H. Hinnant's algorithm).
+pub fn day(secs: u64) -> String {
+    let z = (secs / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+impl Module {
+    /// Why the module's fields cannot stand, or `None`.
+    pub fn refusal(&self) -> Option<String> {
+        if self.format != FORMAT {
+            return Some(format!("the module file is format {}, and this build reads format {FORMAT}", self.format));
+        }
+        if !valid_name(&self.name) {
+            return Some("a module's name is a short lowercase word (letters, digits and dashes, at most 32)".into());
+        }
+        if self.title.trim().is_empty() || self.title.chars().count() > TITLE_MAX_CHARS {
+            return Some(format!("a module's title is 1 to {TITLE_MAX_CHARS} characters"));
+        }
+        if self.description.len() > DESCRIPTION_MAX_BYTES {
+            return Some(format!("a module's description is at most {DESCRIPTION_MAX_BYTES} bytes"));
+        }
+        if self.params.len() > PARAMS_MAX {
+            return Some(format!("a module has at most {PARAMS_MAX} parameters"));
+        }
+        for (i, p) in self.params.iter().enumerate() {
+            if !valid_param_name(&p.name) {
+                return Some(format!("the parameter name \"{}\" is not a lowercase letter then letters, digits or underscores (at most {PARAM_NAME_MAX})", p.name.chars().take(32).collect::<String>()));
+            }
+            if self.params[..i].iter().any(|q| q.name == p.name) {
+                return Some(format!("the parameter \"{}\" is named twice", p.name));
+            }
+            if p.title.trim().is_empty() || p.title.chars().count() > TITLE_MAX_CHARS {
+                return Some(format!("the parameter \"{}\" needs a title of 1 to {TITLE_MAX_CHARS} characters", p.name));
+            }
+            let ordered = p.lo.is_finite() && p.hi.is_finite() && p.lo < p.hi;
+            if !ordered || !(p.lo..=p.hi).contains(&p.default) {
+                return Some(format!("the parameter \"{}\" needs lo < hi with its default between them", p.name));
+            }
+        }
+        None
+    }
+
+    fn specs(&self) -> Vec<ParamSpec<'_>> {
+        self.params.iter().map(|p| ParamSpec { name: &p.name, lo: p.lo, hi: p.hi, default: p.default }).collect()
+    }
+
+    /// The module's fields, then its script, checked.
+    pub fn check(&self) -> Result<Checked, String> {
+        if let Some(why) = self.refusal() {
+            return Err(why);
+        }
+        formula::check(&self.script, &self.specs()).map_err(|r| r.to_string())
+    }
+
+    /// The values a run uses, in the parameters' order: those given, the
+    /// defaults for the rest. Refused: a parameter it does not have, a value
+    /// outside its range.
+    pub fn values(&self, given: &[(String, f64)]) -> Result<Vec<f64>, String> {
+        if let Some((k, _)) = given.iter().find(|(k, _)| !self.params.iter().any(|p| p.name == *k)) {
+            return Err(format!("the module \"{}\" has no parameter \"{}\"", self.name, k.chars().take(32).collect::<String>()));
+        }
+        self.params
+            .iter()
+            .map(|p| match given.iter().rev().find(|(k, _)| *k == p.name) {
+                Some((_, v)) if v.is_finite() && (p.lo..=p.hi).contains(v) => Ok(*v),
+                Some((_, v)) => Err(format!("{} = {v} is outside {}..{}", p.name, p.lo, p.hi)),
+                None => Ok(p.default),
+            })
+            .collect()
+    }
+
+    /// The module as the planner reads it: its name, its description quoted
+    /// (the photographer's words, untrusted), and its parameters.
+    pub fn planner_line(&self) -> String {
+        let params = self.params.iter().map(|p| format!("{} {}..{} (default {})", p.name, p.lo, p.hi, p.default)).collect::<Vec<_>>().join(", ");
+        let params = if params.is_empty() { "no parameters".to_string() } else { format!("parameters {params}") };
+        format!("{} — \"{}\"; {params}", self.name, self.description.replace('"', "'"))
+    }
+}
+
+/// One file of the modules folder: the module, or why it cannot be used.
+#[derive(Debug, Clone)]
+pub enum Listed {
+    Ok(Module),
+    Refused { name: String, why: String },
+}
+
+/// The module in `file`, checked.
+fn read(file: &Path) -> Result<Module, String> {
+    let text = crate::store::read_text_capped(file, crate::store::MAX_STORE_JSON).map_err(|e| format!("the module file cannot be read ({e})"))?;
+    let m: Module = serde_json::from_str(&text).map_err(|e| format!("the module file is not a module ({e})"))?;
+    m.check()?;
+    Ok(m)
+}
+
+/// Every module of the folder, by name; a file that cannot be used is listed
+/// as refused, with why, and hides no other.
+pub fn list() -> Vec<Listed> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir())
+        .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect())
+        .unwrap_or_default();
+    files.sort();
+    files
+        .into_iter()
+        .map(|f| {
+            let stem = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            match read(&f) {
+                Ok(m) if m.name == stem => Listed::Ok(m),
+                Ok(m) => Listed::Refused { why: format!("the file names the module \"{}\"", m.name), name: stem },
+                Err(why) => Listed::Refused { name: stem, why },
+            }
+        })
+        .collect()
+}
+
+/// The usable modules, as the planner reads them.
+pub fn planner_lines() -> Vec<String> {
+    list().into_iter().filter_map(|l| if let Listed::Ok(m) = l { Some(m.planner_line()) } else { None }).collect()
+}
+
+/// The module `name`, checked.
+pub fn load(name: &str) -> Result<Module, String> {
+    if !valid_name(name) {
+        return Err(format!("\"{}\" is not a module name", name.chars().take(32).collect::<String>()));
+    }
+    let file = path(name);
+    if !file.is_file() {
+        return Err(format!("there is no module named \"{name}\""));
+    }
+    read(&file)
+}
+
+fn exists(name: &str) -> String {
+    format!("a module named \"{name}\" exists already: ask to replace it, or give another name")
+}
+
+/// Save `m` (checked first). A module of the same name is replaced only when
+/// `replace` is asked.
+pub fn save(m: &Module, replace: bool) -> Result<PathBuf, String> {
+    m.check()?;
+    let file = path(&m.name);
+    if file.exists() && !replace {
+        return Err(exists(&m.name));
+    }
+    std::fs::create_dir_all(dir()).map_err(|e| format!("the modules folder cannot be made ({e})"))?;
+    let text = serde_json::to_vec_pretty(m).map_err(|e| e.to_string())?;
+    crate::store::durable_write(&file, &text).map_err(|e| format!("the module cannot be written ({e})"))?;
+    Ok(file)
+}
+
+/// Delete the module `name` (the cards it made stay).
+pub fn delete(name: &str) -> Result<(), String> {
+    if !valid_name(name) || !path(name).is_file() {
+        return Err(format!("there is no module named \"{}\"", name.chars().take(32).collect::<String>()));
+    }
+    std::fs::remove_file(path(name)).map_err(|e| format!("the module cannot be deleted ({e})"))
+}
+
+/// The memory a run of `c` on a frame of `px` pixels is budgeted, MB: the
+/// planes alive at once, the frame read in and the result (3 each) and the
+/// area (1), 4 bytes a pixel each, and the loader's allowance for reading the
+/// master ([`crate::jobs::PER_PHOTO_PEAK_COMMIT_MB`]).
+pub fn estimate_mb(c: &Checked, px: u64) -> u64 {
+    ((c.peak_planes as u64 + 7) * 4 * px).div_ceil(1 << 20) + crate::jobs::PER_PHOTO_PEAK_COMMIT_MB
+}
+
+/// Why a run of `m` (checked as `c`) on `px` pixels is refused for memory:
+/// the machine's free memory under [`estimate_mb`], the plane count in the
+/// reason; `None` when it holds it, or when the machine does not say. The
+/// window asks before it takes its memory permit, which would otherwise wait
+/// for memory that never comes.
+pub fn memory_refusal(m: &Module, c: &Checked, px: u64) -> Option<String> {
+    let estimate = estimate_mb(c, px);
+    crate::jobs::free_memory_mb()
+        .filter(|f| px > 0 && *f < estimate)
+        .map(|free| format!("the module \"{}\" holds {} planes at once, about {estimate} MB at this size, and only {free} MB is free", m.name, c.peak_planes))
+}
+
+/// What a module run is asked: the card's pixels (`a`), the photo they were
+/// made from (`a_source`, for the lens and the full size), the base part, the
+/// area and the user's box on the master frame, and the long edge it is read
+/// at (`None`: full size).
+pub struct RunJob<'p> {
+    pub a: &'p Path,
+    pub a_source: &'p Path,
+    pub part: &'p crate::render::BasePart,
+    pub area: crate::pair::Area,
+    pub region: Option<crate::pair::Rect>,
+    pub cap: Option<u32>,
+}
+
+/// What a module run made.
+pub struct Ran {
+    pub picture: image::DynamicImage,
+    pub baked: Option<crate::render::BakedGeometry>,
+    /// The share of pixels changed, 0..1.
+    pub changed: f32,
+    /// The mean change per channel, encoded values.
+    pub mean_change: [f32; 3],
+    pub nonfinite: usize,
+    pub planes: usize,
+    pub estimate_mb: u64,
+}
+
+/// Run module `m` (checked as `c`) with `values` on the job's pixels:
+/// refused before any pixel is read when the machine's free memory does not
+/// hold the estimate (the plane count in the reason), and with the pair
+/// steps' area refusals.
+pub fn run_files(cfg: &crate::config::Config, sink: &dyn crate::diag::Sink, m: &Module, c: &Checked, values: &[f64], job: &RunJob<'_>) -> Result<Ran> {
+    let px = match job.cap {
+        Some(_) => 0,
+        None => crate::pair::load::full_pixels(job.a).unwrap_or(0),
+    };
+    let estimate = estimate_mb(c, px);
+    if let Some(why) = memory_refusal(m, c, px) {
+        anyhow::bail!(why);
+    }
+    // The pixels are read as a composite reads A; the source names the
+    // photo they came from (the lens, the full size), as `RunJob` says.
+    let frame = crate::pair::load::frame(job.a, job.part, job.cap)?;
+    let seg = crate::pair::regions::production_segmenter(cfg, sink);
+    let area = crate::pair::regions::mask(&frame, (frame.w, frame.h), job.area, job.region, Some(&*seg))?;
+    let done = formula::apply(c, &frame.px, frame.w, frame.h, &area.v, values)?;
+    let n = (frame.w * frame.h).max(1);
+    let changed = frame.px.iter().zip(&done.px).filter(|(a, b)| a != b).count() as f32 / n as f32;
+    let mut sum = [0.0f64; 3];
+    for (a, b) in frame.px.iter().zip(&done.px) {
+        for ((s, x), y) in sum.iter_mut().zip(a).zip(b) {
+            *s += f64::from(y - x);
+        }
+    }
+    let out = crate::pair::Frame { px: done.px, w: frame.w, h: frame.h, baked: frame.baked.clone() };
+    let picture = out.image().ok_or_else(|| anyhow::anyhow!("the result's size does not fit an image"))?;
+    Ok(Ran {
+        picture,
+        baked: frame.baked,
+        changed,
+        mean_change: sum.map(|s| (s / n as f64) as f32),
+        nonfinite: done.nonfinite,
+        planes: c.peak_planes,
+        estimate_mb: estimate,
+    })
+}
+
+/// Make `m` (the `make_tool` step): checked; refused when a module of its
+/// name exists and `replace` is not asked; tried on the pixels `a` at
+/// [`TRY_EDGE`] over the whole frame with its defaults; refused when that
+/// changed no pixel; then saved. Nothing is kept when any of it fails, and
+/// the photo's pixels are only read. The try is what comes back.
+pub fn make(cfg: &crate::config::Config, sink: &dyn crate::diag::Sink, m: &Module, replace: bool, a: &Path, a_source: &Path, part: &crate::render::BasePart) -> Result<Ran> {
+    let c = m.check().map_err(anyhow::Error::msg)?;
+    if !replace && path(&m.name).exists() {
+        anyhow::bail!(exists(&m.name));
+    }
+    let values = m.values(&[]).map_err(anyhow::Error::msg)?;
+    let job = RunJob { a, a_source, part, area: crate::pair::Area::All, region: None, cap: Some(TRY_EDGE) };
+    let ran = run_files(cfg, sink, m, &c, &values, &job)?;
+    if ran.changed == 0.0 {
+        anyhow::bail!("on a small copy of the photo the module \"{}\" changed no pixel, so it was not kept", m.name);
+    }
+    save(m, replace).map_err(anyhow::Error::msg)?;
+    Ok(ran)
+}
+
+#[cfg(test)]
+#[path = "custom/tests.rs"]
+mod tests;

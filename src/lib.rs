@@ -36,6 +36,7 @@ pub mod openai_models;
 pub mod pair;
 pub mod paste;
 pub mod formula;
+pub mod custom;
 pub mod panic_guard;
 pub mod pipeline;
 pub mod rationale;
