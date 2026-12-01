@@ -731,23 +731,23 @@ def camera_model_count(_args: argparse.Namespace) -> Truth:
     return Truth((m.group("models"),), f"src/decode.rs:{line_of(src, m.start())}")
 
 
-def readme_battery_numbers(_args: argparse.Namespace) -> Truth:
-    """All README battery numbers, reordered to match ARCHITECTURE's sentence."""
-    src = text("README.md")
+def tech_battery_numbers(_args: argparse.Namespace) -> Truth:
+    """TECH_STACK's battery numbers in ARCHITECTURE's order (README's left it 2026-12-01)."""
+    src = text("docs/TECH_STACK.md")
     m = re.search(
         r"current battery is \*\*(?P<lib>\d+) library "
-        r"\((?P<passed>\d+) pass \+ (?P<ignored>\d+) `#\[ignore\]`d forensic probes\) / "
+        r"\((?P<passed>\d+) pass \+ (?P<ignored>\d+) `#\[ignore\]`d forensic\s+probes\) / "
         r"(?P<cli>\d+) CLI / (?P<gui>\d+) GUI / "
         + CONTRACT + r" contract\*\* tests",
         src,
     )
     if not m:
-        raise LookupError("README.md: current battery sentence moved; re-anchor the extractor")
+        raise LookupError("docs/TECH_STACK.md: battery sentence moved; re-anchor the extractor")
     value = tuple(
         m.group(name)
         for name in ("lib", "cli", "gui", "contract", "passed", "ignored")
     )
-    return Truth(value, f"README.md:{line_of(src, m.start())} (doc-internal battery source)")
+    return Truth(value, f"docs/TECH_STACK.md:{line_of(src, m.start())} (doc-internal battery source)")
 
 
 def census_counts(_args: argparse.Namespace) -> Truth | Skip:
@@ -923,11 +923,11 @@ CLAIMS: list[Claim | SetClaim] = [
     ),
     Claim(
         ARCH,
-        "battery numbers — ARCHITECTURE vs README",
+        "battery numbers — ARCHITECTURE vs TECH_STACK",
         r"(?P<lib>\d+) library \+ (?P<cli>\d+) CLI \+ (?P<gui>\d+) GUI "
         r"\+ " + CONTRACT + r" contract tests[\s\S]*?"
         r"library result is (?P<passed>\d+) pass \+ (?P<ignored>\d+) `#\[ignore\]`d",
-        readme_battery_numbers,
+        tech_battery_numbers,
     ),
     SetClaim(ARCH, "release-battery lanes", check_release_battery_lanes),
     Claim(
@@ -1026,25 +1026,10 @@ CLAIMS: list[Claim | SetClaim] = [
         r"(?P<cli>\d+) CLI / (?P<gui>\d+) GUI / " + CONTRACT + r" contract",
         battery_test_counts,
     ),
-    Claim(
-        README,
-        "test counts — Release gates list",
-        r"(?P<lib>\d+) library \((?:\d+ pass \+ )?\d+ `#\[ignore\]`d forensic probes\) / "
-        r"(?P<cli>\d+) CLI / (?P<gui>\d+) GUI / " + CONTRACT + r" contract",
-        battery_test_counts,
-    ),
-    # The headline evidence table states the same counts in a SHORTER shape,
-    # with no "(N pass + N ignored)" clause, so neither regex above could ever
-    # match it -- and it silently drifted to 1191/22/151 while every other
-    # mention moved. A claim of its own is the only thing that stops that
-    # happening again.
-    Claim(
-        README,
-        "test counts — headline evidence table",
-        r"Automated test battery \| (?P<lib>\d+) library / (?P<cli>\d+) CLI / "
-        r"(?P<gui>\d+) GUI / " + CONTRACT + r" contract tests",
-        battery_test_counts,
-    ),
+    # README carried the test counts twice (its Tech line and a "Measured
+    # numbers" table) and each had a row here. Both left the README on
+    # 2026-12-01 at the owner's word: the counts stay in ARCHITECTURE and
+    # TECH_STACK, whose rows are above.
     Claim(
         ARCH,
         "camera models — §4 + §5 (all mentions must agree)",

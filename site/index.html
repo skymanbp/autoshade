@@ -54,7 +54,7 @@
       </div>
       <figure class="hero-figure">
         <img src="images/showcase-canyon-reverse-fit.jpg?v=1.19.0" width="2134" height="1000" alt="Desert canyon at dusk: straight conversion, generated target, the recovered recipe rendered on the RAW, and the same recipe on the AI-denoised RAW, with a 1:1 detail row">
-        <figcaption><strong>Ask for the picture, keep the RAW.</strong> One 61 MP frame at dusk: the straight conversion, the picture an image model generated from it, the recipe AutoShade recovered from that picture rendered on the full RAW (sky ΔE <strong>3.8</strong> against the target, whole-frame mean |diff| <strong>0.0248</strong>), and the same recipe after AutoShade's own RAW denoiser cleaned the sensor mosaic (sky ΔE <strong>3.5</strong>, grain in the 1:1 window <strong>3.1 → 0.6</strong> codes). The generated picture is a target, never the delivery. <a href="https://github.com/skymanbp/autoshade/blob/main/docs/SHOWCASE.md">Every number</a>.</figcaption>
+        <figcaption><strong>Ask for the picture, keep the RAW.</strong> One 61 MP frame at dusk: the straight conversion, the picture an image model generated from it, the recipe recovered from that picture rendered on the full RAW, and the same recipe after AI denoise. The generated picture is a target, never the delivery. <a href="https://github.com/skymanbp/autoshade/blob/main/docs/SHOWCASE.md">Every number</a>.</figcaption>
       </figure>
     </section>
 
@@ -70,11 +70,11 @@
         </article>
         <article>
           <h3>AI analysis &amp; auto develop</h3>
-          <p>The other path: in <code>analyze</code> and <code>auto</code> the analysis model (your Claude subscription through the <code>claude</code> CLI, or any OpenAI-compatible API) <em>edits</em> the develop's controls — sliders, colour tools, curves and masks — from the photo's initial develop, with your reference library or a typed direction as the brief and Strength saying how far. Your computer renders the edits, measures each area against the look the model stated and the references' own numbers, and scales each edited control until it gets there, bringing its own tools (a mask for the sky, a colour tint) where the model's controls cannot. A check then asks whether the instruction was carried out far enough and buys up to three revisions, each from the best result so far: at most 8 analysis-model calls, and no reverse fit. <strong>AI adjust</strong> is the same mechanism from the develop you are looking at and your request ("make the sign redder"), keeping every control it does not touch. The recipe is the only channel between the AI and the pixels.</p>
+          <p>The other path: the analysis model <em>edits</em> the develop's own controls — sliders, colour tools, curves and masks. Your computer renders the edits, measures the result and checks it against your words. <strong>AI adjust</strong> does the same from the develop you are looking at. <a href="#pillar-analysis">How it works &rarr;</a></p>
         </article>
         <article>
           <h3>The Workshop</h3>
-          <p>A fourth mode: say what you want done to a photo and the AI does it with the app's own tools, asking first before anything paid, slow or new. With a second photo of the same scene it measures how well the two line up and can put the sky, the ground or the subject of one into the other — or parts of several, one after another — saying plainly what it could not match. It can run the same steps on every other photo of the bench or the folder, asking first, and, switched on, it writes small photo tools of your own, with sliders, that run again without a paid call. <a href="https://github.com/skymanbp/autoshade/blob/main/docs/USER_MANUAL.md#workshop-mode">Workshop mode &rarr;</a></p>
+          <p>A fourth mode: say what you want done and the AI does it with the app's own tools, asking first before anything paid or slow. It can put the sky or the ground of a second photo into this one, and repeat the steps over a folder. <a href="https://github.com/skymanbp/autoshade/blob/main/docs/USER_MANUAL.md#workshop-mode">Workshop mode &rarr;</a></p>
         </article>
         <article>
           <h3>One develop engine</h3>
@@ -336,7 +336,7 @@ autoshade pair composite "photo.ARW" "other.ARW" --area sky</code></pre>
                 <span class="diagram-hint">Click the diagram, then scroll to zoom</span>
               </div>
             </figure>
-            <p>The photo is rendered and measured in its areas: sky, ground, main subject and frame. When the library guides, it searches your finished photos, each a <strong>768-D</strong> SigLIP 2 vector with optional Qwen3-VL-2B look phrases, for up to <strong>3</strong> whose scene clears <strong>0.70</strong> and whose light (daylight, golden hour, dusk, night, overcast) agrees above <strong>0.5</strong>; their measured areas, mixed with the start by the Strength, become each area's goal. The analysis model answers with edits to the controls; this computer renders them and doses each edited control toward the goal, stopping before a step clips more, draws a halo or leaves a seam. A check against the brief sends it back for up to <strong>3</strong> revisions from the best develop so far, at most <strong>8</strong> analysis-model calls, and no reference pixel or setting is copied.</p>
+            <p>The photo is measured in its areas: sky, ground, main subject and frame. Up to <strong>3</strong> of your finished photos that share its scene and light set each area's goal. The analysis model edits the controls; this computer renders them and doses each one toward the goal, stopping before clipping, a halo or a seam. A check allows up to <strong>3</strong> revisions, at most <strong>8</strong> model calls.</p>
           </div>
         </article>
 

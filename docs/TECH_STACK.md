@@ -1576,7 +1576,7 @@ re-checked.
   `src/xmp/read_corrections.rs` — stored centre, linear handle warp, schema
   gates, and Lightroom import/export.
 - `docs/ROADMAP-archive.md` — D1/D2 measurement verdicts; the remaining R2
-  residual is a measured number under the README's *Measured numbers*.
+  residual is a measured number under DEEP_DIVE's *Measured numbers*.
 
 ## XMP and Lightroom interoperability
 

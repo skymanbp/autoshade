@@ -25,7 +25,13 @@ rewritten):
                names a heading of its target (GitHub's slug rule);
 4. tiers    — the `RenderedNotExported` row of ARCHITECTURE's tier table states
                the number of such globals in `RECIPE_CONTROLS` and names each
-               of them and each such local in `LOCAL_CONTROLS`.
+               of them and each such local in `LOCAL_CONTROLS`;
+5. walls    — the two front pages (README.md and site/index.html) carry no
+               wall of text: no prose line of the README, and no paragraph or
+               caption of the site, runs past its limit (WALL_*). A front page
+               says a thing in a sentence or two and links to the manual; the
+               owner has asked for this repeatedly, and a v1.19.0 card had
+               grown to 998 characters beside neighbours of 220.
 
 The manual's CLI synopsis is checked flag for flag against the binary's own
 `--help` by the test `the_manuals_cli_synopsis_matches_every_commands_help`
@@ -245,6 +251,46 @@ def check_tiers(root: Path) -> list[str]:
     return bad
 
 
+# The most visible characters one block of a front page may hold. Set a little
+# above the longest block standing on 2026-12-01 (README 294, a site card 273,
+# a site paragraph 365); a block that needs more belongs in the manual.
+WALL_README_LINE = 320
+WALL_SITE_CARD = 300
+WALL_SITE_PARAGRAPH = 400
+
+
+def visible(markup: str) -> str:
+    t = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", markup)
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", t)).strip()
+
+
+def check_walls(root: Path) -> list[str]:
+    bad = []
+    fence = folded = False
+    for n, line in enumerate(read(root, "README.md").splitlines(), 1):
+        if line.startswith("```"):
+            fence = not fence
+        folded = (folded or "<details>" in line) and "</details>" not in line
+        # a table row, a code line and a folded block are not prose a reader meets as a wall
+        if fence or folded or line.startswith("|"):
+            continue
+        if len(visible(line)) > WALL_README_LINE:
+            bad.append(f"walls: README.md:{n} is {len(visible(line))} characters of prose in one block "
+                       f"(limit {WALL_README_LINE}); say it shorter and link to the manual")
+    html = read(root, "site/index.html")
+    grid = re.search(r'<div class="feature-grid">(.*?)\n      </div>', html, re.S)
+    cards = grid.span(1) if grid else (0, 0)
+    for m in re.finditer(r"<(p|figcaption)\b[^>]*>(.*?)</\1>", html, re.S):
+        limit = WALL_SITE_CARD if cards[0] <= m.start() < cards[1] else WALL_SITE_PARAGRAPH
+        size = len(visible(m.group(2)))
+        if size > limit:
+            bad.append(f"walls: site/index.html:{html.count(chr(10), 0, m.start()) + 1} is {size} characters in one "
+                       f"paragraph (limit {limit}); say it shorter and link to the manual")
+    if not grid:
+        bad.append("walls: site/index.html has no `feature-grid` block; re-anchor the card limit")
+    return bad
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
@@ -258,7 +304,7 @@ def main(argv: list[str] | None = None) -> int:
             d = d.rsplit("/", 1)[0]
             dirs.add(d)
     findings = (check_paths(root, files, dirs) + check_symbols(root, files_list)
-                + check_links(root) + check_tiers(root))
+                + check_links(root) + check_tiers(root) + check_walls(root))
     for f in findings:
         print(f)
     print(f"doc drift: {len(findings)} finding(s) over {len(LIVE_MD) + len(LIVE_HTML) + len(LEDGER)} documents")

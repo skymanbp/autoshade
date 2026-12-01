@@ -3,7 +3,7 @@
 names history (ARCHITECTURE's v1.18.5 status clause, earlier release notes). Asset sizes and hashes stay
 v1.18.5's until the release bytes exist (back-filled after the run by backfill_1180.py with BACKFILL_V=1.19.0).
 The test counts are not moved here: predoc_1190.py moves them BEFORE this script runs, so the anchors below
-read README's battery row as predoc left it and move only the version word beside the counts.
+read TECH_STACK's battery sentence as predoc left it and move only the version word beside the counts.
 The site's `?v=` keys, counted on the workshop-p3 tree at 9aa8686 (2026-11-30): index.html 15, 404.html 1,
 architecture.html 2, site/README.md 2 (asserted below; the Workshop changed site text, not its keys).
 Line endings kept per file; every anchor hits exactly once. Commit by name (never `git add -A`).
@@ -39,13 +39,13 @@ def once(s, old, new):
 
 out = {}
 
-# the counts predoc_1190.py pinned (README's battery row), so the anchors below follow them
-# (the contract word too: v1.18.5 said 2+2; this release's third contract program, tests/pair_cli_json.rs, is
-# counted as predoc_1190.py's CONTRACT_WORD says)
-_row = re.search(r"\| Automated test battery \| (\d+) library / (\d+) CLI / (\d+) GUI / ([0-9+]+) contract tests \|", load("README.md")[0])
-assert _row, "README battery row"
+# the counts predoc_1190.py pinned (TECH_STACK's battery sentence; README carried a copy until 2026-12-01, when the
+# test counts left the README), so the anchors below follow them (the contract word too: v1.18.5 said 2+2; this
+# release's third contract program, tests/pair_cli_json.rs, is counted as predoc_1190.py's CONTRACT_WORD says)
+_row = re.search(r"current battery is \*\*(\d+) library \(\d+ pass \+ \d+ `#\[ignore\]`d forensic\s+probes\) / (\d+) CLI / (\d+) GUI / ([0-9+]+) contract\*\*", load("docs/TECH_STACK.md")[0])
+assert _row, "TECH_STACK battery sentence"
 LIBN, CLIN, GUIN, CONTRACT = _row.groups()
-print(f"README battery row: {LIBN} library / {CLIN} CLI / {GUIN} GUI (predoc_1190.py must have run first)")
+print(f"TECH_STACK battery sentence: {LIBN} library / {CLIN} CLI / {GUIN} GUI (predoc_1190.py must have run first)")
 
 # -- Cargo -------------------------------------------------------------------
 t, c = load("Cargo.toml")

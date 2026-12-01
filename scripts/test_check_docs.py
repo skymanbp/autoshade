@@ -80,7 +80,8 @@ class ContractWord(unittest.TestCase):
         # without a transcript the count rows SKIP and the doc-internal row compares; none may FAIL
         args = argparse.Namespace(gates=None)
         rows = [c for c in check_docs.CLAIMS if isinstance(c, check_docs.Claim) and "contract" in c.pattern]
-        self.assertGreaterEqual(len(rows), 5)
+        # three since 2026-12-01: ARCHITECTURE's two and TECH_STACK's one (README's two left with its test counts)
+        self.assertEqual(len(rows), 3)
         for row in rows:
             status, detail = check_docs.run_claim(row, args)
             self.assertIn(status, ("PASS", "SKIP"), (row.name, detail))

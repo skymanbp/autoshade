@@ -147,12 +147,7 @@ CW = CONTRACT_WORD
 assert len(contract) == 3 and "+".join(str(contract[i]) for i in CONTRACT_ORDER) == CW, (contract, CW)
 
 out = {}
-t, c = load("README.md")
-t = once(t, f"| Automated test battery | {OLD_LIB} library / {OLD_CLI} CLI / {OLD_GUI} GUI / {OLD_CONTRACT} contract tests |",
-         f"| Automated test battery | {LIB} library / {CLI} CLI / {GUI} GUI / {CW} contract tests |")
-t = once(t, f"**{OLD_LIB} library ({OLD_LIB_PASS} pass + {OLD_LIB_IGN} `#[ignore]`d forensic probes) / {OLD_CLI} CLI / {OLD_GUI} GUI / {OLD_CONTRACT} contract** tests.",
-         f"**{LIB} library ({LIB_PASS} pass + {LIB_IGN} `#[ignore]`d forensic probes) / {CLI} CLI / {GUI} GUI / {CW} contract** tests.")
-out["README.md"] = (t, c)
+# README carries no test counts since 2026-12-01 (the owner took them out of the front page): nothing to move there.
 
 t, c = load("docs/ARCHITECTURE.md")
 t = once(t,

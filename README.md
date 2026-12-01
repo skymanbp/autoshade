@@ -39,8 +39,8 @@ An editable, Lightroom-ready recipe instead of AI pixels.
 
 **Two AI paths, kept apart in the app, the command line and this page:**
 
-- **AI generation & reverse-fit** — an image model paints the picture you describe from your own frame (`reimagine`), and the reverse fit recovers that look as an editable recipe on the full RAW (`match`); one five-step strength control, Light to Full + AI review, sets how far the fit may go. The generated pixels are only ever a target.
-- **AI analysis & auto develop** — the analysis model (your Claude subscription through the `claude` CLI, or any OpenAI-compatible API) EDITS the develop's controls — sliders, colour tools, curves and masks — from the photo's initial develop (`analyze`, `auto`), with your reference library or a typed direction as the brief and Strength saying how far; your computer renders the edits, measures each area against the look the model stated (and the references' own numbers) and scales each edited control until they get there — bringing its own tools (a mask for the sky, a colour tint) where the model's controls cannot — then a check asks whether the instruction was carried out far enough and buys up to three revisions, each from the best result so far (one that is no better is thrown away and the next tries another way), so at most 8 analysis-model calls and no reverse fit; **AI adjust** is the same mechanism from the develop you are looking at and your request ("make the sign redder"), keeping every control it does not touch.
+- **AI generation & reverse-fit** — an image model paints the picture you describe from your own frame (`reimagine`); the reverse fit recovers that look as an editable recipe on the full RAW (`match`).
+- **AI analysis & auto develop** — the analysis model edits the develop's own controls (`analyze`, `auto`); your computer renders the edits, measures the result and checks it against your words, in at most 8 analysis-model calls. **AI adjust** does the same from the develop you are looking at.
 
 <br />
 
@@ -132,22 +132,10 @@ Six techniques you will not find in another RAW developer. Each is written up in
 </picture>
 
 - **One engine, three front ends** — desktop app, CLI and loopback web UI share one Rust library and one per-user develop store.
-- **Local first** — eight Python sidecars (masks, two denoisers, correspondence, descriptions, embeddings, depth for the lens blur, faces) run on your machine; pixels leave it only for an AI operation you ask for. The desktop app asks GitHub at most once a day whether a newer version is out — that request carries the program's name and version and nothing of yours, and it can be turned off (Settings → About).
+- **Local first** — eight Python sidecars (masks, denoisers, embeddings, depth, faces) run on your machine; pixels leave it only for an AI operation you ask for.
 - **Non-destructive** — your photo library stays read-only; generated pixels always land on their own labelled card.
 
-<sub>Diagram generated from [autoshade.architecture.json](docs/architecture/autoshade.architecture.json) · [zoom it online](https://autoshade.dev/architecture.html) · full design in [ARCHITECTURE.md](docs/ARCHITECTURE.md)</sub>
-
-## Measured numbers
-
-| What | Measured |
-|---|---|
-| Automated test battery | 2310 library / 36 CLI / 451 GUI / 2+2+1 contract tests |
-| RAW coverage | 24 extensions · 725 camera bodies · nine-camera zoo 9/9 |
-| Reverse-fit, stone viaduct | look error 0.161 → 0.023 at confidence 0.63 |
-| Reverse-fit, desert canyon | look error 0.129 → 0.048 · sky ΔE 3.8 |
-| Faint stars kept through the denoiser | 98.70 % of 17,817 stars on an ISO 2500 frame |
-
-<sub>The full table — 20+ rows with conditions and sources — is in [AutoShade in depth](docs/DEEP_DIVE.md#measured-numbers); [`scripts/check_docs.py`](scripts/check_docs.py) re-derives the pinned claims.</sub>
+<sub>Diagram generated from [autoshade.architecture.json](docs/architecture/autoshade.architecture.json) · [zoom it online](https://autoshade.dev/architecture.html) · full design in [ARCHITECTURE.md](docs/ARCHITECTURE.md) · measurements in [AutoShade in depth](docs/DEEP_DIVE.md#measured-numbers)</sub>
 
 ## Install and quickstart
 
@@ -162,7 +150,16 @@ All on the **[v1.19.0 release page](https://github.com/skymanbp/autoshade/releas
 > [!NOTE]
 > **macOS:** the app is ad-hoc signed, not notarised — on first launch use **System Settings → Privacy & Security → Open Anyway** (once per machine).
 
-**Desktop app** — it starts on a mode page (Landscape, Portraits, Normal, Workshop; see [Choosing a mode](docs/USER_MANUAL.md#choosing-a-mode)); then open a photo (`Ctrl+O`), move a slider, export with `Ctrl+Shift+E`. The original is never touched. **Normal** is a short one-click panel for phone and jpg photos ([Normal mode](docs/USER_MANUAL.md#normal-mode)); in the **Workshop** you say what you want and the AI does it with the app's own tools, asking first before anything paid, slow or new ([Workshop mode](docs/USER_MANUAL.md#workshop-mode)); with a second photo of the same scene it measures how well the two line up and can put the sky, the ground or the subject of one into the other — or parts of several, one after another — saying plainly what it could not match, asked for in words or from the **Two-photo composite** row of its modules list; and it can run the same steps on every other photo of the bench or the folder, asking first ([Two photos in the Workshop](docs/USER_MANUAL.md#two-photos-in-the-workshop)); switched on, it can also write small photo tools of your own, with sliders, and run them again without a paid call ([Workshop mode](docs/USER_MANUAL.md#workshop-mode); the module format and the formula language: [Workshop modules](docs/MODULES.md)).
+**Desktop app** — pick a mode, open a photo (`Ctrl+O`), move a slider, export with `Ctrl+Shift+E`. The original is never touched.
+
+| Mode | For |
+|---|---|
+| **Landscape** | Everything: the full develop, masks and both AI paths |
+| **Portraits** | Everything, plus a panel for people, skin, eyes and the background |
+| **Normal** | A short one-click panel for phone and jpg photos |
+| **Workshop** | Say what you want; the AI does it with the app's own tools, and can combine two photos |
+
+<sub>[Choosing a mode](docs/USER_MANUAL.md#choosing-a-mode) · [Workshop mode](docs/USER_MANUAL.md#workshop-mode) · [Two photos in the Workshop](docs/USER_MANUAL.md#two-photos-in-the-workshop) · [Workshop modules](docs/MODULES.md)</sub>
 
 **CLI**
 
@@ -273,7 +270,6 @@ preview:** 12 of the 24 formats store none. They are `orf`, `srw`, `nrw`, `mef`,
 **Rust** (rustc/cargo 1.94, edition 2024) · rawler · image · qcms · rayon · egui/eframe · tiny_http — **Python** sidecars on PyTorch.
 
 RAW decode, 24 formats, 725 bodies · deterministic f32 develop engine · hand-rolled XMP layer (no XML crate) for byte-exact Lightroom merges.
-The current battery is **2310 library (2287 pass + 23 `#[ignore]`d forensic probes) / 36 CLI / 451 GUI / 2+2+1 contract** tests.
 Per-subsystem notes: [In depth → Implementation](docs/DEEP_DIVE.md#implementation) · equations and provenance: [TECH_STACK.md](docs/TECH_STACK.md).
 
 ## Status and limitations
