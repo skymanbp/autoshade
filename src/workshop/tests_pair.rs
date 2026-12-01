@@ -476,3 +476,30 @@ fn the_whole_frame_is_said_as_such_and_kept_as_all() {
     let areas: Vec<&str> = notes.iter().flat_map(|n| n.args.iter()).filter(|(k, _)| *k == "area").map(|(_, v)| v.as_str()).collect();
     assert!(!areas.is_empty() && areas.iter().all(|v| *v == "all"), "{areas:?}");
 }
+
+/// A composite whose estimate is above the machine's free memory is refused
+/// before anything is read, with both numbers in the program's words, and
+/// the step makes no card; an estimate the free memory holds goes on, and a
+/// machine that will not say is not refused.
+///
+/// MUTATION THIS CATCHES: the memory check in `memory_verdict` dropped or
+/// turned (the composite would start and run out of memory part way).
+#[test]
+fn a_composite_the_free_memory_cannot_hold_is_refused_before_it_starts() {
+    use crate::pair::Refusal;
+    use run::pair::{memory_verdict, Memory};
+    let e = memory_verdict(3601, Some(3600)).expect_err("one MB short");
+    assert_eq!(e, Refusal::NoMemory { need_mb: 3601, free_mb: 3600 });
+    assert_eq!(e.why(), "the composite needs about 3601 MB of memory and 3600 MB is free");
+    assert_eq!(memory_verdict(3600, Some(3600)), Ok(Memory { estimate_mb: 3600, free_mb: Some(3600) }));
+    assert_eq!(memory_verdict(3600, None), Ok(Memory { estimate_mb: 3600, free_mb: None }));
+    // The step: the composite answers the refusal before it reads a pixel,
+    // and the session keeps its one card and says why.
+    let (dir, a, b) = synthetic("memory");
+    let tools = PairTools { composite: Box::new(|_| Err(memory_verdict(3601, Some(3600)).expect_err("short").into())), ..faked(Arc::new(AtomicUsize::new(0))) };
+    let mut s = Session::with(&a, vec![b], EditRecipe::default());
+    let o = s.execute(&stub_cfg("http://127.0.0.1:1"), &tools_with(tools), &Step::Composite { other: "B".into(), area: Area::Ground, light: true, grain: true, dehaze: true, fill: Vec::new() });
+    assert!(!o.ok && o.new_card.is_none() && s.cards.len() == 1, "no card: {}", english(&o.note));
+    assert!(english(&o.note).contains("the composite needs about 3601 MB of memory and 3600 MB is free"), "{}", english(&o.note));
+    let _ = std::fs::remove_dir_all(dir);
+}

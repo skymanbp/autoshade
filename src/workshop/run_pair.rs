@@ -142,8 +142,14 @@ pub fn composite_memory(a: &Path, b: &Path, fills: &[PathBuf]) -> Result<Memory,
     for f in fills {
         fill_px += px(f)?;
     }
-    let estimate_mb = pair::composite_peak_mb(px(a)?, px(b)?, fill_px);
-    let free_mb = crate::jobs::free_memory_mb();
+    memory_verdict(pair::composite_peak_mb(px(a)?, px(b)?, fill_px), crate::jobs::free_memory_mb())
+}
+
+/// The composite's estimate against the machine's free memory, MB: refused
+/// when the free memory does not hold it; a machine that will not say
+/// (`None`) is not refused. The machine's fact comes in as an argument, as
+/// in `jobs::plan_with_peak`, so a test can state it.
+pub(crate) fn memory_verdict(estimate_mb: u64, free_mb: Option<u64>) -> Result<Memory, Refusal> {
     match free_mb {
         Some(free) if free < estimate_mb => Err(Refusal::NoMemory { need_mb: estimate_mb, free_mb: free }),
         _ => Ok(Memory { estimate_mb, free_mb }),

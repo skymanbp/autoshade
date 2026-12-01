@@ -399,3 +399,70 @@ fn pair_align_a_real_pair_by_hand() {
         Err(e) => println!("PAIR-REFUSED {e:?} after {:.1} s", t0.elapsed().as_secs_f32()),
     }
 }
+
+/// The aligner hangs on the skyline: a canvas photo whose sky touching the
+/// top edge covers under 5 % of the frame is refused as `NoSky`, with its
+/// share and the program's sentence, and nothing is aligned; a sky just over
+/// 5 % goes on past that rule.
+///
+/// MUTATION THIS CATCHES: the 5 % floor in `align` lowered or dropped (the
+/// thin sky is not refused).
+#[test]
+fn pair_align_refuses_a_sky_reaching_the_top_edge_over_under_5_percent() {
+    let fx = generate(&Spec::default());
+    let banded = |share: f32| {
+        let mut m = masks(&fx, &[Area::All], None);
+        let rows = (m.h as f32 * share).round() as usize;
+        m.sky = Some(SoftMask { w: m.w, h: m.h, v: (0..m.w * m.h).map(|k| if k / m.w < rows { 1.0 } else { 0.0 }).collect() });
+        m
+    };
+    match align(&fx.pair, &banded(0.045), &params(&[Area::All])).err() {
+        Some(e @ Refusal::NoSky { share }) => {
+            assert!(share > 0.03 && share < 0.05, "the share it measured: {share}");
+            assert!(e.why().starts_with("this photo has no sky reaching its top edge over 5 % of the frame"), "{}", e.why());
+        }
+        other => panic!("a 4.5 % sky is refused as NoSky, got {other:?}"),
+    }
+    let over = align(&fx.pair, &banded(0.055), &params(&[Area::All])).err();
+    assert!(!matches!(over, Some(Refusal::NoSky { .. })), "a 5.5 % sky goes on past the floor: {over:?}");
+}
+
+/// The refinement needs 12 places along the skyline that match: on one
+/// textured picture laid on itself, 11 allowed places refuse with the count
+/// and 12 go on, and the refusal says how many matched and how many it needs.
+///
+/// MUTATION THIS CATCHES: the 12-place floor in `tiles::run` lowered or
+/// dropped (11 places are taken).
+#[test]
+fn pair_align_refuses_under_12_matching_places_and_takes_12() {
+    use super::align::img::Plane;
+    use super::align::model::{Kind, Model};
+    use super::align::tiles::{self, Free, Pyr, Stage};
+    let (w, h) = (128usize, 96usize);
+    let mut seed = 12_345u32;
+    let texture: Vec<f32> = (0..w * h)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / 16_777_216.0
+        })
+        .collect();
+    let a = Plane::new(w, h, texture);
+    let pyr = Pyr::new(&a, &a, &[1]);
+    let stage = Stage { bin: 1, tile: 16, search: 4 };
+    let model = Model::zero(Kind::Planar, (w, h), (w, h));
+    let free = Free { ka: false, kb: false, tie: false };
+    // One allowed pixel at the centre of each of `n` tiles 16 px apart: each
+    // touches that tile's central half only.
+    let places = |n: usize| {
+        let mut allow = vec![false; w * h];
+        for (x0, y0) in (0..3).flat_map(|r| (0..6).map(move |c| (20 + 16 * c, 20 + 16 * r))).take(n) {
+            allow[(y0 + 8) * w + x0 + 8] = true;
+        }
+        allow
+    };
+    let matched = tiles::measure(&pyr, stage, &model, &places(12), w, h).iter().filter(|t| t.peak > 0.6).count();
+    assert_eq!(matched, 12, "the premise: each allowed place matches");
+    assert_eq!(tiles::run(&pyr, &model, &places(11), w, h, &[stage], free).err(), Some(11), "11 places are refused with their count");
+    assert!(tiles::run(&pyr, &model, &places(12), w, h, &[stage], free).is_ok(), "12 places go on");
+    assert_eq!(Refusal::FewTiles { good: 11 }.why(), "only 11 places along the skyline could be matched (at least 12 needed)");
+}
