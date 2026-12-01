@@ -20,8 +20,7 @@
 //! compact form: simple properties become attributes on the top-level
 //! `rdf:Description`, struct fields become attributes on the struct element
 //! (`<rdf:li asr:Name="…" asr:Data="…"/>`), and every `xmlns:` declaration is
-//! hoisted to the root. Unknown `crs:` items are dropped; ours are not. The
-//! fixtures under `AUTOSHADE_LR_PAYLOAD_FIXTURES` are that rewrite, verbatim.
+//! hoisted to the root. Unknown `crs:` items are dropped; ours are not.
 //!
 //! **What this module does with that.** The writer puts the recipe — the
 //! develop exactly as the app holds it, in the display frame, raster paths

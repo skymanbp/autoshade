@@ -34,14 +34,15 @@ pub(super) enum LinearFalloff {
 /// the two plateaus — which is `T(coverage)`, the tone curve composed with the
 /// mask, not the mask. A monotone tone curve cannot turn a straight ramp into
 /// an S with zero slope at both ends, so `Eased` beating `Clamped` survives
-/// that confusion; the SHAPE does not. `scripts/lr_mask_parity.py` inverts the
-/// tone curve first — it recovers Lightroom's own value-in-stops from the
-/// pack's feather-0 masks and the wall's 4:1 brightness range — and the
-/// coverage that comes out is not symmetric.
+/// that confusion; the SHAPE does not. The pack's parity script (removed on
+/// 2026-11-30 with the pack) inverted the tone curve first — it recovered
+/// Lightroom's own value-in-stops from the pack's feather-0 masks and the
+/// wall's 4:1 brightness range — and the coverage that came out is not
+/// symmetric.
 ///
 /// # The number
 ///
-/// `scripts/lr_mask_parity.py` fits an exponent PER GRADIENT (`fit_warp_q`).
+/// The parity script fitted an exponent PER GRADIENT.
 /// The twelve span 1.1210…1.1300, mean 1.1254, sd 0.0041, and the spread is
 /// the orientation split again: 1.1215 on the vertical six, 1.1293 on the
 /// horizontal six. The shipped `1.124` sits inside that range, 0.0014 (a third

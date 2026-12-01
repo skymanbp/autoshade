@@ -2725,10 +2725,7 @@ row: `an_older_sidecars_gains_edited_in_lightroom_are_read_leaf_by_leaf_beside_t
 `an_older_sidecars_gains_that_do_not_retrace_are_read_as_their_writer_read_them`,
 `a_projected_sidecar_under_an_older_writers_name_is_untouched`,
 `a_sidecar_written_before_the_gains_projection_keeps_its_masks_gains` and
-`a_sidecar_written_before_the_gains_projection_keeps_them_through_a_lightroom_edit`;
-and the v1.3.1 sidecar a real
-Lightroom 9.4 rewrote (`the_real_lightroom_rewrites_read_as_measured`, which
-runs where the fixture root is named).
+`a_sidecar_written_before_the_gains_projection_keeps_them_through_a_lightroom_edit`.
 
 **The develop reads the stamp as well (2026-11-20).** The mask stage takes a
 mask's Temp and Tint through `render::mask_wb_gains`, which reads them on the
@@ -4587,23 +4584,16 @@ that never happened. Census of the library through both doors
 readable RAW; on those the document-only door reports 37 rotation losses and
 8 unplaceable crops, the photo-aware door 0 and 0.
 
-Every me6-2026-09 number in this document comes from one producer and one
-script: `render::lr_pack::export_lr_pack_renders_for_the_mask_measurement`
-(`#[ignore]`; renders all 46 sidecars through the production import + develop
-path) and `scripts/lr_mask_parity.py`, which subtracts each group's no-mask
-reference and divides by a tone coordinate recovered from the pack itself, so
-the comparison is in coverage rather than in exposed pixels. Five further tests
-in `render::lr_pack` pin the verdicts from the fixture without rendering
-anything, and print a skip reason when `AUTOSHADE_LR_PACK` is unset.
-
-Neither the tests nor the script assume where the pack sits on disk. Until
-2026-09-19 `lr_mask_parity.py` fell back to a folder under the running
-user's home directory, a guess that happened to be right on exactly one
-machine; the fixture packs moved out of that home directory that day and
-the fallback went with them. The script now takes `--pack`, or
-`AUTOSHADE_LR_PACK` for the pack itself, or `AUTOSHADE_FIXTURES_ROOT` for
-the directory the packs share (the pack is its `me6-2026-09`
-subdirectory), and exits saying so when given none of the three.
+Every me6-2026-09 number in this document came from one producer and one
+script: a test that rendered all 46 sidecars through the production import +
+develop path, and a parity script that subtracted each group's no-mask
+reference and divided by a tone coordinate recovered from the pack itself, so
+the comparison was in coverage rather than in exposed pixels. The producer,
+the script and the tests that pinned the verdicts from the pack were removed
+on 2026-11-30 with the pack, which is no longer on the project's machine; the
+numbers stand as measured, and the shipped LINEAR warp is still held to the
+pack's half-coverage line by `render::lr_pack`'s one test, which needs no
+fixture.
 
 **R27 Batch-4 (L-08) took the brush half of the remaining refusal.** A
 `Mask/Aggregate` and its `Mask/Paint` children are now a first-class geometry,
@@ -4887,8 +4877,8 @@ experiment:
   until me6-2026-09 group B, and the reason it looked right is that the fit
   which chose it (`scripts/linear_falloff_probe.py --fit`) scored candidates
   against exported row LUMA, which is the tone curve composed with the mask.
-  `scripts/lr_mask_parity.py` inverts the tone chain first, and the coverage
-  turns out to be skewed: the α = ½ contour sits at t = 0.5436 of the handle
+  The pack's parity script inverted the tone chain first, and the coverage
+  turned out skewed: the α = ½ contour sits at t = 0.5436 of the handle
   axis on twelve isolated gradients (three positions × two orientations × lens
   ON/OFF), the same at every position and in both lens states. The warped
   smoothstep reproduces that skew; the unwarped smoothstep, a raised cosine and
@@ -5140,8 +5130,8 @@ among them, which is where the two smaller v1.3.1 changes come from).
 One rewrite of a PROBE sidecar answered which spellings survive
 ([`src/xmp/payload.rs`](../src/xmp/payload.rs) module docs; the real round
 trips — the probe, the v1.3.0 band sidecar and, recorded after the release,
-a v1.3.1 sidecar itself — are the `AUTOSHADE_LR_PAYLOAD_FIXTURES` test
-material). Root-level
+a v1.3.1 sidecar itself — were a test's material until 2026-11-30, when the
+fixture was no longer on the project's machine). Root-level
 properties in a foreign namespace survive BYTE-EXACT — a 15 KB attribute, an
 `rdf:Bag`, a struct, an `rdf:Seq` of structs totalling 250 KB — re-serialised
 into XMP's compact form (simple properties become attributes on the root

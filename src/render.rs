@@ -318,7 +318,7 @@ pub(crate) fn engine_source() -> String {
     SOURCE_FILES.iter().map(|(_, text)| *text).collect()
 }
 
-/// The Lightroom export pack's producer and its pinned measurements — a test
+/// What the Lightroom export pack measured, held without the pack — a test
 /// module, so nothing here is compiled into a shipped binary.
 #[cfg(test)]
 mod lr_pack;

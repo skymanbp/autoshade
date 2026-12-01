@@ -167,7 +167,7 @@ pub(super) fn mask_weight(g: &MaskGeometry, nx: f32, ny: f32, bmp: Option<&image
     // is the silent-whole-frame failure, not an inversion.
     //
     // The correction's OWN flag is applied by the caller's weight loop
-    // (`apply_masks`, `mask_coverage`, and `lr_pack::alpha_raster`), so the
+    // (`apply_masks` and `mask_coverage`), so the
     // pair composes to `LocalAdjustment::net_inverted` exactly once — and
     // never twice, which is what
     // `an_imported_inverted_ai_mask_renders_the_complement` and

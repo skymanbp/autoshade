@@ -746,7 +746,7 @@ came from `scripts/linear_falloff_probe.py --fit`, which scored against
 exported row luma — the tone curve composed with the mask — and so kept the
 smoothstep's shape while missing where half coverage sits (t = 0.5436 of
 the span, not ½). Coverage is read on the 46-export pack with the tone
-chain inverted (`scripts/lr_mask_parity.py`). Each of the two changes was a render hard change for linear
+chain inverted (by the pack's parity script, removed on 2026-11-30 with the pack). Each of the two changes was a render hard change for linear
 masks only; radial and bitmap masks stay byte-identical.
 
 Lightroom brush strokes may arrive indirectly through a sibling
@@ -1695,8 +1695,7 @@ readers, never by the silent probes.
   all five rasters byte for byte, `ash:` 12 → 0, `ColorNoiseReduction` 0 → 0;
   the restored develop differs from the written one in fifteen leaves, all
   Lightroom's (its Select Sky reference point and provenance on the two
-  zone masks, nine materialised keys kept as passthrough). All three pairs
-  are the `AUTOSHADE_LR_PAYLOAD_FIXTURES` test material.
+  zone masks, nine materialised keys kept as passthrough).
 - A full reverse-fit recipe (46.8 KB compact JSON) packs to 14.1 KB of
   payload; a zone alpha (59.9 KB PNG) to 79.8 KB.
 

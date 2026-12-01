@@ -554,8 +554,7 @@ fn radial_roundness_is_a_documented_no_op() {
     // group D then added the second geometry AND the non-zero tilt (box
     // 0.4 × 0.3 centred (0.6, 0.4), `crs:Angle="30"`, Roundness −100/0/+100
     // crossed with Feather 25/50/75): nine exports, max|Δ| = 0 DN in every
-    // triple, pinned from the pack itself in `render::lr_pack::
-    // lightroom_and_the_engine_both_draw_one_ellipse_for_every_roundness`.
+    // triple.
     // Pinning the no-op so any future falloff-shape implementation lands
     // together with the doc and the XMP round-trip.
     let radial = |roundness: f32| MaskGeometry::Radial {
