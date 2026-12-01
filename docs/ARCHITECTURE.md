@@ -274,10 +274,10 @@
 > `scripts/roundtrip_gate.py` is an optional developer instrument (Photoshop
 > with Camera Raw, driven through `scripts/acr_render.ps1`), not part of the
 > release battery.
-> 2077 library + 30 CLI + 383 GUI + 2+2+1 contract tests are enumerated in the GUI
-> build; the library result is 2054 pass + 23 `#[ignore]`d forensic probes and
-> the GUI result is 371 pass + twelve ignored (an explicit scratch-recipe export
-> probe, a table of a selected mask's row widths and the offline panel, window, mode-workspace, Settings, controls-width, library, Versions-section, .xmp-question, selected-mask and Updates-row screenshots) in the ordinary battery. One of the
+> 2310 library + 36 CLI + 451 GUI + 2+2+1 contract tests are enumerated in the GUI
+> build; the library result is 2287 pass + 23 `#[ignore]`d forensic probes and
+> the GUI result is 436 pass + fifteen ignored (an explicit scratch-recipe export
+> probe, a table of a selected mask's row widths and the offline panel, window, mode-workspace, Settings, controls-width, library, Versions-section, .xmp-question, selected-mask, Updates-row, Workshop, two-photo and modules-fold screenshots) in the ordinary battery. One of the
 > ignored library names was not a probe: the production reverse fit end to end on a small
 > synthetic stated-look pair, ignored for its duration (most of an hour) and run by name for a
 > release (retired with the stated look in 2026-11). The one CLI name added for v1.6.2 is the `--negative`
@@ -312,7 +312,13 @@
 > edit read as the edit, a maskless edit sending no mask and layering only
 > what changed, and the ignored tuning bench on real answers) and two GUI names
 > (no side-panel text runs under the scrollbar, and the ignored offline panel
-> screenshots). For v1.18.5, by name against the v1.18.4 battery: library
+> screenshots). For v1.19.0, by name against the v1.18.5 battery: library
+> +280 / −47 — added by module: pipeline:: +95, pair:: +67, workshop:: +47, advisor:: +40, custom:: +13, formula:: +7, library:: +6, config:: +5;
+> removed: the nine tests that read the Lightroom export pack and the
+> sidecars Lightroom rewrote, which are no longer on the project's machine, and 38 of the three-way analysis method and the scene-only reference ranking this release takes out (pipeline:: 21, advisor:: 16, library:: 1);
+> CLI +7 / −1; GUI +70 / −2, three of the added
+> ignored (the offline cameras for the Workshop, its two-photo steps and its
+> modules fold). For v1.18.5, by name against the v1.18.4 battery: library
 > +27 / −0 — sixteen in the renderer (fourteen on the planes the band read
 > keeps: a develop with them kept is the develop from nothing bit for bit,
 > each input a kept plane is kept under, the second sight, the bound on what
