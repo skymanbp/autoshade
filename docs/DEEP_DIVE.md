@@ -192,7 +192,7 @@ are in [docs/TECH_STACK.md#ai-advisor-and-reverse-fit](TECH_STACK.md#ai-advisor-
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/pillar-analysis-dark.svg" />
-  <img src="images/pillar-analysis-light.svg" alt="Pillar 2: a Lightroom RAW+XMP library becomes exemplars carrying a 14-dimension feature, a SigLIP 2 image vector, a Qwen3-VL sentence and a local-work habit; a query retrieves its four nearest past shots by the hybrid distance, and their habits reach the proposer behind an untrusted-data fence before a capped pull moves the proposal toward the photographer's own means" />
+  <img src="images/pillar-analysis-light.svg" alt="Pillar 2: the photo is rendered and measured in its areas; a search of the photographer's finished photos keeps up to three that share its scene and its light; their measured areas, mixed with the start by the Strength, become each area's goal; the analysis model edits the controls, this computer doses each edit toward the goals, and a check against the brief sends it back for up to three revisions" />
 </picture>
 
 <sub>Zoom and pan this diagram at [autoshade.dev/#pillar-analysis](https://autoshade.dev/#pillar-analysis).</sub>

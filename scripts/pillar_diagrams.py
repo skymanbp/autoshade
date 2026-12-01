@@ -100,57 +100,65 @@ def chain(c, s, ids):
 
 # ── Pillar 2 — AI analysis develop ─────────────────────────────────────────
 def pillar_analysis():
+    # What it draws is src/pipeline/edit.rs and develop.rs (the AI edit: the
+    # model edits the controls, this computer doses them, a check and up to
+    # three revision rounds, at most 8 calls) and src/library/search.rs (up to
+    # REFERENCE_COUNT = 3 finished photos above both the scene and the light
+    # floor); the goals are edit.rs's reference_targets.
     s = Sheet(
         "pillar-analysis",
-        "Diagram: a RAW plus XMP library becomes exemplars carrying a "
-        "14-dimension feature, SigLIP 2 image vectors and Qwen3-VL sentences; "
-        "a query retrieves four neighbours by the hybrid distance; their "
-        "habits reach the proposer behind an untrusted-data fence and a capped "
-        "pull moves the result toward the photographer's means",
-        "Pillar 2 — AI analysis develop",
-        "your own library decides what “your style” means; the model only "
-        "proposes")
+        "Diagram: the photo is rendered and measured in its areas; a search "
+        "of the photographer's finished photos keeps up to three that share "
+        "its scene and its light; their measured areas, mixed with the start "
+        "by the Strength, become each area's goal; the analysis model edits "
+        "the controls, this computer doses each edit toward the goals, and a "
+        "check against the brief sends it back for up to three revisions",
+        "Pillar 2 — AI analysis edits the controls",
+        "your finished photos set the goals; this computer measures and "
+        "doses every edit")
     first = s.row(92, [
-        dict(rid="raw", x=28, w=190, num="01", title="This RAW",
-             sub="EXIF, histogram, preview"),
+        dict(rid="raw", x=28, w=190, num="01", title="This photo",
+             sub="its develop rendered, each area measured"),
         dict(rid="sim", x=258, w=210, num="02", accent=True,
-             title="Similarity, four terms",
-             sub="14-dim hand feature; image, text and sentence vectors"),
-        dict(rid="knn", x=508, w=200, num="03", title="K = 4 neighbours",
-             sub="from YOUR RAW + .xmp library"),
-        dict(rid="ref", x=748, w=230, num="04", title="Reference block",
-             sub="sliders, curve, colour families, look, mask habits")])
+             title="Scene and light",
+             sub="your finished photos, each above both floors"),
+        dict(rid="knn", x=508, w=200, num="03", title="Up to 3 references",
+             sub="fewer, or none, when none shares the light"),
+        dict(rid="ref", x=748, w=230, num="04", title="Area goals",
+             sub="their measured areas, mixed with the start by Strength")])
     y2 = 92 + Sheet._row_height(s.rows[0][1]) + ROW_GAP
     second = s.row(y2, [
         dict(rid="advisor", x=258, w=230, num="05", accent=True,
-             title="Advisor proposes a recipe", sub="bounded by a schema"),
-        dict(rid="verify", x=528, w=200, num="06", title="Verifier",
-             sub="numbers only, never pixels; two revisions"),
-        dict(rid="blend", x=768, w=210, num="07", title="Style blend",
-             sub="toward the neighbours’ means, capped"),
+             title="The model edits the controls",
+             sub="sliders, mixer, grading, curves, masks"),
+        dict(rid="dose", x=528, w=200, num="06", title="Measured and dosed",
+             sub="toward each goal; stops before clipping, a halo or a seam"),
+        dict(rid="check", x=768, w=210, num="07", title="Checked against the brief",
+             sub="up to 3 revisions, at most 8 calls"),
         dict(rid="recipe", x=994, w=178, accent=True, title="EditRecipe",
              sub="renderable, exports to XMP")])
     c = s.build(extra_bottom=76)
     chain(c, s, first)
     chain(c, s, second)
-    # 04 -> 05: down out of the reference block, left across the sheet, into
-    # the advisor's top edge. The hand-placed version drew this straight down
-    # from the block and stopped in empty canvas, 260 px from any box.
+    # 04 -> 05: down out of the goals, left across the sheet, into the
+    # model's top edge.
     down, into = s.bottom(first[-1]), s.top(second[0], 0.62)
     ref_to_advisor = [down, (down[0], down[1] + 30), (into[0], down[1] + 30),
                       into]
     c.connector(ref_to_advisor, src=first[-1], dst=second[0])
-    # 06 -> 05: the revision loop, under the row it belongs to.
-    loop_y = s.box_top[second[1]] + s.box_h[second[1]] + 32
-    a, b = s.bottom(second[1], 0.35), s.bottom(second[0], 0.62)
+    # 07 -> 05: the revision loop, under the row it belongs to, each round
+    # from the best develop so far.
+    loop_y = s.box_top[second[2]] + s.box_h[second[2]] + 32
+    a, b = s.bottom(second[2], 0.35), s.bottom(second[0], 0.62)
     revise = [a, (a[0], loop_y), (b[0], loop_y), b]
-    c.connector(revise, src=second[1], dst=second[0])
+    c.connector(revise, src=second[2], dst=second[0])
     place_connector_label(c, ref_to_advisor,
-                          "the block is a reference, never a copy", "04 to 05")
-    place_connector_label(c, revise, "revise", "06 back to 05")
-    c.note(PAD_X, y2 + 24, ["Every model input is", "text and numbers."])
-    c.note(PAD_X, y2 + 76, ["The photographs stay", "on your disk unless",
-                            "you send one on purpose."])
+                          "goals, never a copied setting", "04 to 05")
+    place_connector_label(c, revise, "revise from the best so far",
+                          "07 back to 05")
+    c.note(PAD_X, y2 + 24, ["The model sees the", "render and the numbers."])
+    c.note(PAD_X, y2 + 76, ["Only this computer", "renders: the model",
+                            "writes control edits."])
     return c
 
 
