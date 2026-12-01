@@ -8,12 +8,15 @@
 use super::*;
 use crate::formula::{self, CURVE_POINTS_MAX, CURVE_POINTS_MIN, FUNCTIONS, GIVEN, RADIUS_MAX, SCRIPT_MAX_BYTES, STATEMENTS_MAX};
 
-const PAGE: &str = include_str!("../../docs/MODULES.md");
+/// The page as LF text ([`crate::lf_text`]): its headings are found by
+/// their line breaks.
+static PAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| crate::lf_text(include_str!("../../docs/MODULES.md")));
 
 /// The lines under the `### <head>` heading, up to the next heading.
 fn section(head: &str) -> Vec<&'static str> {
-    let at = PAGE.find(&format!("\n### {head}\n")).unwrap_or_else(|| panic!("the page has no \"### {head}\""));
-    PAGE[at + head.len() + 6..].lines().take_while(|l| !l.starts_with('#')).collect()
+    let page: &'static str = PAGE.as_str();
+    let at = page.find(&format!("\n### {head}\n")).unwrap_or_else(|| panic!("the page has no \"### {head}\""));
+    page[at + head.len() + 6..].lines().take_while(|l| !l.starts_with('#')).collect()
 }
 
 /// A table's rows under `head`: the first cell without its backticks, and

@@ -510,7 +510,7 @@ mod tests {
         // include_str! carries the checkout's line endings (LF on CI,
         // CRLF under autocrlf); normalize or the trimming split silently
         // returns the whole tail.
-        let me = include_str!("describe.rs").replace("\r\n", "\n");
+        let me = crate::lf_text(include_str!("describe.rs"));
         let body = me
             .split("pub fn describe_manifest(")
             .nth(1)
@@ -526,7 +526,7 @@ mod tests {
             assert!(!body.contains(direct), "the bridge must not spawn {direct} itself");
         }
         // …and the shared executor really is what holds the slot.
-        let lib = include_str!("lib.rs").replace("\r\n", "\n");
+        let lib = crate::lf_text(include_str!("lib.rs"));
         let body_of = |name: &str| {
             lib.split(&format!("pub fn {name}("))
                 .nth(1)

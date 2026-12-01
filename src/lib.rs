@@ -963,6 +963,17 @@ mod fixture_dir_tests {
     }
 }
 
+/// A repository text a test reads (`include_str!` or a read at run time),
+/// its line endings made LF. A checkout can give CRLF (`core.autocrlf`), and
+/// so can a zip download or an editor; a needle with a line break after its
+/// first character (`"\n### Limits\n"`, two lines of source) then misses.
+/// Every test that searches such a text across a line break reads it
+/// through here.
+#[cfg(test)]
+pub(crate) fn lf_text(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
+
 #[cfg(test)]
 pub(crate) fn test_dir(tag: &str) -> std::path::PathBuf {
     use std::{env, fs, process};

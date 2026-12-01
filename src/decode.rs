@@ -3267,13 +3267,12 @@ mod tests {
         for (file, doors_expected) in [("src/decode.rs", 3usize), ("src/render.rs", 2usize)] {
             // LF-normalised: this repo has MIXED line endings by design. The engine is
             // read as the one text `render.rs` was before it was split into files.
-            let text = if file == "src/render.rs" {
+            let text = crate::lf_text(&if file == "src/render.rs" {
                 crate::render::engine_source()
             } else {
                 std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file))
                     .unwrap_or_else(|e| panic!("{file} readable: {e}"))
-            }
-            .replace("\r\n", "\n");
+            });
             // TOP-LEVEL functions only. A test helper lives inside `mod tests`
             // and is therefore indented, so it never starts one of these
             // chunks; a chunk that runs into a test module stops at it.
@@ -3640,7 +3639,7 @@ mod tests {
         // LF-normalised: this repo has MIXED line endings by design (per-file
         // `.gitattributes` + `core.autocrlf`).
         // The engine as the one text `render.rs` was before it was split into files.
-        let text = crate::render::engine_source().replace("\r\n", "\n");
+        let text = crate::lf_text(&crate::render::engine_source());
         assert_eq!(
             text.matches("refuse_raw_develop_over_ceiling_for(").count(),
             1,

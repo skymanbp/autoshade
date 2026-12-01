@@ -1770,7 +1770,7 @@ mod tests {
     /// not its name), so it is pinned against this file's own text instead.
     #[test]
     fn rescore_report_carries_every_key_this_module_files_under_the_solve() {
-        let text = include_str!("rationale.rs").replace("\r\n", "\n");
+        let text = crate::lf_text(include_str!("rationale.rs"));
         let section = {
             let from = text.find("    // --- reverse fit (fit.rs)").expect("the solve's section");
             let to = text.find("    // --- zoned fit (fit_zoned.rs)").expect("the next section");

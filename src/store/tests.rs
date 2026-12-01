@@ -264,7 +264,7 @@ fn every_store_read_goes_through_the_capped_reader() {
         // (per-file `.gitattributes` + `core.autocrlf`), and the CRLF
         // spelling of the anchor below is what `scripts/check_docs.py`
         // normalises for the same reason.
-        let text = text.replace("\r\n", "\n");
+        let text = crate::lf_text(&text);
         // Tests read fixture files by the armful and must not be scanned;
         // the anchor is asserted rather than defaulted, so renaming the
         // test module makes this gate fail loudly instead of quietly

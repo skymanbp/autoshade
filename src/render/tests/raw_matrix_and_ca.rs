@@ -654,7 +654,7 @@ fn only_a_mosaic_the_linear_stage_reads_runs_it_and_the_develop_says_which() {
     let (_, _, _, ran) = source::develop_raw_linear(&xtrans, &rescale, Some(&cfa), (25.0, None, None, None)).unwrap();
     assert!(!ran, "an X-Trans mosaic: the linear stage does not run, and the develop says so");
     // The export's display-pass switch and the master's mark read that report.
-    let src = crate::render::engine_source().replace("\r\n", "\n");
+    let src = crate::lf_text(&crate::render::engine_source());
     let finish = &src[src.find("pub(super) fn finish_develop(").expect("finish_develop")..];
     assert!(
         finish[..finish.find("\n}").unwrap()].contains("film, true, linear_colour);"),
@@ -676,7 +676,7 @@ fn only_a_mosaic_the_linear_stage_reads_runs_it_and_the_develop_says_which() {
 /// MUTATION: the reading taken after the AI denoise.
 #[test]
 fn the_colour_stage_reads_the_exposure_off_the_sensors_mosaic_before_the_ai_denoise() {
-    let src = crate::render::engine_source().replace("\r\n", "\n");
+    let src = crate::lf_text(&crate::render::engine_source());
     let start = src.find("pub(super) fn render_frame(").expect("render_frame");
     let body = &src[start..start + src[start..].find("\n}\n").expect("render_frame's end")];
     let read = body.find("read_sensor(&rawimage)").expect("the reading off the sensor's mosaic");

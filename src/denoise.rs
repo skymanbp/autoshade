@@ -1681,7 +1681,8 @@ mod tests {
             SIDECAR_SRC.contains("for source in _mirror.sources(url):"),
             "the verified fetch must walk the source list, not one URL"
         );
-        let body = &SIDECAR_SRC[SIDECAR_SRC.find("for source in _mirror.sources(url):").unwrap()..];
+        let src = crate::lf_text(SIDECAR_SRC);
+        let body = &src[src.find("for source in _mirror.sources(url):").unwrap()..];
         let body = &body[..body.find("\n\ndef ").unwrap_or(body.len())];
         assert!(
             body.contains("got = _sha256(dest)") && body.contains("if got == want_sha256:"),
@@ -1797,7 +1798,7 @@ mod tests {
             // fetch does, and the line that follows it — the check of the
             // cached copy, before any source is asked — is how this file
             // proves it.
-            SIDECAR_SRC.contains("_reclaim_stale_parts(dest)\n    tried = []\n    if os.path.exists(dest):"),
+            crate::lf_text(SIDECAR_SRC).contains("_reclaim_stale_parts(dest)\n    tried = []\n    if os.path.exists(dest):"),
             "the sweep runs at the top of every verified fetch"
         );
         assert!(
