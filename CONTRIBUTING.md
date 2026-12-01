@@ -20,8 +20,8 @@ python scripts/check_doc_drift.py                            # every path, code 
 ```
 
 The Python sidecars (`python/*.py`) need the packages in `python/requirements-*.txt`;
-the model weights download on first use into `python/weights/` and are never
-committed. Tests that need the private calibration corpus skip with a printed
+the model weights download on first use into `python/weights/` (or the Models
+folder in Settings, or `AUTOSHADE_WEIGHTS_DIR`) and are never committed. Tests that need the private calibration corpus skip with a printed
 reason when `AUTOSHADE_FIT_CALIBRATION_DIR` is unset.
 
 ## What a change has to carry

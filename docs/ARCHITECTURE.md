@@ -4981,8 +4981,8 @@ experiment:
   measurement to 1.2 % of α would be fitting the instrument, and the exports
   that would have paid for them do not exist: me6-2026-09 is the last
   measurement set this project collected.
-  (`~/.claude/plans/r29-materials/b7-analysis.md`, `…-2.md`, `me3-a-report.md`
-  and `me3-b-report.md`; M1_PLAN and V2_PLAN are development ledgers kept
+  (the R29 reports b7-analysis, its part 2, me3-a and me3-b, kept privately;
+  M1_PLAN and V2_PLAN are development ledgers kept
   outside the public tree since 2026-08-20, the same standing as the probe
   reports these sections cite.)
 * **`crs:LocalHue`'s scale is 180, not 100.** A controlled export with the mask

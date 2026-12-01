@@ -79,7 +79,7 @@ An editable, Lightroom-ready recipe instead of AI pixels.
 <td valign="top">
 
 **🖼️ Your library is the style guide**<br />
-<sub>Point it at finished photos you love; each develop sees the 3 closest as a reference. Embeddings run locally.</sub>
+<sub>Point it at finished photos you love; each develop sees up to 3 that share its scene and light as references. Embeddings run locally.</sub>
 
 </td>
 <td valign="top">

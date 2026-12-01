@@ -12,9 +12,9 @@ body:
 
         Worth a look before you write: several things that read as missing are
         *deliberately* missing and say so —
-        [Honest scope](https://github.com/skymanbp/autoshade#honest-scope) lists
+        [Status and limitations](https://github.com/skymanbp/autoshade#status-and-limitations) lists
         the known limits, and
-        [the honesty model](https://github.com/skymanbp/autoshade#the-honesty-model-is-a-feature)
+        [the control registry](https://github.com/skymanbp/autoshade/blob/main/docs/ARCHITECTURE.md#the-five-tier-control-registry-v0300-populated-in-v0310)
         explains why some controls are **carried, not rendered**: the operator
         behind them is unpublished, and approximating it would mean putting an
         operator *we invented* between you and your picture. "Render this

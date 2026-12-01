@@ -213,7 +213,7 @@ review, not human aesthetic approval.</sub>
 
 `autoshade library-build <dir>` turns a folder of finished photos whose look
 you like into a reference library ([`src/library.rs`](../src/library.rs)); each
-develop is shown the **3 closest** as a soft reference.
+develop is shown **up to 3** that share its scene and light as a soft reference.
 
 - An entry is measured from its pixels only — no `.xmp` is read, so exports
   that went through other editors count as they look: a 768-dimensional
@@ -222,9 +222,13 @@ develop is shown the **3 closest** as a soft reference.
   machine, and a rebuild measures only new or changed photos.
 - An analysis follows EITHER your library OR your typed Direction — a switch
   picks one. Guided by the library, it picks the photos whose scene is closest
-  to this one (versions of one shot count once) and sends no Direction.
+  to this one and whose light it shares, each above its floor (versions of one
+  shot count once; there may be fewer than three, or none), and sends no
+  Direction.
 - The references reach the model as words and, if you opt in, as pictures;
-  nothing is blended into the recipe.
+  their measured areas, mixed with the start by the Strength, are the goals the
+  AI edit's dose pushes each area toward. No reference pixel or setting is
+  copied into the recipe.
 - Optionally name your RAW folder: when a finished photo's RAW sidecar,
   developed here, looks like the finished photo, its settings go with that
   reference; a sidecar that develops to a different picture is ignored.
@@ -514,8 +518,8 @@ by the render, the sidecar writer, the mask-habit classifier and the GUI.
 `src/advisor/` validates proposals into bounded
 recipes, keeps Responses at `store:false`, gives the verifier data rather than
 pixels and adopts a guided revision only when it does not lower the score;
-`src/library/` searches finished photos by standardised scene and Direction
-similarity and hands the three closest to the proposer; `src/fit.rs`
+`src/library/` searches finished photos by scene and light, each above its
+floor, and hands up to three to the proposer; `src/fit.rs`
 runs the inverse stages under one control-validity law (`fit::validity`) and consults
 the DIFT field of `src/correspond.rs` on divergent pairs; `src/generative.rs`
 negotiates gpt-image-2 sizes, `src/image_endpoint.rs` fills a user-written

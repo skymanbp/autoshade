@@ -57,9 +57,9 @@ AI with a short description of that look, and the result lands on the photo;
 `Ctrl+Z` goes back. Only **Black & white** turns the photo grey. Or click
 **Match my reference photos…** and pick a folder of photos whose look you
 like: the app reads the folder on this computer (the first time it downloads
-a 1.5 GB model to do so), then the AI looks at your photo together with the
-three photos from the folder that are most like it, and gives yours their
-look. Each of those reference photos is billed as one more picture. While
+a 1.5 GB model to do so), then the AI looks at your photo together with up
+to three photos from the folder that are most like it in scene and light,
+and gives yours their look. Each of those reference photos is billed as one more picture. While
 the folder is read, saving, the noise switch and the other buttons that start
 work wait for it, and the look is made for the photo you picked the folder
 on; if it cannot start, the line says so. The
@@ -225,14 +225,15 @@ can.
 
 **What asks first.** Anything that spends paid calls beyond the one sentence,
 takes long, or makes a new card waits for you: AI denoise, the stacks, a
-composite, heal, generative fill, Generate image, reverse-fit, and work over
-many photos. The workshop
+composite, heal, generative fill, Generate image, reverse-fit, running or
+deleting a custom module, and work over many photos. The workshop
 shows them on one plan card — the steps in plain words and the most paid calls
 they may make — with **Continue** and **Cancel**; nothing of it runs before you
 answer, and Cancel runs none of it. Everything else runs at once, and undo
 covers it. A new message while a plan waits drops the plan, with one exception:
-when the plan's steps make no paid call themselves (AI denoise, a stack or a
-composite) and
+when the plan's steps make no paid call themselves (AI denoise, a stack, a
+composite, a heal of your box, a reverse-fit, a custom module's run or
+deletion, or work over many photos whose steps make none) and
 the AI's answer to your message repeats exactly those steps — you typed
 "continue", say — they run as if you had clicked **Continue**. A plan that can
 spend paid calls still needs the button.
@@ -271,7 +272,8 @@ never on the photo on the canvas; to change that one too, say so and it does
 the steps there first. The steps it can run on each photo are: this photo's
 look (copied as Paste copies it, the crop left out), a change of the look in
 words (one pass, no Refine), the develop's own controls, the aspect and the
-turn, AI denoise, Export and Save; each photo's develop is saved when its
+turn, AI denoise, a custom module once they are switched on (on any area but
+the box), Export and Save; each photo's develop is saved when its
 steps are done, and its earlier develop is kept as a version, as a paste
 keeps it. It always waits on a plan card, which names how many photos and the
 most paid calls they may make together. A photo with changes the window holds
@@ -300,7 +302,7 @@ line of what was run, so a later message can refer to it. While it cannot run
 row says what it needs. A built-in module cannot be deleted or replaced, and a
 tool the workshop writes cannot take its name.
 
-**Custom modules (experimental).** Off until you switch it on — **Let the
+**Custom modules.** Off until you switch it on — **Let the
 Workshop write and run its own tools (experimental)** in the **Modules** fold
 under the bench. Then you can ask the
 workshop for a photo-editing tool of your own — "make me a tool that lifts
@@ -1939,9 +1941,11 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   finished version of the same frame always counts, whatever light you graded
   it into.
   `autoshade library-search <photo>` shows which references a develop would
-  get, and why, with no paid call. Strength independently controls the
-  fit budget and confidence cap; Direction adherence chooses Hint, Direct, or
-  Brief wording when a Direction guides.
+  get, and why, with no paid call. Strength says how far the develop goes:
+  it moves each area's target from the start toward the references' measured
+  areas by that much, and the check asks whether the result went far enough
+  for it; Direction adherence chooses Hint, Direct, or Brief wording when a
+  Direction guides.
 - **Library or Direction — one or the other:** an analysis is guided EITHER
   by your reference library OR by the Direction you type, never both. With the
   library, the Direction text is not sent; with the Direction, the library is

@@ -1801,10 +1801,12 @@ records, and a sidecar may be stale or one of several. Each entry is a SigLIP 2
 image vector of the staged 512-px frame and optional look phrases written by
 Qwen3-VL-2B. A develop is guided EITHER by the library OR by the typed direction
 (`pipeline::Guide`, user ruling 2026-10-14); a library-guided develop searches
-it by scene alone (image against image) and sends no direction. The three
-closest go to the proposer as a fenced block of their phrases and, when the
-photographer opts in, as images after the develop target. Nothing is blended
-into the recipe: a finished photo carries no settings to blend.
+it by scene (image against image) and light, and sends no direction. Up to
+three go to the proposer as a fenced block of their phrases and, when the
+photographer opts in, as images after the develop target. Their measured
+areas, mixed with the start by the Strength, are the goals the AI edit's dose
+pushes each area toward; no reference pixel or setting is copied into the
+recipe.
 
 When the photographer names a RAW folder, a reference may also carry the
 SETTINGS it was made with — but only after they prove themselves. Each finished
@@ -1925,11 +1927,14 @@ unspecified ranking.
 
 #### Searching the reference library
 
-`Library::search` scores every entry except the photo being developed by the
-cosine of the query image vector against the entry's image vector, closest
-first; ties keep library order, so a search is deterministic. Versions of one
-shot (cosine ≥ 0.97 between two candidates) take one slot. The three best
-(`REFERENCE_COUNT`) form the block.
+`Library::search` scores every entry except the photo being developed by its
+scene (the cosine of the query image vector against the entry's image vector)
+times its light overlap, best first — a version of the same frame (scene
+≥ 0.97) ranks by its scene alone and is exempt from the light floor; ties keep
+library order, so a search is deterministic. Versions of one shot (cosine
+≥ 0.97 between two candidates) take one slot. The three best (`REFERENCE_COUNT`)
+with scene ≥ `SCENE_FLOOR` (0.70) and light overlap ≥ `LIGHT_FLOOR` (0.5) form
+the block — fewer, or none, when fewer clear both floors.
 
 **The block's ask.** `StyleVoice::for_style(style)`: below `0.85` the
 references are a ceiling ("do not go further than they do"), at or above it a
