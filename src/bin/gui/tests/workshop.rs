@@ -556,44 +556,69 @@
     /// app's own open path, and the bench follows the canvas; Add photo
     /// emits `AddPhoto`.
     ///
+    /// The photo the bench opens is a real file in the test's own folder, and
+    /// the test waits for its open to land before it reads the bench: an open
+    /// of a file that is not there fails on its worker thread whenever that
+    /// thread gets to it, and the failure drops the canvas to no photo, so
+    /// the bench then has no active row and a ✕ on every row (seen once on
+    /// macOS, 2026-11-30: the ✕ of row 0 was clicked).
+    ///
     /// MUTATION THIS CATCHES: `sync_workshop_bench` not run (the open photo
     /// is not on the bench); the ✕ drawn on the active row; Activate not
     /// reaching `open_path`.
     #[test]
     fn the_bench_holds_the_open_photo_and_adds_removes_and_activates() {
         let size = egui::vec2(1400.0, 900.0);
+        let dir = std::env::temp_dir().join(format!("autoshade-gui-workshop-bench-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let other = dir.join("_evening-02.jpg");
+        ws_picture().save(&other).unwrap();
+        let _scrub = Scrub(vec![dir.clone(), autoshade::store::develop_dir(&other)]);
         let mut app = workshop_app(Lang::En);
-        app.workshop.view.bench = vec![BenchPhoto { path: PathBuf::from(WS_OTHER) }];
+        app.workshop.view.bench = vec![BenchPhoto { path: other.clone() }];
         let ctx = workshop_ctx(&mut app);
         let mut frame = 0;
+        let state = |app: &AutoShadeApp| {
+            format!(
+                "bench {:?}, active {:?}, src_path {:?}, open_in_flight {}, status {:?}",
+                app.workshop.view.bench, app.workshop.view.active, app.src_path, app.open_in_flight, app.status
+            )
+        };
         let out = settle(&ctx, &mut app, size, &mut frame, 3);
         let names: Vec<PathBuf> = app.workshop.view.bench.iter().map(|p| p.path.clone()).collect();
-        assert_eq!(names, vec![PathBuf::from(WS_OTHER), PathBuf::from(WS_PHOTO)], "the open photo joined the bench");
+        assert_eq!(names, vec![other.clone(), PathBuf::from(WS_PHOTO)], "the open photo joined the bench");
         assert_eq!(app.workshop.view.active, Some(1));
         let texts = drawn_texts(&out.shapes);
         for want in ["A", "B", "_evening-02.jpg", "_buttons.ARW"] {
             assert!(texts.iter().any(|t| t == want), "{want:?} is not drawn: {texts:?}");
         }
-        let crosses = crate::buttons::DRAWN.with_borrow(|d| d.iter().filter(|b| b.label == "✕").map(|b| b.rect).collect::<Vec<_>>());
+        let in_bench = |bench: egui::Rect| crate::buttons::DRAWN.with_borrow(|d| d.iter().filter(|b| b.label == "✕" && bench.contains_rect(b.rect)).map(|b| b.rect).collect::<Vec<_>>());
         let bench = panel_rect(&ctx, crate::side_panel::BENCH_ID).unwrap();
-        let crosses: Vec<egui::Rect> = crosses.into_iter().filter(|r| bench.contains_rect(*r)).collect();
-        assert_eq!(crosses.len(), 1, "a ✕ on the other photo only: {crosses:?}");
+        let crosses = in_bench(bench);
+        assert_eq!(crosses.len(), 1, "a ✕ on the other photo only: {crosses:?}; {}", state(&app));
         assert!(drawn_button(tr(Lang::En, "+ Add photo…")).is_some(), "Add photo");
-        // Activate A (the other photo): the app opens it.
+        // Activate A (the other photo): the app opens it, and the open lands.
         let row_a = crosses[0].left_center() - egui::vec2(60.0, 0.0);
         click_at(&ctx, &mut app, size, &mut frame, row_a);
         assert_eq!(app.workshop.emitted, vec![Intent::Activate(0)]);
-        assert_eq!(app.src_path.as_deref(), Some(std::path::Path::new(WS_OTHER)), "the bench opened the photo");
+        assert_eq!(app.src_path.as_ref(), Some(&other), "the bench opened the photo");
+        let start = std::time::Instant::now();
+        while app.busy || app.open_in_flight {
+            assert!(start.elapsed() < std::time::Duration::from_secs(60), "the bench's open never landed: {}", state(&app));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            settle(&ctx, &mut app, size, &mut frame, 1);
+        }
+        assert_eq!(app.src_path.as_ref(), Some(&other), "the photo opened: {}", state(&app));
+        assert_eq!(app.workshop.view.active, Some(0), "the bench follows the canvas: {}", state(&app));
+        // Now B (the first photo, row 1) wears the only ✕; remove it.
         settle(&ctx, &mut app, size, &mut frame, 1);
-        assert_eq!(app.workshop.view.active, Some(0), "the bench follows the canvas");
-        // Now B (the first photo) wears the ✕; remove it.
-        settle(&ctx, &mut app, size, &mut frame, 1);
-        let cross = crate::buttons::DRAWN
-            .with_borrow(|d| d.iter().filter(|b| b.label == "✕" && bench.contains_rect(b.rect)).map(|b| b.rect).next())
-            .expect("a ✕ on B");
-        click_at(&ctx, &mut app, size, &mut frame, cross.center());
-        assert_eq!(app.workshop.emitted[1..], [Intent::RemovePhoto(1)]);
-        assert_eq!(app.workshop.view.bench, vec![BenchPhoto { path: PathBuf::from(WS_OTHER) }]);
+        let now = in_bench(bench);
+        assert_eq!(now.len(), 1, "one ✕, on B only: {now:?}; {}", state(&app));
+        assert!(now[0].center().y > crosses[0].center().y, "the ✕ is on row 1, under row 0's: {now:?} against {crosses:?}; {}", state(&app));
+        click_at(&ctx, &mut app, size, &mut frame, now[0].center());
+        assert_eq!(app.workshop.emitted[1..], [Intent::RemovePhoto(1)], "{}", state(&app));
+        assert_eq!(app.workshop.view.bench, vec![BenchPhoto { path: other.clone() }], "{}", state(&app));
         // Add photo: the intent. The Open window itself never opens under
         // test (`util::photos_dialog`), whatever the app is doing.
         settle(&ctx, &mut app, size, &mut frame, 1);
