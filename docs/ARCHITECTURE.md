@@ -1,6 +1,12 @@
 # AutoShade — Architecture
 
-> Status: **implemented** (v1.18.5 — the shape half of a raster mask's band read is kept between
+> Status: **implemented** (v1.19.0 — the Workshop, a fourth mode: a conversation that plans and
+> runs the app's own tools, measures and composites two photos, runs steps over every photo and
+> carries built-in and custom modules, with the headless `workshop`, `pair` and `module` commands;
+> AI Analyze and AI adjust edit the controls with no reverse fit, a reference shares the photo's
+> scene and light, the analysis model answers every AI call but image generation, and the models
+> folder is a setting;
+> v1.18.5 — the shape half of a raster mask's band read is kept between
 > develops and the colour field is read on all cores, the picture the same bytes; the desktop app
 > asks GitHub for the latest version, once a day at most, and downloads nothing;
 > v1.18.4 — a mask's Temp and Tint reach about twice as far and a
