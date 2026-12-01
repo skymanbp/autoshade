@@ -670,6 +670,8 @@
     fn ws_stub(script: Vec<String>, hook: impl Fn(usize) + Send + 'static) -> WsStub {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap_or_else(|e| panic!("bind the loopback stub: {e}"));
         let url = format!("http://{}", server.server_addr().to_ip().expect("a loopback address"));
+        // A reused port inherits no learned request layout.
+        autoshade::advisor::forget_learned_family(&url);
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let record = Arc::clone(&seen);
         let handle = std::thread::spawn(move || {

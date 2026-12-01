@@ -2854,6 +2854,8 @@ mod tests {
             "http://{}",
             server.server_addr().to_ip().expect("loopback stub has an IP address")
         );
+        // A reused port inherits no learned request layout.
+        crate::advisor::forget_learned_family(&url);
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let recorder = std::sync::Arc::clone(&seen);
         let handle = std::thread::spawn(move || {

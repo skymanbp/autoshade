@@ -1199,6 +1199,19 @@ fn learn_family(base: &str, family: SseFamily) {
     }
 }
 
+/// Forget what this process learned about `base_url`'s request layout. The
+/// program never calls it: what it learns lives until the app closes. Every
+/// test stub server calls it as it starts, so a loopback port the OS hands
+/// out again does not inherit the layout an earlier test's server answered
+/// in. Public for the desktop app's tests, which link this library without
+/// `cfg(test)`.
+#[doc(hidden)]
+pub fn forget_learned_family(base_url: &str) {
+    if let Ok(mut m) = FAMILY_CACHE.get_or_init(Default::default).lock() {
+        m.remove(base_url.trim_end_matches('/'));
+    }
+}
+
 /// POST one vision call of the analysis role's `api` provider and answer the
 /// model's TEXT — the
 /// JSON of a structured call, the prose of a plain one — with a refusal told
@@ -3202,6 +3215,9 @@ Final answer: {"decision":"accept","reasons":[]}"#;
             "http://{}",
             server.server_addr().to_ip().expect("loopback stub has an IP address")
         );
+        // A port the OS hands out again carries nothing over from the server
+        // that had it before (`forget_learned_family`).
+        super::forget_learned_family(&url);
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let recorder = std::sync::Arc::clone(&seen);
         let handle = std::thread::spawn(move || {
@@ -3270,6 +3286,9 @@ Final answer: {"decision":"accept","reasons":[]}"#;
             "http://{}",
             server.server_addr().to_ip().expect("loopback stub has an IP address")
         );
+        // A port the OS hands out again carries nothing over from the server
+        // that had it before (`forget_learned_family`).
+        super::forget_learned_family(&url);
         let handle = std::thread::spawn(move || {
             let Ok(req) = server.recv() else { return };
             // A Latin-1 "é" (0xE9), twice, inside an otherwise structured refusal.

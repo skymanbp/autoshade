@@ -18,6 +18,8 @@ struct Seen {
 fn capturing_stub(reply: String) -> (String, std::thread::JoinHandle<Seen>) {
     let server = tiny_http::Server::http("127.0.0.1:0").expect("bind the loopback stub");
     let url = format!("http://{}", server.server_addr().to_ip().expect("loopback address"));
+    // A reused port inherits no learned request layout.
+    crate::advisor::forget_learned_family(&url);
     let handle = std::thread::spawn(move || {
         let mut req = server.recv().expect("one request");
         let auth = req
