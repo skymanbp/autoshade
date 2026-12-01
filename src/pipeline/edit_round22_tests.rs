@@ -173,3 +173,47 @@ fn a_damage_guard_still_holds_a_control_back_and_names_it() {
     assert!(d.factors[k] < 1.0, "the seam guard holds the lift back: x{}", d.factors[k]);
     assert!(d.held.iter().any(|(h, why)| *h == k && why.contains("seam")), "and names it: {:?}", d.held);
 }
+
+/// Rule 4, the halo half: a mask's edit that changes the ring just outside
+/// it by more than `HALO_RING_DE_MAX` has its knob halved by
+/// `dose::hold_haloes`, and the held list names the halo. The render here
+/// lights a band 3 to 5 px outside a square mask in step with the mask's
+/// exposure: a halo, with nothing changed at the mask's own edge (no seam).
+///
+/// MUTATION: drop the halo test from `dose::hold_haloes` — the knob stays at
+/// x1 and the first assertion goes red; halve without naming the halo — the
+/// second goes red.
+#[test]
+fn a_halo_outside_a_mask_holds_its_control_back_and_is_named() {
+    let (w, h) = (100u32, 100u32);
+    let plate = crate::render::Plate::baked(image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(w, h, image::Rgb([110, 110, 110]))));
+    // Chebyshev distance from the square 40..60 x 40..60.
+    let from_square = |x: u32, y: u32| {
+        let dx = 40u32.saturating_sub(x).max(x.saturating_sub(59));
+        let dy = 40u32.saturating_sub(y).max(y.saturating_sub(59));
+        dx.max(dy)
+    };
+    let render = |rc: &EditRecipe| -> anyhow::Result<image::DynamicImage> {
+        let lift = rc.masks.first().map_or(0.0, |m| m.exposure_ev);
+        let mut img = crate::render::develop_preview(&plate, rc).to_rgb8();
+        for (x, y, p) in img.enumerate_pixels_mut() {
+            if (3..=5).contains(&from_square(x, y)) {
+                let v = (f32::from(p[0]) + 40.0 * lift).clamp(0.0, 255.0) as u8;
+                *p = image::Rgb([v, v, v]);
+            }
+        }
+        Ok(image::DynamicImage::ImageRgb8(img))
+    };
+    let start = EditRecipe::default();
+    let r = EditReply { look: "x".into(), masks: vec![whole_mask("square", vec![set("exposure_ev", 1.5)])], ..Default::default() };
+    let applied = edit_apply::apply(&start, &r).unwrap();
+    let g = applied.groups.iter().position(|x| matches!(&x.kind, edit_apply::GroupKind::Mask(_))).unwrap();
+    let cov: Vec<f32> = (0..w * h).map(|i| if from_square(i % w, i / w) == 0 { 1.0 } else { 0.0 }).collect();
+    let start_lab = look::lab_of_image(&render(&start).unwrap().to_rgb8());
+    let weights = vec![cov.clone()];
+    let mut d = dose::dose(&applied, &[], &start_lab, &dose::Guards::plain(&weights), &render, dose::Stage::own(&applied)).unwrap();
+    dose::hold_haloes(&applied, &[], &mut d, &[(g, cov)], (w as usize, h as usize), &render).unwrap();
+    let k = applied.knobs().iter().position(|k| k.key == "exposure_ev").unwrap();
+    assert!(d.factors[k] < 1.0, "the halo guard holds the lift back: x{}", d.factors[k]);
+    assert!(d.held.iter().any(|(h, why)| *h == k && why.contains("halo")), "and names it: {:?}", d.held);
+}

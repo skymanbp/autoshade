@@ -323,6 +323,9 @@ fn the_revisions_go_on_from_the_kept_develop_and_stop_on_accept() {
     assert_eq!(three.bodies.len(), 8, "edits, check, and three revisions with their checks — and no more");
     assert_eq!(three.recipe.exposure_ev, 1.2, "the best so far is delivered");
     assert_eq!(three.notes.iter().filter(|n| n.key == keys::EDIT_REVISED).count(), 3, "{}", three.recipe.rationale);
+    // A fourth round would find the stub's script used up and fail: no round
+    // past the third is tried, so none fails.
+    assert!(!three.notes.iter().any(|n| n.key == keys::EDIT_REVISION_FAILED), "no fourth round is tried: {}", three.recipe.rationale);
     for (i, b) in three.bodies.iter().enumerate() {
         assert!(text_of(b).contains(words), "call {i} carries the direction");
     }
@@ -583,6 +586,15 @@ fn the_web_page_and_the_analyze_help_state_the_edit_bounds() {
     let words = ["no", "one", "two", "three", "four", "five", "six"];
     assert!(cli.contains(&format!("up to {} rounds", words[EDIT_REVISION_ROUNDS])), "main.rs: analyze's help names the rounds");
     assert!(cli.contains(&format!("at most {EDIT_MAX_CALLS} analysis-model")), "main.rs: analyze's help names the calls");
+    // The manual and the README state the ceiling in the same number, and no
+    // other (their lines wrap, so the words are read with the breaks folded).
+    for (name, text) in [("USER_MANUAL.md", include_str!("../../docs/USER_MANUAL.md")), ("README.md", include_str!("../../README.md"))] {
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(flat.contains(&format!("at most {EDIT_MAX_CALLS} analysis")), "{name} states at most {EDIT_MAX_CALLS} analysis calls");
+        for n in (0..=20).filter(|&n| n != EDIT_MAX_CALLS) {
+            assert!(!flat.contains(&format!("at most {n} analysis")), "{name} says at most {n} analysis calls");
+        }
+    }
 }
 
 #[path = "develop_reference_tests.rs"]
