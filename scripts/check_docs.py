@@ -485,13 +485,40 @@ def _battery_blocks(path: Path) -> dict[str, list[tuple[str, str, int, int, int]
     return blocks
 
 
+# The contract test programs under tests/, in the order the documents count them: the
+# order they were added (v1.18.5's pair, then pair_cli_json in v1.19.0). The documents
+# write their counts joined by "+" ("2+2+1"), and a transcript must have run exactly
+# these programs; a program added under tests/ is added here, last, with the documents.
+CONTRACT_PROGRAMS = (
+    "tests/repro_deleted_version_resurrection.rs",
+    "tests/repro_version_names_follow_their_number.rs",
+    "tests/pair_cli_json.rs",
+)
+# One regex group for the documents' word: two or more counts joined by "+".
+CONTRACT = r"(?P<contract>\d+(?:\+\d+)+)"
+
+
+def contract_word(suites: dict[str, int], where: str) -> str:
+    """The transcript's contract counts as the documents write them, program by program
+    in CONTRACT_PROGRAMS order. Refused when the transcript ran another set of programs."""
+    ran = {t: n for t, n in suites.items() if t.startswith("tests/")}
+    if set(ran) != set(CONTRACT_PROGRAMS):
+        missing = sorted(set(CONTRACT_PROGRAMS) - set(ran))
+        extra = sorted(set(ran) - set(CONTRACT_PROGRAMS))
+        raise LookupError(
+            f"{where}: contract programs differ from the registry "
+            f"(not run: {missing or 'none'}; not in CONTRACT_PROGRAMS: {extra or 'none'})"
+        )
+    return "+".join(str(ran[t]) for t in CONTRACT_PROGRAMS)
+
+
 def battery_test_counts(args: argparse.Namespace) -> Truth | Skip:
     """library / CLI / GUI / contract counts from a release-battery transcript.
 
     Only the battery can prove these, so without --gates the row SKIPS rather
     than inventing a number. Suites are read BY NAME from cargo's own
     `Running` headers: library = `src/lib.rs`, CLI = `src/main.rs` and the
-    contract pair = `tests/*.rs`, all from the default block; GUI = the
+    contract programs = `tests/*.rs` (CONTRACT_PROGRAMS), all from the default block; GUI = the
     `src/bin/gui/main.rs` bin from the gui block. The `gui` feature only adds
     dependencies (Cargo.toml [features]; no `cfg(feature = "gui")` outside
     src/bin/gui), so the gui trip need not repeat the other suites — and when
@@ -535,14 +562,9 @@ def battery_test_counts(args: argparse.Namespace) -> Truth | Skip:
             raise LookupError(f"{path.name}: default block never ran {target}")
     if "src/bin/gui/main.rs" not in gui:
         raise LookupError(f"{path.name}: gui block never ran src/bin/gui/main.rs")
-    contract = [n for t, n in default.items() if t.startswith("tests/")]
-    if len(contract) != 2:
-        raise LookupError(
-            f"{path.name}: {len(contract)} contract suites, the doc claims a pair"
-        )
     value = (
         str(default["src/lib.rs"]), str(default["src/main.rs"]),
-        str(gui["src/bin/gui/main.rs"]), str(contract[0]), str(contract[1]),
+        str(gui["src/bin/gui/main.rs"]), contract_word(default, path.name),
     )
     return Truth(value, f"{path.name} (=== test default === / === test gui ===, by suite name)")
 
@@ -716,14 +738,14 @@ def readme_battery_numbers(_args: argparse.Namespace) -> Truth:
         r"current battery is \*\*(?P<lib>\d+) library "
         r"\((?P<passed>\d+) pass \+ (?P<ignored>\d+) `#\[ignore\]`d forensic probes\) / "
         r"(?P<cli>\d+) CLI / (?P<gui>\d+) GUI / "
-        r"(?P<c1>\d+)\+(?P<c2>\d+) contract\*\* tests",
+        + CONTRACT + r" contract\*\* tests",
         src,
     )
     if not m:
         raise LookupError("README.md: current battery sentence moved; re-anchor the extractor")
     value = tuple(
         m.group(name)
-        for name in ("lib", "cli", "gui", "c1", "c2", "passed", "ignored")
+        for name in ("lib", "cli", "gui", "contract", "passed", "ignored")
     )
     return Truth(value, f"README.md:{line_of(src, m.start())} (doc-internal battery source)")
 
@@ -896,14 +918,14 @@ CLAIMS: list[Claim | SetClaim] = [
         ARCH,
         "test counts (lib/CLI/GUI/contract)",
         r"(?P<lib>\d+) library \+ (?P<cli>\d+) CLI \+ (?P<gui>\d+) GUI "
-        r"\+ (?P<c1>\d+)\+(?P<c2>\d+) contract tests",
+        r"\+ " + CONTRACT + r" contract tests",
         battery_test_counts,
     ),
     Claim(
         ARCH,
         "battery numbers — ARCHITECTURE vs README",
         r"(?P<lib>\d+) library \+ (?P<cli>\d+) CLI \+ (?P<gui>\d+) GUI "
-        r"\+ (?P<c1>\d+)\+(?P<c2>\d+) contract tests[\s\S]*?"
+        r"\+ " + CONTRACT + r" contract tests[\s\S]*?"
         r"library result is (?P<passed>\d+) pass \+ (?P<ignored>\d+) `#\[ignore\]`d",
         readme_battery_numbers,
     ),
@@ -1001,14 +1023,14 @@ CLAIMS: list[Claim | SetClaim] = [
         TECH,
         "test counts - Tech Stack release battery",
         r"(?P<lib>\d+) library \((?:\d+ pass \+ )?\d+ `#\[ignore\]`d forensic\s+probes\) / "
-        r"(?P<cli>\d+) CLI / (?P<gui>\d+) GUI / (?P<c1>\d+)\+(?P<c2>\d+) contract",
+        r"(?P<cli>\d+) CLI / (?P<gui>\d+) GUI / " + CONTRACT + r" contract",
         battery_test_counts,
     ),
     Claim(
         README,
         "test counts — Release gates list",
         r"(?P<lib>\d+) library \((?:\d+ pass \+ )?\d+ `#\[ignore\]`d forensic probes\) / "
-        r"(?P<cli>\d+) CLI / (?P<gui>\d+) GUI / (?P<c1>\d+)\+(?P<c2>\d+) contract",
+        r"(?P<cli>\d+) CLI / (?P<gui>\d+) GUI / " + CONTRACT + r" contract",
         battery_test_counts,
     ),
     # The headline evidence table states the same counts in a SHORTER shape,
@@ -1020,7 +1042,7 @@ CLAIMS: list[Claim | SetClaim] = [
         README,
         "test counts — headline evidence table",
         r"Automated test battery \| (?P<lib>\d+) library / (?P<cli>\d+) CLI / "
-        r"(?P<gui>\d+) GUI / (?P<c1>\d+)\+(?P<c2>\d+) contract tests",
+        r"(?P<gui>\d+) GUI / " + CONTRACT + r" contract tests",
         battery_test_counts,
     ),
     Claim(

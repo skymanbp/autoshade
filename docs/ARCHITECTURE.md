@@ -274,7 +274,7 @@
 > `scripts/roundtrip_gate.py` is an optional developer instrument (Photoshop
 > with Camera Raw, driven through `scripts/acr_render.ps1`), not part of the
 > release battery.
-> 2077 library + 30 CLI + 383 GUI + 2+2 contract tests are enumerated in the GUI
+> 2077 library + 30 CLI + 383 GUI + 2+2+1 contract tests are enumerated in the GUI
 > build; the library result is 2054 pass + 23 `#[ignore]`d forensic probes and
 > the GUI result is 371 pass + twelve ignored (an explicit scratch-recipe export
 > probe, a table of a selected mask's row widths and the offline panel, window, mode-workspace, Settings, controls-width, library, Versions-section, .xmp-question, selected-mask and Updates-row screenshots) in the ordinary battery. One of the
