@@ -563,6 +563,28 @@ fn the_ai_edit_discloses_a_missing_reference_as_the_controls_chain_does() {
     assert!(style_keys(&dir.notes).is_empty(), "{}", dir.recipe.rationale);
 }
 
+/// The two places that state the AI edit's bounds as fixed text, not from
+/// these constants — the web page's status line and the command line's
+/// `analyze` help — say the numbers the loop runs to. The desktop window
+/// reads the constants themselves.
+///
+/// MUTATION: put "at most 4" back in web/index.html (where it stood from
+/// the round that made the rounds three until v1.19.0), or change
+/// EDIT_REVISION_ROUNDS — this goes red.
+#[test]
+fn the_web_page_and_the_analyze_help_state_the_edit_bounds() {
+    let web = include_str!("../web/index.html");
+    let cli = include_str!("../main.rs");
+    let calls = format!("at most {EDIT_MAX_CALLS} analysis-model calls");
+    assert_eq!(web.matches(calls.as_str()).count(), 2, "web/index.html: both status lines say {calls}");
+    for n in (0..=20).filter(|&n| n != EDIT_MAX_CALLS) {
+        assert!(!web.contains(&format!("at most {n} analysis-model calls")), "web/index.html says at most {n}");
+    }
+    let words = ["no", "one", "two", "three", "four", "five", "six"];
+    assert!(cli.contains(&format!("up to {} rounds", words[EDIT_REVISION_ROUNDS])), "main.rs: analyze's help names the rounds");
+    assert!(cli.contains(&format!("at most {EDIT_MAX_CALLS} analysis-model")), "main.rs: analyze's help names the calls");
+}
+
 #[path = "develop_reference_tests.rs"]
 mod references;
 

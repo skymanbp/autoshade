@@ -1529,10 +1529,10 @@ async function analyze() {
   const guidance = guide === "direction" && gi && gi.value.trim() ? gi.value.trim() : null;
   const refine = document.querySelector(".refine")?.checked || false;
   // One mechanism answers both — the AI edits the controls, measured and
-  // dosed on this computer (a region becomes a mask over it): at most 4
+  // dosed on this computer (a region becomes a mask over it): at most 8
   // analysis-model calls.
-  setStatus(refine ? "adjusting your current edit with AI: control edits, measured and dosed on this computer — at most 4 analysis-model calls"
-                   : "analyzing with AI: control edits, measured and dosed on this computer, checked against your instruction — at most 4 analysis-model calls");
+  setStatus(refine ? "adjusting your current edit with AI: control edits, measured and dosed on this computer — at most 8 analysis-model calls"
+                   : "analyzing with AI: control edits, measured and dosed on this computer, checked against your instruction — at most 8 analysis-model calls");
   const btn = $(".analyze"); btn.disabled = true;
   // The photo this analysis belongs to. Analyze takes 10-30s and the gallery
   // stays clickable, so WITHOUT this the answer would be applied to whatever is

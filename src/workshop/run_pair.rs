@@ -396,10 +396,11 @@ fn fits_words(align: &AlignReport) -> String {
         .iter()
         .map(|r| {
             let off = if r.err_px.is_finite() { format!(" ({:.1} px off)", r.err_px) } else { String::new() };
+            let area = crate::workshop::area_words(r.area.name());
             match r.tier {
-                Tier::Pixel => format!("the {} lines up pixel for pixel{off}", r.area.name()),
-                Tier::Outline => format!("the {} lines up in outline only{off}", r.area.name()),
-                Tier::None => format!("the {} does not line up", r.area.name()),
+                Tier::Pixel => format!("the {area} lines up pixel for pixel{off}"),
+                Tier::Outline => format!("the {area} lines up in outline only{off}"),
+                Tier::None => format!("the {area} does not line up"),
             }
         })
         .collect::<Vec<_>>()

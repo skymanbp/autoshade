@@ -53,13 +53,16 @@ enum Command {
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
-    /// Decode a RAW, ask the AI advisor to propose an edit, have Claude verify
-    /// it, and write the recipe JSON (no render; an .xmp for Lightroom is
-    /// written only by `export-xmp`).
-    /// R20: also runs the visual closed loop — the proposal is RENDERED and
-    /// judged by the vision model, which may buy ONE guided revision (or up to
-    /// three, with --deep or a high --strength; extra vision cost per run,
-    /// batch/eval skip this entirely).
+    /// Decode a RAW, have the analysis model edit the develop's controls, and
+    /// write the recipe JSON (no render; an .xmp for Lightroom is written only
+    /// by `export-xmp`). This computer renders each edit, measures it and
+    /// doses it; the result is checked against the brief, and while it falls
+    /// short it is revised, up to three rounds, each from the best develop so
+    /// far, stopping early when a check accepts: at most 8 analysis-model
+    /// calls. No reverse fit runs. Where the AI edit cannot run (a develop on
+    /// generated pixels, or no analysis model set up) the controls analysis
+    /// answers instead; `--deep` changes only that one. batch/eval skip the
+    /// checks entirely.
     Analyze {
         /// Path to the RAW file.
         raw: PathBuf,
@@ -98,8 +101,9 @@ enum Command {
         #[arg(long, value_parser = unit_interval)]
         adherence: Option<f32>,
         /// Let the local SigLIP 2 sidecar measure this photo, so the reference
-        /// library can be searched. First run downloads
-        /// ~1.5 GB of weights into python/weights and every call re-loads them.
+        /// library can be searched. First run downloads ~1.5 GB of weights into
+        /// the models folder (Settings → Models folder, else
+        /// AUTOSHADE_WEIGHTS_DIR, else python/weights) and every call re-loads them.
         /// Overrides AUTOSHADE_STYLE_EMBED for this run.
         #[arg(long, conflicts_with = "no_embed")]
         embed: bool,
@@ -210,8 +214,9 @@ enum Command {
         #[arg(long, value_parser = unit_interval)]
         adherence: Option<f32>,
         /// Let the local SigLIP 2 sidecar measure this photo, so the reference
-        /// library can be searched. First run downloads
-        /// ~1.5 GB of weights into python/weights and every call re-loads them.
+        /// library can be searched. First run downloads ~1.5 GB of weights into
+        /// the models folder (Settings → Models folder, else
+        /// AUTOSHADE_WEIGHTS_DIR, else python/weights) and every call re-loads them.
         /// Overrides AUTOSHADE_STYLE_EMBED for this run.
         #[arg(long, conflicts_with = "no_embed")]
         embed: bool,
@@ -221,7 +226,8 @@ enum Command {
         #[arg(long, conflicts_with = "embed")]
         no_embed: bool,
         /// DEEP THINKING (see `analyze --deep`): structured working + a raised
-        /// reasoning tier + a multi-round visual judge. Costs more per photo.
+        /// reasoning tier + a multi-round visual judge, in the controls
+        /// analysis only (where the AI edit cannot run). Costs more per photo.
         #[arg(long)]
         deep: bool,
         /// SHOW the model the reference photos, not only their look phrases:
@@ -380,7 +386,8 @@ enum Command {
     /// (JPEG / TIFF / PNG exports whose look you like). Each develop then
     /// shows the advisor the closest few. A rebuild measures only new or
     /// changed photos. First run downloads the SigLIP 2 weights (~1.5 GB)
-    /// into python/weights.
+    /// into the models folder (Settings → Models folder, else
+    /// AUTOSHADE_WEIGHTS_DIR, else python/weights).
     LibraryBuild {
         /// Folder of finished photos, searched recursively.
         dir: PathBuf,

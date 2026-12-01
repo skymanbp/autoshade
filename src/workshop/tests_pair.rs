@@ -153,8 +153,12 @@ fn a_measure_turn_makes_two_planner_calls_and_drops_the_steps_after_it() {
     assert!(t.replies[1].say.is_empty());
     let lines = english_of(&t.ran[0].1);
     assert_eq!(t.ran[0].1.caveats.iter().map(|n| n.key).collect::<Vec<_>>(), [keys::PAIR_NO_TEXTURE, keys::CANNOT_VIEWPOINT, keys::CANNOT_LIGHT, keys::PAIR_UNCOVERED]);
+    // The planner reads each of them once: in the step's own line of the
+    // transcript, not said again after it.
+    let conversation = s.transcript.render(1 << 20);
     for l in &lines {
         assert!(t.closing.contains(l), "{l} in {:?}", t.closing);
+        assert_eq!(conversation.matches(l.as_str()).count(), 1, "{l} once in {conversation}");
     }
     assert!(lines[1].contains("ground") && lines[2].contains("12 %"), "{lines:?}");
     assert!(lines[0].contains("-0.4 EV"), "the exposure difference is said: {}", lines[0]);
@@ -324,6 +328,10 @@ fn the_workshop_command_composites_a_synthetic_pair_end_to_end() {
     assert!(text.contains("waiting (run again with --yes to do them): composite"), "{text}");
     assert!(text.contains("ran composite: ok") && text.contains("\"Composite 1\""), "{text}");
     assert!(text.contains("The grain of the ground now matches its surroundings (0.25x before, 1.02x after)."), "{text}");
+    // Each step's lines print once, with the step, not again at the end.
+    for once in ["Measured photo B on this one", "The grain of the ground now matches"] {
+        assert_eq!(text.matches(once).count(), 1, "{once} once in {text}");
+    }
     assert!(text.contains("ran undo: ok") && text.contains("ran redo: ok"), "{text}");
     assert!(text.trim_end().ends_with("active card: Composite 1"), "undo went back and redo forward to the composite: {text}");
     assert!(text.contains("this conversation: 3 request(s)"), "the ledger is the three planner calls: {text}");
@@ -441,4 +449,30 @@ fn the_program_says_what_each_stage_could_not_do_in_its_numbers() {
     assert!(said.iter().any(|l| l.starts_with("Along 24 % of the skyline")), "{said:#?}");
     align.detail.coverage.measured_share = 1.0;
     assert!(!run::pair::measure_caveats("B", &align, &check_report()).iter().any(|n| n.key == keys::PAIR_SKYLINE_ESTIMATED));
+}
+
+/// The area "all" reads "the whole frame" in every English line — the
+/// measure's own (each area's fit, which the planner reads too), its caveats
+/// and the composite's — while the notes keep the planner's name as their
+/// value. Catches: "the all lines up", "The all of photo B", "of the all".
+#[test]
+fn the_whole_frame_is_said_as_such_and_kept_as_all() {
+    let mut align = align_report();
+    for r in &mut align.regions {
+        r.area = Area::All;
+    }
+    let mut check = check_report();
+    for d in &mut check.disagree {
+        d.area = Area::All;
+    }
+    let mut notes = vec![run::pair::measured_note("B", &align, &check)];
+    notes.extend(run::pair::measure_caveats("B", &align, &check));
+    notes.push(crate::rationale::Note::new(keys::COMPOSITED, vec![("other", "B".into()), ("area", "all".into()), ("card", "Composite 1".into()), ("share", "100".into())]));
+    let said: Vec<String> = notes.iter().map(english).collect();
+    assert!(said[0].contains("the whole frame lines up pixel for pixel") && said.last().unwrap().starts_with("Put the whole frame of photo B"), "{said:#?}");
+    for l in &said {
+        assert!(!l.contains("the all ") && !l.contains("The all ") && !l.contains("of the all"), "{l}");
+    }
+    let areas: Vec<&str> = notes.iter().flat_map(|n| n.args.iter()).filter(|(k, _)| *k == "area").map(|(_, v)| v.as_str()).collect();
+    assert!(!areas.is_empty() && areas.iter().all(|v| *v == "all"), "{areas:?}");
 }

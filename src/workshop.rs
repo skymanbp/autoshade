@@ -261,9 +261,19 @@ pub mod keys {
     pub const TOOL_DROPPED: &str = "workshop.tool_dropped";
 }
 
+/// An area's name as it reads in an English sentence after "the": the one
+/// place a note's `area` value becomes words. The value itself stays the
+/// planner's name ("all") in the note, the facts and the step.
+pub(crate) fn area_words(name: &str) -> &str {
+    if name == "all" { "whole frame" } else { name }
+}
+
 /// The English of a workshop note (the CLI's; the window translates the key).
 pub fn english(n: &Note) -> String {
-    let a = |k: &str| n.args.iter().find(|(name, _)| *name == k).map_or("", |(_, v)| v.as_str());
+    let a = |k: &str| {
+        let v = n.args.iter().find(|(name, _)| *name == k).map_or("", |(_, v)| v.as_str());
+        if k == "area" { area_words(v) } else { v }
+    };
     match n.key {
         keys::ADJUSTED => "Done: the develop follows your words.".into(),
         keys::ADJUSTED_CHECKED => format!("Done, and checked against your words ({}/100).", a("score")),
