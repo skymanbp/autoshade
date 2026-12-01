@@ -145,7 +145,7 @@ pub(crate) fn modules_fold(ui: &mut egui::Ui, lang: Lang, m: &mut ModulesView, n
 fn fold_body(ui: &mut egui::Ui, lang: Lang, m: &mut ModulesView, now: &crate::panels::workshop_builtin::BenchNow, intents: &mut Vec<Intent>) {
     crate::panels::workshop_builtin::builtin_rows(ui, lang, &mut m.open, &mut m.builtins, now, intents);
     ui.separator();
-    ui.checkbox(&mut m.on, tr(lang, "Let the Workshop write and run its own tools (experimental)"))
+    check(ui, &mut m.on, tr(lang, "Let the Workshop write and run its own tools (experimental)"))
         .on_hover_text(tr(lang, "Photo-editing tools the Workshop writes when you ask; they run inside the app, read and write nothing else, and make no paid call when used"));
     if !m.on {
         #[cfg(test)]

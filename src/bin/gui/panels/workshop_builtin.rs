@@ -157,7 +157,7 @@ fn inputs(ui: &mut egui::Ui, lang: Lang, b: &BuiltIn, c: &mut Choices, now: &Ben
             Input::Switch { title, .. } => {
                 let switch_title = *title;
                 if let Some(on) = c.switches.get_mut(switch) {
-                    ui.checkbox(on, tr(lang, switch_title));
+                    check(ui, on, tr(lang, switch_title));
                 }
                 switch += 1;
             }
@@ -173,7 +173,7 @@ fn inputs(ui: &mut egui::Ui, lang: Lang, b: &BuiltIn, c: &mut Choices, now: &Ben
                     let mut more = c.clone();
                     more.fill.push(l.clone());
                     let can = ticked || stands(b, &more);
-                    if ui.add_enabled(can, egui::Checkbox::new(&mut ticked, photo_word(l))).changed() {
+                    if check_if(ui, can, &mut ticked, photo_word(l)).changed() {
                         if ticked {
                             c.fill.push(l.clone());
                         } else {
