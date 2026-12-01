@@ -1176,7 +1176,8 @@
     ///
     /// MUTATIONS THIS CATCHES: the transcript kept (the next planner request
     /// would still carry the old lines); the ledger kept (the badge would
-    /// still show 1); the develop reset with the conversation.
+    /// still show 1); the develop reset with the conversation; the step's
+    /// note said in the transcript again after its step's own line.
     #[test]
     fn a_new_conversation_clears_the_talk_and_keeps_the_photo() {
         let steps = serde_json::json!([{"step": "set", "values": [{"control": "sharpening", "value": 25}]}]);
@@ -1185,7 +1186,9 @@
         let mut frame = 0;
         ws_say(&ctx, &mut app, &mut frame, "sharpen it");
         stub.join();
-        assert!(app.workshop_run.transcript_text().contains("sharpen it"));
+        let talk = app.workshop_run.transcript_text();
+        assert!(talk.contains("sharpen it"));
+        assert_eq!(talk.matches("Changed ").count(), 1, "the step's note once: {talk}");
         let (recipe, cards) = (app.recipe.clone(), app.variants.len());
         settle(&ctx, &mut app, WS_SIZE, &mut frame, 1);
         let new = drawn_button(tr(Lang::En, "New conversation")).expect("New conversation is drawn");

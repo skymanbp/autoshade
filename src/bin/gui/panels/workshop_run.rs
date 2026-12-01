@@ -583,13 +583,13 @@ impl AutoShadeApp {
 
     /// The turn is over: the program's closing line, from the notes of the
     /// steps that ran — offering Refine when its last adjust ran un-judged.
+    /// Not said in the transcript: each note is already in its step's line
+    /// there (`ws_step_ended`).
     fn ws_finish(&mut self) {
         let lang = self.lang;
         let Some(turn) = self.workshop_run.turn.take() else { return };
         if !turn.ran.is_empty() {
             let text = turn.ran.iter().map(|n| note_text(lang, n)).collect::<Vec<_>>().join(" ");
-            let english = turn.ran.iter().map(ws::english).collect::<Vec<_>>().join(" ");
-            self.workshop_run.transcript.said(&english);
             let refine = turn.unjudged_adjust == Some(true) && self.workshop_run.refine.is_some();
             self.ws_line(Line::Workshop { text, refine });
         }
