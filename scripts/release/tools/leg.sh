@@ -9,8 +9,8 @@
 #        (p36..p41|ref):raw, p42:raw|master; strength 65/85/100 (default 85)
 set -u
 LANE=/d/Projects/.worktrees/autoshade/rel1190/release-1190
-TREE=/d/Projects/.worktrees/autoshade/workshop/wire
-FIX=/d/Projects/.worktrees/_fixtures/fit-calibration
+TREE=/d/Projects/autoshade
+FIX=/d/Projects/autoshade/fixtures/fit-calibration
 MASTER="$LOCALAPPDATA/AutoShade/masters/$(ls "$LOCALAPPDATA/AutoShade/masters" | grep '\.denoise\.png$' | head -n 1)"
 export AUTOSHADE_FIT_CALIBRATION_DIR="$(cygpath -w "$FIX")"
 export AUTOSHADE_WEIGHTS_DIR='D:\Models\autoshade'

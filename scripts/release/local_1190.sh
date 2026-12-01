@@ -85,7 +85,7 @@ for STEP in "$@"; do
         say "docs $f: $(grep -ah ' rc=\|^Ran \|^OK\|^FAILED\|claims:\|finding\|check OK\|keys' "$O/$f.log" | tr -d '\r' | tr '\n' ' ' | cut -c1-300)"
       done ;;
     calib)
-      ( export AUTOSHADE_FIT_CALIBRATION_DIR='D:\Projects\.worktrees\_fixtures\fit-calibration' \
+      ( export AUTOSHADE_FIT_CALIBRATION_DIR='D:\Projects\autoshade\fixtures\fit-calibration' \
                AUTOSHADE_WEIGHTS_DIR='D:\Models\autoshade' \
                AUTOSHADE_DATA_DIR='D:\Projects\.worktrees\autoshade\rel1190\release-1190\local\calib-data'
         echo "start $(date +%T) head $HEAD_NOW, changed files $(echo -n "$CHANGED" | grep -c .)" > "$O/calib.log"

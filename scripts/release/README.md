@@ -51,6 +51,12 @@ handed to it through its environment, so a trial in a scratch data folder
 needs no second copy of the settings file. `tools/stub_endpoint.py` is a
 local stand-in for a model endpoint, for runs that must not spend.
 
+The calibration photographs the gated tests and the reference fit read are
+in `fixtures/fit-calibration/` at the repository root. The folder is ignored
+by git — the photographs are the maintainer's own and are never committed —
+so it exists on the maintainer's machine only; `local_1190.sh` and
+`tools/leg.sh` point `AUTOSHADE_FIT_CALIBRATION_DIR` at it.
+
 The reference fits a release is compared against are not kept: the published
 command-line program of the last release makes them again
 (`tools/leg.sh` with `EXE` pointing at it, about an hour).

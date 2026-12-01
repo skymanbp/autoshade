@@ -22,6 +22,13 @@ target-lane-*/
 /python/weights/
 **/__pycache__/
 
+# The maintainer's own photographs the calibration-gated tests read
+# (AUTOSHADE_FIT_CALIBRATION_DIR=<repo>/fixtures/fit-calibration): RAW files,
+# their targets and saved recipes, about 1.4 GB. Kept beside the code on the
+# maintainer's machine and never committed — they are private photographs, and
+# a test that needs them returns at once where the folder is not set.
+/fixtures/
+
 # User-provided deploy credential (Cloudflare API token for the site, user
 # directive 2026-08-23): lives at repo root by the user's choice, must never
 # be committed or printed. Deploy tooling reads it into the process env.
