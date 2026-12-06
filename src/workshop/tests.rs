@@ -110,7 +110,7 @@ pub(super) fn tools() -> Tools<'static> {
 /// One example of every step, in [`STEP_NAMES`] order.
 fn every_step() -> Vec<Step> {
     vec![
-        Step::Adjust { direction: "warmer, and a darker sky".into(), from: Start::Current, refine: false },
+        Step::Adjust { direction: "warmer, and a darker sky".into(), from: Start::Current, refine: false, refs: Vec::new() },
         Step::Set { values: vec![SetValue { control: "sharpening".into(), value: 40.0 }] },
         Step::Frame { crop: Some(Region { left: 0.1, top: 0.1, right: 0.9, bottom: 0.9 }), aspect: None, straighten_deg: Some(1.5), turn: Some(-1) },
         Step::Denoise {},
@@ -118,8 +118,8 @@ fn every_step() -> Vec<Step> {
         Step::Measure { other: "B".into(), areas: vec![Area::Sky, Area::Ground] },
         Step::Composite { other: "B".into(), area: Area::Ground, light: true, grain: true, dehaze: false, fill: vec!["C".into()] },
         Step::Heal { auto: true },
-        Step::Fill { target: FillTarget::Box, prompt: None },
-        Step::Reimagine { prompt: "as a film still".into() },
+        Step::Fill { target: FillTarget::Box, prompt: None, refs: Vec::new() },
+        Step::Reimagine { prompt: "as a film still".into(), refs: Vec::new() },
         Step::Fit {},
         Step::Export { format: Some(Format::Jpeg), long_edge: Some(2048), quality: Some(90) },
         Step::Save {},
@@ -234,7 +234,7 @@ fn every_step_has_its_weight_decided() {
         assert_eq!((step.name(), step.weight()), (name, weight));
     }
     // The judged loop is the one adjust that waits.
-    let refine = Step::Adjust { direction: "warmer".into(), from: Start::Current, refine: true };
+    let refine = Step::Adjust { direction: "warmer".into(), from: Start::Current, refine: true, refs: Vec::new() };
     assert_eq!(refine.weight(), Confirm);
     assert_eq!(refine.paid_calls_at_most().analysis, crate::pipeline::EDIT_MAX_CALLS as u64);
     // The two-photo steps run on this computer: no paid call either way.
@@ -338,7 +338,7 @@ fn adjust_is_one_unjudged_pass_and_refine_runs_the_judged_loop() {
         let (url, seen, handle) = stub_endpoint(script.into_iter().map(|b| (200, "application/json", b)).collect());
         let mut s = Session::with(&png, Vec::new(), EditRecipe::default());
         let ledger = Ledger::new();
-        let o = ledger.scope(|| s.execute(&stub_cfg(&url), &tools(), &Step::Adjust { direction: "brighter".into(), from: Start::Current, refine }));
+        let o = ledger.scope(|| s.execute(&stub_cfg(&url), &tools(), &Step::Adjust { direction: "brighter".into(), from: Start::Current, refine, refs: Vec::new() }));
         join_stub(handle);
         let bodies = seen.lock().unwrap().clone();
         assert!(o.ok, "{:?}", o.note);
@@ -439,7 +439,7 @@ fn a_cancel_kills_a_slow_claude_child() {
     let bin = crate::write_stand_in(&dir, "claude", "@echo off\r\nping -n 60 127.0.0.1 > nul\r\n", "sleep 60\n");
     let cfg = crate::config::Config { analysis_provider: "oauth".into(), analysis_model: "test-model".into(), analysis_api_key: None, claude_bin: bin, ..stub_cfg("http://127.0.0.1:1") };
     let recipe = EditRecipe::default();
-    let view = View { language: "English", card: "Original", recipe: &recipe, cards: &["Original".to_string()], bench: &[], canvas: "A", region: None, undo: 0, redo: 0, modules: None };
+    let view = View { language: "English", card: "Original", recipe: &recipe, cards: &["Original".to_string()], bench: &[], canvas: "A", region: None, undo: 0, redo: 0, modules: None, unpictured: &[] };
     let cancel = Cancel::new();
     let raise = cancel.clone();
     let stopper = std::thread::spawn(move || {
@@ -471,7 +471,7 @@ fn the_planner_prompt_carries_the_message_and_no_restraint() {
         BenchPhoto { label: "A".into(), raw: true, width: 6000, height: 4000 },
         BenchPhoto { label: "B".into(), raw: false, width: 3000, height: 2000 },
     ];
-    let view = View { language: "Simplified Chinese", card: "Original", recipe: &recipe, cards: &cards, bench: &bench, canvas: "B", region: None, undo: 0, redo: 0, modules: None };
+    let view = View { language: "Simplified Chinese", card: "Original", recipe: &recipe, cards: &cards, bench: &bench, canvas: "B", region: None, undo: 0, redo: 0, modules: None, unpictured: &[] };
     let (system, text) = super::planner::request_text(&view, &Transcript::new(), "把天空压暗一点");
     assert!(text.contains("把天空压暗一点") && text.contains("Simplified Chinese"));
     // The label on the canvas is the one the request names, not a fixed A.

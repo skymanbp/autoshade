@@ -385,7 +385,7 @@ impl Session {
     }
 
     fn ask_planner(&mut self, cfg: &Config, tools: &Tools<'_>, cause: Cause<'_>, cancel: &Cancel) -> Result<Reply, AdvisorError> {
-        let pictures = self.planner_pictures(tools).map_err(|e| AdvisorError::Missing(format!("the picture for the planner ({e})")))?;
+        let budgeted = self.planner_pictures(tools).map_err(|e| AdvisorError::Missing(format!("the picture for the planner ({e})")))?;
         let card = self.card();
         let cards: Vec<String> = self.cards.iter().map(|c| c.name.clone()).collect();
         let modules = self.planner_modules();
@@ -400,8 +400,9 @@ impl Session {
             undo: self.undo.len(),
             redo: self.redo.len(),
             modules: modules.as_deref(),
+            unpictured: &budgeted.unpictured,
         };
-        plan_with(cfg, &view, &self.transcript, cause, &pictures, cancel)
+        plan_with(cfg, &view, &self.transcript, cause, &budgeted.pictures, cancel)
     }
 
     /// Run one step; never panics, never fails the turn: what went wrong is
@@ -426,15 +427,22 @@ impl Session {
         let part = crate::pipeline::photo_base_part(&self.photo);
         let quality = cfg.openai_image_quality.clone();
         match step {
-            Step::Adjust { direction, from, refine } => {
+            Step::Adjust { direction, from, refine, refs } => {
                 let src = self.source();
                 let base = match from {
                     Start::Current => Some(self.card().recipe.clone()),
                     Start::Neutral => None,
                 };
                 let req = GradeRequest { guide: Guide::Direction, ..GradeRequest::default() };
-                let (recipe, verdict, notes) =
-                    crate::pipeline::produce_develop_with(&src, None, cfg, false, Some(direction), base.as_ref(), req, *refine, tools.sink, &tools.edit)?;
+                let (recipe, verdict, notes) = if refs.is_empty() {
+                    crate::pipeline::produce_develop_with(&src, None, cfg, false, Some(direction), base.as_ref(), req, *refine, tools.sink, &tools.edit)?
+                } else {
+                    let named = match self.ref_photos(refs) {
+                        Ok(photos) => super::refs::edit_references(&photos)?,
+                        Err(why) => return Ok(refused(why)),
+                    };
+                    crate::pipeline::produce_develop_named_with(&src, None, cfg, Some(direction), base.as_ref(), req, *refine, &tools.edit, &named)?
+                };
                 let score = notes.iter().find(|n| n.key == crate::rationale::keys::EDIT_JUDGE).and_then(|n| n.args.iter().find(|(k, _)| *k == "score").map(|(_, v)| v.clone()));
                 self.remember();
                 self.cards[self.active].recipe = recipe;
@@ -532,38 +540,43 @@ impl Session {
                 let card = self.add_card("Healed", EditRecipe::default(), Some(out.clone()), false);
                 Ok(Outcome::done(note(keys::HEALED, vec![("spots", report.spots.to_string()), ("card", card.clone())]), json!({"master": out, "spots": report.spots})).with_card(card))
             }
-            Step::Fill { target, prompt } => {
-                let src = self.source();
-                let out = crate::pipeline::claim_numbered(&crate::pipeline::default_out(&self.photo, "retouch", "png"))?;
-                let words = prompt.as_deref().unwrap_or("");
-                let facts = match target {
-                    FillTarget::Found => {
-                        if words.trim().is_empty() {
-                            return Ok(refused("a fill without a box needs words saying what to change"));
-                        }
-                        let report = crate::generative::auto_fill_onto(
-                            cfg,
-                            &src,
-                            || crate::render::master_pixels_for(&src, &part, Some(2048)),
-                            "preview",
-                            &crate::generative::AutoFillJob { prompt: words, quality: &quality, out: &out },
-                        )?;
-                        json!({"layer": out, "coverage": report.coverage})
-                    }
-                    _ => {
-                        let Some(mask) = self.fill_mask(cfg, tools, &src, *target)? else {
-                            return Ok(refused("there is no box drawn on the canvas to fill"));
-                        };
-                        crate::generative::retouch(cfg, &src, &part, &mask, words, &quality, false, &out)?;
-                        json!({"master": out})
-                    }
+            Step::Fill { target, prompt, refs } => {
+                let reference = match self.ref_photos(refs).and_then(|photos| super::refs::image_reference(cfg, photos)) {
+                    Ok(r) => r,
+                    Err(why) => return Ok(refused(why)),
                 };
+                let src = self.source();
+                let words = prompt.as_deref().unwrap_or("");
+                if *target == FillTarget::Found && words.trim().is_empty() {
+                    return Ok(refused("a fill without a box needs words saying what to change"));
+                }
+                let mask = match target {
+                    FillTarget::Found => None,
+                    _ => match self.fill_mask(cfg, tools, &src, *target)? {
+                        Some(m) => Some(m),
+                        None => return Ok(refused("there is no box drawn on the canvas to fill")),
+                    },
+                };
+                let out = crate::pipeline::claim_numbered(&crate::pipeline::default_out(&self.photo, "retouch", "png"))?;
+                let facts = crate::generative::reference::scope(reference, || -> Result<serde_json::Value> {
+                    let Some(mask) = &mask else {
+                        let job = crate::generative::AutoFillJob { prompt: words, quality: &quality, out: &out };
+                        let report = crate::generative::auto_fill_onto(cfg, &src, || crate::render::master_pixels_for(&src, &part, Some(2048)), "preview", &job)?;
+                        return Ok(json!({"layer": out, "coverage": report.coverage}));
+                    };
+                    crate::generative::retouch(cfg, &src, &part, mask, words, &quality, false, &out)?;
+                    Ok(json!({"master": out}))
+                })?;
                 let card = self.add_card("Filled", EditRecipe::default(), Some(out), false);
                 Ok(Outcome::done(note(keys::FILLED, vec![("card", card.clone())]), facts).with_card(card))
             }
-            Step::Reimagine { prompt } => {
+            Step::Reimagine { prompt, refs } => {
+                let reference = match self.ref_photos(refs).and_then(|photos| super::refs::image_reference(cfg, photos)) {
+                    Ok(r) => r,
+                    Err(why) => return Ok(refused(why)),
+                };
                 let out = crate::pipeline::claim_numbered(&crate::pipeline::default_out(&self.photo, "reimagine", "png"))?;
-                let report = crate::generative::reimagine(cfg, &self.source(), prompt, "high", &quality, false, &out)?;
+                let report = crate::generative::reference::scope(reference, || crate::generative::reimagine(cfg, &self.source(), prompt, "high", &quality, false, &out))?;
                 let card = self.add_card("Generated", EditRecipe::default(), Some(out.clone()), true);
                 Ok(Outcome::done(note(keys::REIMAGINED, vec![("card", card.clone())]), json!({"master": out, "divergence": report.divergence.d})).with_card(card))
             }
@@ -645,6 +658,13 @@ impl Session {
                 Ok(Outcome::done(note(keys::RESET, Vec::new()), serde_json::Value::Null))
             }
         }
+    }
+
+    /// The reference photos `refs` names, each with its file and the develop
+    /// the store holds for it (the session holds none unsaved for a bench
+    /// photo); a label not on the bench, or the photograph itself, refused.
+    fn ref_photos(&self, refs: &[String]) -> Result<Vec<super::refs::RefPhoto>, String> {
+        refs.iter().map(|l| self.other_path(l).map(|path| super::refs::RefPhoto { label: l.trim().to_uppercase(), path, held: None })).collect()
     }
 
     /// The user's box as an RGBA mask at the active frame's size,

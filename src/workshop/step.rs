@@ -127,8 +127,15 @@ pub struct ToolValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Step {
-    /// A tonal / colour edit with AI masks, in the user's own words.
-    Adjust { direction: String, from: Start, refine: bool },
+    /// A tonal / colour edit with AI masks, in the user's own words; `refs`
+    /// names bench photos whose look it is to reach (empty when none).
+    Adjust {
+        direction: String,
+        from: Start,
+        refine: bool,
+        #[serde(default)]
+        refs: Vec<String>,
+    },
     /// Controls outside the edit set (detail, lens, effects ...).
     Set { values: Vec<SetValue> },
     /// Crop, aspect, straighten, quarter turns (clockwise, -3..3).
@@ -156,10 +163,20 @@ pub enum Step {
     },
     /// Spot / blemish heal (`auto`: the AI finds the spots; else the box).
     Heal { auto: bool },
-    /// Generative remove (no prompt) or fill of a region.
-    Fill { target: FillTarget, prompt: Option<String> },
-    /// A whole-frame generated rendition.
-    Reimagine { prompt: String },
+    /// Generative remove (no prompt) or fill of a region; `refs` names at
+    /// most one bench photo the image model is shown as a reference.
+    Fill {
+        target: FillTarget,
+        prompt: Option<String>,
+        #[serde(default)]
+        refs: Vec<String>,
+    },
+    /// A whole-frame generated rendition; `refs` as a fill's.
+    Reimagine {
+        prompt: String,
+        #[serde(default)]
+        refs: Vec<String>,
+    },
     /// Reverse-fit the latest generated rendition into the controls.
     Fit {},
     /// Write a deliverable to the delivery folder.
@@ -297,6 +314,7 @@ impl Step {
     fn inner_refusal(&self) -> Option<String> {
         let why = match self {
             Step::Look {} | Step::Set { .. } | Step::Denoise {} | Step::Export { .. } | Step::Save {} => return None,
+            Step::Adjust { refs, .. } if !refs.is_empty() => "its refs name other photos, and an each runs on many",
             Step::Adjust { refine: false, .. } => return None,
             Step::Adjust { refine: true, .. } => "an adjust there makes one pass: refine is not available on many photos",
             Step::Frame { crop: None, straighten_deg: None, .. } => return None,
@@ -328,7 +346,7 @@ impl Step {
         };
         let label = |s: &str| (s.trim().is_empty() || s.len() > NAME_MAX).then(|| "the other photo's label is not a bench label".to_string());
         match self {
-            Step::Adjust { direction, .. } => words("the adjust's direction", direction, WORDS_MAX),
+            Step::Adjust { direction, refs, .. } => words("the adjust's direction", direction, WORDS_MAX).or_else(|| super::refs::refusal(self.name(), refs, crate::library::REFERENCE_COUNT)),
             Step::Set { values } => {
                 if values.is_empty() {
                     return Some("the set names no control".into());
@@ -380,8 +398,10 @@ impl Step {
                     label(other).or_else(|| fill.iter().find_map(|f| label(f)))
                 }
             }
-            Step::Fill { prompt, .. } => prompt.as_deref().and_then(|p| (p.len() > WORDS_MAX).then(|| "the fill's words are too long".into())),
-            Step::Reimagine { prompt } => words("the reimagine prompt", prompt, WORDS_MAX),
+            Step::Fill { prompt, refs, .. } => {
+                prompt.as_deref().and_then(|p| (p.len() > WORDS_MAX).then(|| "the fill's words are too long".into())).or_else(|| super::refs::refusal(self.name(), refs, 1))
+            }
+            Step::Reimagine { prompt, refs } => words("the reimagine prompt", prompt, WORDS_MAX).or_else(|| super::refs::refusal(self.name(), refs, 1)),
             Step::Export { long_edge, quality, .. } => {
                 if long_edge.is_some_and(|e| e > 65_535) {
                     Some("the long edge is over 65535 pixels".into())
@@ -447,19 +467,30 @@ impl Step {
             Step::Measure { other: o, areas } => other(o).or_else(|| areas.contains(&Area::Box).then(no_box).flatten()),
             Step::Composite { other: o, area, fill, .. } => other(o).or_else(|| fill.iter().find_map(|f| other(f))).or_else(|| (*area == Area::Box).then(no_box).flatten()),
             Step::Tool { area: Area::Box, .. } => no_box(),
+            Step::Adjust { refs, .. } | Step::Fill { refs, .. } | Step::Reimagine { refs, .. } => refs.iter().find_map(|r| other(r)),
             _ => None,
         }
     }
 
     /// The bench labels the step names (in capitals, trimmed): a measure's
-    /// or a composite's other photo and its fill photos, a stack's frames.
+    /// or a composite's other photo and its fill photos, a stack's frames,
+    /// the reference photos of an adjust, a fill or a reimagine.
     pub fn photos(&self) -> Vec<String> {
         let up = |s: &String| s.trim().to_uppercase();
         match self {
             Step::Measure { other, .. } => vec![up(other)],
             Step::Composite { other, fill, .. } => std::iter::once(other).chain(fill).map(up).collect(),
             Step::Stack { frames, .. } => frames.iter().map(up).collect(),
-            _ => Vec::new(),
+            _ => self.refs().iter().map(up).collect(),
+        }
+    }
+
+    /// The bench photos an adjust, a fill or a reimagine is shown as
+    /// references, as the planner wrote them; empty for every other step.
+    pub fn refs(&self) -> &[String] {
+        match self {
+            Step::Adjust { refs, .. } | Step::Fill { refs, .. } | Step::Reimagine { refs, .. } => refs,
+            _ => &[],
         }
     }
 }
@@ -503,9 +534,10 @@ pub fn step_schema() -> Value {
     let region = json!({"type": "object", "additionalProperties": false, "required": ["left", "top", "right", "bottom"],
         "properties": {"left": {"type": "number"}, "top": {"type": "number"}, "right": {"type": "number"}, "bottom": {"type": "number"}}});
     let controls: Vec<String> = super::settable_controls().into_iter().map(|(n, _)| n.to_string()).collect();
+    let labels = json!({"type": "array", "items": {"type": "string"}});
     let fields = |name: &str| -> Vec<(&'static str, Value)> {
         match name {
-            "adjust" => vec![("direction", json!({"type": "string"})), ("from", words(&["neutral", "current"])), ("refine", json!({"type": "boolean"}))],
+            "adjust" => vec![("direction", json!({"type": "string"})), ("from", words(&["neutral", "current"])), ("refine", json!({"type": "boolean"})), ("refs", labels.clone())],
             "set" => vec![(
                 "values",
                 json!({"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["control", "value"],
@@ -532,8 +564,8 @@ pub fn step_schema() -> Value {
                 ("fill", json!({"type": "array", "items": {"type": "string"}})),
             ],
             "heal" => vec![("auto", json!({"type": "boolean"}))],
-            "fill" => vec![("target", words(&["box", "sky", "subject", "found"])), ("prompt", nullable("string"))],
-            "reimagine" => vec![("prompt", json!({"type": "string"}))],
+            "fill" => vec![("target", words(&["box", "sky", "subject", "found"])), ("prompt", nullable("string")), ("refs", labels.clone())],
+            "reimagine" => vec![("prompt", json!({"type": "string"})), ("refs", labels.clone())],
             "export" => vec![
                 ("format", json!({"anyOf": [words(&["jpeg", "png", "tiff"]), {"type": "null"}]})),
                 ("long_edge", nullable("integer")),

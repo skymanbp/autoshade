@@ -54,10 +54,13 @@ pub use planner::{caption, parse_reply, plan, plan_with, BenchPhoto, Cause, Pict
 
 #[path = "workshop/pictures.rs"]
 pub mod pictures;
-pub use pictures::{mentioned, Pictures, PLANNER_PICTURES_MAX};
+pub use pictures::{mentioned, Budgeted, Pictures, PLANNER_PICTURES_MAX};
 
 #[path = "workshop/run.rs"]
 pub mod run;
+
+#[path = "workshop/refs.rs"]
+pub mod refs;
 
 pub use crate::advisor::spend::{snapshot as spend_snapshot, Cancel, Ledger, Spend};
 
@@ -416,3 +419,7 @@ mod tests_each;
 #[cfg(test)]
 #[path = "workshop/tests_tools.rs"]
 mod tests_tools;
+
+#[cfg(test)]
+#[path = "workshop/tests_refs.rs"]
+mod tests_refs;

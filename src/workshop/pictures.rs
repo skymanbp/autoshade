@@ -79,21 +79,34 @@ fn layout(others: &[(String, PathBuf)], named: &[String], slots: usize) -> (Vec<
     (singles, sheeted)
 }
 
+/// One call's pictures, and the bench photos that went without one.
+#[derive(Debug, Default)]
+pub struct Budgeted {
+    /// Each picture with its caption, in the order sent.
+    pub pictures: Vec<(String, Vec<u8>)>,
+    /// The labels of the other bench photos no picture shows (it could not
+    /// be made, or the sheets were full), which the planner is told.
+    pub unpictured: Vec<String>,
+}
+
 /// One call's pictures, each with its caption ([`super::caption`]), under the
 /// budget. `picture` makes a bench photo's picture (a JPEG); a photo whose
-/// picture cannot be made goes in without one — the bench line still names
-/// it. Maps past the budget are left out, the newest kept.
-pub fn budget(p: Pictures<'_>, mut picture: impl FnMut(&Path) -> anyhow::Result<Vec<u8>>) -> Vec<(String, Vec<u8>)> {
+/// picture cannot be made goes in without one, and is among the
+/// [`Budgeted::unpictured`] the request names. Maps past the budget are left
+/// out, the newest kept.
+pub fn budget(p: Pictures<'_>, mut picture: impl FnMut(&Path) -> anyhow::Result<Vec<u8>>) -> Budgeted {
     use super::caption;
     let mut out: Vec<(String, Vec<u8>)> = p.canvas.map(|j| (caption::CANVAS.to_string(), j)).into_iter().collect();
     out.extend(p.opened.map(|j| (caption::OPENED.to_string(), j)));
     let room = PLANNER_PICTURES_MAX.saturating_sub(out.len());
     out.extend(p.maps[p.maps.len().saturating_sub(room)..].iter().cloned());
     let (singles, sheets) = layout(p.others, p.named, PLANNER_PICTURES_MAX.saturating_sub(out.len()));
+    let mut shown: Vec<String> = Vec::new();
     for i in singles {
         let (label, path) = &p.others[i];
         if let Ok(j) = picture(path) {
             out.push((caption::bench(label), j));
+            shown.push(label.clone());
         }
     }
     for sheet in sheets {
@@ -111,9 +124,11 @@ pub fn budget(p: Pictures<'_>, mut picture: impl FnMut(&Path) -> anyhow::Result<
         if let Ok(j) = contact_sheet(&tiles) {
             let labels: Vec<String> = tiles.into_iter().map(|(l, _)| l).collect();
             out.push((sheet_caption(&labels), j));
+            shown.extend(labels);
         }
     }
-    out
+    let unpictured = p.others.iter().map(|(l, _)| l.clone()).filter(|l| !shown.contains(l)).collect();
+    Budgeted { pictures: out, unpictured }
 }
 
 /// A contact sheet of `tiles` (at most [`SHEET_TILES`]), a JPEG: each photo

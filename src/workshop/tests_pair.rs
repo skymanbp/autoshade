@@ -187,8 +187,8 @@ fn a_measure_and_failures_stop_at_the_cap() {
 fn a_typed_continue_confirms_only_an_unchanged_unpaid_plan() {
     let comp = Step::Composite { other: "B".into(), area: Area::Ground, light: true, grain: true, dehaze: true, fill: Vec::new() };
     let save = Step::Save {};
-    let fill = Step::Fill { target: FillTarget::Sky, prompt: Some("clouds".into()) };
-    let adjust = Step::Adjust { direction: "darker shadows".into(), from: Start::Current, refine: false };
+    let fill = Step::Fill { target: FillTarget::Sky, prompt: Some("clouds".into()), refs: Vec::new() };
+    let adjust = Step::Adjust { direction: "darker shadows".into(), from: Start::Current, refine: false, refs: Vec::new() };
     assert_eq!(typed_continue(&[comp.clone(), save.clone()], &[comp.clone(), save.clone()]), 2);
     assert_eq!(typed_continue(std::slice::from_ref(&comp), &[comp.clone(), adjust.clone()]), 1, "the held steps lead, the new one keeps its weight");
     let changed = Step::Composite { other: "B".into(), area: Area::Sky, light: true, grain: true, dehaze: true, fill: Vec::new() };

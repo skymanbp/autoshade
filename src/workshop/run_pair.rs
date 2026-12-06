@@ -263,7 +263,7 @@ impl TurnPictures {
     }
 
     /// One call's pictures under the budget ([`crate::workshop::pictures::budget`]).
-    pub fn pictures(&self, canvas: Option<Vec<u8>>, opened: Option<Vec<u8>>, others: &[(String, PathBuf)], picture: impl FnMut(&Path) -> Result<Vec<u8>>) -> Vec<(String, Vec<u8>)> {
+    pub fn pictures(&self, canvas: Option<Vec<u8>>, opened: Option<Vec<u8>>, others: &[(String, PathBuf)], picture: impl FnMut(&Path) -> Result<Vec<u8>>) -> crate::workshop::Budgeted {
         let maps: Vec<(String, Vec<u8>)> = self.maps.iter().map(|(_, c, m)| (c.clone(), m.clone())).collect();
         let set = crate::workshop::Pictures { canvas, opened, maps: &maps, others, named: &self.named };
         crate::workshop::pictures::budget(set, picture)
@@ -457,7 +457,7 @@ impl Session {
     /// rendition, the photograph as it opened (the photo under the active
     /// card's start, made again only when that start changes), the turn's
     /// maps, and the other bench photos as they opened (made once per path).
-    pub(super) fn planner_pictures(&mut self, tools: &Tools<'_>) -> Result<Vec<(String, Vec<u8>)>> {
+    pub(super) fn planner_pictures(&mut self, tools: &Tools<'_>) -> Result<crate::workshop::Budgeted> {
         let canvas = (tools.frame)(&self.source(), &self.card().recipe)?;
         let start = self.card().recipe.start_only();
         let cached = self.opened.as_ref().filter(|(r, _)| *r == start).map(|(_, j)| j.clone());

@@ -35,15 +35,19 @@ pub struct BenchPhoto {
 
 impl BenchPhoto {
     /// What the planner is told of the photo at `path` under `label`: its
-    /// kind and size, read from the file (a RAW is decoded for its size).
+    /// kind and the size of the frame a develop of it lands in, read from
+    /// the file's header (a RAW's sensor frame, not its embedded preview's);
+    /// 0 x 0 when the header cannot be read, which the planner is told as
+    /// a size unknown.
     pub fn of(label: String, path: &std::path::Path) -> Self {
         let raw = crate::decode::is_raw(path);
-        let (width, height) = if raw {
-            crate::decode::decode_any(path).map(|d| (d.meta.width as u32, d.meta.height as u32)).unwrap_or((0, 0))
-        } else {
-            image::image_dimensions(path).unwrap_or((0, 0))
-        };
+        let (width, height) = crate::decode::frame_size(path).map_or((0, 0), |(w, h)| (w as u32, h as u32));
         BenchPhoto { label, raw, width, height }
+    }
+
+    /// The size as the bench line says it.
+    fn size(&self) -> String {
+        if self.width == 0 || self.height == 0 { "size unknown".to_string() } else { format!("{} x {}", self.width, self.height) }
     }
 }
 
@@ -73,6 +77,9 @@ pub struct View<'a> {
     /// ([`crate::custom::planner_lines`]); `None` while the switch is off,
     /// and the three module steps are then neither described nor offered.
     pub modules: Option<&'a [String]>,
+    /// The other bench photos the call has no picture of
+    /// ([`super::Budgeted::unpictured`]), which the request names.
+    pub unpictured: &'a [String],
 }
 
 /// The bounds on the reply's words.
@@ -89,7 +96,9 @@ sky or the subject — as the photographer describes it. direction: the photogra
 for the change, as they wrote them. from: current changes the develop as it stands, neutral \
 starts again from the photograph as it opened. refine: false makes one pass; true lets the app \
 check the result against the words and rework it, which takes longer and more paid calls — \
-use it when the photographer asks for that.\n\
+use it when the photographer asks for that. refs: when the photographer wants this photograph to \
+look like other bench photos, their labels (at most 3), each shown to the step as that photo's \
+current develop; else empty.\n\
 - set: gives values to controls outside the look (detail, noise, lens corrections, vignette, \
 grain and the like), each from the list of CONTROLS.\n\
 - frame: crop (a box, each edge 0..1 of the frame), aspect (W:H), straighten_deg, turn \
@@ -114,8 +123,10 @@ steps run in order, each on the new card the one before it made.\n\
 photographer drew.\n\
 - fill: the image model regenerates a region — target box (the box the photographer drew), \
 sky, subject, or found (the image model finds the area from the words); prompt says what should \
-be there, null removes what is there.\n\
-- reimagine: a whole new generated rendition of the photograph from prompt.\n\
+be there, null removes what is there. refs: when the photographer wants the look or something of \
+another bench photo, its label (one), shown to the image model as that photo's current develop; \
+else empty.\n\
+- reimagine: a whole new generated rendition of the photograph from prompt; refs as for fill.\n\
 - fit: turns the latest generated rendition into the app's controls.\n\
 - export: writes a file; format, long_edge and quality null for the defaults.\n\
 - save: saves the develop.\n\
@@ -124,7 +135,7 @@ goes back to the photograph as it opened.\n\
 - each: runs steps on every OTHER photo of over — bench (the other photos on the bench) or folder \
 (the other photos of the folder) — one photo after another, and saves each photo's develop when \
 its steps are done. Its steps may be look (gives that photo this card's look, its crop left out), \
-adjust with refine false, set, frame (aspect and turn only), denoise, export and save. The \
+adjust with refine false and empty refs, set, frame (aspect and turn only), denoise, export and save. The \
 photograph itself is not among them: to change it too, put the same steps before the each.\n\n\
 Answer with no steps when the message needs none. When you need to know something from the \
 photographer first, put the question in ask and give no steps. When what is asked is not \
@@ -220,16 +231,17 @@ fn request(view: &View<'_>, transcript: &Transcript, cause: Cause<'_>, pictures:
     let bench = view
         .bench
         .iter()
-        .map(|b| format!("{} ({}, {} x {})", b.label, if b.raw { "RAW" } else { "image" }, b.width, b.height))
+        .map(|b| format!("{} ({}, {})", b.label, if b.raw { "RAW" } else { "image" }, b.size()))
         .collect::<Vec<_>>()
         .join("; ");
+    let unpictured = if view.unpictured.is_empty() { String::new() } else { format!(" There is no picture of {} among the images.", view.unpictured.join(", ")) };
     let settable = settable_controls().into_iter().map(|(n, (lo, hi))| format!("{n} {lo}..{hi}")).collect::<Vec<_>>().join(", ");
     let region = view.region.map_or_else(
         || "none".to_string(),
         |r| format!("left {:.3}, top {:.3}, right {:.3}, bottom {:.3}", r.left, r.top, r.right, r.bottom),
     );
     let mut text = format!(
-        "Write say, ask and cannot in {}.\n\nSTATE\nThe photograph on the canvas is {}. Bench: {bench}.\n\
+        "Write say, ask and cannot in {}.\n\nSTATE\nThe photograph on the canvas is {}. Bench: {bench}.{unpictured}\n\
          Active card: \"{}\". Cards: {}.\nUndo can go back {} step(s), redo forward {}.\n\
          The box the photographer drew: {region}.\nThe active card's controls:\n{controls}\n",
         view.language,

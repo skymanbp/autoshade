@@ -290,7 +290,7 @@ fn the_planner_pictures_keep_to_one_budget_for_every_bench_size() {
     let run = |n: usize, maps: &[(String, Vec<u8>)], named: &[&str]| {
         let named: Vec<String> = named.iter().map(|s| s.to_string()).collect();
         let o = others(n);
-        budget(Pictures { canvas: Some(solid([1, 2, 3])), opened: Some(solid([4, 5, 6])), maps, others: &o, named: &named }, picture)
+        budget(Pictures { canvas: Some(solid([1, 2, 3])), opened: Some(solid([4, 5, 6])), maps, others: &o, named: &named }, picture).pictures
     };
     let head = [caption::CANVAS.to_string(), caption::OPENED.to_string()];
     let bench = |l: &[String]| l.iter().map(|l| caption::bench(l)).collect::<Vec<_>>();
