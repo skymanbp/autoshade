@@ -40,3 +40,4 @@
     include!("tests/workshop_each.rs");
     include!("tests/workshop_modules.rs");
     include!("tests/workshop_builtin.rs");
+    include!("tests/workshop_refs.rs");

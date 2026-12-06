@@ -48,6 +48,7 @@ struct AdjustRun {
     direction: String,
     from: Start,
     base: EditRecipe,
+    refs: Vec<String>,
 }
 
 /// The step a worker is running: which landing ends it, its progress line,
@@ -99,6 +100,10 @@ pub(crate) struct Driver {
     bench_info: Vec<(PathBuf, ws::BenchPhoto)>,
     /// The two-photo steps' state (`workshop_pair.rs`).
     pub(crate) pair: PairState,
+    /// The image model's reference while a fill or a reimagine of the
+    /// Workshop starts (`workshop_refs.rs`); the worker's model scope takes
+    /// it, and it is `None` for every other start.
+    pub(crate) reference: Option<autoshade::generative::reference::Reference>,
     /// Test seam: the configuration the workshop's workers use instead of the
     /// machine's (both roles on a local stub).
     #[cfg(test)]
@@ -170,11 +175,14 @@ pub(crate) struct ModelScope {
     flag: Option<Cancel>,
     turn: Option<Cancel>,
     ledger: Option<Ledger>,
+    /// The image model's reference ([`Driver::reference`]).
+    reference: Option<autoshade::generative::reference::Reference>,
 }
 
 impl ModelScope {
     pub(crate) fn run<T>(self, f: impl FnOnce() -> T) -> T {
-        let ModelScope { flag, turn, ledger } = self;
+        let ModelScope { flag, turn, ledger, reference } = self;
+        let f = move || autoshade::generative::reference::scope(reference, f);
         let f = move || match turn {
             Some(t) => t.scope(f),
             None => f(),
@@ -225,6 +233,7 @@ impl AutoShadeApp {
             flag: flag.map(|f| Cancel::sharing(f.clone())),
             turn: turn.map(|t| t.cancel.clone()),
             ledger: turn.map(|_| self.workshop_run.ledger.clone()),
+            reference: self.workshop_run.reference.clone(),
         }
     }
 
@@ -502,9 +511,9 @@ impl AutoShadeApp {
             turn.ran.push(o.note.clone());
             turn.ran.extend(o.caveats.iter().cloned());
         }
-        if let (Step::Adjust { direction, from, refine }, true) = (&step, o.ok) {
+        if let (Step::Adjust { direction, from, refine, refs }, true) = (&step, o.ok) {
             turn.unjudged_adjust = Some(!refine);
-            self.workshop_run.refine = Some(AdjustRun { direction: direction.clone(), from: *from, base });
+            self.workshop_run.refine = Some(AdjustRun { direction: direction.clone(), from: *from, base, refs: refs.clone() });
         }
         if !o.ok {
             // The user closed the save dialog: their answer, like a declined
@@ -614,7 +623,7 @@ impl AutoShadeApp {
         self.ws_pair_begin_turn("");
         if let Some(t) = self.workshop_run.turn.as_mut() {
             t.adjust_base = (run.from == Start::Current).then_some(run.base);
-            t.queue.push_back(Step::Adjust { direction: run.direction, from: run.from, refine: true });
+            t.queue.push_back(Step::Adjust { direction: run.direction, from: run.from, refine: true, refs: run.refs });
         }
         self.ws_advance();
     }

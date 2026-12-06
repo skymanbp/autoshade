@@ -220,7 +220,7 @@ fn set_refusal_words(lang: Lang, values: &[ws::SetValue]) -> Option<String> {
 
 /// A step in plain words, for its progress line and the plan card.
 pub(crate) fn step_words(lang: Lang, step: &Step) -> String {
-    match step {
+    let words = match step {
         Step::Adjust { direction, refine: false, .. } => trf(lang, "Change the look: “{words}”", &[("words", direction)]),
         Step::Adjust { direction, refine: true, .. } => {
             trf(lang, "Change the look, with the AI checking and reworking it: “{words}”", &[("words", direction)])
@@ -234,7 +234,7 @@ pub(crate) fn step_words(lang: Lang, step: &Step) -> String {
         Step::Heal { auto: false } => tr(lang, "Heal the area in the box").into(),
         Step::Fill { prompt: Some(p), .. } if !p.trim().is_empty() => trf(lang, "Have the image model redraw an area: “{words}”", &[("words", p)]),
         Step::Fill { .. } => tr(lang, "Have the image model remove what is in the box").into(),
-        Step::Reimagine { prompt } => trf(lang, "Generate a new version of the whole photo: “{words}”", &[("words", prompt)]),
+        Step::Reimagine { prompt, .. } => trf(lang, "Generate a new version of the whole photo: “{words}”", &[("words", prompt)]),
         Step::Fit {} => tr(lang, "Turn the generated look into sliders, in a new version card").into(),
         Step::Export { .. } => tr(lang, "Export a copy").into(),
         Step::Save {} => tr(lang, "Save the develop").into(),
@@ -244,7 +244,8 @@ pub(crate) fn step_words(lang: Lang, step: &Step) -> String {
         Step::Reset {} => tr(lang, "Go back to the photo as it opened").into(),
         Step::Each { .. } | Step::Look {} => crate::panels::workshop_each::each_words(lang, step, None),
         Step::MakeTool { .. } | Step::Tool { .. } | Step::DropTool { .. } => crate::panels::workshop_modules::module_step_words(lang, step),
-    }
+    };
+    crate::panels::workshop_refs::with_refs(lang, step, words)
 }
 
 /// A workshop note in the app's language — the window's twin of
@@ -367,7 +368,8 @@ impl AutoShadeApp {
         }
         let ctx = self.egui_ctx.clone();
         match step {
-            Step::Adjust { direction, from, refine } => {
+            Step::Adjust { refs, .. } if !refs.is_empty() => self.ws_adjust_named(step, adjust_base),
+            Step::Adjust { direction, from, refine, .. } => {
                 let Some(path) = self.src_path.clone() else { return refused(tr(lang, "no photo is open")) };
                 let current = *from == Start::Current;
                 let base = current.then(|| adjust_base.unwrap_or_else(|| self.recipe.clone()));
@@ -465,7 +467,11 @@ impl AutoShadeApp {
                 self.clear_area(BrushOwner::Heal);
                 self.ws_started(Await::Retouched(self.gen_epoch))
             }
-            Step::Fill { target, prompt } => {
+            Step::Fill { target, prompt, refs } => {
+                let reference = match self.ws_image_reference(refs) {
+                    Ok(r) => r,
+                    Err(refused) => return refused,
+                };
                 let words = prompt.clone().unwrap_or_default();
                 match target {
                     FillTarget::Found => {
@@ -486,12 +492,17 @@ impl AutoShadeApp {
                     FillTarget::Subject => Some("subject"),
                     FillTarget::Box | FillTarget::Found => None,
                 };
-                self.ws_with(|a| &mut a.fill_prompt, words, |a| a.start_fill_on(area));
+                // The reference rides the worker's model scope (`ModelScope::run`).
+                self.ws_with(|a| &mut a.workshop_run.reference, reference, |a| a.ws_with(|a| &mut a.fill_prompt, words, |a| a.start_fill_on(area)));
                 self.clear_area(BrushOwner::Fill);
                 self.ws_started(Await::Retouched(self.gen_epoch))
             }
-            Step::Reimagine { prompt } => {
-                self.ws_with(|a| &mut a.reimagine_prompt, prompt.clone(), |a| a.start_reimagine());
+            Step::Reimagine { prompt, refs } => {
+                let reference = match self.ws_image_reference(refs) {
+                    Ok(r) => r,
+                    Err(refused) => return refused,
+                };
+                self.ws_with(|a| &mut a.workshop_run.reference, reference, |a| a.ws_with(|a| &mut a.reimagine_prompt, prompt.clone(), |a| a.start_reimagine()));
                 self.ws_started(Await::Retouched(self.gen_epoch))
             }
             Step::Fit {} => {

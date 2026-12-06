@@ -18,5 +18,6 @@ pub(crate) mod workshop_each;
 pub(crate) mod workshop_builtin;
 pub(crate) mod workshop_modules;
 pub(crate) mod workshop_picture;
+pub(crate) mod workshop_refs;
 pub(crate) mod workshop_run;
 pub(crate) mod workshop_steps;

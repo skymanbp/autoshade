@@ -225,9 +225,9 @@ impl PlanJob {
                 region: job.region,
                 undo: job.undo,
                 redo: job.redo,
-                modules: job.modules.as_deref(),
+                modules: job.modules.as_deref(), unpictured: &pictures.unpictured,
             };
-            let reply = ws::plan_with(&cfg, &view, &job.transcript, cause, &pictures, cancel);
+            let reply = ws::plan_with(&cfg, &view, &job.transcript, cause, &pictures.pictures, cancel);
             let mut refused = Vec::new();
             if let (Ok(r), Some(a)) = (&reply, &job.a) {
                 for step in r.steps.iter().filter(|s| matches!(s, Step::Stack { .. })) {

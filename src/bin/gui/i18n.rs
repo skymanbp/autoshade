@@ -1833,8 +1833,8 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     ("empty — saved as OpenAI standard", "留空 = 按 OpenAI 标准保存"),
     ("✓ template is valid", "✓ 模板有效"),
     (
-        "Describe the provider's image-edit call as JSON, sent to the Base URL above with the API key above: \"path\" is added to the Base URL, \"body\" is what is sent, and \"reply\" is \"image\" when the answer is the picture itself, or a JSON pointer to its base64 (default /data/0/b64_json). In the body, {model} {prompt} {image} {image_data_url} {mask} {mask_data_url} {marked} {marked_data_url} {marked_note} {width} {height} {size} {quality} are filled in; {mask} is white where the picture should change. For a provider with no mask parameter, send {marked} (the picture with the painted area tinted red) as another image and put {marked_note} after {prompt}: it tells the model to change only the red area. All three are left out when nothing is painted.",
-        "用 JSON 写下改图请求，发往上面的基础 URL、带上面的 API 密钥：\"path\" 接在基础 URL 后面，\"body\" 是发送的内容，\"reply\" 填 \"image\" 表示回复本身就是图片，或填一个指向其 base64 的 JSON 指针（默认 /data/0/b64_json）。body 里的 {model} {prompt} {image} {image_data_url} {mask} {mask_data_url} {marked} {marked_data_url} {marked_note} {width} {height} {size} {quality} 会被填入实际值；{mask} 中白色是要改的区域。接口没有区域参数时，把 {marked}（涂抹区域染成红色的同一张图）作为另一张图发送，并在 {prompt} 后面接上 {marked_note}：它让模型只改红色区域。没有涂抹时这三项都不发。",
+        "Describe the provider's image-edit call as JSON, sent to the Base URL above with the API key above: \"path\" is added to the Base URL, \"body\" is what is sent, and \"reply\" is \"image\" when the answer is the picture itself, or a JSON pointer to its base64 (default /data/0/b64_json). In the body, {model} {prompt} {image} {image_data_url} {mask} {mask_data_url} {marked} {marked_data_url} {marked_note} {reference} {reference_data_url} {reference_note} {width} {height} {size} {quality} are filled in; {mask} is white where the picture should change. For a provider with no mask parameter, send {marked} (the picture with the painted area tinted red) as another image and put {marked_note} after {prompt}: it tells the model to change only the red area. All three are left out when nothing is painted. A Workshop step that names a bench photo as a reference sends it as {reference}, to put right after {image}, with {reference_note} saying what it is; without {reference} such a step is refused.",
+        "用 JSON 写下改图请求，发往上面的基础 URL、带上面的 API 密钥：\"path\" 接在基础 URL 后面，\"body\" 是发送的内容，\"reply\" 填 \"image\" 表示回复本身就是图片，或填一个指向其 base64 的 JSON 指针（默认 /data/0/b64_json）。body 里的 {model} {prompt} {image} {image_data_url} {mask} {mask_data_url} {marked} {marked_data_url} {marked_note} {reference} {reference_data_url} {reference_note} {width} {height} {size} {quality} 会被填入实际值；{mask} 中白色是要改的区域。接口没有区域参数时，把 {marked}（涂抹区域染成红色的同一张图）作为另一张图发送，并在 {prompt} 后面接上 {marked_note}：它让模型只改红色区域。没有涂抹时这三项都不发。工坊里把台面上另一张照片当参照的步骤会把它作为 {reference} 发送，放在 {image} 紧后面，{reference_note} 说明它是什么；模板里没有 {reference} 时这类步骤会被拒绝。",
     ),
     ("⚠ takes no images, per /models", "⚠ 按 /models 所列，此模型不接受图像"),
     ("this model takes no tier, per /models — leave blank", "按 /models 所列，此模型没有推理等级，留空即可"),
@@ -3612,12 +3612,12 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         "天际线上只有 {good} 处能对上（至少要 12 处）"),
     ("the composite needs about {need} MB of memory and only {free} MB is free",
         "合成大约要 {need} MB 内存，现在只剩 {free} MB"),
-    ("Click the picture or press Esc to close it",
-        "点一下图片或按 Esc 关掉"),
-    ("Click to close the large picture",
-        "点一下关掉大图"),
-    ("Click to see it large over the photo",
-        "点一下在照片上看大图"),
+    ("Click the picture or press Esc to close it", "点一下图片或按 Esc 关掉"),
+    ("Click to close the large picture", "点一下关掉大图"),
+    ("Click to see it large over the photo", "点一下在照片上看大图"),
+    ("{step}, after {photos}", "{step}，参照 {photos}"),
+    ("{step}, with photo {photo} as the reference", "{step}，以照片 {photo} 为参照"),
+    ("the image endpoint's template has no place for a reference picture: add the {reference} placeholder to its images, after {image}", "图像接口的模板里没有放参照图的位置：在它的 images 里、{image} 之后加上 {reference} 占位符"),
 ];
 
 #[cfg(test)]
