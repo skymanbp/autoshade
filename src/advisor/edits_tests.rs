@@ -495,3 +495,45 @@ fn a_masks_look_is_a_change_and_an_areas_absolute() {
     let sky = r.expect.iter().find(|e| e.area == "sky").expect("the area's look");
     assert!(!sky.change && sky.look.l[4] == 60.0);
 }
+
+/// FNV-1a over the whole request as it goes out: the system text, the
+/// instruction, every frame and the schema.
+fn request_print(req: &VisionRequest) -> (usize, u64) {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(req.system.as_deref().unwrap_or_default().as_bytes());
+    bytes.extend_from_slice(req.instruction.as_bytes());
+    for f in &req.frames {
+        bytes.extend_from_slice(f.b64.as_bytes());
+        bytes.extend_from_slice(f.detail.as_bytes());
+    }
+    if let Some((name, schema)) = &req.schema {
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.extend_from_slice(schema.to_string().as_bytes());
+    }
+    let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
+    (bytes.len(), hash)
+}
+
+/// The edit request without references, and with the library's references
+/// shown as pictures, is the request as it stood before references could be
+/// named: the prints were taken of these two requests on that code.
+///
+/// MUTATION: change any sentence of the request outside the named
+/// branches — one of the prints moves.
+#[test]
+fn requests_without_named_references_are_as_they_were() {
+    let (controls, masks) = crate::advisor::controls_text::describe(&EditRecipe::default());
+    let areas = [(AreaName::Sky, look(70.0)), (AreaName::Ground, look(40.0))];
+    let plain = edit_request(&ask(&controls, &masks, &areas));
+    let ref_areas = [(AreaName::Sky, look(50.0))];
+    let refs = [ReferenceLine { number: 1, phrases: Some("deep teal dusk"), areas: Some(&ref_areas) }, ReferenceLine { number: 2, phrases: None, areas: None }];
+    let shown = [ShownReference { number: 1, jpeg: b"ref one" }, ShownReference { number: 2, jpeg: b"ref two" }];
+    let targets = [(AreaName::Sky, AreaStatement { l: [40.0, 50.0, 60.0, 70.0, 80.0], ab: [[0.0, -10.0]; 3] })];
+    let mut a = ask(&controls, &masks, &areas);
+    a.references = &refs;
+    a.shown = &shown;
+    a.targets = &targets;
+    let library = edit_request(&a);
+    assert_eq!(library.frames.len(), 3);
+    assert_eq!((request_print(&plain), request_print(&library)), ((21593, 12658833293236303009), (23186, 11760290203984473926)), "the prints");
+}

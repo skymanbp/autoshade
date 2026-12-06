@@ -42,6 +42,7 @@ use image::{DynamicImage, GenericImageView, RgbImage, Rgba, RgbaImage};
 
 use crate::config::Config;
 use crate::{decode, pipeline};
+#[path = "generative_reference.rs"] pub mod reference;
 
 const BOUNDARY: &str = "----autoshadeBoundaryX7MA4YWxkTrZu0gW";
 
