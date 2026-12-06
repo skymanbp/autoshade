@@ -203,7 +203,7 @@ and settings.
 
 | You say, for example | The workshop uses |
 |---|---|
-| "a little warmer, and the sky darker" — light, tone, colour, the sky, the subject | the AI edit of AI adjust (from the develop as it stands) or AI Analyze (from the photo as it opened), one pass |
+| "a little warmer, and the sky darker" — light, tone, colour, the sky, the subject; "make it look like B" | the AI edit of AI adjust (from the develop as it stands) or AI Analyze (from the photo as it opened), one pass; up to three bench photos you name, each as it is developed now, are the look it reaches |
 | "more sharpening", "less grain", "turn off the vignette" | the develop's own controls: detail, noise, lens corrections, effects |
 | "crop it to 3:2", "straighten it", "turn it right" | crop, aspect, straighten, quarter turns |
 | "clean up the noise" | AI denoise, into a new ◈ card |
@@ -211,8 +211,8 @@ and settings.
 | "how well does B line up with this one?", "does B's sky fit?" | measure: B laid on the canvas photo, and a map of where the two disagree (see [Two photos](#two-photos-in-the-workshop) below) |
 | "put B's sky into this photo", "use the ground from B, and C where B does not reach" | composite: that part of B put into the canvas photo with the light, grain and haze matched, into a new ▦ card |
 | "heal the spots", "heal what is in the box" | the heal, found by the AI or in your box, on the card's own pixels |
-| "remove what is in the box", "take the wires out on the left", "a clear blue sky" | generative fill: the box you drew, the sky or the main subject (cut out by the segmentation sidecar), or the area the image model finds from your words; a layer of the card's develop |
-| "make it look like a film still" | Generate image, into a new ✨ card |
+| "remove what is in the box", "take the wires out on the left", "a clear blue sky", "the sky from B" | generative fill: the box you drew, the sky or the main subject (cut out by the segmentation sidecar), or the area the image model finds from your words; a layer of the card's develop; one bench photo you name goes to the image model as a reference |
+| "make it look like a film still", "in the style of B" | Generate image, into a new ✨ card; one bench photo you name goes to the image model as a reference |
 | "turn that look into sliders" | reverse-fit of the latest generated card, into a new ◭ card |
 | "export a small jpg", "save" | Export (to the Destination in Settings — set to ask each time, the save window opens; closing it ends the message there) and Save develop |
 | "undo that", "go back to the original card", "start over" | undo / redo, switching cards, Reset |
@@ -326,7 +326,7 @@ run needs and how a built-in module joins are in
 [Workshop modules](MODULES.md).
 
 **What it cannot do yet.** Borrowing only the detail of one photo into
-another; anything painted by hand — brush
+another; a reference photo inside an each; anything painted by hand — brush
 masks, picked colours, the clone stamp; the lens blur and the Portraits panel's face, skin and eye tools;
 renaming or deleting cards and versions; Normal's one-click looks; building the reference library; reading or
 writing a Lightroom `.xmp`; and the generated image's own AI adjust. The
@@ -1709,12 +1709,12 @@ to the same base URL with the same key — `"path"` is added to the base URL,
 `"body"` is what is sent, with `{model}`, `{prompt}`, `{image}`,
 `{image_data_url}`, `{mask}`, `{mask_data_url}`, `{width}`, `{height}`,
 `{size}` and `{quality}` filled in (`{mask}` is white where the picture should
-change). A provider with no mask parameter gets
-`{marked}`, the picture with the painted area tinted red, as another image,
+change). A provider with no mask parameter gets `{marked}`, the picture with the painted area tinted red, as another image,
 and `{marked_note}` after the prompt, which tells the model to change only the
-red area; that is how an empty prompt (remove) still says where. A lone
-painted-area entry is dropped, and the note left empty, when nothing is
-painted. `"reply"` is `"image"` when the answer is the picture itself or a JSON
+red area; that is how an empty prompt (remove) still says where. A Workshop fill or Generate image that names a bench photo sends it
+as `{reference}` (or `{reference_data_url}`), to put right after `{image}`, and the sentence saying what it is as `{reference_note}`
+(after the prompt when the template has no slot); a template without `{reference}` refuses such a step before anything is spent. A lone
+painted-area or reference entry is dropped, and its note left empty, when there is none. `"reply"` is `"image"` when the answer is the picture itself or a JSON
 pointer to its base64 (default `/data/0/b64_json`). The empty box shows an
 example template to start from; the provider's own API reference says what
 its path, field names and reply are, and the **Image-gen model** field holds
