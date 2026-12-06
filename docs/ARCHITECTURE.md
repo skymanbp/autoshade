@@ -9503,7 +9503,7 @@ window and the CLI session,
 `PLANNER_PICTURES_MAX` (8) per call — the canvas, the photo as opened, the
 turn's maps (`TurnPictures`, one per measured photo), then the other bench
 photos, alone while they fit, else the ones named this turn alone and the
-rest on labelled contact sheets of 12. `Step::Each` (always
+rest on labelled contact sheets of 12; a bench photo left without a picture is named to the planner. `Step::Adjust`, `Fill` and `Reimagine` name bench photos in `refs` ([`src/workshop/refs.rs`](../src/workshop/refs.rs)), each shown to the step as that photo's current develop: the AI edit takes them as named references in place of the library's (`pipeline::edit::named`), the image model as a second picture (`generative::reference`; a custom template needs `{reference}`). `Step::Each` (always
 `Weight::Confirm`) runs the steps of `INNER_STEPS` on every other photo of the
 bench or the folder: [`src/workshop/each.rs`](../src/workshop/each.rs)
 `run_each` opens ONE headless `Session` per photo, in order on one worker,
