@@ -221,18 +221,16 @@ mod tests {
     /// receives a request and the error assertion goes red.
     #[test]
     fn a_template_without_a_reference_place_refuses_before_spending() {
-        let (url, seen, handle) = crate::advisor::tests::stub_endpoint(Vec::new());
-        let mut cfg = image_cfg(&url);
+        // A closed port: a request that went out would fail on the wire, not on the refusal.
+        let mut cfg = image_cfg("http://127.0.0.1:1");
         cfg.image_gen_endpoint = Some(r#"{"path":"/image/edit","body":{"prompt":"{prompt}","images":["{image}","{marked}"]}}"#.into());
         assert_eq!(template_refusal(&cfg).as_deref(), Some(crate::image_endpoint::NO_REFERENCE));
         let (image, _) = inputs();
         let sizes = SizePlan { flexible: None, enum_size: "16x16" };
-        let before = crate::advisor::spend::snapshot();
-        let Err(e) = with_reference(|| call_images_edit(&cfg, &mut |_| Ok((image.clone(), None)), "x", "high", &sizes, "auto")) else { panic!("refused") };
+        let ledger = crate::advisor::spend::Ledger::new();
+        let Err(e) = ledger.scope(|| with_reference(|| call_images_edit(&cfg, &mut |_| Ok((image.clone(), None)), "x", "high", &sizes, "auto"))) else { panic!("refused") };
         assert!(e.to_string().contains("no place for a reference picture"), "{e}");
-        assert_eq!(crate::advisor::spend::snapshot().since(before).total(), 0, "nothing spent");
-        crate::advisor::tests::join_stub(handle);
-        assert!(seen.lock().unwrap().is_empty(), "nothing sent");
+        assert_eq!(ledger.snapshot().total(), 0, "nothing sent, nothing spent");
         cfg.image_gen_endpoint = Some(crate::image_endpoint::EXAMPLE.into());
         assert_eq!(template_refusal(&cfg), None, "the template Settings shows has the place");
         cfg.image_gen_endpoint = None;

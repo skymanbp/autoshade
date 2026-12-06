@@ -470,7 +470,7 @@ impl AutoShadeApp {
             Step::Fill { target, prompt, refs } => {
                 let reference = match self.ws_image_reference(refs) {
                     Ok(r) => r,
-                    Err(refused) => return refused,
+                    Err(o) => return Started::Now(*o),
                 };
                 let words = prompt.clone().unwrap_or_default();
                 match target {
@@ -500,7 +500,7 @@ impl AutoShadeApp {
             Step::Reimagine { prompt, refs } => {
                 let reference = match self.ws_image_reference(refs) {
                     Ok(r) => r,
-                    Err(refused) => return refused,
+                    Err(o) => return Started::Now(*o),
                 };
                 self.ws_with(|a| &mut a.workshop_run.reference, reference, |a| a.ws_with(|a| &mut a.reimagine_prompt, prompt.clone(), |a| a.start_reimagine()));
                 self.ws_started(Await::Retouched(self.gen_epoch))

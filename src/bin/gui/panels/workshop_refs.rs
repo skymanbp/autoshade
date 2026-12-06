@@ -59,11 +59,11 @@ impl AutoShadeApp {
     /// (`None` without one), through the library's one rule
     /// (`workshop::refs::image_reference`): refused before anything starts
     /// when the custom endpoint's template has no place for it.
-    pub(crate) fn ws_image_reference(&self, refs: &[String]) -> Result<Option<Reference>, Started> {
-        let photos = self.ws_ref_photos(refs).map_err(refused)?;
+    pub(crate) fn ws_image_reference(&self, refs: &[String]) -> Result<Option<Reference>, Box<Outcome>> {
+        let photos = self.ws_ref_photos(refs).map_err(|why| Box::new(Outcome::failed(Note::new(keys::REFUSED, vec![("why", why)]))))?;
         autoshade::workshop::refs::image_reference(&(self.worker_config())(), photos).map_err(|why| {
             let shown = tr(self.lang, "the image endpoint's template has no place for a reference picture: add the {reference} placeholder to its images, after {image}");
-            Started::Now(Outcome::failed(Note::new(keys::REFUSED, vec![("why", why), ("shown", shown.to_string())])))
+            Box::new(Outcome::failed(Note::new(keys::REFUSED, vec![("why", why), ("shown", shown.to_string())])))
         })
     }
 
