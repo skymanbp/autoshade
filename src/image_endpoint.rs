@@ -31,6 +31,12 @@
 //!   `{marked_note}` the sentence that tells the model what the red means.
 //!   Without it a blank-prompt removal — "remove everything inside the masked
 //!   area" — reached the model with nothing saying where.
+//! * `{reference}` is a reference photograph a workshop `fill` or `reimagine`
+//!   names (`generative::reference`), to put right after `{image}`, and
+//!   `{reference_note}` the sentence that says what it is (added to the prompt
+//!   when the template has no slot for it). Both drop as the painted-area ones
+//!   do when there is none; a step with a reference is refused, before
+//!   anything is spent, by a template without `{reference}`.
 //! * `reply` is `"image"` (the body is the picture) or a JSON pointer such as
 //!   `/data/0/b64_json` (the string there is base64 or a `data:` URL). Absent ⇒
 //!   OpenAI's own shape, `/data/0/b64_json`.
@@ -50,13 +56,26 @@ use crate::generative::encode_png;
 const OPENAI_REPLY: &str = "/data/0/b64_json";
 
 /// Every name a template may use between braces.
-pub const PLACEHOLDERS: [&str; 13] = [
+pub const PLACEHOLDERS: [&str; 16] = [
     "model", "prompt", "image", "image_data_url", "mask", "mask_data_url", "marked",
-    "marked_data_url", "marked_note", "width", "height", "size", "quality",
+    "marked_data_url", "marked_note", "reference", "reference_data_url", "reference_note",
+    "width", "height", "size", "quality",
 ];
 
-/// The placeholders that exist only when an area was painted.
-const PAINTED: [&str; 5] = ["mask", "mask_data_url", "marked", "marked_data_url", "marked_note"];
+/// The placeholders that exist only when an area was painted, or a
+/// reference photograph given.
+const PAINTED: [&str; 8] = ["mask", "mask_data_url", "marked", "marked_data_url", "marked_note", "reference", "reference_data_url", "reference_note"];
+
+/// What `{reference_note}` says, and what OpenAI's call adds to its prompt
+/// when a reference rides it: the one sentence that tells the model what the
+/// second image is.
+pub const REFERENCE_NOTE: &str = "\n\nThe second image is a reference photograph: take the look or the content \
+    asked for from it, while the result stays the first photograph.";
+
+/// Why a step with a reference photograph is refused under a template with
+/// no place for one.
+pub const NO_REFERENCE: &str = "the image endpoint's template has no place for a reference picture: add the \
+    {reference} placeholder to its images, after {image}";
 
 /// What `{marked_note}` says. "The last image" rather than a number, so it
 /// holds wherever the template puts `{marked}` after the picture.
@@ -82,8 +101,8 @@ pub const EXAMPLE: &str = r#"{
   "path": "/image/edit",
   "body": {
     "model": "{model}",
-    "prompt": "{prompt}{marked_note}",
-    "images": ["{image}", "{marked}"]
+    "prompt": "{prompt}{marked_note}{reference_note}",
+    "images": ["{image}", "{reference}", "{marked}"]
   },
   "reply": "/data/0/b64_json"
 }"#;
@@ -143,6 +162,11 @@ impl ImageEndpoint {
     /// as the red-marked copy? (`{marked_note}` alone shows it nothing.)
     pub fn takes_mask(&self) -> bool {
         ["mask", "mask_data_url", "marked", "marked_data_url"].iter().any(|n| mentions(&self.body, n))
+    }
+
+    /// Does the body carry a reference photograph?
+    pub fn takes_reference(&self) -> bool {
+        ["reference", "reference_data_url"].iter().any(|n| mentions(&self.body, n))
     }
 }
 
@@ -221,14 +245,23 @@ pub(crate) struct Values<'a> {
     /// The painted area in OpenAI's form: an RGBA PNG whose TRANSPARENT pixels
     /// are the area to change.
     pub mask_png: Option<&'a [u8]>,
+    /// A reference photograph, a PNG (`generative::reference`), or none.
+    pub reference_png: Option<&'a [u8]>,
 }
 
 /// The template with `vals` filled in. The painted-area renderings are built
-/// only when the template asks for them.
+/// only when the template asks for them. A reference the template has no
+/// place for is refused: the request would drop it without a word.
 pub(crate) fn render_body(ep: &ImageEndpoint, vals: &Values<'_>) -> Result<serde_json::Value> {
     let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
     let wants = |names: &[&str]| names.iter().any(|n| mentions(&ep.body, n));
+    if vals.reference_png.is_some() && !ep.takes_reference() {
+        return Err(anyhow!(NO_REFERENCE));
+    }
     let image = b64(vals.image_png);
+    let reference = vals.reference_png.map(b64);
+    // The sentence goes into the prompt when the template has no slot of its own for it.
+    let note_in_prompt = reference.is_some() && !wants(&["reference_note"]);
     let painted = vals.mask_png.map(painted_weight).transpose()?;
     let mask = match &painted {
         Some(w) if wants(&["mask", "mask_data_url"]) => Some(b64(&encode_png(&DynamicImage::ImageLuma8(w.clone()))?)),
@@ -241,6 +274,7 @@ pub(crate) fn render_body(ep: &ImageEndpoint, vals: &Values<'_>) -> Result<serde
     let lookup = |name: &str| -> Option<String> {
         Some(match name {
             "model" => vals.model.to_string(),
+            "prompt" if note_in_prompt => format!("{}{REFERENCE_NOTE}", vals.prompt),
             "prompt" => vals.prompt.to_string(),
             "quality" => vals.quality.to_string(),
             "width" => vals.width.to_string(),
@@ -253,6 +287,9 @@ pub(crate) fn render_body(ep: &ImageEndpoint, vals: &Values<'_>) -> Result<serde
             "marked" => marked.clone()?,
             "marked_data_url" => format!("data:image/png;base64,{}", marked.as_ref()?),
             "marked_note" => painted.as_ref().map(|_| MARKED_NOTE.to_string())?,
+            "reference" => reference.clone()?,
+            "reference_data_url" => format!("data:image/png;base64,{}", reference.as_ref()?),
+            "reference_note" => reference.as_ref().map(|_| REFERENCE_NOTE.to_string())?,
             _ => return None,
         })
     };
@@ -403,7 +440,7 @@ mod tests {
     }
 
     fn vals<'a>(image: &'a [u8], mask: Option<&'a [u8]>) -> Values<'a> {
-        Values { model: "m-edit", prompt: "make it {blue}", quality: "high", width: 1536, height: 1024, image_png: image, mask_png: mask }
+        Values { model: "m-edit", prompt: "make it {blue}", quality: "high", width: 1536, height: 1024, image_png: image, mask_png: mask, reference_png: None }
     }
 
     fn decoded(b64: &serde_json::Value) -> image::RgbImage {

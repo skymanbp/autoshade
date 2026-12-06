@@ -1764,16 +1764,16 @@ fn call_images_edit(
     sizes: &SizePlan,
     quality: &str,
 ) -> Result<GeneratedImage> {
-    let key = cfg
-        .openai_api_key
-        .as_ref()
-        .ok_or_else(|| anyhow!("OPENAI_API_KEY not set — generative editing needs the OpenAI API"))?;
+    let key = cfg.openai_api_key.as_ref().ok_or_else(|| anyhow!("OPENAI_API_KEY not set — generative editing needs the OpenAI API"))?;
     // The subscription bridge (OAuth preset) serves OpenAI's own call, so a
     // template saved under the API preset waits there instead of being sent
     // to the bridge.
     if let Some(template) = cfg.image_gen_endpoint.as_ref().filter(|_| !cfg.image_is_oauth()) {
         return call_custom_edit(cfg, template, key, inputs, prompt, sizes.enum_size, quality);
     }
+    // A reference (`reference::scope`) rides as a second input image; the prompt says what it is.
+    let reference = reference::current()?;
+    let prompt: &str = &reference::prompt(prompt, reference.is_some());
 
     let url = format!("{}/images/edits", cfg.openai_base_url.trim_end_matches('/'));
     let mut include_fidelity = true;
@@ -1798,8 +1798,7 @@ fn call_images_edit(
         // input ratio == requested ratio on every attempt, the return
         // path's exact resize is a true inverse.
         let (image_png, mask_png) = inputs(size)?;
-        let image_png = image_png.as_slice();
-        let mask_png = mask_png.as_deref();
+        let (image_png, mask_png) = (image_png.as_slice(), mask_png.as_deref());
         // Chosen over EVERY part THIS attempt's body carries — see
         // choose_boundary for why the const alone is not enough.
         let boundary = choose_boundary(&[
@@ -1809,7 +1808,7 @@ fn call_images_edit(
             size.as_bytes(),
             quality.as_bytes(),
             image_png,
-            mask_png.unwrap_or_default(),
+            mask_png.unwrap_or_default(), reference.as_deref().unwrap_or_default(),
         ])?;
         let build_body = |include_fidelity: bool, size: &str, stream: bool| -> Vec<u8> {
             let mut body = Vec::new();
@@ -1824,7 +1823,7 @@ fn call_images_edit(
                 part_text(&mut body, &boundary, "stream", "true");
                 part_text(&mut body, &boundary, "partial_images", &IMAGES_EDIT_PARTIALS.to_string());
             }
-            part_file(&mut body, &boundary, "image", "image.png", image_png);
+            reference::image_parts(&mut body, &boundary, image_png, reference.as_deref(), part_file);
             if let Some(m) = mask_png {
                 part_file(&mut body, &boundary, "mask", "mask.png", m);
             }
@@ -2078,8 +2077,8 @@ fn call_custom_edit(
     quality: &str,
 ) -> Result<GeneratedImage> {
     use crate::image_endpoint as ep_mod;
-    let ep = ep_mod::ImageEndpoint::parse(template)
-        .context("the custom image-gen endpoint in Settings")?;
+    let ep = ep_mod::ImageEndpoint::parse(template).context("the custom image-gen endpoint in Settings")?;
+    let reference = reference::current()?;
     if cancelled() {
         return Err(anyhow!("cancelled by user"));
     }
@@ -2098,7 +2097,7 @@ fn call_custom_edit(
         width: w,
         height: h,
         image_png: &image_png,
-        mask_png: mask_png.as_deref(),
+        mask_png: mask_png.as_deref(), reference_png: reference.as_deref(),
     })?;
     // The custom image endpoint's send point (see the images/edits one).
     crate::advisor::spend::check()?;
