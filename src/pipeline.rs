@@ -35,8 +35,8 @@ mod statement_cache;
 mod references;
 // The AI edit with its instruction check, and the controls chain where it cannot run.
 mod develop;
-pub use develop::{EDIT_MAX_CALLS, EDIT_REVISION_ROUNDS, lands_whatever_the_verdict, produce_develop};
-pub(crate) use develop::produce_develop_with;
+pub use develop::{EDIT_MAX_CALLS, EDIT_REVISION_ROUNDS, lands_whatever_the_verdict, produce_develop, produce_develop_named};
+pub(crate) use develop::{produce_develop_named_with, produce_develop_with};
 // The stub config the analysis tests drive the chain with, for the judge's own tests.
 #[cfg(test)]
 pub(crate) use advise::tests::stub_cfg as advise_test_cfg;

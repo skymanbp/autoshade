@@ -190,7 +190,8 @@ fn jpeg_of(img: &image::DynamicImage) -> Result<Vec<u8>> {
 
 /// One reference prepared for the chain: its picture (only when it is
 /// shown), its measured areas, its phrases and its weight (how close its
-/// scene is).
+/// scene is); `named` when the photographer named it ([`named`]) rather
+/// than the library finding it.
 #[derive(Clone)]
 pub(crate) struct PreparedReference {
     pub(crate) number: usize,
@@ -198,6 +199,7 @@ pub(crate) struct PreparedReference {
     pub(crate) areas: Option<Vec<(AreaName, AreaLook)>>,
     pub(crate) phrases: Option<String>,
     pub(crate) weight: f64,
+    pub(crate) named: bool,
 }
 
 /// Every reference the library returned, measured — from the store's cache
@@ -233,6 +235,7 @@ fn prepare_references(hits: &[crate::library::Hit<'_>], tools: &EditTools<'_>, s
             areas,
             phrases: crate::library::phrases_line(h),
             weight: h.scene.max(0.0),
+            named: false,
         });
     }
     (out, err)
@@ -314,6 +317,9 @@ pub struct EditOutcome {
 #[path = "edit_session.rs"]
 mod session;
 pub use session::EditSession;
+
+#[path = "edit_named.rs"]
+pub mod named;
 
 #[path = "edit_card.rs"]
 pub(crate) mod card;

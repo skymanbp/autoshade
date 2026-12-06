@@ -224,6 +224,7 @@ fn every_moved_caller_reports_the_analysis_role_missing_with_only_an_image_key()
             strength: crate::recipe::GradeStrength::default(),
             references: &[],
             shown: &[],
+            named: false,
             targets: &[],
             revision: None,
         },

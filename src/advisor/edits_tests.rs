@@ -44,6 +44,7 @@ fn ask<'a>(controls: &'a str, masks: &'a [String], areas: &'a [(AreaName, AreaLo
         strength: GradeStrength::new(0.8),
         references: &[],
         shown: &[],
+        named: false,
         targets: &[],
         revision: None,
     }

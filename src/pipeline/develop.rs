@@ -175,10 +175,8 @@ pub(crate) fn produce_develop_with(
     let done = with_references(raw, cfg, &req, sink, |hits, gap| -> Result<_> {
         let style_look = crate::library::look_summary(hits);
         let session = EditSession::prepare(raw, cfg, &req, direction, hits, base, tools)?;
-        say("the control edits, rendered, measured and dosed");
-        let first = session.round(None)?;
         let ctx = Checked { raw, cfg, req: &req, direction, style_look: style_look.as_deref(), adjusting: base.is_some(), tools, say: &say };
-        let (mut recipe, verdict, mut notes) = if judge { ctx.judged(&session, first) } else { unchecked(first) };
+        let (mut recipe, verdict, mut notes) = ctx.edited(&session, judge)?;
         if let Some(note) = gap {
             push(&mut recipe, &mut notes, note);
         }
@@ -188,6 +186,52 @@ pub(crate) fn produce_develop_with(
         Ok(done) => Ok(done),
         Err(e) => fallback(Note::new(keys::EDIT_FAILED, vec![("e", crate::rationale::error_line(&e))])),
     }
+}
+
+/// [`produce_develop`] guided by reference photographs the photographer
+/// NAMED ([`super::edit::named`]): the AI edit with those references in place
+/// of the library's, the library not searched, at the calls an edit without
+/// references makes. Where the edit path cannot run, or its first round
+/// fails, the develop fails and says why: the controls chain cannot take the
+/// named photographs, and answering without them would drop what was asked.
+#[allow(clippy::too_many_arguments)]
+pub fn produce_develop_named(
+    raw: &Path,
+    pixels: Option<&Path>,
+    cfg: &Config,
+    guidance: Option<&str>,
+    base: Option<&EditRecipe>,
+    req: GradeRequest,
+    judge: bool,
+    sink: &dyn crate::diag::Sink,
+    named: &[super::edit::named::NamedReference],
+) -> Result<(EditRecipe, Verdict, Vec<Note>)> {
+    let tools = EditTools::production(cfg, sink);
+    produce_develop_named_with(raw, pixels, cfg, guidance, base, req, judge, &tools, named)
+}
+
+/// [`produce_develop_named`] over explicit [`EditTools`] (the tests' fakes).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn produce_develop_named_with(
+    raw: &Path,
+    pixels: Option<&Path>,
+    cfg: &Config,
+    guidance: Option<&str>,
+    base: Option<&EditRecipe>,
+    req: GradeRequest,
+    judge: bool,
+    tools: &EditTools<'_>,
+    named: &[super::edit::named::NamedReference],
+) -> Result<(EditRecipe, Verdict, Vec<Note>)> {
+    if let Some(why) = edit_unavailable(pixels, cfg) {
+        anyhow::bail!("the AI edit, the one answer that takes reference photos, cannot run: {why}");
+    }
+    let anchored = super::edit::anchored_base(raw, base);
+    let base = anchored.as_ref();
+    let direction = guidance.filter(|g| !g.trim().is_empty());
+    let session = super::edit::named::session(raw, cfg, &req, direction, named, base, tools)?;
+    let ctx = Checked { raw, cfg, req: &req, direction, style_look: None, adjusting: base.is_some(), tools, say: &|_: &str| {} };
+    ctx.edited(&session, judge)
 }
 
 /// The first round's develop delivered unchecked (the check switched off).
@@ -215,6 +259,15 @@ struct Checked<'a> {
 }
 
 impl Checked<'_> {
+    /// The first round on `session`, then, with `judge`, the instruction
+    /// check and the revision rounds ([`Self::judged`]); without, the first
+    /// round's develop unchecked.
+    fn edited(&self, session: &EditSession<'_>, judge: bool) -> Result<(EditRecipe, Verdict, Vec<Note>)> {
+        (self.say)("the control edits, rendered, measured and dosed");
+        let first = session.round(None)?;
+        Ok(if judge { self.judged(session, first) } else { unchecked(first) })
+    }
+
     fn render(&self, r: &EditRecipe) -> Result<Vec<u8>> {
         jpeg(&(self.tools.render)(self.raw, r)?)
     }

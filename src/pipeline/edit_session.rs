@@ -118,7 +118,7 @@ impl<'a> EditSession<'a> {
     /// Develop and measure `base` (else the photograph's initial develop) as
     /// a session's start, with prepared `references`.
     #[allow(clippy::too_many_arguments)]
-    fn from_start(
+    pub(super) fn from_start(
         raw: &'a Path,
         cfg: &'a Config,
         req: &'a super::super::GradeRequest,
@@ -174,7 +174,7 @@ impl<'a> EditSession<'a> {
         }
         let weighed: Vec<(f64, &[(AreaName, crate::advisor::look::AreaLook)])> =
             references.iter().filter_map(|r| r.areas.as_deref().map(|a| (r.weight, a))).collect();
-        let targets = super::reference_targets(&measured.looks, &weighed, req.strength.get());
+        let targets = super::reference_targets(&measured.looks, &weighed, if super::named::named(&references) { 1.0 } else { req.strength.get() });
         let (controls, masks) = crate::advisor::controls_text::describe(&start);
         let mask_lines = mask_lines(&start, &small, &measured.lab, start_small.width() as usize);
         // Every region the request lists - each area, each mask the start
@@ -248,8 +248,8 @@ impl<'a> EditSession<'a> {
     /// what the judge reads beside the instruction.
     pub fn judge_references(&self) -> (Option<String>, Vec<&[u8]>) {
         let lines = super::reference_lines(&self.references);
-        let block = edits::references_block(&lines);
-        let targets = edits::targets_paragraph(&self.targets, self.req.strength);
+        let block = edits::references_block(&lines, super::named::named(&self.references));
+        let targets = edits::targets_paragraph(&self.targets, self.req.strength, super::named::named(&self.references));
         let text = match (block, targets) {
             (Some(b), Some(t)) => Some(format!("{t}\n{b}")),
             (b, t) => b.or(t),
@@ -280,7 +280,7 @@ impl<'a> EditSession<'a> {
             adherence: self.req.adherence,
             strength: self.req.strength,
             references,
-            shown,
+            shown, named: super::named::named(&self.references),
             targets: &self.targets,
             revision,
         }
