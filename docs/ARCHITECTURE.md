@@ -1,6 +1,9 @@
 # AutoShade — Architecture
 
-> Status: **implemented** (v1.19.0 — the Workshop, a fourth mode: a conversation that plans and
+> Status: **implemented** (v1.19.1 — a Workshop adjust, fill or reimagine takes bench photos the
+> photographer names as its references, the planner is told which bench photos it has no picture
+> of, and on Windows the desktop app runs one priority class down with its window's thread level;
+> v1.19.0 — the Workshop, a fourth mode: a conversation that plans and
 > runs the app's own tools, measures and composites two photos, runs steps over every photo and
 > carries built-in and custom modules, with the headless `workshop`, `pair` and `module` commands;
 > AI Analyze and AI adjust edit the controls with no reverse fit, a reference shares the photo's
