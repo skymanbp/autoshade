@@ -40,6 +40,22 @@
 //!   halves is the page-touch RATE, on a machine whose baseline already
 //!   faulted at ~61 k demand-zero faults/s.
 //!
+//! * **Processor** (user report, 2026-12-06: "using AS makes the whole machine
+//!   crawl, with nothing heavy running"): on Windows the process runs one
+//!   priority class down and only the window's own thread is lifted back
+//!   level with other programs' ([`yield_cpu_to_other_programs`]). Measured
+//!   on the reporting machine (16 logical cores, v1.19.0 in front, the user
+//!   editing): in the seconds a develop held six or more cores, a thread of
+//!   ANOTHER program waking from a 1 ms sleep waited a median 104 ms and up
+//!   to 374 ms; in the seconds AutoShade held under one core it waited 17 ms,
+//!   which is the timer's own tick. Every edit redevelops, so while a photo
+//!   is being edited that wait is paid by every program on the desktop, with
+//!   no export or AI call running. A ready thread preempts only a
+//!   LOWER-priority one; at equal priority it queues until a compute thread's
+//!   time slice ends, and all sixteen cores were running one. One class down,
+//!   another program's thread takes a core the moment it wakes, and a develop
+//!   on an otherwise idle machine runs exactly as before.
+//!
 //! What is deliberately NOT gated: preview-sized work (the develop preview
 //! renders from the cached preview base; thumbnails are bounded by
 //! `big_decode_gate` and their own six-slot cap) and the python segmentation
@@ -47,6 +63,43 @@
 //! busy-gated one at a time already).
 
 use std::sync::{Condvar, Mutex};
+
+/// Put every thread of this process one priority level below other programs'
+/// threads, and the calling thread — the window's — back level with them.
+/// Called once, first thing in `main()`, on the thread that runs the event
+/// loop.
+///
+/// The process CLASS, not a call at each spawn site: the rayon pool, the
+/// workers, the threads the library starts for itself and the python sidecars
+/// (a child of a below-normal process is created in that class) are covered
+/// by construction, and so is whatever is added later. In Windows' numbers
+/// the below-normal class is base 6, its highest thread level is 8, and 8 is
+/// where a normal-class program's ordinary threads sit — so the window
+/// answers the mouse exactly as it did, ahead of AutoShade's own compute.
+///
+/// When the class cannot be set the thread is left alone: lifted by itself it
+/// would stand ABOVE other programs, the opposite of the point.
+#[cfg(windows)]
+pub(crate) fn yield_cpu_to_other_programs() {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetCurrentThread, SetPriorityClass, SetThreadPriority,
+        BELOW_NORMAL_PRIORITY_CLASS, THREAD_PRIORITY_HIGHEST,
+    };
+    // SAFETY: both handles are the calling process's and thread's own
+    // pseudo-handles, valid for the life of the process; the two calls change
+    // scheduling priority and touch no memory.
+    unsafe {
+        if SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS) != 0 {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        }
+    }
+}
+
+/// macOS and Linux keep their scheduling: the report and the measurement are
+/// Windows', and a niceness lowered there cannot be raised again for the one
+/// window thread without privilege.
+#[cfg(not(windows))]
+pub(crate) fn yield_cpu_to_other_programs() {}
 
 /// The commit-charge floor, in MB, budgeted for ONE full-frame pass — the
 /// measured corpus constant the CLI planner divides by, shared so the two
@@ -209,6 +262,36 @@ mod tests {
         assert_eq!(render_threads(4, Some(tight)), 4);
         assert_eq!(render_threads(0, Some(tight)), 1);
         assert_eq!(render_threads(0, None), 1);
+    }
+
+    /// The processor rule, read back from Windows: the process sits in the
+    /// below-normal class, the thread that asked is at that class's highest
+    /// level (level with other programs), and a thread started afterwards
+    /// gets the class's ordinary level — below the window's, with no call of
+    /// its own. A thread of this test stands in for the window's; the test
+    /// process stays below normal afterwards, which changes no result.
+    #[cfg(windows)]
+    #[test]
+    fn the_window_thread_stays_level_and_every_other_thread_sits_below() {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentProcess, GetCurrentThread, GetPriorityClass, GetThreadPriority,
+            BELOW_NORMAL_PRIORITY_CLASS, THREAD_PRIORITY_HIGHEST, THREAD_PRIORITY_NORMAL,
+        };
+        std::thread::spawn(|| {
+            yield_cpu_to_other_programs();
+            // SAFETY: the calling process's and thread's own pseudo-handles.
+            let (class, window) =
+                unsafe { (GetPriorityClass(GetCurrentProcess()), GetThreadPriority(GetCurrentThread())) };
+            assert_eq!(class, BELOW_NORMAL_PRIORITY_CLASS);
+            assert_eq!(window, THREAD_PRIORITY_HIGHEST);
+            // SAFETY: as above, on the new thread.
+            let worker = std::thread::spawn(|| unsafe { GetThreadPriority(GetCurrentThread()) })
+                .join()
+                .expect("the worker thread ran");
+            assert_eq!(worker, THREAD_PRIORITY_NORMAL, "a later thread sits at the class's own level");
+        })
+        .join()
+        .expect("the stand-in window thread ran");
     }
 
     /// The estimate floors at the corpus constant — a small header must not

@@ -177,11 +177,11 @@
 > ~1.77 GB of commit charge, so the worker count is capped by free memory and
 > DISCLOSES when the cap overrules the flag — the 147-photo eval went from
 > ~2.3 h serial to a measured 38 min at `--jobs 3`. The GUI applies the same
-> discipline (`src/bin/gui/budget.rs`, 2026-08-25): every worker that pays a
-> full-frame peak takes a byte reservation before the expensive call and QUEUES
-> — never refuses, never downscales — while the machine's current free memory
-> cannot carry it beside a 2 GB reserve, and on an already-tight machine the
-> global rayon pool starts clamped to 8 workers. Lightroom **brush and AI
+> discipline (`src/bin/gui/budget.rs`): a worker paying a full-frame peak
+> reserves its bytes first and QUEUES — never refuses, never downscales — while
+> free memory cannot carry it beside a 2 GB reserve; a tight machine's rayon
+> pool starts at 8 workers; and on Windows the app runs one priority class
+> down, only the window's thread level with other programs. Lightroom **brush and AI
 > masks are carried first-class** (dab streams and mask intent round-trip
 > byte-exact), and an AI mask's alpha is **recomputed locally** by our own
 > segmenter, disclosed as a recomputation in both directions and never passed

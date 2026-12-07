@@ -292,6 +292,10 @@ fn main() -> eframe::Result<()> {
     // writes the report beside the develop store and says so in a native
     // message box — the one channel that needs no working event loop.
     install_panic_reporter();
+    // Before any other thread exists, on the thread that runs the window:
+    // everything AutoShade computes gives way to other programs, and the
+    // window itself stays level with them (measured reason in budget.rs).
+    budget::yield_cpu_to_other_programs();
     // Before the first render can touch rayon: on an already-tight machine
     // the global pool is built narrower than one-per-logical-core (measured
     // trade-off in budget.rs).
