@@ -72,3 +72,50 @@
         let shown = crate::panels::workshop_steps::note_text(Lang::Zh, &o.note);
         assert!(shown.contains("{reference}") && shown.contains("模板"), "{shown}");
     }
+
+    /// The window resolves a step's bench letters to its reference photos: a
+    /// letter not on the bench and the canvas photo itself are refused in the
+    /// user's words; a bench photo comes back with the develop the window
+    /// holds for it unsaved (its stash's recipe, on the stash's origin or the
+    /// photo itself), and with none when the window holds none.
+    ///
+    /// MUTATIONS THIS CATCHES: a letter off the bench skipped or taken; the
+    /// canvas photo taken as its own reference; the unsaved develop dropped
+    /// (`held` always none) or taken from the wrong source.
+    #[test]
+    fn workshop_refs_resolve_bench_letters_and_take_the_windows_unsaved_develop() {
+        let (mut app, _ctx, scrub) = ws_photo_app("refs-resolve", Lang::En, "http://127.0.0.1:1");
+        let other = scrub.0[0].join("_workshop-other.jpg");
+        ws_picture().save(&other).unwrap();
+        let canvas = app.src_path.clone().unwrap();
+        app.workshop.view.bench = vec![BenchPhoto { path: other.clone() }, BenchPhoto { path: canvas }];
+        app.workshop.view.active = Some(1);
+        let refs = |r: &[&str]| r.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let off = app.ws_ref_photos(&refs(&["a", "c"])).err();
+        assert_eq!(off.as_deref(), Some(trf(Lang::En, "\"{label}\" is not a photo on the bench", &[("label", "C")]).as_str()), "a letter off the bench is refused");
+        let itself = app.ws_ref_photos(&refs(&["b"])).err();
+        assert_eq!(itself.as_deref(), Some(trf(Lang::En, "\"{label}\" is the photo on the canvas itself", &[("label", "B")]).as_str()), "the canvas photo is refused");
+        let plain = app.ws_ref_photos(&refs(&["a"])).expect("A is on the bench");
+        assert_eq!(plain.len(), 1);
+        assert_eq!((plain[0].label.as_str(), &plain[0].path), ("A", &other));
+        assert!(plain[0].held.is_none(), "no stash, no held develop: {:?}", plain[0].held);
+        let stash = |origin: Option<PathBuf>| StashEntry {
+            recipe: EditRecipe { exposure_ev: -1.25, ..EditRecipe::default() },
+            base: None,
+            origin,
+            kind: VariantKind::Original,
+            id: String::new(),
+            name: None,
+            others: Vec::new(),
+            active_pos: 0,
+        };
+        app.nav_stash.insert(other.clone(), stash(None));
+        let held = app.ws_ref_photos(&refs(&["A"])).expect("A is on the bench");
+        let h = held[0].held.as_ref().expect("the window's unsaved develop of A is taken");
+        assert_eq!((&h.source, h.recipe.exposure_ev), (&other, -1.25), "the stash's recipe, on the photo itself");
+        let master = scrub.0[0].join("_workshop-master.png");
+        app.nav_stash.insert(other.clone(), stash(Some(master.clone())));
+        let held = app.ws_ref_photos(&refs(&["A"])).expect("A is on the bench");
+        let h = held[0].held.as_ref().expect("the window's unsaved develop of A is taken");
+        assert_eq!(&h.source, &master, "the stash's origin is the source");
+    }
