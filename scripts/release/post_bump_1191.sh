@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# v1.19.0, after bump_1190.py --write and the release commit (from rel1185/release-1185/post_bump_1185.sh).
+# v1.19.0, after bump_1191.py --write and the release commit (from rel1185/release-1185/post_bump_1185.sh).
 # No local three-lane battery is run (the suite runs on the online runners). This reads what the bump can change
 # and nothing else (user rule 2026-10-13: run what was touched):
 #  - no "1.18.5" survives where a release-identity string lives; the mentions that remain are history, listed;
@@ -16,27 +16,27 @@
 #    with it); every test of the desktop window (About shows the version, the update row compares with it).
 #    grep `CARGO_PKG_VERSION` on 9aa8686: src/eval.rs, src/update.rs, src/xmp/payload.rs, the window's About page,
 #    and clap's own --version - nothing in workshop::, custom::, formula:: or pair:: reads it, so they are not run here.
-# The library's changed modules and clippy on both feature sets were run on the last code commit (local_1190.sh);
+# The library's changed modules and clippy on both feature sets were run on the last code commit (local_1191.sh);
 # the bump changes no Rust source.
 # No shared cargo lock (the owner's rule of 2026-11-30: AutoShade runs in parallel, heads-up messages only); pinned
 # to logical processors 8-15, -j 2, nice 10, no paid key. The two folders of real Lightroom material are gone (their
 # nine tests left in 9aa8686) and are not named. No calibration folder and no weights folder are offered. A build is
 # not started under 8000 MB of commit room.
-# usage: post_bump_1190.sh      -> release-1190/postbump/*.log
+# usage: post_bump_1191.sh      -> release-1191/postbump/*.log
 set -u
-L=/d/Projects/.worktrees/autoshade/rel1190
-LANE=/d/Projects/.worktrees/autoshade/workshop/wire
-PIN=$L/release-1190/tools/pinned.sh
+L=/d/Projects/.worktrees/autoshade/rel1191
+LANE=/d/Projects/.worktrees/autoshade/rel1191/v1190
+PIN=$L/release-1191/tools/pinned.sh
 REPO=/d/Projects/autoshade
-OLD=1.18.5; NEW=1.19.0
-B=$L/release-1190/postbump
+OLD=1.19.0; NEW=1.19.1
+B=$L/release-1191/postbump
 mkdir -p "$B"
 cd "$REPO" || exit 9
 echo "postbump start $(date +%T) tree $(git rev-parse --short HEAD), $(git status --short | wc -l) dirty"
 if [ "$(git rev-parse HEAD)" != "$(git -C $LANE rev-parse HEAD)" ]; then
   echo "postbump STOPPED: the lane is on $(git -C $LANE rev-parse --short HEAD), the release commit is $(git rev-parse --short HEAD) - move the lane first"; exit 4
 fi
-if [ -n "$(git -C $LANE status --porcelain | grep -v '^?? src/pair/dump.rs$')" ]; then echo "postbump STOPPED: the lane's tree is not clean"; exit 4; fi
+if [ -n "$(git -C $LANE status --porcelain)" ]; then echo "postbump STOPPED: the lane's tree is not clean"; exit 4; fi
 
 echo "== release-identity places (expect only history)"
 git grep -n "${OLD//./\\.}" -- Cargo.toml Cargo.lock site .github/ISSUE_TEMPLATE/bug_report.yml README.md docs/DEEP_DIVE.md docs/TECH_STACK.md | cut -c1-150
@@ -59,9 +59,9 @@ CUDA_VISIBLE_DEVICES= python -W error::RuntimeWarning -m unittest discover -s sc
 room=$(powershell.exe -NoProfile -Command "\$p=Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory; [int]((\$p.CommitLimit-\$p.CommittedBytes)/1MB)" | tr -d '\r')
 echo "== commit room before the builds: $room MB"
 if [ "${room:-0}" -lt 8000 ]; then echo "postbump STOPPED: commit room under 8000 MB, no build started"; exit 3; fi
-source D:/Projects/.worktrees/autoshade/workshop/wire-lane/env.sh   # CARGO_TARGET_DIR and the lane's data dirs; cd to the lane
+export CARGO_TARGET_DIR='D:\Projects\.worktrees\autoshade\rel1191\v1190-target'
 cd "$LANE" || exit 9
-export AUTOSHADE_DATA_DIR='D:\Projects\.worktrees\autoshade\rel1190\release-1190\postbump\data'
+export AUTOSHADE_DATA_DIR='D:\Projects\.worktrees\autoshade\rel1191\release-1191\postbump\data'
 export CUDA_VISIBLE_DEVICES=-1 RAYON_NUM_THREADS=8
 unset AUTOSHADE_FIT_CALIBRATION_DIR AUTOSHADE_WEIGHTS_DIR AUTOSHADE_LR_PACK AUTOSHADE_LR_PAYLOAD_FIXTURES
 mkdir -p "$B/data"

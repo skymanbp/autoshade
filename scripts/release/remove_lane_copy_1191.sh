@@ -4,7 +4,7 @@
 # local copy of the older rel1171 script; this one only hands each copy to the kit's script, with AutoShade's main tree
 # as its main (the kit's default main is Claude-Code-Local's). The kit refuses a copy a process holds, one with links
 # left after unlinking, and anything not at least two levels under .worktrees; it writes its own log beside the copy.
-# usage: remove_lane_copy_1190.sh [--no-git-ok] <copy root>...      (one kit call per copy; stops at the first refusal)
+# usage: remove_lane_copy_1191.sh [--no-git-ok] <copy root>...      (one kit call per copy; stops at the first refusal)
 set -u
 KIT=/d/Projects/.worktrees/Claude-Code-Local/fastland/kit/go/remove_lane_copy.sh
 [ -x "$KIT" ] || { echo "REFUSED: the kit's remove_lane_copy.sh is not at $KIT"; exit 2; }

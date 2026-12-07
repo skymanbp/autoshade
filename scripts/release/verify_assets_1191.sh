@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Post-publish asset verification for v1.19.0 (from verify_assets_1185.sh: the version, the default folder and four bytes checks added): download every asset, check every
+# Post-publish asset verification for v1.19.1 (from verify_assets_1190.sh: the version, the default folder and four bytes checks added): download every asset, check every
 # digest against checksums.txt, compare the portable zip's executables with the standalone assets, hash EVERY
 # bundled sidecar against the repository at the tag, and ask the unpacked CLI its version. Never runs the GUI
 # executable (its new strings are looked for in the bytes instead).
@@ -12,10 +12,10 @@
 # passed ASSET_DIR by hand); the default is now release-1180/assets1180. And the v1.18.0 bytes check:
 # the CLI must carry the new full-size re-read note, so an asset built from an older tree cannot pass.
 set -u
-V=1.19.0
+V=1.19.1
 PINV=1.6.0
 REPO="${REPO:-/d/Projects/autoshade}"
-D="${ASSET_DIR:-/d/Projects/.worktrees/autoshade/rel1190/release-1190/assets1190}"
+D="${ASSET_DIR:-/d/Projects/.worktrees/autoshade/rel1191/release-1191/assets1191}"
 rm -rf "$D"; mkdir -p "$D"; cd "$D" || exit 2
 gh release download "v$V" -R skymanbp/autoshade -D "$D" || { echo "download failed"; exit 1; }
 echo "=== assets ==="; ls -l | awk 'NR>1 {print $5, $9}'
@@ -78,6 +78,12 @@ echo "CLI bytes carry the v1.19.0 built-in module: $(grep -c -a "Two-photo compo
 echo "GUI bytes carry the v1.19.0 built-in module: $(grep -c -a "Two-photo composite" "$g")"
 echo "GUI bytes carry the v1.19.0 modules switch: $(grep -c -a "Let the Workshop write and run its own tools" "$g")"
 echo "GUI bytes carry the v1.19.0 Settings row: $(grep -c -a "Models folder" "$g")"
+# v1.19.1: the Workshop's reference photos, so an asset built from an older tree cannot pass (the installed v1.19.0
+# programs carry neither sentence: 0 in both, read on 2026-12-06 before the run).
+echo "CLI bytes carry the v1.19.1 template refusal: $(grep -c -a "has no place for a reference picture" "$c")"
+echo "GUI bytes carry the v1.19.1 template refusal: $(grep -c -a "has no place for a reference picture" "$g")"
+echo "CLI bytes carry the v1.19.1 named-references line: $(grep -c -a "photographs the photographer NAMED as the look to reach" "$c")"
+echo "GUI bytes carry the v1.19.1 named-references line: $(grep -c -a "photographs the photographer NAMED as the look to reach" "$g")"
 echo "the shipped sidecar pins the v$PINV weights: $(grep -c "releases/download/v$PINV\"" "$PY/denoise_raw.py")"
 cd "$D" && echo "=== macos / linux archives (listing only) ===" \
   && unzip -l "AutoShade-$V-macos-universal.zip" | tail -1 \

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """v1.19.0 (from rel1185 gates_read_1185.py; the library, the command line and the GUI all changed, so each
-side is compared by name with v1.18.5; the contract programs under tests/ are three now, read as they come): what the online run RAN, read off its job logs now that the suite is cut in eight shards.
+side is compared by name with v1.19.0; the contract programs under tests/ are three now, read as they come): what the online run RAN, read off its job logs now that the suite is cut in eight shards.
 
 For each platform (ubuntu, macos, debug-asserts) every `test (<os>, <n>)` / `debug-asserts (<n>)` log of the run
 is read: the library's result line of each shard (summed), every test name the log shows ending `ok` or
@@ -77,9 +77,9 @@ for name, r in (("linux", lin), ("macos", mac)):
 contract = sorted((k, v[0]) for k, v in lin.items() if k.startswith("tests/"))
 assert lin["autoshade"][0] == 0, lin["autoshade"]  # the doc-tests line
 
-lib, ign = names_of("lib-names-1190.txt"), names_of("lib-ignored-1190.txt")
-base_lib, base_gui = names_of("lib-names-1185.txt"), names_of("gui-names-1185.txt")
-listed_gui = names_of("gui-names-1190.txt")
+lib, ign = names_of("lib-names-1191.txt"), names_of("lib-ignored-1191.txt")
+base_lib, base_gui = names_of("lib-names-1190.txt"), names_of("gui-names-1190.txt")
+listed_gui = names_of("gui-names-1191.txt")
 assert ign <= lib
 masked = {n.split("***")[0] for n in lin_names[L] if "***" in n}
 online = {n for n in lin_names[L] if "***" not in n}
@@ -88,10 +88,13 @@ win_only = sorted(n for n in lib if not covered(n))
 linux_only = sorted(online - lib)
 assert len(lin_names[L]) == len(lib) - len(win_only) + len(linux_only), (len(lin_names[L]), len(lib), len(win_only), len(linux_only))
 gui = lin_names[G]
-open(os.path.join(NAMES, "gui-names-online-1190.txt"), "w", encoding="utf-8", newline=NL).write(NL.join(sorted(gui)) + NL)
-assert gui == listed_gui, ("the GUI names the Linux run shows differ from the Windows listing", sorted(gui ^ listed_gui)[:8])
-assert mac_names[G] == listed_gui, sorted(mac_names[G] ^ listed_gui)[:8]
-listed_cli = names_of("cli-names-1190.txt")
+open(os.path.join(NAMES, "gui-names-online-1191.txt"), "w", encoding="utf-8", newline=NL).write(NL.join(sorted(gui)) + NL)
+# v1.19.1: one window test exists on Windows only (the priority class is Windows'), so the online lists are the
+# Windows listing less that one name; anything else differing stops the script.
+GUI_WIN_ONLY = {"budget::tests::the_window_thread_stays_level_and_every_other_thread_sits_below"}
+assert GUI_WIN_ONLY <= listed_gui and gui == listed_gui - GUI_WIN_ONLY, ("the GUI names the Linux run shows differ from the Windows listing", sorted(gui ^ listed_gui)[:8])
+assert mac_names[G] == listed_gui - GUI_WIN_ONLY, sorted(mac_names[G] ^ listed_gui)[:8]
+listed_cli = names_of("cli-names-1191.txt")
 assert lin_names[C] == listed_cli and mac_names[C] == listed_cli, sorted(lin_names[C] ^ listed_cli)[:8]
 run_here = [n for n in win_only if n not in ign]
 open(os.path.join(NAMES, "windows-only.txt"), "w", encoding="utf-8", newline=NL).write(NL.join(run_here) + NL)
