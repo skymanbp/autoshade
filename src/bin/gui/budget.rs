@@ -266,9 +266,11 @@ mod tests {
         // module worker (`workshop_modules.rs`, the `tool` and `make_tool`
         // steps: the formula's own plane estimate), each holding its permit
         // for the whole worker, the master written and read back included.
+        // Eighteen with the Workshop's adjust toward named reference photos
+        // (`workshop_refs.rs`): the same develop as the AI edit's, one permit.
         // `budget.rs` itself is the definition and its own tests, not a wiring
         // site.
-        const CENSUS: [(&str, usize); 7] = [
+        const CENSUS: [(&str, usize); 8] = [
             ("actions.rs", 3),
             ("export.rs", 2),
             ("masks.rs", 1),
@@ -276,6 +278,7 @@ mod tests {
             ("workers.rs", 2),
             ("workshop_modules.rs", 1),
             ("workshop_pair.rs", 1),
+            ("workshop_refs.rs", 1),
         ];
         let gui_src =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("bin").join("gui");
@@ -308,7 +311,7 @@ mod tests {
             "the budget wiring moved: every heavy full-frame path takes a permit, \
              and this census is where a new one is declared",
         );
-        assert_eq!(found.values().sum::<usize>(), 17, "seventeen wiring points");
+        assert_eq!(found.values().sum::<usize>(), 18, "eighteen wiring points");
     }
 }
 
