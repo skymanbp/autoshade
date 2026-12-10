@@ -1,14 +1,19 @@
 # Records, once a second, how smooth the desktop is and what AutoShade is doing,
 # from before autoshade-gui starts until shortly after it exits. No admin needed.
-#   -Csv      where the samples go
-#   -WaitSec  give up if AutoShade has not appeared after this long
-#   -MaxSec   stop this long after AutoShade appeared, even if it is still open
-#   -TailSec  keep recording this long after AutoShade exits
+#   -Csv        where the samples go
+#   -WaitSec    give up if AutoShade has not appeared after this long
+#   -MaxSec     stop this long after AutoShade appeared, even if it is still open
+#   -TailSec    keep recording this long after AutoShade exits
+#   -KeepHours  when above 0, ignore the three limits above and record for this
+#               many hours, across however many times AutoShade is opened and closed
+# The process asks Windows for a 1 ms timer, so jit_max_ms sits near 1-2 ms on a
+# quiet machine (it sat near 16 ms in recordings made before that was added).
 param(
     [Parameter(Mandatory = $true)][string]$Csv,
     [int]$WaitSec = 1800,
     [int]$MaxSec = 900,
-    [int]$TailSec = 15
+    [int]$TailSec = 15,
+    [double]$KeepHours = 0
 )
 
 $src = @'
@@ -25,6 +30,9 @@ public static class LagWatch
 {
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+    // D3DKMT_OPENADAPTERFROMHDC and D3DKMT_WAITFORVERTICALBLANKEVENT (d3dkmthk.h).
+    [StructLayout(LayoutKind.Sequential)] struct OPENADAPTER { public IntPtr hDc; public uint hAdapter; public uint luidLow; public int luidHigh; public uint source; }
+    [StructLayout(LayoutKind.Sequential)] struct WAITVBLANK { public uint hAdapter; public uint hDevice; public uint source; }
 
     [DllImport("dwmapi.dll")] static extern int DwmFlush();
     [DllImport("dwmapi.dll")] static extern int DwmGetCompositionTimingInfo(IntPtr hwnd, byte[] info);
@@ -36,9 +44,13 @@ public static class LagWatch
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string cls, string title);
     [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateDCW(string driver, string device, string port, IntPtr devmode);
+    [DllImport("gdi32.dll")] static extern int D3DKMTOpenAdapterFromHdc(ref OPENADAPTER a);
+    [DllImport("gdi32.dll")] static extern int D3DKMTWaitForVerticalBlankEvent(ref WAITVBLANK w);
+    [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
 
     static readonly object gate = new object();
-    static long flushCount, flushMax, jitMax, pingShellMax, pingAsMax;
+    static long flushCount, flushMax, jitMax, pingShellMax, pingAsMax, vblankCount, vblankMax, curMoves, curGapMax;
     static volatile bool stop;
     static IntPtr asHwnd = IntPtr.Zero;
 
@@ -57,6 +69,29 @@ public static class LagWatch
         }
     }
 
+    // The screen's own refreshes, counted at the display driver. On a
+    // variable-refresh screen a window can pull the whole screen down to its own
+    // frame rate; nothing is busy then, and only this count shows it.
+    static void VblankLoop()
+    {
+        OPENADAPTER a = new OPENADAPTER();
+        a.hDc = CreateDCW("DISPLAY", null, null, IntPtr.Zero);
+        if (a.hDc == IntPtr.Zero || D3DKMTOpenAdapterFromHdc(ref a) != 0)
+        {
+            lock (gate) { vblankCount = -1; }
+            return;
+        }
+        WAITVBLANK v = new WAITVBLANK(); v.hAdapter = a.hAdapter; v.source = a.source;
+        long last = Stopwatch.GetTimestamp();
+        while (!stop)
+        {
+            if (D3DKMTWaitForVerticalBlankEvent(ref v) != 0) { Thread.Sleep(5); continue; }
+            long now = Stopwatch.GetTimestamp();
+            long gap = now - last; last = now;
+            lock (gate) { if (vblankCount >= 0) vblankCount++; if (gap > vblankMax) vblankMax = gap; }
+        }
+    }
+
     // How late a 1 ms sleep wakes: the scheduler's own stalls.
     static void JitterLoop()
     {
@@ -67,6 +102,26 @@ public static class LagWatch
             long now = Stopwatch.GetTimestamp();
             long gap = now - last; last = now;
             lock (gate) { if (gap > jitMax) jitMax = gap; }
+        }
+    }
+
+    // The pointer's position, read every millisecond: how many times it changed
+    // and the longest wait between two changes inside one movement (waits of a
+    // second or more count as the hand resting). A pointer that jumps instead of
+    // gliding shows as few changes with long waits while the hand is moving.
+    static void CursorLoop()
+    {
+        POINT prev; GetCursorPos(out prev);
+        long lastChange = 0;
+        while (!stop)
+        {
+            Thread.Sleep(1);
+            POINT p; GetCursorPos(out p);
+            if (p.X == prev.X && p.Y == prev.Y) continue;
+            prev = p;
+            long now = Stopwatch.GetTimestamp();
+            long gap = lastChange == 0 ? 0 : now - lastChange; lastChange = now;
+            lock (gate) { curMoves++; if (gap < Stopwatch.Frequency && gap > curGapMax) curGapMax = gap; }
         }
     }
 
@@ -140,7 +195,7 @@ public static class LagWatch
         double o; d.TryGetValue(k, out o); d[k] = o + v;
     }
 
-    public static void Run(string csv, int waitSec, int maxSec, int tailSec)
+    public static void Run(string csv, int waitSec, int maxSec, int tailSec, double keepSec)
     {
         Regex gpuRe = new Regex(@"pid_(\d+)_luid_(0x[0-9A-Fa-f]+_0x[0-9A-Fa-f]+)_phys_\d+_eng_\d+_engtype_(\w+)");
         PerformanceCounter cpu = new PerformanceCounter("Processor Information", "% Processor Time", "_Total");
@@ -152,7 +207,8 @@ public static class LagWatch
         PerformanceCounter ctx = new PerformanceCounter("System", "Context Switches/sec");
         cpu.NextValue(); dpc.NextValue(); intr.NextValue(); pages.NextValue(); diskq.NextValue(); ctx.NextValue();
 
-        foreach (ThreadStart ts in new ThreadStart[] { FlushLoop, JitterLoop, PingLoop })
+        timeBeginPeriod(1);
+        foreach (ThreadStart ts in new ThreadStart[] { FlushLoop, VblankLoop, JitterLoop, CursorLoop, PingLoop })
         {
             Thread t = new Thread(ts); t.IsBackground = true; t.Start();
         }
@@ -161,9 +217,10 @@ public static class LagWatch
         {
             w.AutoFlush = true;
             w.WriteLine("t_s,clock,as_up,as_cpu_cores,as_ws_mb,as_threads,as_state,as_fg,as_rect,fg_proc,"
-                + "flush_per_s,flush_max_ms,jit_max_ms,ping_shell_ms,ping_as_ms,cpu_pct,dpc_pct,intr_pct,avail_mb,"
+                + "flush_per_s,flush_max_ms,vblank_per_s,vblank_max_ms,jit_max_ms,ping_shell_ms,ping_as_ms,"
+                + "cur_moves,cur_gap_ms,cpu_pct,dpc_pct,intr_pct,avail_mb,"
                 + "pages_s,diskq,ctxsw_s,refresh_hz,as_gpu_pct,as_gpu_luid,as_vram_mb,gpu_by_luid,vram_mb_by_luid,"
-                + "cursor_moved,top_cpu_cores,top_gpu_pct");
+                + "shared_mb_by_luid,top_cpu_cores,top_gpu_pct");
 
             Stopwatch sw = Stopwatch.StartNew();
             Dictionary<string, long> procPrev = ReadProcCpu();
@@ -171,7 +228,6 @@ public static class LagWatch
             long tPrev = Stopwatch.GetTimestamp();
             TimeSpan asCpuPrev = TimeSpan.Zero; int asPidPrev = -1;
             double seenAt = -1, goneAt = -1;
-            POINT curPrev; GetCursorPos(out curPrev);
 
             while (true)
             {
@@ -180,11 +236,14 @@ public static class LagWatch
                 long tNow = Stopwatch.GetTimestamp();
                 double dt = (tNow - tPrev) / (double)Stopwatch.Frequency; tPrev = tNow;
 
-                long fc, fm, jm, ps, pa;
+                long fc, fm, vc, vm, jm, ps, pa, cm, cg;
                 lock (gate)
                 {
-                    fc = flushCount; fm = flushMax; jm = jitMax; ps = pingShellMax; pa = pingAsMax;
-                    flushCount = 0; flushMax = 0; jitMax = 0; pingShellMax = 0; pingAsMax = -1;
+                    fc = flushCount; fm = flushMax; vc = vblankCount; vm = vblankMax; jm = jitMax;
+                    ps = pingShellMax; pa = pingAsMax; cm = curMoves; cg = curGapMax;
+                    flushCount = 0; flushMax = 0; vblankMax = 0; jitMax = 0; pingShellMax = 0; pingAsMax = -1;
+                    curMoves = 0; curGapMax = 0;
+                    if (vblankCount > 0) vblankCount = 0;
                 }
 
                 // AutoShade itself.
@@ -233,10 +292,12 @@ public static class LagWatch
                 }
                 catch (Exception) { cpuTop.Clear(); } // a process list that changed mid-read: skip this second
 
-                // GPU load per process and per adapter; video memory per adapter.
+                // GPU load per process and per adapter; video memory per adapter,
+                // on the card (dedicated) and spilled into main memory (shared).
                 Dictionary<string, double> gpuTop = new Dictionary<string, double>();
                 Dictionary<string, double> gpuLuid = new Dictionary<string, double>();
                 Dictionary<string, double> vramLuid = new Dictionary<string, double>();
+                Dictionary<string, double> sharedLuid = new Dictionary<string, double>();
                 double asGpu = 0, asVram = 0; string asLuid = "";
                 try
                 {
@@ -255,8 +316,11 @@ public static class LagWatch
                         if (pid == asPid) { asGpu += v; asLuid = m.Groups[2].Value; }
                     }
                     gpuPrev = gpuNow;
-                    foreach (InstanceData i in new PerformanceCounterCategory("GPU Adapter Memory").ReadCategory()["Dedicated Usage"].Values)
+                    InstanceDataCollectionCollection mem = new PerformanceCounterCategory("GPU Adapter Memory").ReadCategory();
+                    foreach (InstanceData i in mem["Dedicated Usage"].Values)
                         vramLuid[i.InstanceName.Replace("luid_", "").Replace("_phys_0", "")] = i.RawValue / 1048576.0;
+                    foreach (InstanceData i in mem["Shared Usage"].Values)
+                        sharedLuid[i.InstanceName.Replace("luid_", "").Replace("_phys_0", "")] = i.RawValue / 1048576.0;
                     if (up)
                         foreach (InstanceData i in new PerformanceCounterCategory("GPU Process Memory").ReadCategory()["Dedicated Usage"].Values)
                             if (i.InstanceName.StartsWith("pid_" + asPid + "_")) asVram += i.RawValue / 1048576.0;
@@ -272,19 +336,23 @@ public static class LagWatch
                     if (den != 0) hz = Math.Round(num / (double)den, 1);
                 }
 
-                POINT cur; GetCursorPos(out cur);
-                bool moved = cur.X != curPrev.X || cur.Y != curPrev.Y; curPrev = cur;
-
                 w.WriteLine(string.Join(",", new string[] {
                     t.ToString("0.0"), DateTime.Now.ToString("HH:mm:ss"), up ? "1" : "0",
                     asCores.ToString("0.00"), asWs.ToString("0"), asThreads.ToString(), state, asFg ? "1" : "0", rect, fgName,
-                    (fc / dt).ToString("0"), Ms(fm).ToString(), Ms(jm).ToString(), Ms(ps).ToString(), Ms(pa).ToString(),
+                    (fc / dt).ToString("0"), Ms(fm).ToString(), vc < 0 ? "-1" : (vc / dt).ToString("0"), Ms(vm).ToString(),
+                    Ms(jm).ToString(), Ms(ps).ToString(), Ms(pa).ToString(), cm.ToString(), Ms(cg).ToString(),
                     cpu.NextValue().ToString("0.0"), dpc.NextValue().ToString("0.00"), intr.NextValue().ToString("0.00"),
                     avail.NextValue().ToString("0"), pages.NextValue().ToString("0"), diskq.NextValue().ToString("0.00"),
                     ctx.NextValue().ToString("0"), hz.ToString(), asGpu.ToString("0.0"), asLuid, asVram.ToString("0"),
-                    "\"" + Top(gpuLuid, 4, "0.0") + "\"", "\"" + Top(vramLuid, 4, "0") + "\"", moved ? "1" : "0",
+                    "\"" + Top(gpuLuid, 4, "0.0") + "\"", "\"" + Top(vramLuid, 4, "0") + "\"",
+                    "\"" + Top(sharedLuid, 4, "0") + "\"",
                     "\"" + Top(cpuTop, 6, "0.00") + "\"", "\"" + Top(gpuTop, 6, "0.0") + "\"" }));
 
+                if (keepSec > 0)
+                {
+                    if (t > keepSec) { w.WriteLine("# end: keep-hours limit"); break; }
+                    continue;
+                }
                 if (up) { if (seenAt < 0) seenAt = t; goneAt = -1; }
                 else if (seenAt >= 0 && goneAt < 0) goneAt = t;
                 if (seenAt < 0 && t > waitSec) { w.WriteLine("# end: AutoShade never appeared"); break; }
@@ -298,4 +366,4 @@ public static class LagWatch
 '@
 
 Add-Type -TypeDefinition $src
-[LagWatch]::Run($Csv, $WaitSec, $MaxSec, $TailSec)
+[LagWatch]::Run($Csv, $WaitSec, $MaxSec, $TailSec, $KeepHours * 3600)
