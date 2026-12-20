@@ -1214,3 +1214,61 @@
             }
         }
     }
+
+    /// The radial's rotation is RIGID in pixels on the canvas too: on a 3:2
+    /// view, the outline the canvas draws is where the engine's hard edge
+    /// renders, every axis knob sits on that edge, and the grip dragged to a
+    /// pixel bearing β sets the angle β + 90 (the grip is parked past the top
+    /// end of the second axis).
+    ///
+    /// Aimed at the old normalised-space rotation in the outline, the knobs
+    /// and the grip's `atan2`, which on a 3:2 frame is a shear in pixels.
+    #[test]
+    fn the_canvas_draws_and_drags_a_turned_radial_in_pixels() {
+        let (w, h) = (300u32, 200u32);
+        let g = MaskGeometry::Radial {
+            top: 0.3, left: 0.25, bottom: 0.6, right: 0.65, feather: 0.0, roundness: 0.0, flipped: false, angle: 40.0,
+            midpoint: 50.0, mask_version: 2,
+        };
+        let frame = autoshade::render::RadialFrame::of(&g, w as f32 / h as f32).unwrap();
+        let reference = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(w, h, image::Rgb([128, 128, 128])));
+        let cov = autoshade::render::mask_coverage(
+            &autoshade::recipe::LocalAdjustment { mask: g.clone(), ..Default::default() },
+            &reference,
+            autoshade::render::MaskFrame::AsRendered,
+        );
+        let at = |(nx, ny): (f32, f32)| cov.get_pixel((nx * w as f32) as u32, (ny * h as f32) as u32)[0];
+        let (cx, cy) = frame.centre();
+        let toward = |(x, y): (f32, f32), k: f32| (cx + (x - cx) * k, cy + (y - cy) * k);
+        for p in radial_outline(frame) {
+            assert_eq!(at(toward(p, 0.93)), 255, "just inside the drawn outline at {p:?}");
+            assert_eq!(at(toward(p, 1.07)), 0, "just outside the drawn outline at {p:?}");
+        }
+        // The knobs, through an identity view of the same 3:2 shape.
+        let xf = ViewXform {
+            rect: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w as f32, h as f32)),
+            uv: egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+        };
+        let knobs = mask_handle_points(&g, w as f32 / h as f32, &|x, y| (x, y), xf);
+        assert_eq!(knobs.len(), 6);
+        for (id, pos) in &knobs {
+            let (u, v) = frame.to_local(pos.x / w as f32, pos.y / h as f32);
+            let rho = (u * u + v * v).sqrt();
+            match id {
+                1..=4 => assert!((rho - 1.0).abs() < 1e-3, "knob {id} at ρ = {rho}"),
+                5 => assert!((rho - 1.36).abs() < 1e-3, "the grip at ρ = {rho}"),
+                _ => assert!(rho < 1e-4, "the centre knob at ρ = {rho}"),
+            }
+        }
+        for beta in [-150.0f32, -90.0, -20.0, 0.0, 35.0, 90.0, 170.0] {
+            let (s, c) = beta.to_radians().sin_cos();
+            // 80 px out along the pixel bearing β.
+            let p = (cx + 80.0 * c / w as f32, cy + 80.0 * s / h as f32);
+            let mut want = (beta + 90.0).rem_euclid(360.0);
+            if want > 180.0 {
+                want -= 360.0;
+            }
+            let got = radial_grip_angle(frame, p);
+            assert!((got - want).abs() < 1e-3, "bearing {beta}: angle {got}, want {want}");
+        }
+    }

@@ -792,11 +792,11 @@ fn engine_pixel_ellipse(m: &MaskGeometry, w: f64, h: f64) -> (f64, f64, f64) {
         ((*right as f64 - *left as f64) / 2.0).abs() * w,
         ((*bottom as f64 - *top as f64) / 2.0).abs() * h,
     );
-    // The engine rotates in the NORMALISED frame, so the pixel ellipse is
-    // `diag(w, h)·R(angle)·diag(rx/w, ry/h)` — written out with the `w`/`h`
-    // already folded into `rx`/`ry` above.
+    // The engine rotates in PIXELS (`render::RadialFrame`, since 2026-12-19),
+    // so the pixel ellipse is `R(angle)·diag(rx, ry)`. The SVD is kept only to
+    // report the MAJOR axis first, which is how the probes were quoted.
     let (sin, cos) = (*angle as f64).to_radians().sin_cos();
-    let (s1, s2, tu) = svd2([cos * rx, -sin * ry * w / h, sin * rx * h / w, cos * ry]);
+    let (s1, s2, tu) = svd2([cos * rx, -sin * ry, sin * rx, cos * ry]);
     (s1.abs(), s2.abs(), tu.to_degrees())
 }
 
@@ -931,13 +931,12 @@ fn the_radial_corner_encoding_round_trips_both_lightroom_arrangements() {
         }
         // The ANGLE cannot, and the reason is arithmetic rather than
         // geometric: `MaskGeometry::Radial::angle` is an `f32`, whose
-        // ~6 × 10⁻⁸ relative precision is 2 × 10⁻⁶ of a 34° engine angle
-        // and 7.6 × 10⁻⁶ of a 73° one — a unit or two in the sixth decimal
-        // Lightroom writes. Measured here: 2 × 10⁻⁶ ° on `#4`, the worst
-        // 1.4 × 10⁻⁵ ° on `#8` (whose engine angle is −73.198° and whose
-        // decode goes through the ±45° axis swap). Bounded at 10⁻⁴ °, four
-        // orders under the +0.33° systematic the tilt measurement that
-        // calibrated this carries.
+        // ~6 × 10⁻⁸ relative precision is about 2 × 10⁻⁶ of a 30° angle — a
+        // unit or two in the sixth decimal Lightroom writes. Since the engine
+        // angle became the pixel tilt itself (2026-12-19) it is carried
+        // verbatim rather than through a fold, so that is the whole error.
+        // Bounded at 10⁻⁴ °, four orders under the +0.33° systematic the
+        // tilt measurement that calibrated this carries.
         let at = out.find("crs:Angle=\"").expect("an angle is written") + 11;
         let got: f64 = out[at..][..out[at..].find('"').unwrap()].parse().expect("a number");
         let want: f64 = angle.parse().unwrap();

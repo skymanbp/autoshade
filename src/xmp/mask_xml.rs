@@ -95,7 +95,7 @@ pub(super) fn mask_geom_xml(
         // dropped angle") existed because the sign and the pivot were
         // unverified; both are measured, so it retires. It survives in ONE
         // narrower place: a document that declares no frame gives the
-        // pixel→normalised fold no aspect to fold with, and then the writer
+        // rotated-corner encoding no aspect to mix the two axes with, and then the writer
         // still emits the unrotated ellipse and hands the angle back for the
         // caller to disclose.
         // `flipped: _` — NOT written straight out any more (R25 P9). See

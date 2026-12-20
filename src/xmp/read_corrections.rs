@@ -842,9 +842,10 @@ fn parse_parametric_geometry(
                 // pivot is the ellipse centre (25 px against 218 px for the
                 // frame centre, `ANGLE-MODEL.md` §3.4), and the rotation
                 // happens in PIXEL space (28.554° measured against 19.692°
-                // predicted by the normalised-frame reading, §3.2). What lands
-                // here is not `crs:Angle` itself but its fold into this
-                // engine's normalised-frame convention — see `lr_to_engine`.
+                // predicted by the normalised-frame reading, §3.2). Since
+                // 2026-12-19 the engine rotates in pixel space as well
+                // (`render::RadialFrame`), so what lands here IS `crs:Angle`;
+                // only the box is decoded — see `lr_to_engine`.
                 angle: e.angle_deg as f32,
                 // R25 P5: the two attributes on every Lightroom radial that
                 // this reader could not see until now. OPTIONAL, not `?`:

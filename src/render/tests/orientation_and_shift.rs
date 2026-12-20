@@ -324,6 +324,18 @@ fn rotated_radial_mask_covers_the_rotated_pixels() {
         };
         assert!(orient_recipe_coords(&mut r, o, probe_frame()));
         let turned = &r.masks[0].mask;
+        // The angle is a PIXEL rotation (`RadialFrame`), so the rule has to
+        // hold on a frame that is not square as well — where a quarter turn
+        // swaps W and H under it.
+        let dims = (300.0, 200.0);
+        let turned_dims = if matches!(
+            o,
+            Orientation::Transpose | Orientation::Rotate90 | Orientation::Transverse | Orientation::Rotate270
+        ) {
+            (dims.1, dims.0)
+        } else {
+            dims
+        };
         for i in 0..=20 {
             for j in 0..=20 {
                 let (u, v) = (i as f32 / 20.0, j as f32 / 20.0);
@@ -333,6 +345,12 @@ fn rotated_radial_mask_covers_the_rotated_pixels() {
                 assert!(
                     (before - after).abs() < 1e-4,
                     "{o:?}: weight at ({u},{v}) was {before}, at the turned point ({u2},{v2}) it is {after}"
+                );
+                let before = mask_weight_in(&base, u, v, None, None, dims);
+                let after = mask_weight_in(turned, u2, v2, None, None, turned_dims);
+                assert!(
+                    (before - after).abs() < 1e-4,
+                    "{o:?} on a 3:2 frame: weight at ({u},{v}) was {before}, at ({u2},{v2}) it is {after}"
                 );
             }
         }

@@ -195,7 +195,7 @@ pub use mask_warp::{
 };
 pub use mask_weight::{
     chromaticity_distance, colour_range_amount, colour_range_tolerance, mask_coverage,
-    preview_mask_coverage, range_weight,
+    preview_mask_coverage, range_weight, RadialFrame,
 };
 pub(crate) use mask_weight::{MASK_SAMPLE_CENTRE};
 use mask_weight::{Bmp, combined_mask_weight};

@@ -116,10 +116,15 @@ pub(crate) fn photo_files_dialog() -> Option<Vec<PathBuf>> {
 /// flag alone and re-XOR a radial's `flipped` itself, which was one more
 /// hand-spelled inversion to drift (and had no answer at all for a brush or
 /// AI mask whose own bit is the only one set).
+///
+/// `aspect` is `W/H` of the frame `geom`'s normalised coordinates are measured
+/// against: a radial's angle is a rotation in pixels
+/// ([`autoshade::render::RadialFrame`]), so its outline needs the frame shape.
 pub(crate) fn draw_mask_overlay(
     ui: &egui::Ui,
     xf: ViewXform,
     geom: &MaskGeometry,
+    aspect: f32,
     net_inverted: bool,
     lang: Lang,
 ) {
@@ -148,20 +153,10 @@ pub(crate) fn draw_mask_overlay(
                 let rx = (xf.to_screen(*right, 0.0).x - xf.to_screen(*left, 0.0).x).abs() / 2.0;
                 let ry = (xf.to_screen(0.0, *bottom).y - xf.to_screen(0.0, *top).y).abs() / 2.0;
                 p.add(egui::Shape::ellipse_stroke(c, egui::vec2(rx, ry), stroke));
-            } else {
-                // Rotated ellipse: sample parametrically in NORMALISED frame
-                // coords — the same space the engine rotates in (recipe.rs
-                // `MaskGeometry::Radial`), so the outline is the true weight
-                // boundary on any frame aspect.
-                let (rx, ry) = ((right - left) / 2.0, (bottom - top) / 2.0);
-                let (s, co) = angle.to_radians().sin_cos();
-                let pts: Vec<egui::Pos2> = (0..48)
-                    .map(|k| {
-                        let th = k as f32 / 48.0 * std::f32::consts::TAU;
-                        let (ex, ey) = (rx * th.cos(), ry * th.sin());
-                        xf.to_screen(cx + ex * co - ey * s, cy + ex * s + ey * co)
-                    })
-                    .collect();
+            } else if let Some(frame) = autoshade::render::RadialFrame::of(geom, aspect) {
+                // Rotated ellipse: sampled through the engine's own frame map,
+                // so the outline is the true ρ = 1 contour on any frame aspect.
+                let pts = radial_outline(frame).map(|(x, y)| xf.to_screen(x, y)).collect();
                 p.add(egui::Shape::closed_line(pts, stroke));
             }
             // Filled centre = the effect fills the INSIDE; hollow = the
@@ -222,42 +217,66 @@ pub(crate) fn draw_mask_overlay(
     }
 }
 
-/// Screen-space knob positions for on-image mask editing (geometry given in
-/// VIEW space, i.e. already through geom_to_view). Handle ids: 0 = move
-/// (linear midpoint / radial centre); linear 1 = zero end, 2 = full end;
-/// radial 1..4 = left/top/right/bottom AXIS endpoints (rotated with the
-/// mask's own angle) and 5 = the rotation grip, parked outside the top axis
-/// endpoint so it never shadows it. Bitmap masks carry no parametric knobs
-/// (empty).
-pub(crate) fn mask_handle_points(geom: &MaskGeometry, xf: ViewXform) -> Vec<(u8, egui::Pos2)> {
+/// The ρ = 1 outline of a radial, 48 points in the normalised coordinates of
+/// the frame `frame` was built on — the engine's own map
+/// ([`autoshade::render::RadialFrame::to_norm`]), so the drawn line IS the
+/// rendered contour.
+pub(crate) fn radial_outline(frame: autoshade::render::RadialFrame) -> impl Iterator<Item = (f32, f32)> {
+    (0..48).map(move |k| {
+        let th = k as f32 / 48.0 * std::f32::consts::TAU;
+        frame.to_norm(th.cos(), th.sin())
+    })
+}
+
+/// The angle the rotation grip sets when dragged to the normalised point
+/// `at`: the grip is parked beyond the TOP axis end, so the angle is the
+/// pointer's PIXEL bearing from the centre + 90°, folded into (−180, 180].
+pub(crate) fn radial_grip_angle(frame: autoshade::render::RadialFrame, at: (f32, f32)) -> f32 {
+    let mut a = (frame.bearing_deg(at.0, at.1) + 90.0).rem_euclid(360.0);
+    if a > 180.0 {
+        a -= 360.0;
+    }
+    a
+}
+
+/// Screen-space knob positions for on-image mask editing. `geom` is in the
+/// ORIGINAL frame (`W/H = aspect`) and `to_view` carries a point of it into
+/// the view (the identity when nothing straightens or warps the picture), so
+/// every knob sits where its own point lands rather than on an approximated
+/// view box. Handle ids: 0 = move (linear midpoint / radial centre); linear
+/// 1 = zero end, 2 = full end; radial 1..4 = left/top/right/bottom AXIS
+/// endpoints (turned with the mask's own angle, in pixels) and 5 = the
+/// rotation grip, parked outside the top axis endpoint so it never shadows
+/// it. Bitmap masks carry no parametric knobs (empty).
+pub(crate) fn mask_handle_points(
+    geom: &MaskGeometry,
+    aspect: f32,
+    to_view: &dyn Fn(f32, f32) -> (f32, f32),
+    xf: ViewXform,
+) -> Vec<(u8, egui::Pos2)> {
+    let at = |(x, y): (f32, f32)| {
+        let (vx, vy) = to_view(x, y);
+        xf.to_screen(vx, vy)
+    };
     match *geom {
         MaskGeometry::Linear { zero_x, zero_y, full_x, full_y }
         | MaskGeometry::Shaped { zero_x, zero_y, full_x, full_y, .. } => {
-            let a = xf.to_screen(zero_x, zero_y);
-            let b = xf.to_screen(full_x, full_y);
+            let a = at((zero_x, zero_y));
+            let b = at((full_x, full_y));
             vec![(0, a + (b - a) * 0.5), (1, a), (2, b)]
         }
-        MaskGeometry::Radial { top, left, bottom, right, angle, .. } => {
-            let (cx, cy) = ((left + right) / 2.0, (top + bottom) / 2.0);
-            // Rotate about the centre in NORMALISED coords — the engine's own
-            // rotation space, so knobs sit on the true weight boundary.
-            let (s, c) = angle.to_radians().sin_cos();
-            let rot = |x: f32, y: f32| {
-                let (dx, dy) = (x - cx, y - cy);
-                (cx + dx * c - dy * s, cy + dx * s + dy * c)
+        MaskGeometry::Radial { .. } => {
+            let Some(f) = autoshade::render::RadialFrame::of(geom, aspect) else {
+                return Vec::new();
             };
-            let l = rot(left, cy);
-            let t = rot(cx, top);
-            let r = rot(right, cy);
-            let b = rot(cx, bottom);
-            let grip = rot(cx, top - (bottom - top).abs() * 0.18);
             vec![
-                (0, xf.to_screen(cx, cy)),
-                (1, xf.to_screen(l.0, l.1)),
-                (2, xf.to_screen(t.0, t.1)),
-                (3, xf.to_screen(r.0, r.1)),
-                (4, xf.to_screen(b.0, b.1)),
-                (5, xf.to_screen(grip.0, grip.1)),
+                (0, at(f.centre())),
+                (1, at(f.to_norm(-1.0, 0.0))),
+                (2, at(f.to_norm(0.0, -1.0))),
+                (3, at(f.to_norm(1.0, 0.0))),
+                (4, at(f.to_norm(0.0, 1.0))),
+                // 18 % of the vertical axis beyond its top end.
+                (5, at(f.to_norm(0.0, -1.36))),
             ]
         }
         // Neither raster nor brush geometry has a parametric knob to drag.

@@ -153,12 +153,147 @@ fn mask_weight_metric(
             let py = vy * h;
             shaped_coverage((dx * px + dy * py) / (px * px + py * py), falloff)
         }
-        _ => mask_weight(g, nx, ny, bmp),
+        // A radial's `angle` is a rigid rotation in PIXELS, so it needs the
+        // frame's shape too — see [`RadialFrame`].
+        _ => {
+            let (w, h) = dims;
+            mask_weight_at(g, nx, ny, bmp, w / h)
+        }
     }
 }
 
-/// Mask coverage [0,1] at normalized frame coordinate (nx, ny).
+/// A radial mask's own frame: its centre, its two semi-axes and its tilt,
+/// with the one convention every surface that draws, drags or renders a
+/// radial must share.
+///
+/// **The angle is a RIGID rotation in pixel space** of the frame the mask is
+/// evaluated in. The stored box is normalised (`x/W`, `y/H`), so the ellipse's
+/// own semi-axes are `(right − left)/2 · W` and `(bottom − top)/2 · H`, laid
+/// along the rotated axes; positive turns it clockwise on screen (y down),
+/// the sense the engine has always rendered.
+///
+/// Before this the rotation was applied to the normalised coordinates
+/// themselves. On any frame that is not square that is a shear in pixels: the
+/// rendered ellipse changed its axis lengths and ratio as the angle moved, and
+/// its axes did not point where the angle said — the "wrong angle and a
+/// strange deformation" a user reported on 2026-12-19. Lightroom's own
+/// `crs:Angle` is a pixel tilt too, so the sidecar boundary no longer folds
+/// one into the other (`xmp::lr_to_engine`).
+///
+/// At angle 0, or on a square frame, the two conventions are the same ellipse;
+/// at angle 0 the arithmetic is kept bit-for-bit as it was.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RadialFrame {
+    cx: f32,
+    cy: f32,
+    /// Semi-axes in NORMALISED units of their own frame axis (`rx` of the
+    /// width, `ry` of the height), floored as the renderer always has.
+    rx: f32,
+    ry: f32,
+    angle: f32,
+    /// `W/H` of the frame; 1 when unknown.
+    aspect: f32,
+}
+
+impl RadialFrame {
+    /// The frame of `g` on a `W/H = aspect` frame; `None` for any other
+    /// geometry. An aspect that is not a positive finite number reads as a
+    /// square frame rather than poisoning every coordinate.
+    pub fn of(g: &MaskGeometry, aspect: f32) -> Option<Self> {
+        let MaskGeometry::Radial { top, left, bottom, right, angle, .. } = *g else {
+            return None;
+        };
+        Some(Self::new(top, left, bottom, right, angle, aspect))
+    }
+
+    fn new(top: f32, left: f32, bottom: f32, right: f32, angle: f32, aspect: f32) -> Self {
+        RadialFrame {
+            cx: (left + right) / 2.0,
+            cy: (top + bottom) / 2.0,
+            rx: ((right - left) / 2.0).abs().max(1e-4),
+            ry: ((bottom - top) / 2.0).abs().max(1e-4),
+            angle,
+            aspect: if aspect.is_finite() && aspect > 0.0 { aspect } else { 1.0 },
+        }
+    }
+
+    /// The centre, in normalised frame coordinates.
+    pub fn centre(&self) -> (f32, f32) {
+        (self.cx, self.cy)
+    }
+
+    /// The point `(u, v)` of the ellipse's own frame — `u` along its first
+    /// axis in units of that semi-axis, `v` along the second — in normalised
+    /// frame coordinates. `(cos t, sin t)` walks the ρ = 1 outline.
+    pub fn to_norm(&self, u: f32, v: f32) -> (f32, f32) {
+        if self.angle == 0.0 {
+            return (self.cx + u * self.rx, self.cy + v * self.ry);
+        }
+        // In units of the frame HEIGHT, where a pixel is square.
+        let (ex, ey) = (u * self.rx * self.aspect, v * self.ry);
+        let (s, c) = self.angle.to_radians().sin_cos();
+        (self.cx + (ex * c - ey * s) / self.aspect, self.cy + ex * s + ey * c)
+    }
+
+    /// The inverse of [`to_norm`](Self::to_norm): where a normalised frame
+    /// point sits in the ellipse's own frame. ρ = |(u, v)|.
+    pub fn to_local(&self, nx: f32, ny: f32) -> (f32, f32) {
+        let (px, py) = (nx - self.cx, ny - self.cy);
+        if self.angle == 0.0 {
+            return (px / self.rx, py / self.ry);
+        }
+        // Rotate the sample point by −angle in square pixels, then measure it
+        // against the pixel semi-axes.
+        let px = px * self.aspect;
+        let (s, c) = self.angle.to_radians().sin_cos();
+        ((px * c + py * s) / (self.rx * self.aspect), (-px * s + py * c) / self.ry)
+    }
+
+    /// The pixel bearing of a normalised point seen from the centre, in
+    /// degrees — clockwise from the +x axis on screen, the sense `angle` uses.
+    pub fn bearing_deg(&self, nx: f32, ny: f32) -> f32 {
+        (ny - self.cy).atan2((nx - self.cx) * self.aspect).to_degrees()
+    }
+
+    /// Move ONE axis endpoint (`end` = 1 left, 2 top, 3 right, 4 bottom: the
+    /// canvas knob ids) by the normalised pointer delta `(dx, dy)` projected
+    /// onto its own (rotated) axis, keeping the OPPOSITE endpoint where it is,
+    /// and return the new box `(left, top, right, bottom)`. The semi-axis is
+    /// floored at `min_half` of its own frame axis; the angle is unchanged.
+    pub fn drag_end(&self, end: u8, dx: f32, dy: f32, min_half: f32) -> (f32, f32, f32, f32) {
+        let s_ = self.aspect;
+        let (s, c) = self.angle.to_radians().sin_cos();
+        // Everything below in square units of the frame height.
+        let (dir, sign, half, floor) = match end {
+            1 => ((c, s), -1.0, self.rx * s_, min_half * s_),
+            3 => ((c, s), 1.0, self.rx * s_, min_half * s_),
+            2 => ((-s, c), -1.0, self.ry, min_half),
+            _ => ((-s, c), 1.0, self.ry, min_half),
+        };
+        let along = dx * s_ * dir.0 + dy * dir.1;
+        let new_half = (half + sign * along / 2.0).max(floor);
+        let fixed = (self.cx * s_ - sign * half * dir.0, self.cy - sign * half * dir.1);
+        let ncx = (fixed.0 + sign * new_half * dir.0) / s_;
+        let ncy = fixed.1 + sign * new_half * dir.1;
+        let (rx, ry) = match end {
+            1 | 3 => (new_half / s_, self.ry),
+            _ => (self.rx, new_half),
+        };
+        (ncx - rx, ncy - ry, ncx + rx, ncy + ry)
+    }
+}
+
+/// Mask coverage [0,1] at normalized frame coordinate (nx, ny), on a square
+/// frame — what every unit test that asks about a STORED point means. Every
+/// production caller goes through [`mask_weight_in`], which knows the frame.
+#[cfg(test)]
 pub(super) fn mask_weight(g: &MaskGeometry, nx: f32, ny: f32, bmp: Option<&image::GrayImage>) -> f32 {
+    mask_weight_at(g, nx, ny, bmp, 1.0)
+}
+
+/// [`mask_weight`] on a frame of shape `aspect = W/H`, which only a rotated
+/// radial reads ([`RadialFrame`]).
+fn mask_weight_at(g: &MaskGeometry, nx: f32, ny: f32, bmp: Option<&image::GrayImage>, aspect: f32) -> f32 {
     // THE geometry's own inversion bit, read once from the one place that
     // knows which geometries have one (`MaskGeometry::own_inverted`). The
     // three arms below apply it themselves rather than sharing a tail,
@@ -249,28 +384,20 @@ pub(super) fn mask_weight(g: &MaskGeometry, nx: f32, ny: f32, bmp: Option<&image
             top, left, bottom, right, feather, roundness: _, flipped: _, angle, midpoint: _,
             mask_version: _,
         } => {
-            let cx = (left + right) / 2.0;
-            let cy = (top + bottom) / 2.0;
-            let rx = ((right - left) / 2.0).abs().max(1e-4);
-            let ry = ((bottom - top) / 2.0).abs().max(1e-4);
             // Rotation (engine convention, recipe.rs `MaskGeometry::Radial`):
-            // rotate the SAMPLE POINT about the bbox centre by −angle, in
-            // normalised frame coords — equivalent to rotating the ELLIPSE by
-            // +angle, which on screen (x right, y DOWN) is CLOCKWISE.
-            // MEASURED, not derived: a synthetic one-radial recipe rendered by
-            // the released binary at angle +30 puts the darkest row at
-            // x = 150 → 450 at rows 147 → 249, i.e. the band descends — right
-            // end DOWN — and at −30 it ascends (E1-verdict §4a, R25 P9).
-            // The matrix below is `R(+θ)` applied to the point, which IS
-            // counter-clockwise in a y-UP maths frame; this comment used to
-            // carry that reading while explicitly claiming the y-down screen
-            // sense, so it named the direction backwards. Code unchanged.
-            let (mut px, mut py) = (nx - cx, ny - cy);
-            if *angle != 0.0 {
-                let (s, c) = (-angle.to_radians()).sin_cos();
-                (px, py) = (px * c - py * s, px * s + py * c);
-            }
-            let d = ((px / rx).powi(2) + (py / ry).powi(2)).sqrt();
+            // rotate the SAMPLE POINT about the bbox centre by −angle —
+            // equivalent to rotating the ELLIPSE by +angle, which on screen
+            // (x right, y DOWN) is CLOCKWISE. The sense is the one measured on
+            // the released binary (E1-verdict §4a, R25 P9: at +30 the long
+            // band descends to the right, at −30 it ascends). Its row numbers
+            // ("darkest row x = 150 → 450 at rows 147 → 249") are not carried
+            // over: they were read off a non-square frame with the rotation
+            // done in normalised units, i.e. a sheared ellipse. Since
+            // 2026-12-19 the rotation is done in square PIXELS: [`RadialFrame`]
+            // says why, and owns the arithmetic so the canvas outline and
+            // knobs use the same one.
+            let (u, v) = RadialFrame::new(*top, *left, *bottom, *right, *angle, aspect).to_local(nx, ny);
+            let d = (u.powi(2) + v.powi(2)).sqrt();
             // The falloff is Lightroom's MEASURED α(ρ), read out of the eleven
             // measured columns plus the analytic f = 0 edge — see
             // `radial_falloff` for the table, its provenance, and the three

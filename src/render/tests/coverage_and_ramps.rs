@@ -377,9 +377,11 @@ fn a_shaped_gradient_reads_its_own_falloff_along_the_handles() {
 #[test]
 fn linear_ramp_has_a_single_definition() {
     let src = include_str!("../mask_weight.rs");
-    let metric = &src[src.find("fn mask_weight_metric").unwrap()..src.find("/// Mask coverage").unwrap()];
+    // The metric's arms end where its fall-through for the rest begins (the
+    // radial's frame shape, 2026-12-19); `RadialFrame` follows the function.
+    let metric = &src[src.find("fn mask_weight_metric").unwrap()..src.find("pub struct RadialFrame").unwrap()];
     let weight = &src[src.find("fn mask_weight(g:").unwrap()..src.find("fn combined_mask_weight").unwrap()];
-    let metric_linear = &metric[metric.find("MaskGeometry::Linear").unwrap()..metric.find("_ => mask_weight").unwrap()];
+    let metric_linear = &metric[metric.find("MaskGeometry::Linear").unwrap()..metric.find("// A radial's `angle`").unwrap()];
     let weight_linear = &weight[weight.find("MaskGeometry::Linear").unwrap()..weight.find("// `roundness`").unwrap()];
     assert_eq!(metric_linear.matches("linear_coverage(").count(), 2, "metric has a second ramp definition");
     assert_eq!(weight_linear.matches("linear_coverage(").count(), 1, "weight has a second ramp definition");

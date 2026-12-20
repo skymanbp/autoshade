@@ -15,7 +15,8 @@ pub(super) struct LrRadial {
 
 /// The five numbers THIS engine stores for the same ellipse
 /// ([`MaskGeometry::Radial`]): an axis-aligned box in the engine's normalised
-/// frame plus a rotation applied in that frame. Same shape as [`LrRadial`],
+/// frame plus a rigid PIXEL-space rotation about its centre
+/// (`render::RadialFrame`). Same shape as [`LrRadial`],
 /// deliberately a different type — the two are not interchangeable and mixing
 /// them up is exactly the defect this batch closed.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,9 +34,10 @@ pub(super) enum RadialDecode {
     /// Decoded whole: shape, tilt and position all carried.
     Exact(EngineRadial),
     /// The document declares no frame ([`FrameAspect::from_xmp`]), so a
-    /// non-zero `crs:Angle` cannot be decoded — the rotation is a PIXEL-frame
-    /// tilt and turning it into this engine's normalised-frame one needs the
-    /// aspect. The axis-aligned reading rides through (with the frame affine,
+    /// non-zero `crs:Angle` cannot be decoded — the rotated corners mix the
+    /// two frame axes, and separating them into the engine's per-axis
+    /// normalised semi-axes needs the aspect. The axis-aligned reading rides
+    /// through (with the frame affine,
     /// which needs no aspect) and the caller raises the rotation disclosure,
     /// exactly as every build before v0.32.0 did for every rotated radial.
     Unrotated(EngineRadial),
@@ -70,6 +72,11 @@ pub(super) enum RadialDecode {
 /// asks for, reached without a branch.
 ///
 /// `m` is `[m00, m01, m10, m11]`.
+///
+/// Test-only since 2026-12-19: the radial decode no longer folds a pixel tilt
+/// into a normalised one (`render::RadialFrame`), and the tests still use it
+/// to read a pixel ellipse's major axis off first.
+#[cfg(test)]
 pub(super) fn svd2(m: [f64; 4]) -> (f64, f64, f64) {
     let (e, f) = ((m[0] + m[3]) / 2.0, (m[0] - m[3]) / 2.0);
     let (g, h) = ((m[2] + m[1]) / 2.0, (m[2] - m[1]) / 2.0);
@@ -196,15 +203,13 @@ pub(super) fn lr_to_engine(lr: LrRadial, frame: Option<FrameAspect>) -> RadialDe
         return RadialDecode::Refused;
     }
     // Into the engine's normalised frame: `rx = k·a/W`, `ry = k·b/H`, which in
-    // height units is `k·a/s` and `k·b`.
-    let (rx, ry) = (k * a / s, k * b);
-    // …and fold the PIXEL-frame rotation into the engine's NORMALISED-frame one
-    // (`ANGLE-MODEL.md` §6.1). The two differ by up to 11.2° of rendered tilt
-    // over the library's `|angle| ≤ 44°` range (§3.5), measured 28.554° against
-    // a normalised-frame prediction of 19.692° on `P19` (§3.2).
-    let m = [rx * cos, -ry * sin / s, rx * s * sin, ry * cos];
-    let (s1, s2, tu) = svd2(m);
-    RadialDecode::Exact(boxed(s1.abs(), s2.abs(), tu.to_degrees()))
+    // height units is `k·a/s` and `k·b`. The tilt is carried VERBATIM: since
+    // 2026-12-19 the engine's `angle` is a pixel-frame rotation too
+    // (`render::RadialFrame`), the same sense and pivot as `crs:Angle`, so the
+    // SVD fold into a normalised-frame rotation (`ANGLE-MODEL.md` §6.1) has
+    // nothing left to do. The fold's measurements still stand as measurements
+    // of Lightroom: `P19` renders 28.554° in pixels, which is what is stored.
+    RadialDecode::Exact(boxed(k * a.abs() / s, k * b.abs(), lr.angle_deg))
 }
 
 /// This engine's radial geometry → Lightroom's stored corners. The exact
@@ -236,13 +241,10 @@ pub(super) fn engine_to_lr(e: EngineRadial, frame: Option<FrameAspect>) -> (LrRa
     let Some(s) = frame.map(|f| f.aspect()) else {
         return unrotated(Some(e.angle_deg));
     };
-    // `diag(s, 1)·R(angle)·diag(rx, ry)` — the ellipse carried into the
-    // isotropic (pixel-proportional) frame, whose SVD reads off the pixel tilt
-    // and the pixel semi-axes in units of the frame height.
-    let (sin, cos) = e.angle_deg.to_radians().sin_cos();
-    let (s1, s2, tu) = svd2([s * cos * rx, -s * sin * ry, sin * rx, cos * ry]);
-    let (mut a, mut b) = (s1.abs(), s2.abs());
-    let (deg, swap) = canonical_lr_angle(tu.to_degrees());
+    // The engine's angle IS the pixel tilt (`render::RadialFrame`), and its
+    // pixel semi-axes in units of the frame height are `rx·s` and `ry`.
+    let (mut a, mut b) = (rx * s, ry);
+    let (deg, swap) = canonical_lr_angle(e.angle_deg);
     if swap {
         std::mem::swap(&mut a, &mut b);
     }

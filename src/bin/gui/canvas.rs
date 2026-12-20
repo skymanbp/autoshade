@@ -804,7 +804,6 @@ impl AutoShadeApp {
         let ctrl = ui.input(|i| i.modifiers.command);
         let over_knob = self.mask_drag.is_some()
             || self.sel_target_geometry().is_some_and(|g| {
-                let (dims, deg, dist) = self.geom_ctx();
                 // Probe BOTH positions: egui reports drag_started only
                 // after ~6 px of travel, so a fast flick's CURRENT pointer
                 // has already left the knob while its press origin is still
@@ -812,7 +811,7 @@ impl AutoShadeApp {
                 // let pan steal an in-canvas flick. The knobs probed are the
                 // ones actually shown: the selected COMPONENT's when one is
                 // selected (sel_target_geometry), matching handle_mask_edit.
-                let handles = mask_handle_points(&geom_to_view(g, dims, deg, &dist), xf);
+                let handles = self.mask_knobs(g, xf);
                 let hits = |p: egui::Pos2| handles.iter().any(|(_, hp)| hp.distance(p) <= HANDLE_HIT);
                 resp.hover_pos().is_some_and(hits)
                     || ui.input(|i| i.pointer.press_origin()).is_some_and(hits)
@@ -948,36 +947,24 @@ impl AutoShadeApp {
             // spelled once, through `MaskGeometry::own_inverted`, rather than
             // re-XORing a radial's `flipped` at each marker.
             let net_inverted = m.inverted != target.own_inverted();
-            if let MaskGeometry::Radial { top, left, bottom, right, angle, .. } = target
+            if let Some(frame) = autoshade::render::RadialFrame::of(target, dims.0 / dims.1)
                 && (deg != 0.0 || geom_active)
             {
                 // The engine evaluates the ellipse in the ORIGINAL frame; under
                 // straighten/distortion its image is a rotated/warped curve —
                 // not the axis-aligned ellipse the bbox mapping yields. Sample
-                // it parametrically — the mask's OWN rotation folded in first,
-                // the same order the engine applies — and draw the true
-                // outline. (Knobs keep the bbox positions; HANDLE_HIT absorbs
-                // the difference.)
-                let (cx, cy) = ((left + right) / 2.0, (top + bottom) / 2.0);
-                let (rx, ry) = ((right - left) / 2.0, (bottom - top) / 2.0);
-                let (s_a, c_a) = angle.to_radians().sin_cos();
-                let pts: Vec<egui::Pos2> = (0..48)
-                    .map(|k| {
-                        let th = k as f32 / 48.0 * std::f32::consts::TAU;
-                        let (ex, ey) = (rx * th.cos(), ry * th.sin());
-                        let (vx, vy) = orig_norm_to_view(
-                            cx + ex * c_a - ey * s_a,
-                            cy + ex * s_a + ey * c_a,
-                            dims,
-                            deg,
-                            &dist,
-                        );
+                // it through the engine's own frame map (the mask's own
+                // rotation, in pixels) and carry each point into the view.
+                let pts: Vec<egui::Pos2> = radial_outline(frame)
+                    .map(|(x, y)| {
+                        let (vx, vy) = orig_norm_to_view(x, y, dims, deg, &dist);
                         xf.to_screen(vx, vy)
                     })
                     .collect();
                 let p = ui.painter_at(xf.rect);
                 p.add(egui::Shape::closed_line(pts, egui::Stroke::new(2.0, ACCENT)));
                 // Same effect-side marker semantics as draw_mask_overlay.
+                let (cx, cy) = frame.centre();
                 let (ccx, ccy) = orig_norm_to_view(cx, cy, dims, deg, &dist);
                 let cs = xf.to_screen(ccx, ccy);
                 if net_inverted {
@@ -986,10 +973,10 @@ impl AutoShadeApp {
                     p.circle_filled(cs, 3.0, ACCENT);
                 }
             } else {
-                draw_mask_overlay(ui, xf, &vg, net_inverted, self.lang);
+                draw_mask_overlay(ui, xf, &vg, dims.0 / dims.1, net_inverted, self.lang);
             }
             let p = ui.painter_at(xf.rect);
-            for (h, pos) in mask_handle_points(&vg, xf) {
+            for (h, pos) in self.mask_knobs(target, xf) {
                 let r = if h == 0 { 5.5 } else { 4.5 }; // centre knob reads bigger
                 p.circle_filled(pos, r, egui::Color32::WHITE);
                 p.circle_stroke(pos, r, egui::Stroke::new(1.5, ACCENT));
@@ -1237,6 +1224,17 @@ impl AutoShadeApp {
         }
     }
 
+    /// The on-image knobs of `g` (an ORIGINAL-frame geometry) on this canvas:
+    /// [`mask_handle_points`] with the frame's shape and the original → view
+    /// map, which is the identity unless straighten or a lens warp moves the
+    /// picture.
+    pub(crate) fn mask_knobs(&self, g: &MaskGeometry, xf: ViewXform) -> Vec<(u8, egui::Pos2)> {
+        let (dims, deg, dist) = self.geom_ctx();
+        let moved = deg != 0.0 || autoshade::render::geometry_moves_frame(&dist.profile, dist.amount);
+        let to_view = |x: f32, y: f32| if moved { orig_norm_to_view(x, y, dims, deg, &dist) } else { (x, y) };
+        mask_handle_points(g, dims.0 / dims.1, &to_view, xf)
+    }
+
     pub(crate) fn sel_target_geometry_mut(&mut self) -> Option<&mut MaskGeometry> {
         let i = self.sel_mask.filter(|&i| i < self.recipe.masks.len())?;
         let m = &mut self.recipe.masks[i];
@@ -1264,8 +1262,7 @@ impl AutoShadeApp {
             return false;
         };
         let (dims, deg, dist) = self.geom_ctx();
-        let view_geom = geom_to_view(&target_geom, dims, deg, &dist);
-        let handles = mask_handle_points(&view_geom, xf);
+        let handles = self.mask_knobs(&target_geom, xf);
         if handles.is_empty() {
             self.mask_drag = None; // bitmap: nothing parametric to drag
             return false;
@@ -1328,39 +1325,45 @@ impl AutoShadeApp {
                         *full_y = cl(*full_y + dy);
                     }
                 },
-                Some(MaskGeometry::Radial { top, left, bottom, right, angle, .. }) => {
+                Some(g @ MaskGeometry::Radial { .. }) => {
                     const MIN_SIZE: f32 = 0.01;
+                    // The angle is a rotation in PIXELS (`RadialFrame`), so
+                    // the frame's shape rides along with every drag below.
+                    let frame = autoshade::render::RadialFrame::of(g, dims.0 / dims.1);
+                    let MaskGeometry::Radial { top, left, bottom, right, angle, .. } = g else {
+                        unreachable!("matched as a radial above")
+                    };
                     // Edges move by the pointer's original-space DELTA, not to
-                    // its absolute position: the displayed handles sit on the
-                    // transformed BOUNDING BOX (≠ the true transformed ellipse
-                    // under straighten/distortion), so an absolute assign made
-                    // the edge jump to close that gap on the first drag frame.
-                    // Under neutral geometry the two are identical.
-                    //
-                    // With a rotated mask the four knobs sit on the ROTATED
-                    // axis endpoints, so the delta is projected onto the
-                    // mask's own axes first — at angle 0 (du, dv) ≡ (dx, dy).
-                    let (s_a, c_a) = angle.to_radians().sin_cos();
-                    let du = dx * c_a + dy * s_a;
-                    let dv = -dx * s_a + dy * c_a;
-                    match h {
-                        1 => *left = cl(*left + du).min(*right - MIN_SIZE),
-                        2 => *top = cl(*top + dv).min(*bottom - MIN_SIZE),
-                        3 => *right = cl(*right + du).max(*left + MIN_SIZE),
-                        4 => *bottom = cl(*bottom + dv).max(*top + MIN_SIZE),
-                        5 => {
-                            // Rotation grip: it is parked toward the TOP axis
-                            // endpoint, so the ellipse angle is the pointer's
-                            // bearing from the centre + 90° (same rotation
-                            // convention as the engine — recipe.rs Radial).
-                            let (cx, cy) = ((*left + *right) / 2.0, (*top + *bottom) / 2.0);
-                            let th =
-                                (cur.1 - cy).atan2(cur.0 - cx).to_degrees() + 90.0;
-                            *angle = th.rem_euclid(360.0);
-                            if *angle > 180.0 {
-                                *angle -= 360.0;
-                            }
+                    // its absolute position: under straighten/distortion the
+                    // knob the user grabbed is a mapped point, and an absolute
+                    // assign made the edge jump on the first drag frame.
+                    match (h, frame) {
+                        (1..=4, Some(f)) if *angle != 0.0 => {
+                            // A TURNED mask's knob sits on its turned axis: the
+                            // delta is projected onto that axis in pixels and
+                            // the OPPOSITE end stays put. The knob's target is
+                            // clamped to the band first, like an unturned edge.
+                            let (u, v) = match h {
+                                1 => (-1.0, 0.0),
+                                2 => (0.0, -1.0),
+                                3 => (1.0, 0.0),
+                                _ => (0.0, 1.0),
+                            };
+                            let k = f.to_norm(u, v);
+                            let (tdx, tdy) = (cl(k.0 + dx) - k.0, cl(k.1 + dy) - k.1);
+                            (*left, *top, *right, *bottom) = f.drag_end(h, tdx, tdy, MIN_SIZE / 2.0);
                         }
+                        (1, _) => *left = cl(*left + dx).min(*right - MIN_SIZE),
+                        (2, _) => *top = cl(*top + dy).min(*bottom - MIN_SIZE),
+                        (3, _) => *right = cl(*right + dx).max(*left + MIN_SIZE),
+                        (4, _) => *bottom = cl(*bottom + dy).max(*top + MIN_SIZE),
+                        (5, Some(f)) => {
+                            // Rotation grip: parked beyond the TOP axis end, so
+                            // the angle is the pointer's PIXEL bearing from the
+                            // centre + 90° (same convention as the engine).
+                            *angle = radial_grip_angle(f, cur);
+                        }
+                        (5, None) => {}
                         _ => {
                             // Clamp the SHIFT, not each edge — independent
                             // clamps at the band boundary squashed the
@@ -1939,7 +1942,7 @@ impl AutoShadeApp {
             }
         };
         // Live placement preview: no owning adjustment yet → markers upright.
-        draw_mask_overlay(ui, xf, &geom_to_view(&geom, dims, deg, &dist), false, self.lang);
+        draw_mask_overlay(ui, xf, &geom_to_view(&geom, dims, deg, &dist), dims.0 / dims.1, false, self.lang);
         if resp.drag_stopped() {
             let status: String = match target {
                 PlaceTarget::Redraw(i) if i < self.recipe.masks.len() => {

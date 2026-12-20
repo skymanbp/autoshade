@@ -2725,15 +2725,17 @@ pub enum MaskGeometry {
     /// very same rotation reads counter-clockwise in a y-UP maths frame, which
     /// is the reading this line used to print while claiming the screen one.
     /// Measured on the released binary's own output, not derived: E1-verdict
-    /// §4a, R25 P9) IS rendered and GUI-editable, and is still OUR OWN field
-    /// rather than `crs:Angle` — but v0.32.0 mapped the two onto each other in
-    /// both directions. They are not the same number: `crs:Angle` is a tilt in
-    /// PIXEL space and this one is a rotation applied in the NORMALISED frame,
-    /// which differ by up to 11.2° of rendered tilt over the ±44° range real
-    /// sidecars use. The fold between them is `xmp::lr_to_engine` /
-    /// `xmp::engine_to_lr`, and it needs the frame's aspect ratio; a document
-    /// that declares none still exports the UNROTATED ellipse and discloses the
-    /// angle it could not write.
+    /// §4a, R25 P9) IS rendered and GUI-editable. It is a RIGID rotation in
+    /// PIXEL space (`render::RadialFrame`): the ellipse's own semi-axes are
+    /// `(right − left)/2 · W` and `(bottom − top)/2 · H` along the turned axes.
+    /// Until 2026-12-19 it was applied to the NORMALISED coordinates, which on
+    /// a non-square frame shears the ellipse — so a saved radial with a
+    /// non-zero angle on such a frame renders a little differently from that
+    /// version on (angle 0 is unchanged to the byte). `crs:Angle` is a pixel
+    /// tilt in the same sense, so the sidecar carries it verbatim; only the
+    /// box needs `xmp::lr_to_engine` / `xmp::engine_to_lr` and the frame's
+    /// aspect ratio, and a document that declares none still exports the
+    /// UNROTATED ellipse and discloses the angle it could not write.
     ///
     /// The bbox is likewise no longer the sidecar's bbox: Lightroom's stored
     /// corners are the ROTATED corners of the ellipse's box, and the whole

@@ -584,6 +584,140 @@ fn radial_roundness_is_a_documented_no_op() {
     }
 }
 
+/// A radial at `angle`, box `(l, t, r, b)`, feather `f`.
+#[cfg(test)]
+fn turned_radial(l: f32, t: f32, r: f32, b: f32, f: f32, angle: f32) -> crate::recipe::MaskGeometry {
+    crate::recipe::MaskGeometry::Radial {
+        top: t, left: l, bottom: b, right: r, feather: f, roundness: 0.0, flipped: false, angle,
+        midpoint: 50.0, mask_version: 2,
+    }
+}
+
+/// 2026-12-19: the angle-0 arithmetic is untouched by the move to a pixel
+/// rotation. Checked against the pre-change formula written out here, to
+/// the BIT, on a 3:2 frame and several feathers — so every unrotated mask
+/// renders exactly as before.
+#[test]
+fn an_unrotated_radial_weighs_exactly_as_before_the_pixel_rotation() {
+    let old = |l: f32, t: f32, r: f32, b: f32, f: f32, nx: f32, ny: f32| {
+        let (cx, cy) = ((l + r) / 2.0, (t + b) / 2.0);
+        let rx = ((r - l) / 2.0).abs().max(1e-4);
+        let ry = ((b - t) / 2.0).abs().max(1e-4);
+        let (px, py) = (nx - cx, ny - cy);
+        radial_falloff(f, ((px / rx).powi(2) + (py / ry).powi(2)).sqrt())
+    };
+    let (w, h) = (300.0f32, 200.0f32);
+    for f in [0.0, 0.05, 0.5, 1.0] {
+        let g = turned_radial(0.13, 0.21, 0.71, 0.66, f, 0.0);
+        for y in 0..200 {
+            for x in 0..300 {
+                let (nx, ny) = ((x as f32 + 0.5) / w, (y as f32 + 0.5) / h);
+                let got = mask_weight_in(&g, nx, ny, None, None, (w, h));
+                assert_eq!(
+                    got.to_bits(),
+                    old(0.13, 0.21, 0.71, 0.66, f, nx, ny).to_bits(),
+                    "feather {f} at ({x},{y})"
+                );
+            }
+        }
+    }
+}
+
+/// The angle is a RIGID rotation in pixels: a circle in pixels (`rx·W =
+/// ry·H`) on a 3:2 frame covers the same pixels at every angle. Under the old
+/// normalised-frame rotation a turned "circle" became a tilted ellipse.
+#[test]
+fn a_pixel_circle_covers_the_same_pixels_at_every_angle() {
+    let (w, h) = (300.0f32, 200.0f32);
+    // Radius 50 px about (150, 100).
+    let (rx, ry) = (50.0 / w, 50.0 / h);
+    let circle = |a: f32| turned_radial(0.5 - rx, 0.5 - ry, 0.5 + rx, 0.5 + ry, 0.5, a);
+    for a in [17.0, 30.0, 45.0, 90.0, 133.0, -60.0, 180.0] {
+        for y in 0..200 {
+            for x in 0..300 {
+                let (nx, ny) = ((x as f32 + 0.5) / w, (y as f32 + 0.5) / h);
+                let flat = mask_weight_in(&circle(0.0), nx, ny, None, None, (w, h));
+                let turned = mask_weight_in(&circle(a), nx, ny, None, None, (w, h));
+                assert!((flat - turned).abs() < 1e-4, "angle {a} at ({x},{y}): {turned} vs {flat}");
+            }
+        }
+    }
+}
+
+/// A quarter turn lays the ellipse's first axis along the frame's height:
+/// on 300 × 200, a box 120 px wide and 40 px tall turned 90° is an ellipse
+/// 40 px wide and 120 px tall — its pixel axis LENGTHS swap, they are not
+/// rescaled by the frame aspect.
+#[test]
+fn a_quarter_turned_ellipse_swaps_its_pixel_axis_lengths() {
+    let (w, h) = (300.0f32, 200.0f32);
+    // Semi-axes 60 px (x) and 20 px (y) about the frame centre.
+    let (rx, ry) = (60.0 / w, 20.0 / h);
+    let g = turned_radial(0.5 - rx, 0.5 - ry, 0.5 + rx, 0.5 + ry, 0.0, 90.0);
+    let frame = RadialFrame::of(&g, w / h).unwrap();
+    let rho = |px: f32, py: f32| {
+        let (u, v) = frame.to_local(0.5 + px / w, 0.5 + py / h);
+        (u * u + v * v).sqrt()
+    };
+    // The ends of the turned axes: 20 px across, 60 px down.
+    assert!((rho(20.0, 0.0) - 1.0).abs() < 1e-4, "{}", rho(20.0, 0.0));
+    assert!((rho(0.0, 60.0) - 1.0).abs() < 1e-4, "{}", rho(0.0, 60.0));
+    assert!((rho(0.0, -60.0) - 1.0).abs() < 1e-4, "{}", rho(0.0, -60.0));
+    // …and the hard edge renders there.
+    let at = |px: f32, py: f32| mask_weight_in(&g, 0.5 + px / w, 0.5 + py / h, None, None, (w, h));
+    assert_eq!(at(19.0, 0.0), 1.0);
+    assert_eq!(at(21.0, 0.0), 0.0);
+    assert_eq!(at(0.0, 59.0), 1.0);
+    assert_eq!(at(0.0, 61.0), 0.0);
+}
+
+/// The frame's `to_norm` (what the canvas outline and knobs are drawn from)
+/// and `to_local` (what the renderer measures) are one map and its inverse:
+/// every outline point lies on the engine's ρ = 1 contour, at any angle, on
+/// a non-square frame.
+#[test]
+fn the_radial_outline_lies_on_the_rendered_contour() {
+    let (w, h) = (300.0f32, 200.0f32);
+    for a in [0.0, 12.5, 45.0, -73.0, 90.0] {
+        let g = turned_radial(0.2, 0.3, 0.7, 0.55, 0.0, a);
+        let frame = RadialFrame::of(&g, w / h).unwrap();
+        for k in 0..48 {
+            let t = k as f32 / 48.0 * std::f32::consts::TAU;
+            let (nx, ny) = frame.to_norm(t.cos(), t.sin());
+            let (u, v) = frame.to_local(nx, ny);
+            assert!(((u * u + v * v).sqrt() - 1.0).abs() < 1e-4, "angle {a}, t {t}: ρ = {}", (u * u + v * v).sqrt());
+            // Just inside renders full, just outside nothing (feather 0).
+            let (cx, cy) = frame.centre();
+            let inside = (cx + (nx - cx) * 0.98, cy + (ny - cy) * 0.98);
+            let outside = (cx + (nx - cx) * 1.02, cy + (ny - cy) * 1.02);
+            assert_eq!(mask_weight_in(&g, inside.0, inside.1, None, None, (w, h)), 1.0, "angle {a}, t {t}");
+            assert_eq!(mask_weight_in(&g, outside.0, outside.1, None, None, (w, h)), 0.0, "angle {a}, t {t}");
+        }
+    }
+}
+
+/// Dragging one axis end keeps the OPPOSITE end where it is, moves only
+/// along the mask's own axis, and keeps the angle — on a turned mask on a
+/// non-square frame.
+#[test]
+fn dragging_a_turned_radial_end_keeps_the_opposite_end() {
+    let (w, h) = (300.0f32, 200.0f32);
+    let g = turned_radial(0.2, 0.3, 0.7, 0.55, 0.0, 30.0);
+    let frame = RadialFrame::of(&g, w / h).unwrap();
+    let left_end = frame.to_norm(-1.0, 0.0);
+    let right_end = frame.to_norm(1.0, 0.0);
+    // Pull the right end outward by 30 px along the axis, plus a sideways
+    // jiggle that must be ignored.
+    let (s, c) = 30f32.to_radians().sin_cos();
+    let (dx, dy) = ((30.0 * c - 7.0 * s) / w, (30.0 * s + 7.0 * c) / h);
+    let (l, t, r, b) = frame.drag_end(3, dx, dy, 0.005);
+    let moved = RadialFrame::of(&turned_radial(l, t, r, b, 0.0, 30.0), w / h).unwrap();
+    let (nl, nr) = (moved.to_norm(-1.0, 0.0), moved.to_norm(1.0, 0.0));
+    assert!(((nl.0 - left_end.0) * w).abs() < 1e-2 && ((nl.1 - left_end.1) * h).abs() < 1e-2, "{nl:?} vs {left_end:?}");
+    let want = (right_end.0 + 30.0 * c / w, right_end.1 + 30.0 * s / h);
+    assert!(((nr.0 - want.0) * w).abs() < 1e-2 && ((nr.1 - want.1) * h).abs() < 1e-2, "{nr:?} vs {want:?}");
+}
+
 #[test]
 fn mask_components_compose_add_subtract_intersect() {
     use crate::recipe::{LocalAdjustment, MaskCombine, MaskComponent, MaskGeometry};
