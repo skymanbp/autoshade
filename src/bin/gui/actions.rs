@@ -3035,6 +3035,9 @@ impl AutoShadeApp {
             // over the active card — the fit would solve toward it, not
             // toward the result the question named.
             self.fit_ref = None;
+            // …and so does a card picked under「To:」: the question means
+            // the card it stands on.
+            self.fit_to = None;
             self.start_fit();
         }
     }
@@ -4012,8 +4015,9 @@ impl AutoShadeApp {
     }
 
     /// Reverse-fit ("match"): statistically solve the develop parameters that
-    /// map the SOURCE neutral onto a finished rendition of this frame — the
-    /// active「AI 生成」variant, or (R23-6) any reference file the user chose.
+    /// map the SOURCE neutral onto a finished rendition of this frame — any
+    /// card in the strip, or (R23-6) any reference file the user chose
+    /// ([`Self::fit_target`]).
     /// The result lands as a new「反推」variant (base = source neutral, look in
     /// the recipe), and for a RAW the XMP sidecar is written immediately. The
     /// fit itself is deterministic and local; only the optional review calls
@@ -4031,6 +4035,7 @@ impl AutoShadeApp {
             return;
         }
         let src_path = self.src_path.clone();
+        let ai_masks = self.ai_mask_runner();
         // The source the fold names (`fit_source_index`: the user's pick, else
         // the automatic negative): the source frame below, the ◭ card's origin
         // and the persisted pixel link all read this ONE capture, so the three
@@ -4066,20 +4071,14 @@ impl AutoShadeApp {
         let scope = self.model_scope(None);
         self.spawn_worker(
             move || {
-                // Full-frame commit budget (budget.rs); the reference's own
-                // header raises the floor when it is the bigger file.
-                let _mem = crate::budget::heavy_permit(crate::budget::estimate_mb(Some(&tgt)));
+                // Full-frame commit budget (budget.rs); the target's own
+                // file raises the floor when it is the bigger one.
+                let _mem = crate::budget::heavy_permit(crate::budget::estimate_mb(Some(tgt.path())));
                 let res = scope.run(|| -> anyhow::Result<FitOutcome> {
-                    // THE raw-vs-baked dispatch (R22-1): the reference may now
-                    // be any file the user picked, including a RAW, which
-                    // `decode::load_image` refuses by name. `source_pixels`
-                    // develops a RAW neutrally and loads a baked file — the
-                    // one branch, never hand-copied. The cap is comfortably
-                    // above both consumers (the fit analyses at 384, the judge
-                    // at 1024) and preserves aspect, which the same-frame
-                    // check reads.
-                    const FIT_REF_EDGE: u32 = 2048;
-                    let target = autoshade::render::source_pixels(&tgt, Some(FIT_REF_EDGE))?;
+                    // The target's pixels (`FitTarget::pixels`): a file
+                    // through THE raw-vs-baked dispatch, a card rendered as
+                    // it exports — one helper, shared with the style prompt.
+                    let target = tgt.pixels(ai_masks)?;
                     // The gate runs at PERSIST time (below), not up front:
                     // a pre-fit snapshot left the whole multi-minute
                     // segmentation as a race window — an explicit save

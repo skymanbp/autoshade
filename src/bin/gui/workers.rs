@@ -1889,6 +1889,7 @@ impl AutoShadeApp {
                             // now only warn about.
                             self.fit_ref = None;
                             self.fit_from = None; // …and so does a picked source card
+                            self.fit_to = None; // …and a picked target card
                             self.fit_prompt = None; // …and the question about one
                             // (rationale already restored alongside the recipe)
                             self.refresh_versions(); // version snapshots are per-photo

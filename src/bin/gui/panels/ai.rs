@@ -1058,18 +1058,14 @@ impl AutoShadeApp {
             , |ui| {
             let can_fit = self.fit_target().is_some() && self.source_preview.is_some();
             if !can_fit {
-                // An ✎ card is not a fit target (`fit_target`): the fit reads
-                // pixels, and the card's edits are sliders the user already
-                // has — the line says which card to select instead of
-                // pretending nothing was generated.
-                let on_edited =
-                    self.active_variant().is_some_and(|v| v.kind == VariantKind::Edited);
-                let note = if on_edited {
+                // Fitting a card onto itself recovers nothing new: the line
+                // says so, and where to choose another target.
+                let note = if self.source_preview.is_some() && self.fit_target_is_source() {
                     tr(lang,
-                        "Reverse-fit reads the ✨ AI generated card's pixels — select that card; your ✎ edits are sliders over the same pixels and stay where they are.")
+                        "The target and the starting point are the same card — pick another card under To:, or choose a reference.")
                 } else {
                     tr(lang,
-                        "Pick a reference below, or generate an image and stay on that variant, to reverse-fit a recipe.")
+                        "Pick a reference below, or choose a card under To:, to reverse-fit a recipe.")
                 };
                 steady_note(ui, note);
             }
@@ -1078,8 +1074,6 @@ impl AutoShadeApp {
             // choosable. Until then the fold showed the target only, and the
             // source was a rule nobody could see (`negative_index`).
             let (auto, sources) = self.fit_source_menu();
-            let to = (self.fit_ref.is_none() && self.fit_target().is_some())
-                .then(|| trf(lang, "To: {card}", &[("card", &self.numbered_card_label(self.active))]));
             if !sources.is_empty() {
                 let shown = match self.fit_from.as_deref() {
                     Some(id) => sources.iter().find(|(s, _)| s == id).map(|(_, l)| l.clone()),
@@ -1130,10 +1124,54 @@ impl AutoShadeApp {
                     self.fit_from = p;
                 }
             }
-            // ── the TARGET, named when it is the active card (a picked
-            // reference file names itself in the row below).
-            if let Some(to) = to {
-                steady_note(ui, to);
+            // ── the TARGET row (2026-12-20, user decision): any card in the
+            // strip, built like the From row. Hidden while a reference file
+            // is picked — the file is the target then, and the row below
+            // names it.
+            let (auto_to, targets) = self.fit_target_menu();
+            if self.fit_ref.is_none() && !targets.is_empty() {
+                let shown = self
+                    .fit_to
+                    .as_deref()
+                    .and_then(|id| targets.iter().find(|(t, _)| t == id).map(|(_, l)| l.clone()))
+                    .unwrap_or_else(|| auto_to.clone());
+                let mut pick: Option<Option<String>> = None;
+                let busy = self.busy;
+                ui.horizontal(|ui| {
+                    // The From row's width rule, so both menus end on the
+                    // verb row's right edge.
+                    let row = columns(ui, 1).x;
+                    let label = row_label(ui, tr(lang, "To:"), &[]).rect.width().ceil();
+                    let menu = (row - label - ui.spacing().item_spacing.x).max(FIELD_W_MIN);
+                    let _menu = ui.add_enabled_ui(!busy, |ui| {
+                        egui::ComboBox::from_id_salt("fit_to")
+                            .width(menu)
+                            .truncate()
+                            .selected_text(shown)
+                            .show_ui(ui, |ui| {
+                                if ui.selectable_label(self.fit_to.is_none(), &auto_to).clicked() {
+                                    pick = Some(None);
+                                }
+                                for (id, label) in &targets {
+                                    let on = self.fit_to.as_deref() == Some(id.as_str());
+                                    if ui.selectable_label(on, label).clicked() {
+                                        pick = Some(Some(id.clone()));
+                                    }
+                                }
+                            })
+                            .response
+                            .on_hover_text(tr(lang,
+                                "The card whose look the reverse-fit solves for: any card in the strip, as it would export. Automatic = the card you are on.",
+                            ))
+                    });
+                    #[cfg(test)]
+                    {
+                        self.fit_to_rect = Some(_menu.inner.rect);
+                    }
+                });
+                if let Some(p) = pick {
+                    self.fit_to = p;
+                }
             }
             // ── the REFERENCE row (R23-6 B): any finished rendition of this same
             // frame — your own Lightroom export, the camera's JPEG, another RAW
@@ -1178,7 +1216,7 @@ impl AutoShadeApp {
                         // translated.
                         if glyph(ui, true, "✕")
                             .on_hover_text(tr(lang,
-                                "Forget this reference and go back to reverse-fitting the active generated variant",
+                                "Forget this reference and go back to the card chosen under To:",
                             ))
                             .clicked()
                         {

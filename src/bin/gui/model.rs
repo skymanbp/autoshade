@@ -1601,10 +1601,10 @@ impl VariantKind {
     /// flag site, so the flag cannot drift from the taxonomy.
     ///
     /// Deliberately NOT collected here (checked site by site, R24-1):
-    /// * `fit_target` (canvas.rs) — a policy about which raster the
-    ///   reverse-fit defaults to (the `Generated` card's, never an `Edited`
-    ///   card's: the fit reads pixels, and the edits are sliders the user
-    ///   already has), not a claim about this axis;
+    /// * `fit_target` (canvas.rs) — reads a pristine `Generated` card's
+    ///   raster as it is and renders every other card's develop (an `Edited`
+    ///   card's included): a question about the one immutable kind, not a
+    ///   claim about this axis;
     /// * the `== Original` / `!= Original` branches (the strip-triviality
     ///   judgements, the choice of the base negative —
     ///   [`base_negative_index`], which the strip's ✕ guard asks) — a

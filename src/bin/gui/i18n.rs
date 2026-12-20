@@ -503,17 +503,20 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         "用 gpt-image 直接重绘整张图（风格取左侧提示词；留空=中性成片方向）。重绘像素=非保真；生成后自动加入底部「AI 生成」变体并切过去；它保持原样，你的微调会转到旁边的「✎」变体上继续。支持任意尺寸的模型（gpt-image-2）可达 ~8MP，其余 ~1.5K。需图像 API（OPENAI_API_KEY，或设置里的 OAuth 图像桥）。"),
     ("style to repaint toward — e.g. golden-hour glow, moody film look",
         "想重绘成的风格——如「金色黄昏氛围」「胶片低饱和」"),
-    // R23-6 B: the reverse-fit target is no longer only an app-generated
-    // variant, so the empty-state line names BOTH entries.
-    ("Pick a reference below, or generate an image and stay on that variant, to reverse-fit a recipe.",
-        "在下面选一张参考图，或者「AI 生成出片」并停在该变体上，才能反推配方。"),
-    ("Reverse-fit reads the ✨ AI generated card's pixels — select that card; your ✎ edits are sliders over the same pixels and stay where they are.",
-        "反推读取的是「✨ AI 生成」变体的像素——请选中那个变体；你在「✎」变体上的编辑是同一像素上的滑杆，原地保留。"),
+    // R23-6 B, 2026-12-20: the reverse-fit target is a reference file or
+    // any card, so the empty-state line names both entries.
+    ("Pick a reference below, or choose a card under To:, to reverse-fit a recipe.",
+        "在下面选一张参考图，或者在「目标」里选一个变体，才能反推配方。"),
+    ("The target and the starting point are the same card — pick another card under To:, or choose a reference.",
+        "目标和起点是同一个变体——在「目标」里换一个变体，或者选一张参考图。"),
     ("Choose reference…", "选择参考图…"),
     // 2026-09-30: the reverse-fit names its source and its target.
     ("From:", "起点："),
     ("Automatic · {card}", "自动 · {card}"),
     ("To: {card}", "目标：{card}"),
+    ("To:", "目标："),
+    ("The card whose look the reverse-fit solves for: any card in the strip, as it would export. Automatic = the card you are on.",
+        "反推要还原的是哪个变体的样子：变体条里哪个都行，按它导出时的样子算。自动 = 你当前所在的变体。"),
     ("The negative the reverse-fit starts FROM: the ▣ original, or a ◈ denoised / ▦ stacked master. Automatic = the ◈ / ▦ card you stand on, else the first one in the strip, else ▣.",
         "反推的起点底片：▣ 原片，或 ◈ 去噪 / ▦ 堆栈底片。自动 = 你所在的 ◈ / ▦ 变体，否则变体条里的第一个，都没有则用 ▣。"),
     ("Reverse-fit toward ANY finished version of THIS SAME photo — your own \
@@ -523,8 +526,8 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
       the same frame: a different picture is warned about, not refused, and \
       its result means nothing.",
         "把本图的任意一张成品当作反推目标——你自己在 Lightroom / Capture One 导出的成片、相机直出 JPEG、TIFF，或另一个 RAW（会先中性显影）。反推求解的是能重现该文件观感的显影参数，不动你的像素。它只能是同一张照片：换成别的画面只会得到警告而不会被拒绝，而那样的结果没有意义。"),
-    ("Forget this reference and go back to reverse-fitting the active generated variant",
-        "清除这张参考图，回到反推当前 AI 生成变体"),
+    ("Forget this reference and go back to the card chosen under To:",
+        "清除这张参考图，改回「目标」里选的变体"),
     ("Reverse-fit recipe", "反推配方"),
     // The explainer is shared with the fit prompt (v1.17.0), so the fold's
     // own tail — the dial ABOVE the button — is a pair of its own.

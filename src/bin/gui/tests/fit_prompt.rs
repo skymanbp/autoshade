@@ -183,10 +183,12 @@
 
         land(&mut app, &ctx, reimagined(two), two, RetouchKind::NewGenerated);
         app.fit_ref = Some(PathBuf::from("library/_fit_prompt_test.reference.jpg"));
+        app.fit_to = Some(ORIGINAL_VARIANT_ID.into());
         prompt_frame(&mut app, &ctx, &[egui::Key::Enter]);
         assert!(app.fit_prompt.is_none(), "the prompt closes before the fit runs");
         assert_eq!(app.fit_from.as_deref(), Some(ORIGINAL_VARIANT_ID), "the fit solves from the ▣ original");
         assert_eq!(app.fit_ref, None, "the fit targets the generated card, not an older reference");
+        assert_eq!(app.fit_to, None, "…nor a card picked under To: earlier");
         assert!(app.busy, "the fit started");
         assert_eq!(app.status, tr(Lang::En, "Reverse-fitting… (global + semantic/ranges + spatial tiles)"));
     }

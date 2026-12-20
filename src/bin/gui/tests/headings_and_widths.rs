@@ -63,17 +63,20 @@
             for width in [320.0, 900.0] {
                 let mut app = app_with_fit_sources(lang);
                 ai_panel_at(&mut app, width);
-                let menu = app.fit_from_rect.expect("the From menu was drawn");
                 let extract = tr(lang, "Extract style");
                 let verb = crate::buttons::DRAWN
                     .with_borrow(|d| d.iter().find(|d| d.label == extract).map(|d| d.rect))
                     .expect("the Extract style verb was drawn");
-                assert!(
-                    (menu.right() - verb.right()).abs() <= 1.5,
-                    "{lang:?} at {width} px: the From menu ends at {:.1}, the verb row at {:.1}",
-                    menu.right(),
-                    verb.right()
-                );
+                // The To menu (2026-12-20) follows the From menu's rule.
+                for (name, rect) in [("From", app.fit_from_rect), ("To", app.fit_to_rect)] {
+                    let menu = rect.unwrap_or_else(|| panic!("the {name} menu was drawn"));
+                    assert!(
+                        (menu.right() - verb.right()).abs() <= 1.5,
+                        "{lang:?} at {width} px: the {name} menu ends at {:.1}, the verb row at {:.1}",
+                        menu.right(),
+                        verb.right()
+                    );
+                }
             }
         }
     }

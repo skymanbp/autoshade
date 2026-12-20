@@ -513,7 +513,7 @@ impl AutoShadeApp {
                     };
                     self.switch_variant(i, &ctx);
                 }
-                self.ws_with(|a| &mut a.fit_ref, None, |a| a.start_fit());
+                self.ws_with(|a| &mut a.fit_ref, None, |a| a.ws_with(|a| &mut a.fit_to, None, |a| a.start_fit()));
                 self.ws_started(Await::Fitted)
             }
             Step::Export { format, long_edge, quality } => {

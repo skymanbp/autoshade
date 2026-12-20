@@ -8841,10 +8841,13 @@ domain it did not measure.
 target is no longer only an app-generated variant: `canvas::fit_target`
 prefers an explicitly chosen `fit_ref` (「Choose reference…」 — any finished
 rendition of the same frame; a RAW goes through `render::source_pixels` and is
-developed NEUTRALLY, which the CLI says out loud) and falls back to the active
-「✨ AI generated」 card's raster — never an 「✎ Edited AI image」 card's, whose
-edits are sliders the user already has. Both entries coexist, and the CLI has always accepted an
-arbitrary path. A cheap same-frame check (`fit::same_frame_plausible`, aspect
+developed NEUTRALLY, which the CLI says out loud) and falls back to a card:
+since 2026-12-20 any card in the strip, picked in the fold's 「To:」 menu
+(`fit_to`, Automatic = the active card). A pristine 「✨ AI generated」 card is
+read as its raster (`FitTarget::File`); every other card is rendered through
+the single-card export's steps at the fit's 2048 px edge (`FitTarget::Card`),
+and a target that is the fit's own source card is refused. Both entries
+coexist, and the CLI has always accepted an arbitrary path. A cheap same-frame check (`fit::same_frame_plausible`, aspect
 within 2%) WARNS — never refuses — when the reference is not this shot.
 Alongside the frame-global `look_err`, every fit now carries a **joint
 value-range reading** (`fit_zoned::joint_reading`): four luminance bands ×

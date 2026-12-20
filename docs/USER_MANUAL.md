@@ -1015,17 +1015,18 @@ again. `auto` versions are snapshots made by the backup gate before it replaces
 a saved develop.
 
 An AI-generated variant carries its look in pixels and has no editable XMP
-develop. Reverse-fit estimates an engine recipe from that look — it reads the
-✨ card's pixels, so select that card (an ✎ card's edits are your own sliders
-over the same pixels, not a look to solve for); copy the fitted develop to
-Original when you want an editable recipe, and a `.xmp` you can export, for the
-full-resolution source. **＋ Save as version** snapshots an ✎ card's develop; a pristine ✨ card
+develop. Reverse-fit estimates an engine recipe from that look; copy the
+fitted develop to Original when you want an editable recipe, and a `.xmp` you
+can export, for the full-resolution source. **＋ Save as version** snapshots an ✎ card's develop; a pristine ✨ card
 has nothing to snapshot.
 
 A **◭ Reverse-fit** card develops the negative the fit started from. The
 Reverse-fit fold names both ends: **From** is a menu of the ▣ Original card and
-every **◈ Denoised negative** / **▦ Stacked** card, and **To** is the ✨ card
-you stand on (or the reference file you picked). **Automatic**, the default,
+every **◈ Denoised negative** / **▦ Stacked** card, and **To** is a menu of
+every card in the strip — the fit solves for that card as it would export.
+**Automatic** under **To** is the card you stand on; a reference file you pick
+takes the menu's place. The fit is not offered when **From** and **To** are
+the same card. **Automatic** under **From**
 is the ◈ / ▦ card you stand on, else the first one in the strip, else the ▣
 card — its own in-place master after a heal or clone on it, else the loaded
 file. The fit is solved on that negative, the ◭ card renders and exports from

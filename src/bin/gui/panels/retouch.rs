@@ -985,6 +985,7 @@ impl AutoShadeApp {
             return;
         }
         let src_path = self.src_path.clone();
+        let ai_masks = self.ai_mask_runner();
         // No lang capture: the worker returns FACTS; the landing localises
         // them with the language live at landing time (L12#4).
         self.busy = true;
@@ -999,8 +1000,8 @@ impl AutoShadeApp {
                             .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Jpeg)?;
                         Ok(buf)
                     };
-                    // baked-by-construction: fit_target is a Generated variant's ./out raster.
-                    let target = autoshade::decode::load_image(&tgt)?;
+                    // The fit's own target reader (`FitTarget::pixels`).
+                    let target = tgt.pixels(ai_masks)?;
                     let prompt = autoshade::advisor::describe_style(&cfg, &jpg(&base)?, &jpg(&target)?)?;
                     // The side-file is a convenience copy — its write failing
                     // must not discard the vision result the user paid for.

@@ -2,6 +2,67 @@
 
 use super::*;
 
+/// What the reverse-fit and the style prompt read as the finished look
+/// ([`AutoShadeApp::fit_target`]).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum FitTarget {
+    /// A file read as it is: a picked reference, or a pristine ✨ card's
+    /// raster.
+    File(PathBuf),
+    /// A card's develop over its pixels (`source`: its master, else the
+    /// loaded photo), rendered the way the card exports. `photo` is the
+    /// loaded photo, which the export's curve repair and AI masks key on.
+    Card { source: PathBuf, recipe: Box<EditRecipe>, photo: Option<PathBuf> },
+}
+
+impl FitTarget {
+    /// The fit's working edge for the target: comfortably above both
+    /// consumers (the fit analyses at 384, the judge at 1024), aspect kept,
+    /// which the same-frame check reads.
+    pub(crate) const EDGE: u32 = 2048;
+
+    /// The file on disk the target is made from — what the memory budget
+    /// sizes.
+    pub(crate) fn path(&self) -> &Path {
+        match self {
+            FitTarget::File(p) => p,
+            FitTarget::Card { source, .. } => source,
+        }
+    }
+
+    /// The target's pixels, on a worker. A file goes through
+    /// `source_pixels` (THE raw-vs-baked dispatch, R22-1: a picked RAW is
+    /// developed neutrally). A card is rendered by the single-card export's
+    /// own steps (export.rs `start_render_with`: the pre-era curve repair and
+    /// the AI masks keyed on the photo, then `render_to_file`) at the fit's
+    /// edge into a temp file, read back the same way, and the file deleted.
+    pub(crate) fn pixels(&self, ai_masks: AiMaskRunner) -> anyhow::Result<image::DynamicImage> {
+        let (source, recipe, photo) = match self {
+            FitTarget::File(p) => return autoshade::render::source_pixels(p, Some(Self::EDGE)),
+            FitTarget::Card { source, recipe, photo } => (source, recipe, photo),
+        };
+        let mut recipe = (**recipe).clone();
+        if let Some(p) = photo.as_deref() {
+            autoshade::pipeline::repair_pre_era_base_curve(p, &mut recipe);
+            if crate::persist::unresolved_develop_masks(&recipe) > 0 {
+                let res = ai_masks(p, source, &mut recipe);
+                if let Some(line) = res.ai.describe() {
+                    eprintln!("ai mask : {line}");
+                }
+                if let Some(line) = res.faces.describe() {
+                    eprintln!("face mask: {line}");
+                }
+            }
+        }
+        let tmp = gui_tmp_png("fit_target");
+        let export = autoshade::render::ExportOpts { long_edge: Some(Self::EDGE), ..Default::default() };
+        let res = autoshade::render::render_to_file(source, &recipe, &tmp, None, Some(&export), autoshade::diag::stderr())
+            .and_then(|_| autoshade::render::source_pixels(&tmp, Some(Self::EDGE)));
+        let _ = std::fs::remove_file(&tmp);
+        res
+    }
+}
+
 impl AutoShadeApp {
     /// Glide the zoom one step toward its target — run BEFORE any layout
     /// reads it, so the canvas, the % readout and the pan clamp all see one
@@ -107,36 +168,70 @@ impl AutoShadeApp {
     /// The reverse-fit / style-prompt target: a finished rendition of THIS
     /// frame whose look is to be solved back into develop parameters.
     ///
-    /// Two entries, in precedence order (R23-6 B, user decision 2026-08-17
-    /// ⑤ — "a second develop of the same frame", i.e. the photographer's own
-    /// Lightroom export or the camera's JPEG, not only what this app
-    /// generated):
+    /// Three entries, in precedence order (R23-6 B, user decision 2026-08-17
+    /// ⑤ — "a second develop of the same frame"; and 2026-12-20, the user:
+    /// any card in the strip can be the target, not only a ✨ card):
     ///
     ///   1. `fit_ref` — a file the user picked on purpose. It wins, because
-    ///      an explicit choice must not be shadowed by whichever variant
-    ///      happens to be active.
-    ///   2. the ./out raster behind the active variant when that variant is
-    ///      an AI-generated rendition — the original entry, unchanged.
+    ///      an explicit choice must not be shadowed by a card.
+    ///   2. the card picked in the fold's「To:」menu (`fit_to`) while it
+    ///      still stands;
+    ///   3. else the active card (Automatic).
     ///
-    /// The restriction to (2) was never a property of the fit: `fit.rs`'s
-    /// own doc has always said "any finished reference of the SAME frame",
-    /// and the CLI `match` has always accepted an arbitrary path. It was a
-    /// GUI-side `then(...)` that made the generative path the only reachable
-    /// one — and, downstream of that, made "the target is not pixel-aligned"
-    /// read as an axiom of the method rather than a consequence of the only
-    /// target the desktop app could offer.
-    pub(crate) fn fit_target(&self) -> Option<PathBuf> {
+    /// A pristine ✨ card is its ./out raster as it is ([`FitTarget::File`]);
+    /// every other card is its develop over its pixels, rendered the way the
+    /// card exports ([`FitTarget::Card`]). `None` when the target card is the
+    /// card the fit solves FROM ([`Self::fit_target_is_source`]): fitting a
+    /// card onto itself recovers nothing new — and when there is no photo.
+    pub(crate) fn fit_target(&self) -> Option<FitTarget> {
         if let Some(p) = &self.fit_ref {
-            return Some(p.clone());
+            return Some(FitTarget::File(p.clone()));
         }
-        let v = self.active_variant()?;
-        // Deliberately NOT `on_ai_pixels()` (R24-1): this is a POLICY about
-        // which raster the fit DEFAULTS to, not a claim about the card's
-        // axis — an ✎ card sits on the same raster as its ✨ card, but its
-        // edits are sliders the user already has, not a look to solve for
-        // (the AI panel's empty-state line says so), and re-fitting a fit is
-        // not what the button means either.
-        (v.kind == VariantKind::Generated).then(|| v.origin.clone()).flatten()
+        if self.fit_target_is_source() {
+            return None;
+        }
+        let i = self.fit_to_index()?;
+        let v = &self.variants[i];
+        if v.kind == VariantKind::Generated
+            && let Some(o) = &v.origin
+        {
+            // Immutable by invariant (its recipe is neutral): the raster IS
+            // the card, read directly as it always was.
+            return Some(FitTarget::File(o.clone()));
+        }
+        // The active card's live develop is the canvas (`self.recipe`), not
+        // yet written back into its slot.
+        let recipe = if i == self.active { self.recipe.clone() } else { v.recipe.clone() };
+        let source = v.origin.clone().or_else(|| self.src_path.clone())?;
+        Some(FitTarget::Card { source, recipe: Box::new(recipe), photo: self.src_path.clone() })
+    }
+
+    /// The card the reverse-fit solves FOR when no reference file is picked:
+    /// the「To:」pick (`fit_to`) while that card still stands, else the
+    /// active card.
+    pub(crate) fn fit_to_index(&self) -> Option<usize> {
+        self.fit_to
+            .as_deref()
+            .and_then(|id| self.variants.iter().position(|v| !v.id.is_empty() && v.id == id))
+            .or_else(|| (self.active < self.variants.len()).then_some(self.active))
+    }
+
+    /// Is the target card the very card the fit starts from? Then there is
+    /// no fit to offer. Never true while a reference file is picked.
+    pub(crate) fn fit_target_is_source(&self) -> bool {
+        self.fit_ref.is_none() && self.fit_to_index().is_some_and(|i| Some(i) == self.fit_source_index())
+    }
+
+    /// The「To:」menu: the Automatic entry's label, which names the active
+    /// card, and every card in strip order as `(id, label)` — every card
+    /// that has an identity (a card without one cannot be picked by id).
+    pub(crate) fn fit_target_menu(&self) -> (String, Vec<(String, String)>) {
+        let cards = (0..self.variants.len())
+            .filter(|&i| !self.variants[i].id.is_empty())
+            .map(|i| (self.variants[i].id.clone(), self.numbered_card_label(i)))
+            .collect();
+        let auto = if self.active < self.variants.len() { self.numbered_card_label(self.active) } else { String::new() };
+        (trf(self.lang, "Automatic · {card}", &[("card", &auto)]), cards)
     }
 
     /// Load the Before texture: `base` with `curve` (a camera-matched base

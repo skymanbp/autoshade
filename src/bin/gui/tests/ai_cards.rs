@@ -314,7 +314,7 @@
                 assert_eq!(app.variants[1].origin.as_ref(), Some(&out));
                 assert_eq!(app.active_source_path().as_ref(), Some(&out), "the next adjust follows this master");
                 assert!(app.recipe.is_noop() && app.variants[1].recipe.is_noop());
-                assert_eq!(app.fit_target().as_ref(), Some(&out), "reverse-fit reads the new generated card");
+                assert_eq!(app.fit_target(), Some(crate::canvas::FitTarget::File(out.clone())), "reverse-fit reads the new generated card");
                 let note = match (lang, region) {
                     (Lang::En, true) => "adjusted → new ✨ card (painted area only)",
                     (Lang::En, false) => "adjusted → new ✨ card (whole image, divergence D = 0.12)",
@@ -872,22 +872,28 @@
         assert!(!app.unsaved_marker_dirty(), "{}", app.status);
     }
 
-    /// The reverse-fit reads the ✨ card's raster, never an ✎ card: the fit
-    /// solves pixels, and the edits are sliders the user already has.
+    /// The reverse-fit reads the ✨ card's raster as it is, and an ✎ card as
+    /// its develop over that raster (2026-12-20, the user: any card can be
+    /// the target — until then an ✎ card was refused outright).
     #[test]
-    fn fit_target_is_the_pristine_ai_cards_raster_never_the_edited_cards() {
-        let (mut app, ctx, _dir, _src, master, _ai_px, _scrub) =
+    fn fit_target_reads_the_ai_cards_raster_and_renders_the_edited_cards_develop() {
+        use crate::canvas::FitTarget;
+        let (mut app, ctx, _dir, src, master, _ai_px, _scrub) =
             ai_card_fixture("fit", EditRecipe::default());
         assert_eq!(
-            app.fit_target().as_deref(),
-            Some(master.as_path()),
+            app.fit_target(),
+            Some(FitTarget::File(master.clone())),
             "premise: the ✨ card's raster is the default target"
         );
         app.recipe.contrast = 7.0;
         assert!(app.fork_edited_card());
-        assert_eq!(app.fit_target(), None, "an ✎ card is not a fit target");
+        assert_eq!(
+            app.fit_target(),
+            Some(FitTarget::Card { source: master.clone(), recipe: Box::new(app.recipe.clone()), photo: Some(src.clone()) }),
+            "an ✎ card is its live develop over the same raster"
+        );
         app.switch_variant(1, &ctx);
-        assert_eq!(app.fit_target().as_deref(), Some(master.as_path()));
+        assert_eq!(app.fit_target(), Some(FitTarget::File(master)));
     }
 
     /// 2026-09-13 (the user's own store: ▣ `origin = …denoise.png`, the ◭

@@ -250,6 +250,10 @@ pub(crate) struct AutoShadeApp {
     // id — `None` = automatic (`negative_index`). Session state, cleared on
     // open, for `fit_ref`'s reason: an id names a card of one photo.
     pub(crate) fit_from: Option<String>,
+    // 2026-12-20 (user decision): the card the reverse-fit solves FOR, by id
+    // — `None` = automatic (the active card). Session state, cleared on
+    // open, for `fit_from`'s reason.
+    pub(crate) fit_to: Option<String>,
     // v1.17.0: the question a whole-frame reimagine landing asks
     // (`fit_prompt_layer`) — None = not asking. Session state: it names a
     // card of the open photo.
@@ -455,6 +459,8 @@ pub(crate) struct AutoShadeApp {
     pub(crate) reimagine_btn_rect: Option<egui::Rect>, // test seam: the ✨ Generate button's rect
     #[cfg(test)]
     pub(crate) fit_from_rect: Option<egui::Rect>, // test seam: the reverse-fit From menu's rect
+    #[cfg(test)]
+    pub(crate) fit_to_rect: Option<egui::Rect>, // test seam: the reverse-fit To menu's rect
     #[cfg(test)]
     pub(crate) adjust_btn_enabled: Option<bool>,      // actual egui response, including parent gates
     #[cfg(test)]
@@ -1882,6 +1888,7 @@ impl Default for AutoShadeApp {
             // Session state, never persisted (see the field's comment).
             fit_ref: None,
             fit_from: None,
+            fit_to: None,
             fit_prompt: None,
             xmp_prompt: None,
             // Mirror Prefs::default.
@@ -2001,6 +2008,8 @@ impl Default for AutoShadeApp {
             reimagine_btn_rect: None,
             #[cfg(test)]
             fit_from_rect: None,
+            #[cfg(test)]
+            fit_to_rect: None,
             #[cfg(test)]
             adjust_btn_enabled: None,
             #[cfg(test)]

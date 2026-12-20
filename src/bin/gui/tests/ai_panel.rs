@@ -165,6 +165,7 @@
     /// to go and generate an image.
     #[test]
     fn a_chosen_reference_is_a_reverse_fit_target_without_any_generated_variant() {
+        use crate::canvas::FitTarget;
         let reference = std::path::PathBuf::from("D:/exports/P21-lightroom.tif");
         // A stock app: ONE Original variant, nothing generated.
         let mut app = AutoShadeApp::default();
@@ -172,7 +173,7 @@
         app.fit_ref = Some(reference.clone());
         assert_eq!(
             app.fit_target(),
-            Some(reference.clone()),
+            Some(FitTarget::File(reference.clone())),
             "an explicitly chosen reference IS the target"
         );
         // …and it OUTRANKS a generated variant: an explicit choice must not
@@ -188,11 +189,11 @@
             thumb: None,
         });
         app.active = app.variants.len() - 1;
-        assert_eq!(app.fit_target(), Some(reference), "the chosen reference wins");
+        assert_eq!(app.fit_target(), Some(FitTarget::File(reference)), "the chosen reference wins");
         // Clearing it hands the entry back to the generated variant — both
         // doors stay open, which is the whole shape of this change.
         app.fit_ref = None;
-        assert_eq!(app.fit_target(), Some(generated));
+        assert_eq!(app.fit_target(), Some(FitTarget::File(generated)));
     }
 
     /// The panel half of the same change: the door has to be visible, and the
@@ -217,6 +218,152 @@
             seen.iter().any(|t| t.contains("P21-lightroom.tif")),
             "the chosen reference must be named on the panel: {seen:?}"
         );
+    }
+
+    /// A strip of every kind worth naming, on a photo (`src_path`, a
+    /// `source_preview`): ▣ (a develop of its own), ◈ (a master), ✨ and ✎
+    /// (one raster), ◭; the ▣ card active with a live develop the slot does
+    /// not hold yet. Nothing here touches the disk.
+    fn app_with_every_card() -> AutoShadeApp {
+        let card = |kind, id: &str, origin: Option<&str>, recipe| Variant {
+            kind,
+            id: id.into(),
+            name: None,
+            recipe,
+            base: None,
+            origin: origin.map(PathBuf::from),
+            thumb: None,
+        };
+        let mut app = AutoShadeApp {
+            src_path: Some(PathBuf::from("D:/library/_fit_to.ARW")),
+            variants: vec![
+                card(VariantKind::Original, ORIGINAL_VARIANT_ID, None, EditRecipe { contrast: 3.0, ..Default::default() }),
+                card(VariantKind::Denoised, "dn", Some("out/_fit_to.denoise.png"), EditRecipe::default()),
+                card(VariantKind::Generated, "gen", Some("out/_fit_to.reimagine.png"), EditRecipe::default()),
+                card(VariantKind::Edited, "ed", Some("out/_fit_to.reimagine.png"), EditRecipe { exposure_ev: 0.4, ..Default::default() }),
+                card(VariantKind::Fitted, "fit", None, EditRecipe { saturation: 12.0, ..Default::default() }),
+            ],
+            active: 0,
+            ..Default::default()
+        };
+        app.recipe = EditRecipe { contrast: 9.0, ..Default::default() };
+        app.source_preview = Some(Arc::new(image::DynamicImage::new_rgb8(8, 6)));
+        app
+    }
+
+    /// 2026-12-20 (the user: 「应该要改成可以选择任意变体作为目标」): the
+    /// fold's「To:」menu offers every card in strip order, its Automatic
+    /// entry names the active card, and the menu is drawn — and steps aside
+    /// for a picked reference file, which is the target then.
+    #[test]
+    fn the_to_menu_lists_every_card_and_automatic_is_the_active_one() {
+        let mut app = app_with_every_card();
+        app.active = 3;
+        let (auto, cards) = app.fit_target_menu();
+        assert_eq!(auto, format!("Automatic · {}", app.numbered_card_label(3)));
+        assert_eq!(
+            cards.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+            vec![ORIGINAL_VARIANT_ID, "dn", "gen", "ed", "fit"]
+        );
+        assert_eq!(cards[4].1, app.numbered_card_label(4));
+        assert_eq!(app.fit_to_index(), Some(3), "Automatic = the active card");
+        let seen = tall_frame(&mut app, |a, ui| a.ai_panel(ui));
+        assert!(seen.iter().any(|t| t == "To:"), "the To label is drawn: {seen:?}");
+        assert!(app.fit_to_rect.is_some(), "…with its menu");
+        app.fit_to = Some("fit".into());
+        let seen = tall_frame(&mut app, |a, ui| a.ai_panel(ui));
+        assert!(seen.iter().any(|t| t.contains("Reverse-fit #5")), "showing the pick: {seen:?}");
+        app.fit_ref = Some(PathBuf::from("D:/exports/_fit_to-lightroom.tif"));
+        app.fit_to_rect = None;
+        let seen = tall_frame(&mut app, |a, ui| a.ai_panel(ui));
+        assert!(!seen.iter().any(|t| t == "To:"), "a picked reference is the target: {seen:?}");
+        assert!(app.fit_to_rect.is_none(), "…and the menu steps aside");
+    }
+
+    /// Any card is a target — ▣, ◈, ✎, ◭ alike — read as its develop (the
+    /// active card's LIVE develop, not its stale slot); only the card the fit
+    /// starts FROM is refused, with a line that says so; a picked reference
+    /// file still wins; a pick whose card is gone falls back to the active
+    /// card.
+    #[test]
+    fn any_card_but_the_starting_one_is_a_fit_target() {
+        use crate::canvas::FitTarget;
+        let mut app = app_with_every_card();
+        let photo = app.src_path.clone();
+        let raw = photo.clone().unwrap();
+        // ▣ active, solving from the automatic negative — the ◈ master.
+        assert_eq!(app.fit_source_index(), Some(1), "premise: the ◈ card is the automatic source");
+        assert_eq!(
+            app.fit_target(),
+            Some(FitTarget::Card { source: raw.clone(), recipe: Box::new(app.recipe.clone()), photo: photo.clone() }),
+            "the active ▣ card, with the canvas's live develop"
+        );
+        app.fit_to = Some("ed".into());
+        assert_eq!(
+            app.fit_target(),
+            Some(FitTarget::Card {
+                source: PathBuf::from("out/_fit_to.reimagine.png"),
+                recipe: Box::new(app.variants[3].recipe.clone()),
+                photo: photo.clone(),
+            })
+        );
+        app.fit_to = Some("fit".into());
+        assert_eq!(
+            app.fit_target(),
+            Some(FitTarget::Card { source: raw.clone(), recipe: Box::new(app.variants[4].recipe.clone()), photo: photo.clone() })
+        );
+        app.fit_to = Some("gen".into());
+        assert_eq!(app.fit_target(), Some(FitTarget::File(PathBuf::from("out/_fit_to.reimagine.png"))));
+        // The ▣ card as the target while not active: its stored develop.
+        app.active = 4;
+        app.fit_to = Some(ORIGINAL_VARIANT_ID.into());
+        assert_eq!(
+            app.fit_target(),
+            Some(FitTarget::Card { source: raw.clone(), recipe: Box::new(app.variants[0].recipe.clone()), photo: photo.clone() })
+        );
+        // The target is the source: refused, and the fold says why.
+        app.fit_to = Some("dn".into());
+        assert!(app.fit_target_is_source());
+        assert_eq!(app.fit_target(), None);
+        let seen = tall_frame(&mut app, |a, ui| a.ai_panel(ui));
+        assert!(
+            seen.iter().any(|t| t.contains("The target and the starting point are the same card")),
+            "{seen:?}"
+        );
+        // …unless the source moves.
+        app.fit_from = Some(ORIGINAL_VARIANT_ID.into());
+        assert!(!app.fit_target_is_source());
+        assert_eq!(
+            app.fit_target(),
+            Some(FitTarget::Card {
+                source: PathBuf::from("out/_fit_to.denoise.png"),
+                recipe: Box::new(app.variants[1].recipe.clone()),
+                photo: photo.clone(),
+            })
+        );
+        // A picked reference file wins over any card, even the source card.
+        app.fit_from = None;
+        let reference = PathBuf::from("D:/exports/_fit_to-lightroom.tif");
+        app.fit_ref = Some(reference.clone());
+        assert_eq!(app.fit_target(), Some(FitTarget::File(reference)));
+        // A pick whose card is gone falls back to the active card.
+        app.fit_ref = None;
+        app.fit_to = Some("no-such-card".into());
+        assert_eq!(app.fit_to_index(), Some(4));
+    }
+
+    /// A target card names a card of ONE photo: an open lets it go, with the
+    /// picked source card and reference file.
+    #[test]
+    fn opening_a_photo_forgets_the_picked_target_card() {
+        let (mut app, src, _master, _scrub) = saved_strip_fixture("fit-to", "fitted", None);
+        app.fit_to = Some("card-b".into());
+        app.fit_from = Some(ORIGINAL_VARIANT_ID.into());
+        app.fit_ref = Some(PathBuf::from("D:/exports/_fit_to-lightroom.tif"));
+        land_cold_open(&mut app, &egui::Context::default(), &src);
+        assert_eq!(app.fit_to, None, "{}", app.status);
+        assert_eq!(app.fit_from, None);
+        assert_eq!(app.fit_ref, None);
     }
 
     /// Step-6: the generation-side fidelity retry buys a SECOND image per
