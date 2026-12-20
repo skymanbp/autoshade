@@ -32,7 +32,7 @@ pub(crate) fn resolve_snapshot_develop(
         // (2026-11-19): an older build's recipe.json states its masks' Temp
         // and Tint on that build's scale, and a photo exported without being
         // opened must render what it renders when it is.
-        r.convert_legacy_mask_wb();
+        autoshade::pipeline::convert_legacy_masks(p, &mut r);
         if r.is_noop() {
             // A neutral recipe.json restores NOTHING — on the open path and
             // here alike (2026-09-13): the projection beside it is derived

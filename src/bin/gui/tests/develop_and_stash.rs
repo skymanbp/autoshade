@@ -481,7 +481,7 @@
         // The file as v1.18.3 wrote it: every era key that build knew, no `mask_wb_era`.
         let older = r#"{"version":3,"coord_era":2,"schema_era":2,"contrast":7.0,"masks":[{"name":"sky","temperature":48.0,"tint":-20.0}]}"#;
         let carried = |r: &EditRecipe| {
-            r.mask_wb_era == autoshade::recipe::MASK_WB_ERA
+            r.mask_wb_era >= autoshade::recipe::MASK_WB_ERA
                 && r.masks.len() == 1
                 && (r.masks[0].temperature - 25.6).abs() < 1e-3
                 && (r.masks[0].tint + 10.0).abs() < 1e-3

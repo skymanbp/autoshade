@@ -2159,7 +2159,7 @@ impl AutoShadeApp {
                     // and Tint on that build's scale (2026-11-19): carried
                     // over here, where the file is read, like the working
                     // recipe's on open. The snapshot file is not rewritten.
-                    r.convert_legacy_mask_wb();
+                    autoshade::pipeline::convert_legacy_masks(&src, &mut r);
                     let dropped = r.clamp();
                     // Snapshots name their rasters by bare file name, like
                     // the working recipe — re-anchor them to the develop dir.

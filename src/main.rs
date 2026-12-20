@@ -1325,7 +1325,7 @@ fn read_recipe_at(recipe_path: &Path, raw: &Path) -> Result<EditRecipe> {
     // scale (2026-11-19): carried over here, where the file is read, so
     // `apply` renders it as the build that wrote it did. The .xmp arm above
     // is a sidecar's own numbers and is not touched.
-    r.convert_legacy_mask_wb();
+    pipeline::convert_legacy_masks(raw, &mut r);
     Ok(r)
 }
 
@@ -3532,7 +3532,6 @@ mod tests {
     /// the sidecar arm.
     #[test]
     fn apply_reads_an_older_builds_recipe_on_this_builds_mask_scale() {
-        use autoshade::recipe::MASK_WB_ERA;
         let root = std::env::temp_dir().join(format!("autoshade-cli-mask-wb-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -3547,7 +3546,7 @@ mod tests {
             "{:?}",
             read.masks[0]
         );
-        assert_eq!(read.mask_wb_era, MASK_WB_ERA);
+        assert_eq!(read.mask_wb_era, autoshade::recipe::MASK_RADIAL_ERA, "no turned radial: stamped current");
         assert_eq!(std::fs::read_to_string(&js).unwrap(), older, "reading a recipe must not rewrite it");
         // Written by this build and read again: nothing moves a second time.
         let current = root.join("current.recipe.json");
@@ -3570,7 +3569,7 @@ mod tests {
         let from_xmp = read_recipe_at(&side, &photo).expect("a sidecar is a recipe file");
         assert_eq!(
             (from_xmp.masks[0].temperature, from_xmp.masks[0].tint, from_xmp.mask_wb_era),
-            (48.0, -20.0, MASK_WB_ERA),
+            (48.0, -20.0, autoshade::recipe::MASK_RADIAL_ERA),
             "a sidecar's Temp and Tint are taken as they stand"
         );
 

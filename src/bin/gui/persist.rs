@@ -149,7 +149,7 @@ pub(crate) fn read_saved_develop_locked(src: &std::path::Path) -> RestoredDevelo
                 // onto this one here, where the file becomes the canvas, so
                 // the photo opens rendering what it rendered when it was
                 // saved. In memory — the file changes on the next save.
-                r.convert_legacy_mask_wb();
+                autoshade::pipeline::convert_legacy_masks(src, &mut r);
                 if !r.is_noop() {
                     clamp_dropped.absorb(r.clamp());
                     // Store recipes reference rasters by bare file name —

@@ -1166,7 +1166,7 @@ fn an_older_sidecars_plain_mask_imports_to_the_picture_it_had() {
     let found = payload::find(&doc).expect("a payload").expect("decodes");
     assert_eq!(found.recipe.mask_wb_era, 0, "premise: the payload names no scale");
     let back = xmp_to_recipe(&doc);
-    assert_eq!((&back.masks, back.mask_wb_era, back.contrast), (&carried_over(&p).masks, MASK_WB_ERA, 8.0));
+    assert_eq!((&back.masks, back.mask_wb_era, back.contrast), (&carried_over(&p).masks, crate::recipe::MASK_RADIAL_ERA, 8.0));
     assert!(near(mask_wb(&back, 0).0, 25.6) && near(mask_wb(&back, 0).1, -10.0), "{:?}", mask_wb(&back, 0));
     let off = worst(&developed(&back), &developed_then(&p));
     assert!(off < 1e-4, "a plain mask draws what that build drew: {off:e}");
@@ -1204,7 +1204,7 @@ fn an_older_sidecars_number_set_in_lightroom_stands_as_it_is() {
     let back = xmp_to_recipe(&lightroom_like(&p, &warmer));
     assert!(near(mask_wb(&back, 0).0, 60.0), "Lightroom's Temp stands: {:?}", mask_wb(&back, 0));
     assert!(near(mask_wb(&back, 0).1, -10.0), "the Tint beside it is that build's, carried over: {:?}", mask_wb(&back, 0));
-    assert_eq!(back.mask_wb_era, crate::recipe::MASK_WB_ERA);
+    assert_eq!(back.mask_wb_era, crate::recipe::MASK_RADIAL_ERA);
     let mut greener = p.clone();
     greener.masks[0].tint = 30.0;
     let back = xmp_to_recipe(&lightroom_like(&p, &greener));
@@ -1467,7 +1467,7 @@ fn beside_an_older_sidecar_this_builds_payload_and_a_bare_document_read_as_they_
     let p = older_recipe(vec![older_mask("sky", 48.0, -20.0, None)]);
     let crs_only = xmp_to_recipe(&strip_attrs(&lightroom_like(&p, &p), |a| a == "xmlns:asr" || a.starts_with("asr:")));
     assert!(near(mask_wb(&crs_only, 0).0, 48.0) && near(mask_wb(&crs_only, 0).1, -20.0), "{:?}", mask_wb(&crs_only, 0));
-    assert_eq!(crs_only.mask_wb_era, MASK_WB_ERA);
+    assert_eq!(crs_only.mask_wb_era, crate::recipe::MASK_RADIAL_ERA);
 }
 
 // The .xmp an older build kept in the STORE is that build's save, and it is
@@ -1495,7 +1495,7 @@ fn an_older_builds_store_xmp_with_its_develop_is_carried_over_by_the_reader_alon
     assert!(payload::find(&doc).is_some_and(|found| found.is_ok()), "premise: the develop is in the file");
     let ((temperature, tint), era, moved_by_the_store_step) = store_xmp_read(&doc);
     assert!(near(temperature, 25.6) && near(tint, -10.0), "({temperature}, {tint})");
-    assert!(!moved_by_the_store_step && era == crate::recipe::MASK_WB_ERA);
+    assert!(!moved_by_the_store_step && era == crate::recipe::MASK_RADIAL_ERA);
 }
 
 /// Where it holds only `crs:` settings — a save older than the payload, or a
@@ -1519,6 +1519,6 @@ fn an_older_builds_store_xmp_with_settings_only_is_carried_over_by_the_store_ste
         assert!(near(as_read.0, 48.0) && near(as_read.1, -20.0), "{what}: premise: the reader takes them as they stand: {as_read:?}");
         let ((temperature, tint), era, moved_by_the_store_step) = store_xmp_read(doc);
         assert!(near(temperature, 25.6) && near(tint, -10.0), "{what}: ({temperature}, {tint})");
-        assert!(moved_by_the_store_step && era == crate::recipe::MASK_WB_ERA, "{what}");
+        assert!(moved_by_the_store_step && era == crate::recipe::MASK_RADIAL_ERA, "{what}");
     }
 }

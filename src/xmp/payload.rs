@@ -715,13 +715,34 @@ fn decode_raster(name: &str, crc: &str, data: &str) -> Result<Raster, String> {
 /// (`read::xmp_to_recipe_clamped_impl`).
 pub(crate) fn restore(
     crs: EditRecipe,
-    payload: Payload,
+    mut payload: Payload,
     frame: Option<FrameAspect>,
     photo: Option<&Path>,
     develop_dir: Option<&Path>,
     materialize: bool,
     diag: Option<&crate::diag::Diag<'_>>,
 ) -> EditRecipe {
+    // An older build's payload turned its radials in the normalised frame
+    // (`recipe::MASK_RADIAL_ERA`, 2026-12-19). They are restated in this
+    // build's pixel convention FIRST, in the display frame the payload's
+    // coordinates are in, so everything below — the written document this
+    // build projects from them, the leaf-by-leaf reconcile against the
+    // `crs:` corners (already pixel tilts) — compares like with like, and the
+    // stamp at the end is true. Only the radials: the white-balance half is
+    // read off the payload's own stamp below and carried over by its rule.
+    // With no declared frame there is no aspect to restate them in; the
+    // `crs:` reading of a turned radial needs it as well and is disclosed.
+    if payload.recipe.mask_wb_era < crate::recipe::MASK_RADIAL_ERA
+        && let Some(f) = frame
+    {
+        let aspect = f.displayed().aspect() as f32;
+        for m in &mut payload.recipe.masks {
+            crate::render::legacy_radial_to_pixel(&mut m.mask, aspect);
+            for c in &mut m.components {
+                crate::render::legacy_radial_to_pixel(&mut c.geometry, aspect);
+            }
+        }
+    }
     let warn = |text: String| {
         if let Some(d) = diag {
             d.warn(text);
@@ -806,7 +827,7 @@ pub(crate) fn restore(
     // on, and the recipe would be carried over a second time as an older
     // build's save the next time its file was read
     // (`EditRecipe::convert_legacy_mask_wb`) — one import, two pictures.
-    r.mask_wb_era = crate::recipe::MASK_WB_ERA;
+    r.mask_wb_era = crate::recipe::MASK_RADIAL_ERA;
     if let Some(dir) = develop_dir {
         if materialize {
             place_rasters(&mut r, &payload.rasters, dir, &warn);

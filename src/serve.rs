@@ -1446,7 +1446,7 @@ fn body_recipe(body: serde_json::Value) -> std::result::Result<EditRecipe, serde
     if states_mask_wb {
         r.convert_legacy_mask_wb();
     } else {
-        r.mask_wb_era = crate::recipe::MASK_WB_ERA;
+        r.mask_wb_era = crate::recipe::MASK_RADIAL_ERA;
     }
     Ok(r)
 }
@@ -3792,16 +3792,16 @@ mod tests {
     /// file as legacy the way it does for `schema_era`.
     #[test]
     fn a_bodys_mask_white_balance_is_this_builds_unless_it_states_an_older_scale() {
-        use crate::recipe::MASK_WB_ERA;
+        use crate::recipe::{MASK_RADIAL_ERA, MASK_WB_ERA};
         let mask = r#""masks":[{"name":"sky","temperature":48.0,"tint":-20.0}]"#;
         let wb = |r: &EditRecipe| (r.masks[0].temperature, r.masks[0].tint, r.mask_wb_era);
         let save = |recipe: String| {
             serde_json::from_str::<SaveReq>(&format!(r#"{{"id":0,"recipe":{recipe}}}"#)).expect("a save body").recipe
         };
-        assert_eq!(wb(&save(format!("{{{mask}}}"))), (48.0, -20.0, MASK_WB_ERA), "silent: the page's own numbers");
+        assert_eq!(wb(&save(format!("{{{mask}}}"))), (48.0, -20.0, MASK_RADIAL_ERA), "silent: the page's own numbers");
         assert_eq!(
-            wb(&save(format!(r#"{{"mask_wb_era":{MASK_WB_ERA},{mask}}}"#))),
-            (48.0, -20.0, MASK_WB_ERA),
+            wb(&save(format!(r#"{{"mask_wb_era":{MASK_RADIAL_ERA},{mask}}}"#))),
+            (48.0, -20.0, MASK_RADIAL_ERA),
             "stated current: as it stands"
         );
         let carried = save(format!(r#"{{"mask_wb_era":0,{mask}}}"#));
@@ -3814,12 +3814,12 @@ mod tests {
         let develop = serde_json::from_str::<DevelopReq>(&format!(r#"{{"id":0,"recipe":{{{mask}}}}}"#))
             .expect("a develop body")
             .recipe;
-        assert_eq!(wb(&develop), (48.0, -20.0, MASK_WB_ERA), "the preview renders what the slider says");
+        assert_eq!(wb(&develop), (48.0, -20.0, MASK_RADIAL_ERA), "the preview renders what the slider says");
         let base = serde_json::from_str::<AnalyzeReq>(&format!(r#"{{"id":0,"base":{{{mask}}}}}"#))
             .expect("an analyze body")
             .base
             .expect("a refine base");
-        assert_eq!(wb(&base), (48.0, -20.0, MASK_WB_ERA), "…and a refine starts from it");
+        assert_eq!(wb(&base), (48.0, -20.0, MASK_RADIAL_ERA), "…and a refine starts from it");
         // Assembled so this test cannot match itself.
         assert!(
             !INDEX_HTML.contains(concat!("mask_wb", "_era")),
@@ -3884,7 +3884,7 @@ mod tests {
             "{:?}",
             served.masks[0]
         );
-        assert_eq!(served.mask_wb_era, crate::recipe::MASK_WB_ERA);
+        assert_eq!(served.mask_wb_era, crate::recipe::MASK_RADIAL_ERA);
 
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&dev);

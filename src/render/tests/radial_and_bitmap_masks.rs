@@ -718,6 +718,194 @@ fn dragging_a_turned_radial_end_keeps_the_opposite_end() {
     assert!(((nr.0 - want.0) * w).abs() < 1e-2 && ((nr.1 - want.1) * h).abs() < 1e-2, "{nr:?} vs {want:?}");
 }
 
+/// The weight a radial had in every build up to v1.19.1, written out as that
+/// code stood: the sample point rotated by −angle in NORMALISED units.
+#[cfg(test)]
+fn old_convention_weight(g: &crate::recipe::MaskGeometry, nx: f32, ny: f32) -> f32 {
+    let crate::recipe::MaskGeometry::Radial { top, left, bottom, right, feather, angle, flipped, .. } = *g else {
+        panic!("a radial")
+    };
+    let (cx, cy) = ((left + right) / 2.0, (top + bottom) / 2.0);
+    let rx = ((right - left) / 2.0).abs().max(1e-4);
+    let ry = ((bottom - top) / 2.0).abs().max(1e-4);
+    let (mut px, mut py) = (nx - cx, ny - cy);
+    if angle != 0.0 {
+        let (s, c) = (-angle.to_radians()).sin_cos();
+        (px, py) = (px * c - py * s, px * s + py * c);
+    }
+    let w = radial_falloff(feather, ((px / rx).powi(2) + (py / ry).powi(2)).sqrt());
+    if flipped { 1.0 - w } else { w }
+}
+
+/// User ruling 2026-12-19: a recipe saved before the pixel rotation keeps its
+/// exact look. `legacy_radial_to_pixel` restates an old-convention radial so
+/// that today's renderer, on the frame it was converted for, gives the old
+/// weight at every point — on a 3:2 and a 2:3 frame, at angles across the
+/// whole circle, on boxes wider and taller than they are long, at a hard edge
+/// and two feathers. Float noise only: |Δw| ≤ 2e-3 at points a whole frame
+/// apart, the slope of the hardest falloff over a ρ that agrees to ~1e-6.
+/// An unrotated radial is left alone to the bit, and on a square frame the
+/// conversion gives back the angle it was handed.
+#[test]
+fn a_legacy_radial_converts_to_the_same_coverage_exactly() {
+    let boxes = [(0.2, 0.3, 0.7, 0.55), (0.35, 0.1, 0.55, 0.9), (0.1, 0.4, 0.95, 0.5)];
+    let angles = [12.5f32, 30.0, 45.0, 60.0, 90.0, 133.0, -20.0, -89.0, 179.0];
+    let mut worst = 0.0f32;
+    for (w, h) in [(300.0f32, 200.0f32), (200.0, 300.0)] {
+        for (l, t, r, b) in boxes {
+            for f in [0.0, 0.3, 0.8] {
+                for a in angles {
+                    let old = turned_radial(l, t, r, b, f, a);
+                    let mut new = old.clone();
+                    assert!(legacy_radial_to_pixel(&mut new, w / h), "a turned radial converts");
+                    for y in 0..40 {
+                        for x in 0..60 {
+                            let (nx, ny) = ((x as f32 + 0.5) / 60.0, (y as f32 + 0.5) / 40.0);
+                            let want = old_convention_weight(&old, nx, ny);
+                            let got = mask_weight_in(&new, nx, ny, None, None, (w, h));
+                            let d = (want - got).abs();
+                            // A hard edge can flip a pixel that sits ON the
+                            // contour; nowhere else may it differ.
+                            if f > 0.0 {
+                                worst = worst.max(d);
+                                assert!(d < 2e-3, "{w}x{h} {a}° f {f} at ({nx},{ny}): {got} vs {want}");
+                            } else if d > 0.0 {
+                                let u = |g: &crate::recipe::MaskGeometry| {
+                                    let fr = RadialFrame::of(g, w / h).unwrap();
+                                    let (u, v) = fr.to_local(nx, ny);
+                                    (u * u + v * v).sqrt()
+                                };
+                                assert!((u(&new) - 1.0).abs() < 1e-4, "{w}x{h} {a}° hard edge off the contour at ({nx},{ny})");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("legacy radial conversion: worst |Δw| {worst:e}");
+    // Untouched where the two conventions agree.
+    let flat = turned_radial(0.2, 0.3, 0.7, 0.55, 0.5, 0.0);
+    let mut same = flat.clone();
+    assert!(!legacy_radial_to_pixel(&mut same, 1.5));
+    assert_eq!(serde_json::to_string(&same).unwrap(), serde_json::to_string(&flat).unwrap());
+    // A square frame gives the old geometry back (to float noise).
+    let mut sq = turned_radial(0.2, 0.3, 0.7, 0.55, 0.5, 37.0);
+    assert!(legacy_radial_to_pixel(&mut sq, 1.0));
+    let crate::recipe::MaskGeometry::Radial { top, left, bottom, right, angle, .. } = sq else { unreachable!() };
+    for (got, want) in [(left, 0.2), (top, 0.3), (right, 0.7), (bottom, 0.55), (angle, 37.0)] {
+        assert!((got - want).abs() < 1e-4, "{got} vs {want}");
+    }
+}
+
+/// The recipe half: every turned radial, base AND components, is converted;
+/// an unrotated one is not; the stamp moves to `MASK_RADIAL_ERA` and a second
+/// pass does nothing — in memory and across a save and a re-read.
+#[test]
+fn a_legacy_recipe_converts_its_radials_once() {
+    use crate::recipe::{LocalAdjustment, MaskCombine, MaskComponent, MASK_RADIAL_ERA};
+    let json = r#"{"version":3,"coord_era":2,"schema_era":2,"mask_wb_era":1,"masks":[
+        {"name":"a","mask":{"kind":"radial","top":0.2,"left":0.1,"bottom":0.5,"right":0.6,"feather":0.4,"roundness":0,"flipped":false,"angle":30},
+         "components":[{"geometry":{"kind":"radial","top":0.4,"left":0.4,"bottom":0.9,"right":0.6,"feather":0.2,"roundness":0,"flipped":true,"angle":-50},"mode":"subtract","inverted":false},
+                       {"geometry":{"kind":"radial","top":0.1,"left":0.1,"bottom":0.3,"right":0.3,"feather":0.2,"roundness":0,"flipped":false,"angle":0},"mode":"add","inverted":false}]}]}"#;
+    let read: crate::recipe::EditRecipe = serde_json::from_str(json).unwrap();
+    assert_eq!(read.mask_wb_era, 1, "premise: a v1.18.4 … v1.19.1 file");
+    let mut r = read.clone();
+    assert!(r.convert_legacy_radials(1.5));
+    assert_eq!(r.mask_wb_era, MASK_RADIAL_ERA);
+    let m: &LocalAdjustment = &r.masks[0];
+    let comps: &Vec<MaskComponent> = &m.components;
+    for (old, new) in [(&read.masks[0].mask, &m.mask), (&read.masks[0].components[0].geometry, &comps[0].geometry)] {
+        for (nx, ny) in [(0.3f32, 0.35f32), (0.5, 0.6), (0.45, 0.3), (0.52, 0.8)] {
+            let want = old_convention_weight(old, nx, ny);
+            let got = mask_weight_in(new, nx, ny, None, None, (300.0, 200.0));
+            assert!((want - got).abs() < 2e-3, "{got} vs {want}");
+        }
+        assert_ne!(old, new);
+    }
+    assert_eq!(comps[0].mode, MaskCombine::Subtract);
+    assert_eq!(comps[1].geometry, read.masks[0].components[1].geometry, "angle 0 untouched");
+    let once = r.clone();
+    assert!(!r.convert_legacy_radials(1.5), "stamped: the second pass does nothing");
+    assert_eq!(r, once);
+    let mut reread: crate::recipe::EditRecipe = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+    assert!(!reread.convert_legacy_radials(1.5));
+    assert_eq!(reread, once);
+    // A fresh recipe is born in the pixel convention.
+    assert_eq!(crate::recipe::EditRecipe::default().mask_wb_era, MASK_RADIAL_ERA);
+}
+
+/// Not a check of this tree — a check of a COPY of a real store, named by
+/// `AUTOSHADE_RADIAL_ERA_STORE` (a directory of develop dirs) and run with
+/// `--ignored --nocapture`. Every `*recipe.json` goes through the load door
+/// with the photo its `source.txt` names; each turned radial that converts is
+/// compared old-vs-new on a 96 × 64 grid of the photo's own display frame.
+/// One whose photo cannot be read must come back untouched; its geometry is
+/// then compared on an assumed 3:2 and 2:3 frame.
+#[test]
+#[ignore = "reads a copy of a real develop store named by AUTOSHADE_RADIAL_ERA_STORE"]
+fn real_store_radials_convert_to_the_same_coverage() {
+    let Some(root) = std::env::var_os("AUTOSHADE_RADIAL_ERA_STORE") else { return };
+    let geometries = |r: &crate::recipe::EditRecipe| -> Vec<crate::recipe::MaskGeometry> {
+        r.masks
+            .iter()
+            .flat_map(|m| std::iter::once(m.mask.clone()).chain(m.components.iter().map(|c| c.geometry.clone())))
+            .collect()
+    };
+    let compare = |old: &crate::recipe::MaskGeometry, new: &crate::recipe::MaskGeometry, (w, h): (f32, f32)| {
+        let mut worst = 0.0f32;
+        for y in 0..64 {
+            for x in 0..96 {
+                let (nx, ny) = ((x as f32 + 0.5) / 96.0, (y as f32 + 0.5) / 64.0);
+                worst = worst.max((old_convention_weight(old, nx, ny) - mask_weight_in(new, nx, ny, None, None, (w, h))).abs());
+            }
+        }
+        worst
+    };
+    let (mut files, mut converted, mut unreadable) = (0, 0, 0);
+    let mut dirs: Vec<_> = std::fs::read_dir(&root).unwrap().flatten().map(|e| e.path()).collect();
+    dirs.sort();
+    for dir in dirs {
+        let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path())
+            .filter(|p| p.to_string_lossy().ends_with("recipe.json")).collect();
+        names.sort();
+        let photo = std::fs::read_to_string(dir.join("source.txt"))
+            .map(|s| std::path::PathBuf::from(s.trim()))
+            .unwrap_or_else(|_| dir.join("no-source-photo.arw"));
+        for p in names {
+            files += 1;
+            let before: crate::recipe::EditRecipe = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+            let mut after = before.clone();
+            crate::pipeline::convert_legacy_masks(&photo, &mut after);
+            for (old, new) in geometries(&before).iter().zip(geometries(&after).iter()) {
+                let crate::recipe::MaskGeometry::Radial { angle, .. } = old else { continue };
+                if *angle == 0.0 {
+                    assert_eq!(old, new, "{}: an unrotated radial moved", p.display());
+                    continue;
+                }
+                if after.mask_wb_era >= crate::recipe::MASK_RADIAL_ERA {
+                    let (w, h) = crate::decode::frame_size_turned(&photo, after.quarter_turns).unwrap();
+                    let d = compare(old, new, (w as f32, h as f32));
+                    converted += 1;
+                    eprintln!("{}: {angle}° on {w}x{h} -> worst |Δw| {d:e}", p.display());
+                    assert!(d < 2e-3, "{}: coverage moved by {d}", p.display());
+                } else {
+                    unreadable += 1;
+                    assert_eq!(old, new, "{}: an unreadable frame must leave it alone", p.display());
+                    for dims in [(300.0f32, 200.0f32), (200.0, 300.0)] {
+                        let mut g = old.clone();
+                        legacy_radial_to_pixel(&mut g, dims.0 / dims.1);
+                        let d = compare(old, &g, dims);
+                        eprintln!("{} (photo unreadable): {angle}° on an assumed {dims:?} -> worst |Δw| {d:e}", p.display());
+                        assert!(d < 2e-3);
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("real store copy: {files} recipe files, {converted} turned radials converted, {unreadable} left (photo unreadable)");
+}
+
 #[test]
 fn mask_components_compose_add_subtract_intersect() {
     use crate::recipe::{LocalAdjustment, MaskCombine, MaskComponent, MaskGeometry};

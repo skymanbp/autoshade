@@ -283,6 +283,74 @@ impl RadialFrame {
     }
 }
 
+/// Restate a radial saved in the OLD convention — `angle` applied to the
+/// normalised coordinates, as every build up to v1.19.1 rendered it — in
+/// today's pixel-rigid one ([`RadialFrame`]), on a frame of shape
+/// `aspect = W/H`, so it covers exactly the pixels it covered. `true` when
+/// the geometry changed; an unrotated radial (the two conventions are the same
+/// ellipse there) and every other geometry are left alone, to the bit.
+///
+/// Exact because the old shape is an ellipse in pixels too — an affine image
+/// of one. With `p` the offset from the centre in units of the frame height
+/// (`X = nx·W/H`, `Y = ny`), the old distance is `ρ² = |M p|²` with
+/// `M = diag(1/rx, 1/ry)·R(−a)·diag(1/s, 1)`; its quadratic form `Q = MᵀM`
+/// has eigenvalues `1/A²`, `1/B²` along the pixel axes of the ellipse, and
+/// today's `ρ²` for the box `rx' = A/s`, `ry' = B` turned to that axis's
+/// bearing is the same form. The falloff reads `ρ` alone, so the coverage is
+/// the same at every feather. Of the four ways to label the axes, the one
+/// whose angle lies nearest the old angle is kept, so a square frame gives the
+/// old geometry back. Computed in `f64`; what is stored is `f32`.
+pub fn legacy_radial_to_pixel(g: &mut MaskGeometry, aspect: f32) -> bool {
+    let MaskGeometry::Radial { top, left, bottom, right, angle, .. } = g else {
+        return false;
+    };
+    if *angle == 0.0 || !angle.is_finite() {
+        return false;
+    }
+    let s = if aspect.is_finite() && aspect > 0.0 { f64::from(aspect) } else { 1.0 };
+    let (cx, cy) = ((f64::from(*left) + f64::from(*right)) / 2.0, (f64::from(*top) + f64::from(*bottom)) / 2.0);
+    // The floors the renderer applies, so the converted ellipse is the one
+    // that was drawn.
+    let rx = ((f64::from(*right) - f64::from(*left)) / 2.0).abs().max(1e-4);
+    let ry = ((f64::from(*bottom) - f64::from(*top)) / 2.0).abs().max(1e-4);
+    let a = f64::from(*angle);
+    let (sa, ca) = a.to_radians().sin_cos();
+    // M = [[ca/(rx·s), sa/rx], [−sa/(ry·s), ca/ry]], Q = MᵀM.
+    let (m00, m01, m10, m11) = (ca / (rx * s), sa / rx, -sa / (ry * s), ca / ry);
+    let q11 = m00 * m00 + m10 * m10;
+    let q12 = m00 * m01 + m10 * m11;
+    let q22 = m01 * m01 + m11 * m11;
+    let half = (q11 + q22) / 2.0;
+    let l1 = half + (((q11 - q22) / 2.0).powi(2) + q12 * q12).sqrt();
+    let l2 = (q11 * q22 - q12 * q12) / l1;
+    // The eigenvector of the larger eigenvalue (the SHORTER semi-axis).
+    let t0 = 0.5 * (2.0 * q12).atan2(q11 - q22).to_degrees();
+    let (sa_short, sa_long) = (1.0 / l1.sqrt(), 1.0 / l2.sqrt());
+    let wrap = |d: f64| {
+        let d = d.rem_euclid(360.0);
+        if d > 180.0 { d - 360.0 } else { d }
+    };
+    let (mut best, mut axes) = (f64::INFINITY, (0.0, 0.0, 0.0));
+    for k in 0..4 {
+        let t = t0 + 90.0 * f64::from(k);
+        let d = wrap(t - a);
+        if d.abs() < best {
+            best = d.abs();
+            let (u, v) = if k % 2 == 0 { (sa_short, sa_long) } else { (sa_long, sa_short) };
+            axes = (a + d, u, v);
+        }
+    }
+    let (t, u, v) = axes;
+    let (nrx, nry) = (u / s, v);
+    *left = (cx - nrx) as f32;
+    *right = (cx + nrx) as f32;
+    *top = (cy - nry) as f32;
+    *bottom = (cy + nry) as f32;
+    let t = wrap(t);
+    *angle = if t == -180.0 { 180.0 } else { t } as f32;
+    true
+}
+
 /// Mask coverage [0,1] at normalized frame coordinate (nx, ny), on a square
 /// frame — what every unit test that asks about a STORED point means. Every
 /// production caller goes through [`mask_weight_in`], which knows the frame.

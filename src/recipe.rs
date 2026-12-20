@@ -1159,8 +1159,10 @@ fn schema_era_legacy() -> u32 {
     0
 }
 
-/// The current MASK WHITE-BALANCE era, stamped into every recipe this build
-/// writes: which scale a mask's `temperature` and `tint` are stated in.
+/// The MASK WHITE-BALANCE era: from this value of
+/// [`EditRecipe::mask_wb_era`] on, a mask's `temperature` and `tint` are on
+/// today's scale. Every check of the SCALE compares against this; the stamp a
+/// fresh recipe carries is [`MASK_RADIAL_ERA`], which is later.
 ///
 /// Era 0 = every recipe written up to v1.18.3. A mask's Temp moved ∓80 mired
 /// at ±100 and its Tint went into the engine's white-balance model as it
@@ -1172,6 +1174,27 @@ fn schema_era_legacy() -> u32 {
 /// 1/2), and [`EditRecipe::convert_legacy_mask_wb`] is the one place that
 /// applies it and moves the stamp.
 pub const MASK_WB_ERA: u32 = 1;
+
+/// The current MASK era, stamped into every recipe this build writes: era 2
+/// (2026-12-19) = a radial's `angle` is a rigid rotation in PIXELS
+/// (`render::RadialFrame`). Every recipe written before — era 0 and era 1 —
+/// turned its radials in the normalised frame, which on a non-square photo
+/// is a shear, and is carried over ONCE, exactly, by
+/// [`EditRecipe::convert_legacy_radials`] (through
+/// `pipeline::convert_legacy_masks`, which knows the photo's frame).
+///
+/// It rides the existing [`EditRecipe::mask_wb_era`] key rather than a new
+/// one, and that is the whole reason for the choice: `EditRecipe` denies
+/// unknown fields, so a new key would make every recipe this build saves
+/// unreadable to v1.18.4 … v1.19.1, while a larger number in a key they know
+/// is read by them as "today's white-balance scale" (`>= MASK_WB_ERA`
+/// everywhere they look), which it is. What they cannot know is the radial
+/// convention: they draw a turned radial of such a file sheared, as they
+/// drew every turned radial. The key's other mover keeps the two facts apart:
+/// [`EditRecipe::convert_legacy_mask_wb`] lifts a recipe to [`MASK_WB_ERA`]
+/// and never past it, so a scale carried over without the photo at hand
+/// does not claim its radials were.
+pub const MASK_RADIAL_ERA: u32 = 2;
 
 /// Serde default for [`EditRecipe::mask_wb_era`] — the legacy scale, NOT the
 /// container's `Default::default()` value, by the argument
@@ -1243,7 +1266,7 @@ impl Default for EditRecipe {
             version: CALIB_ERA,
             coord_era: COORD_ERA,
             schema_era: SCHEMA_ERA,
-            mask_wb_era: MASK_WB_ERA,
+            mask_wb_era: MASK_RADIAL_ERA,
             exposure_ev: 0.0,
             contrast: 0.0,
             highlights: 0.0,
@@ -3746,6 +3769,44 @@ impl EditRecipe {
         moved
     }
 
+    /// Does any mask (base or component) hold a radial with a non-zero angle —
+    /// the one shape whose meaning [`MASK_RADIAL_ERA`] changed?
+    pub fn has_turned_radial(&self) -> bool {
+        self.masks.iter().any(|m| {
+            std::iter::once(&m.mask)
+                .chain(m.components.iter().map(|c| &c.geometry))
+                .any(|g| matches!(g, MaskGeometry::Radial { angle, .. } if *angle != 0.0))
+        })
+    }
+
+    /// Bring a recipe an older build saved onto this build's MASK conventions
+    /// — the mask white-balance scale ([`convert_legacy_mask_wb`](Self::convert_legacy_mask_wb))
+    /// and the radial angle ([`MASK_RADIAL_ERA`]) — on a frame of shape
+    /// `aspect = W/H`, the frame the recipe's coordinates are measured against.
+    /// `true` when a number moved. Every radial with a non-zero angle, base
+    /// and components alike, is restated EXACTLY by
+    /// `render::legacy_radial_to_pixel`: it covers the pixels it covered,
+    /// feather included. An unrotated radial is not touched.
+    ///
+    /// Gated on the stamp and moving it, so it happens once, in memory, like
+    /// the scale's carry-over. Callers go through
+    /// `pipeline::convert_legacy_masks`, which reads the photo's frame; this
+    /// half is the photo-free arithmetic.
+    pub fn convert_legacy_radials(&mut self, aspect: f32) -> bool {
+        let mut moved = self.convert_legacy_mask_wb();
+        if self.mask_wb_era >= MASK_RADIAL_ERA {
+            return moved;
+        }
+        for m in &mut self.masks {
+            moved |= crate::render::legacy_radial_to_pixel(&mut m.mask, aspect);
+            for c in &mut m.components {
+                moved |= crate::render::legacy_radial_to_pixel(&mut c.geometry, aspect);
+            }
+        }
+        self.mask_wb_era = MASK_RADIAL_ERA;
+        moved
+    }
+
     /// [`convert_legacy_mask_wb`](Self::convert_legacy_mask_wb) for a recipe
     /// the XMP reader built from a develop AN OLDER BUILD KEPT IN THE STORE
     /// as an .xmp (`store::xmp_target`, `store::legacy_xmp` — the save of a
@@ -3760,9 +3821,15 @@ impl EditRecipe {
     /// and wrong for this one file, which no build of this scale ever wrote:
     /// its mask Temp and Tint are the numbers that older build saved and
     /// rendered, so they are carried over like a `recipe.json`'s.
+    ///
+    /// Its radials are not carried over: the reader decoded them from the
+    /// document's `crs:` corners, which are Lightroom's pixel tilt, i.e. this
+    /// build's convention already — so the recipe leaves stamped current.
     pub(crate) fn convert_mask_wb_saved_as_xmp(&mut self) -> bool {
         self.mask_wb_era = mask_wb_era_legacy();
-        self.convert_legacy_mask_wb()
+        let moved = self.convert_legacy_mask_wb();
+        self.mask_wb_era = MASK_RADIAL_ERA;
+        moved
     }
 
     /// Clamp every slider into its documented legal range. The AI is
@@ -5050,7 +5117,7 @@ pub(crate) const V1_18_3_MASK_WB: &str = r#"{"version":3,"coord_era":2,"schema_e
 #[cfg(test)]
 pub(crate) fn is_v1_18_3_mask_wb_carried_over(r: &EditRecipe) -> bool {
     let near = |got: f32, want: f32| (got - want).abs() < 1e-4;
-    r.mask_wb_era == MASK_WB_ERA
+    r.mask_wb_era >= MASK_WB_ERA
         && r.contrast == 7.0
         && r.masks.len() == 1
         && r.masks[0].exposure_ev == -0.4
@@ -6129,12 +6196,12 @@ mod tests {
             (48.0, -20.0),
             "reading a file converts nothing: the numbers stand until the recipe's own function moves them"
         );
-        assert_eq!(EditRecipe::default().mask_wb_era, MASK_WB_ERA, "a fresh recipe is on this build's scale");
+        assert_eq!(EditRecipe::default().mask_wb_era, MASK_RADIAL_ERA, "a fresh recipe is on this build's scale");
         assert_ne!(mask_wb_era_legacy(), EditRecipe::default().mask_wb_era);
         // The current stamp is written, and read back as written.
         let json = serde_json::to_string(&EditRecipe::default()).unwrap();
-        assert!(json.contains(&format!("\"mask_wb_era\":{MASK_WB_ERA}")), "{json}");
-        assert_eq!(serde_json::from_str::<EditRecipe>(&json).unwrap().mask_wb_era, MASK_WB_ERA);
+        assert!(json.contains(&format!("\"mask_wb_era\":{MASK_RADIAL_ERA}")), "{json}");
+        assert_eq!(serde_json::from_str::<EditRecipe>(&json).unwrap().mask_wb_era, MASK_RADIAL_ERA);
         // The legacy one is not: an unconverted file goes back out without the key.
         let back = serde_json::to_string(&read).unwrap();
         assert!(!back.contains("mask_wb_era"), "{back}");
@@ -6202,7 +6269,7 @@ mod tests {
             "{:?}",
             from_store_xmp.masks[0]
         );
-        assert_eq!(from_store_xmp.mask_wb_era, MASK_WB_ERA);
+        assert_eq!(from_store_xmp.mask_wb_era, MASK_RADIAL_ERA, "its radials were decoded from crs: corners, already pixel tilts");
         assert!(!from_store_xmp.convert_legacy_mask_wb(), "stamped: the JSON door leaves it alone afterwards");
     }
 

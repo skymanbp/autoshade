@@ -281,7 +281,7 @@ pub fn read_variants_checked(src: &Path) -> VariantsRead {
         // mirror would light that for every photo with a second card), and
         // the read-modify-write in [`variants_member`]. In memory — the file
         // keeps the older build's numbers until a save writes the strip.
-        e.recipe.convert_legacy_mask_wb();
+        crate::pipeline::convert_legacy_masks(src, &mut e.recipe);
     }
     VariantsRead::Strip(rec)
 }

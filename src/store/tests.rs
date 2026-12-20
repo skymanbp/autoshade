@@ -4108,7 +4108,7 @@ fn a_strip_card_from_an_older_build_is_carried_over_once() {
         serde_json::from_str(&std::fs::read_to_string(variants_path(&raw)).unwrap()).unwrap();
     assert_eq!(
         on_disk["others"][0]["recipe"]["mask_wb_era"],
-        crate::recipe::MASK_WB_ERA,
+        crate::recipe::MASK_RADIAL_ERA,
         "the saved strip states its scale: {on_disk}"
     );
     let VariantsRead::Strip(again) = read_variants_checked(&raw) else {
@@ -4135,7 +4135,7 @@ fn an_older_builds_save_saved_untouched_makes_no_version() {
     let (dir, raw, dev) = commit_fixture("mask-wb-gate");
     std::fs::write(recipe_target(&raw), crate::recipe::V1_18_3_MASK_WB).unwrap();
     let mut opened: EditRecipe = serde_json::from_str(crate::recipe::V1_18_3_MASK_WB).unwrap();
-    assert!(opened.convert_legacy_mask_wb(), "premise: the reader moved the numbers");
+    assert!(crate::pipeline::convert_legacy_masks(&raw, &mut opened), "premise: the reader moved the numbers");
     assert_eq!(backup_saved_develop(&raw, Some(&opened)).unwrap(), None, "the same develop needs no version");
     assert!(list_versions(&raw).is_empty());
     assert_eq!(
@@ -4151,7 +4151,7 @@ fn an_older_builds_save_saved_untouched_makes_no_version() {
     let mut version: EditRecipe = serde_json::from_str(&snapshot).unwrap();
     assert_eq!((version.masks[0].temperature, version.masks[0].tint), (48.0, -20.0), "…and its numbers");
     // …which is what lets the version's own reader carry it over, once.
-    assert!(version.convert_legacy_mask_wb());
+    assert!(crate::pipeline::convert_legacy_masks(&raw, &mut version));
     assert_eq!(version, opened, "loaded, the version is the develop that was open");
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dev);

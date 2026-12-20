@@ -2756,15 +2756,56 @@ fn turn_raster_file(
     Ok(target.to_string_lossy().into_owned())
 }
 
+/// THE door every reader of a recipe an older build may have saved goes
+/// through for its masks (2026-12-19): the mask white-balance scale and the
+/// radial angle's convention, both carried over once
+/// ([`EditRecipe::convert_legacy_radials`], `recipe::MASK_RADIAL_ERA`).
+/// `true` when a number moved — the picture never does.
+///
+/// The radials need the SHAPE of the frame the recipe's coordinates are
+/// measured against, which only the photo knows: its display frame (the EXIF
+/// turn and the photographer's quarter turns folded in), or for a RAW whose
+/// recipe still predates the turn (`coord_era` 0) the un-turned sensor frame
+/// those coordinates were drawn on — the turn that follows is exact in
+/// either convention (`render::orient_recipe_coords`). Only a recipe that
+/// holds a turned radial asks; any other is stamped without reading the
+/// photo, because an unrotated radial is the same ellipse in both. A photo
+/// whose frame cannot be read leaves the radials and the stamp as they were,
+/// so the next reader tries again — the coordinate migration's rule.
+pub fn convert_legacy_masks(raw: &Path, r: &mut EditRecipe) -> bool {
+    let moved = r.convert_legacy_mask_wb();
+    if r.mask_wb_era >= crate::recipe::MASK_RADIAL_ERA {
+        return moved;
+    }
+    if !r.has_turned_radial() {
+        r.mask_wb_era = crate::recipe::MASK_RADIAL_ERA;
+        return moved;
+    }
+    let Some(((w, h), exif)) = source_frame_memo(raw) else {
+        return moved;
+    };
+    let turn = if r.coord_era == 0 && crate::decode::is_raw(raw) {
+        rawler::Orientation::Normal
+    } else {
+        crate::render::compose_orientation(exif, r.quarter_turns)
+    };
+    let (w, h) = if crate::decode::orientation_transposes(turn) { (h, w) } else { (w, h) };
+    if w == 0 || h == 0 {
+        return moved;
+    }
+    r.convert_legacy_radials((w as f64 / h as f64) as f32) | moved
+}
+
 /// [`repair_pre_era_base_curve`] + [`migrate_recipe_coord_frame`], in that
 /// order — the load-time migration funnel. Order is not arbitrary: the repair
 /// reads the photo's PIXELS (decode + neutral develop) while the reframe reads
 /// only its metadata, and the repair's early-out is the cheaper of the two.
 ///
-/// The mask white-balance scale goes first (2026-11-19): it reads nothing but
-/// the recipe, so it cannot fail and never waits on the photo.
+/// The mask conventions go first ([`convert_legacy_masks`]): the white-balance
+/// scale reads nothing but the recipe, and the radials read only the frame's
+/// shape, in whichever frame the coordinates still are.
 pub fn migrate_loaded_recipe(raw: &Path, r: &mut EditRecipe) -> LoadMigration {
-    let rescaled = r.convert_legacy_mask_wb();
+    let rescaled = convert_legacy_masks(raw, r);
     let relook = repair_pre_era_base_curve(raw, r);
     let (reframe, reframe_error) = match migrate_recipe_coord_frame(raw, r) {
         Ok(c) => (c, None),
@@ -2798,7 +2839,7 @@ pub(crate) fn saved_recipe_snapshot(raw: &Path, d: &crate::diag::Diag) -> Option
             // this snapshot, but it is the WHOLE recipe that is handed over,
             // so its masks' Temp and Tint leave here on this build's scale
             // like every other read of the file.
-            r.convert_legacy_mask_wb();
+            convert_legacy_masks(raw, &mut r);
             if let Some(note) = repair_pre_era_base_curve_in(raw, &mut r, d) {
                 d.warn(note);
             }
@@ -4324,7 +4365,7 @@ pub fn saved_develop_for_xmp_export(raw: &Path) -> Result<EditRecipe> {
         // recipe.json is carried over before it is exported, so the document
         // states the numbers this build's sliders show for that develop —
         // smaller than the ones the older build would have written for it.
-        r.convert_legacy_mask_wb();
+        convert_legacy_masks(raw, &mut r);
         r
     } else if let Some(err) = &snap.recipe_err {
         anyhow::bail!("the saved develop cannot be read ({err})");
@@ -7631,7 +7672,9 @@ mod tests {
         let lightrooms = crate::xmp::bare_document(&slider, None);
         assert!(!lightrooms.contains("asr:Recipe="), "premise: no AutoShade payload");
         let (temperature, tint, era) = wb(&import_xmp(&raw, &lightrooms, crate::diag::silent()).recipe);
-        assert!((temperature - 48.0).abs() < 1e-3 && (tint + 20.0).abs() < 1e-3 && era == MASK_WB_ERA, "{temperature} {tint}");
+        // A fresh import is born current: the scale AND the radial convention.
+        assert!((temperature - 48.0).abs() < 1e-3 && (tint + 20.0).abs() < 1e-3 && era == crate::recipe::MASK_RADIAL_ERA, "{temperature} {tint}");
+        assert!(MASK_WB_ERA < era);
         // …while one an older AutoShade exported carries that build's develop
         // (a payload that names no scale), and imports as that develop's own
         // recipe.json reads: carried over, once (2026-11-20; `xmp::payload`'s
@@ -7643,11 +7686,63 @@ mod tests {
         let imported = import_xmp(&raw, &older_export, crate::diag::silent()).recipe;
         let mut saved = older.clone();
         assert!(saved.convert_legacy_mask_wb(), "premise: the saved develop's numbers move");
+        // It holds no turned radial, so the import stamps it fully current.
+        saved.mask_wb_era = crate::recipe::MASK_RADIAL_ERA;
         assert_eq!(wb(&imported), wb(&saved), "the sidecar reads as the develop it was exported from");
         assert!((imported.masks[0].temperature - 25.6).abs() < 1e-3 && (imported.masks[0].tint + 10.0).abs() < 1e-3);
 
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&dev);
+    }
+
+    /// The radial half of the load door (2026-12-19): a turned radial an older
+    /// build saved is restated in the photo's DISPLAY frame — the header's
+    /// shape, turned by the photographer's quarter turns — exactly as
+    /// `render::legacy_radial_to_pixel` restates it on that frame; it happens
+    /// once; a recipe with no turned radial is stamped without the photo; and
+    /// a photo whose frame cannot be read leaves recipe and stamp alone.
+    #[test]
+    fn the_load_door_restates_an_older_builds_turned_radials_in_the_photos_frame() {
+        use crate::recipe::{MaskGeometry, MASK_RADIAL_ERA, MASK_WB_ERA};
+        let dir = std::env::temp_dir().join(format!("autoshade-pipeline-test-radial-era-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let photo = dir.join("wide.png");
+        image::RgbImage::from_pixel(300, 200, image::Rgb([90, 90, 90])).save(&photo).unwrap();
+        let turned = MaskGeometry::Radial {
+            top: 0.2, left: 0.1, bottom: 0.5, right: 0.6, feather: 0.4, roundness: 0.0, flipped: false, angle: 30.0,
+            midpoint: 50.0, mask_version: 2,
+        };
+        let older = |g: MaskGeometry, quarter_turns: u8| EditRecipe {
+            mask_wb_era: MASK_WB_ERA,
+            quarter_turns,
+            masks: vec![crate::recipe::LocalAdjustment { mask: g, ..Default::default() }],
+            ..Default::default()
+        };
+        for (quarter_turns, aspect) in [(0u8, 1.5f32), (1, 200.0 / 300.0)] {
+            let mut r = older(turned.clone(), quarter_turns);
+            assert!(convert_legacy_masks(&photo, &mut r), "a turned radial moves");
+            let mut want = turned.clone();
+            crate::render::legacy_radial_to_pixel(&mut want, aspect);
+            assert_eq!(r.masks[0].mask, want, "{quarter_turns} quarter turn(s): converted on the {aspect} frame");
+            assert_eq!(r.mask_wb_era, MASK_RADIAL_ERA);
+            let once = r.clone();
+            assert!(!convert_legacy_masks(&photo, &mut r));
+            assert_eq!(r, once, "once");
+        }
+        // Nothing turned: stamped without a photo to read.
+        let flat = MaskGeometry::Radial {
+            top: 0.2, left: 0.1, bottom: 0.5, right: 0.6, feather: 0.4, roundness: 0.0, flipped: false, angle: 0.0,
+            midpoint: 50.0, mask_version: 2,
+        };
+        let mut r = older(flat.clone(), 0);
+        assert!(!convert_legacy_masks(&dir.join("no-such-photo.arw"), &mut r));
+        assert_eq!((r.mask_wb_era, &r.masks[0].mask), (MASK_RADIAL_ERA, &flat));
+        // A frame that cannot be read: nothing moves, nothing is stamped.
+        let mut r = older(turned.clone(), 0);
+        assert!(!convert_legacy_masks(&dir.join("no-such-photo.arw"), &mut r));
+        assert_eq!((r.mask_wb_era, &r.masks[0].mask), (MASK_WB_ERA, &turned));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -783,7 +783,8 @@ impl OpenAiProvider {
         // rows, rendered by this build's law. Its numbers are stamped, never
         // converted: left at the legacy default, the next open of the saved
         // recipe would take a mask Temp the model asked for and weaken it.
-        recipe.mask_wb_era = crate::recipe::MASK_WB_ERA;
+        // The same for its radials' angles (2026-12-19, `MASK_RADIAL_ERA`).
+        recipe.mask_wb_era = crate::recipe::MASK_RADIAL_ERA;
         super::project_remote_recipe_text(&mut recipe, &secrets, base);
         // The provider's own disclosures, appended to the English rationale AND
         // carried as typed notes (A10): `push_note` does both, so the persisted
@@ -1881,11 +1882,11 @@ mod tests {
             .expect("the reply parses");
         join_stub(handle);
         let wb = |r: &EditRecipe| (r.masks[0].temperature, r.masks[0].tint, r.mask_wb_era);
-        assert_eq!(wb(&recipe), (48.0, -20.0, crate::recipe::MASK_WB_ERA));
+        assert_eq!(wb(&recipe), (48.0, -20.0, crate::recipe::MASK_RADIAL_ERA));
         // Saved and read back like any recipe file, it is still the model's answer.
         let mut reread: EditRecipe = serde_json::from_str(&serde_json::to_string(&recipe).unwrap()).unwrap();
         assert!(!reread.convert_legacy_mask_wb() && !recipe.convert_legacy_mask_wb());
-        assert_eq!(wb(&reread), (48.0, -20.0, crate::recipe::MASK_WB_ERA));
+        assert_eq!(wb(&reread), (48.0, -20.0, crate::recipe::MASK_RADIAL_ERA));
     }
 
     /// An explicit `chat` family skips the probe entirely, and the response

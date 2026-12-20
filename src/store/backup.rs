@@ -106,7 +106,7 @@ fn backup_store_half_unlocked(
         // reader would hand it over, or opening such a photo and saving it
         // untouched would snapshot itself. Only this COPY is converted — the
         // snapshot below is written from the file as it stands.
-        existing.convert_legacy_mask_wb();
+        crate::pipeline::convert_legacy_masks(src, &mut existing);
         if existing == *inc {
             return Ok(None); // rewriting the same content needs no snapshot
         }
