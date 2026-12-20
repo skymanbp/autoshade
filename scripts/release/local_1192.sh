@@ -5,39 +5,39 @@
 # 2026-11-30: AutoShade runs in parallel, heads-up messages only); pinned to logical processors 8-15, -j 2, nice
 # 10, four test threads, no paid key in the environment, no graphics card. The two Lightroom folders are gone and
 # are not named (their nine tests left in 9aa8686).
-# usage: WANT=<short sha> local_1191.sh <step>...
-#   lib       the library modules this release changed since v1.19.0, by name
+# usage: WANT=<short sha> local_1192.sh <step>...
+#   lib       the library modules this release changed since v1.19.1, by name
 #   gui       every test of the desktop window
 #   cli       the command line's own tests
 #   contract  the three contract test programs under tests/ (the two repro ones and pair_cli_json, new in 4a9b0d1)
 #   clippy    both feature sets, test code included
-#   names     the names the three Windows test programs list (and their ignored ones) -> names/*-1191.txt
+#   names     the names the three Windows test programs list (and their ignored ones) -> names/*-1192.txt
 #   docs      check_docs, check_doc_drift, audit_i18n, the font check, the Python suites under scripts/ and python/
-#   (no calib step: render:: and the reverse fit are v1.19.0's, so the calibration-photo tests are not run)
-# Output: release-1191/local/<step>.log and one line per step in release-1191/local/summary.log.
-R=/d/Projects/.worktrees/autoshade/rel1191
-O=$R/release-1191/local
-PIN=$R/release-1191/tools/pinned.sh
+#   calib     render:: and the fit's photo-gated tests with the calibration photos (render/mask_weight.rs changed)
+# Output: release-1192/local/<step>.log and one line per step in release-1192/local/summary.log.
+R=/d/Projects/.worktrees/autoshade/rel1192
+O=$R/release-1192/local
+PIN=$R/release-1192/tools/pinned.sh
 SUM="$O/summary.log"
 unset CARGO_TARGET_DIR
 export CUDA_VISIBLE_DEVICES=-1 RAYON_NUM_THREADS=8
-export AUTOSHADE_DATA_DIR='D:\Projects\.worktrees\autoshade\rel1191\release-1191\local\data'
+export AUTOSHADE_DATA_DIR='D:\Projects\.worktrees\autoshade\rel1192\release-1192\local\data'
 unset AUTOSHADE_FIT_CALIBRATION_DIR AUTOSHADE_WEIGHTS_DIR AUTOSHADE_LR_PACK AUTOSHADE_LR_PAYLOAD_FIXTURES
 RUN="env -u OPENAI_API_KEY -u AUTOSHADE_ANALYSIS_API_KEY -u ANTHROPIC_API_KEY -u VENICE_API_KEY nice -n 10 bash $PIN"
-mkdir -p "$O" "$O/data" "$R/release-1191/names"
+mkdir -p "$O" "$O/data" "$R/release-1192/names"
 cd D:/Projects/autoshade || exit 2
 say() { echo "$(date +%H:%M:%S) $*" >> "$SUM"; }
 free() { powershell -NoProfile -Command "[math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1MB,1)" | tr -d '\r'; }
 res() { echo "$(grep -aE '^test result' "$1" | tr -d '\r' | tr '\n' ' ') $(tail -n 1 "$1") compiles:$(grep -ac 'Compiling autoshade' "$1") errors:$(grep -acE '^error' "$1") red:[$(grep -aE '^test .* FAILED' "$1" | sed -E 's/^test ([A-Za-z_:0-9]+) .*/\1/' | tr '\n' ' ')]"; }
 HEAD_NOW=$(git rev-parse --short HEAD)
 CHANGED=$(git status --porcelain)
-if [ "$HEAD_NOW" != "${WANT:-}" ] || [ -n "$CHANGED" ]; then echo "local_1191.sh STOPPED: tree is $HEAD_NOW with $(echo -n "$CHANGED" | grep -c .) changed files, wanted ${WANT:-<unset>} clean"; exit 4; fi
-# The library modules this release changed since v1.19.0 (git diff --name-only v1.19.0..HEAD -- src, outside
+if [ "$HEAD_NOW" != "${WANT:-}" ] || [ -n "$CHANGED" ]; then echo "local_1192.sh STOPPED: tree is $HEAD_NOW with $(echo -n "$CHANGED" | grep -c .) changed files, wanted ${WANT:-<unset>} clean"; exit 4; fi
+# The library modules this release changed since v1.19.1 (git diff --name-only v1.19.1..HEAD -- src, outside
 # src/bin): checked against the tree at run time, so a module added later is not silently left out.
-LIB_MODS="advisor:: generative:: image_endpoint:: pipeline:: workshop::"
+LIB_MODS="advisor:: pipeline:: recipe:: render:: serve:: store:: xmp::"
 WIN_ONLY=""
-for m in $(git diff --name-only v1.19.0..HEAD -- src | grep -v '^src/bin/' | grep -v '^src/\(main\|cli_[a-z]*\|lib\|tests\)\.rs$' | sed -E 's#^src/##; s#\.rs$##; s#/.*##; s#^generative_reference$#generative#' | sort -u); do
-  case " $LIB_MODS " in *" $m::"*|*" $m::"[a-z]*) ;; *) echo "local_1191.sh STOPPED: module $m changed since v1.19.0 and is not in LIB_MODS"; exit 5;; esac
+for m in $(git diff --name-only v1.19.1..HEAD -- src | grep -v '^src/bin/' | grep -v '^src/\(main\|cli_[a-z]*\|lib\|tests\)\.rs$' | sed -E 's#^src/##; s#\.rs$##; s#/.*##; s#^fixtures$#recipe#' | sort -u); do
+  case " $LIB_MODS " in *" $m::"*|*" $m::"[a-z]*) ;; *) echo "local_1192.sh STOPPED: module $m changed since v1.19.1 and is not in LIB_MODS"; exit 5;; esac
 done
 for STEP in "$@"; do
   say "BEGIN $STEP head $HEAD_NOW free GB $(free)"
@@ -60,13 +60,13 @@ for STEP in "$@"; do
       say "clippy warnings/errors: default=$(grep -acE '^(warning|error)' "$O/clippyA.log") $(tail -n 1 "$O/clippyA.log") gui=$(grep -acE '^(warning|error)' "$O/clippyB.log") $(tail -n 1 "$O/clippyB.log")" ;;
     names)
       # The test programs are the ones the lib, cli and gui steps just ran: each log names its program.
-      N=$R/release-1191/names
+      N=$R/release-1192/names
       for k in lib cli gui; do
         exe=$(grep -aoE 'Running unittests [^ ]+ \(([^)]+)\)' "$O/$k.log" | sed -E 's/.*\(([^)]+)\)/\1/' | tr '\\' '/' | tail -n 1)
         if [ -z "$exe" ] || [ ! -f "$exe" ]; then say "names $k: NOT BUILT (no test program named in $k.log)"; continue; fi
-        "$exe" --list 2>/dev/null | tr -d '\r' | grep -aE ': test$' | sed -E 's/: test$//' | sort > "$N/$k-names-1191.txt"
-        "$exe" --list --ignored 2>/dev/null | tr -d '\r' | grep -aE ': test$' | sed -E 's/: test$//' | sort > "$N/$k-ignored-1191.txt"
-        say "names $k: $(wc -l < "$N/$k-names-1191.txt") listed, $(wc -l < "$N/$k-ignored-1191.txt") ignored ($(basename "$exe"))"
+        "$exe" --list 2>/dev/null | tr -d '\r' | grep -aE ': test$' | sed -E 's/: test$//' | sort > "$N/$k-names-1192.txt"
+        "$exe" --list --ignored 2>/dev/null | tr -d '\r' | grep -aE ': test$' | sed -E 's/: test$//' | sort > "$N/$k-ignored-1192.txt"
+        say "names $k: $(wc -l < "$N/$k-names-1192.txt") listed, $(wc -l < "$N/$k-ignored-1192.txt") ignored ($(basename "$exe"))"
       done ;;
     docs)
       export AUTOSHADE_CENSUS_ROOT='D:\Photography\Raw'
@@ -78,6 +78,18 @@ for STEP in "$@"; do
       for f in py-check_docs docdrift i18n fonts py; do
         say "docs $f: $(grep -ah ' rc=\|^Ran \|^OK\|^FAILED\|claims:\|finding\|check OK\|keys' "$O/$f.log" | tr -d '\r' | tr '\n' ' ' | cut -c1-300)"
       done ;;
+    calib)
+      ( export AUTOSHADE_FIT_CALIBRATION_DIR='D:\Projects\autoshade\fixtures\fit-calibration' \
+               AUTOSHADE_WEIGHTS_DIR='D:\Models\autoshade' \
+               AUTOSHADE_DATA_DIR='D:\Projects\.worktrees\autoshade\rel1192\release-1192\local\calib-data'
+        echo "start $(date +%T) head $HEAD_NOW, changed files $(echo -n "$CHANGED" | grep -c .)" > "$O/calib.log"
+        $RUN cargo test --offline -j 2 --lib -- render:: fit_zoned::self_consistency \
+          confidence_separates_calibration_recipes_by_evidence_spend \
+          calibration_strong_r2c0_survives_derivation_and_changed_sky_does_not \
+          local_quality_gate_passes_every_accepted_fixture_zone \
+          --nocapture --test-threads 4 >> "$O/calib.log" 2>&1
+        echo "EXIT=$? $(date +%T)" >> "$O/calib.log"; echo "CALIB_DONE" >> "$O/calib.log" )
+      say "calib: $(res "$O/calib.log")" ;;
     *) say "unknown step $STEP"; echo "EXIT=9" >> "$SUM" ;;
   esac
   say "END $STEP"
