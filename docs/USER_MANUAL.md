@@ -852,6 +852,8 @@ Shapes can be combined with Add, Subtract, or Intersect and can carry luminance
 or color range restrictions. Linear, radial, brush and AI components export
 that composition to Lightroom. Bitmap components remain a named export loss;
 the component Invert control complements its shape before composition.
+A mask made of several shapes lists them as numbered parts: click one to
+redraw, feather, rotate or flip it, or delete any part with its 🗑.
 
 - **Linear gradient:** choose **＋ Linear**, then drag from the fully
   affected side toward the unaffected side; the shipped falloff eases softly at
