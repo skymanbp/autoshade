@@ -192,13 +192,13 @@ mirrored byte-exact on [Hugging Face](https://huggingface.co/Azng0/autoshade-mir
 
 | File | Size | SHA-256 |
 |---|---:|---|
-| `autoshade.exe` (CLI) | 31,068,160 bytes | `6c834f809ec05bb0c6f5487f84f3b51629fc316085da4a4e0d9f9b4ebdfed0d5` |
-| `autoshade-gui.exe` (desktop app) | 39,692,288 bytes | `df10c83ae318184bdf92cec1059abdc96d3e64a22b93915ec9aa95b45f7a0f57` |
-| `AutoShade-Setup-1.19.2.exe` (installer) | 19,102,192 bytes | `e44de172678b52e25262a8fa509edc99494d5a1b2470eefad24f4b6fbbc2f31f` |
-| `autoshade-1.19.2-windows-x64.zip` (portable archive) | 26,459,912 bytes | `f81d713fd90a465fc354299e557a1841877099f8f33cbba3279962d06c265e90` |
-| `AutoShade-1.19.2-macos-universal.zip` (macOS app bundle) | 52,530,460 bytes | `d8301079e20a6019e0fe4fe2c4d72e3fda09d33417d6b5ed89328b6a3592e069` |
-| `AutoShade-1.19.2-linux-x64.zip` (Linux command line only) | 12,532,803 bytes | `2aa7e18218b0704c5a73fa7dabe2e8cfc0a8955c936226f35a5e313bc399b1e7` |
-| `AutoShade-1.19.2-macos-cli.zip` (macOS command line only) | 22,953,246 bytes | `0ccb78c29dfd34bdd9bd48e5599ddb4ad42d4b1a96d658058cc0094d6d70a601` |
+| `autoshade.exe` (CLI) | 31,060,480 bytes | `d9e65b517b9a890451214bd8d43a79d850cc28966b1de693483f443fd430d0b8` |
+| `autoshade-gui.exe` (desktop app) | 39,789,056 bytes | `17ea39099d7140b24a99a8005f721df2efcb751799566bdaec7993455e4506cd` |
+| `AutoShade-Setup-1.19.2.exe` (installer) | 19,151,920 bytes | `90f80bd89d03db23c367213fecb8e377829edd0885678f8accacd43b70ca479e` |
+| `autoshade-1.19.2-windows-x64.zip` (portable archive) | 26,504,771 bytes | `552105e9865518eca15b3ea6a6b9a16c3f157e043a0872d322287a729a182d5e` |
+| `AutoShade-1.19.2-macos-universal.zip` (macOS app bundle) | 52,652,622 bytes | `20b8f85967b7ea01dc06493101980cfc789781f0374b0fc09689b1d02d2cf6ea` |
+| `AutoShade-1.19.2-linux-x64.zip` (Linux command line only) | 12,528,101 bytes | `24bb64d6734d25916cc2705ba26b06f9d3e42ac0ff836b0b54e9edb53f334dbd` |
+| `AutoShade-1.19.2-macos-cli.zip` (macOS command line only) | 22,986,257 bytes | `fec1cb21679cbc47dece91be4171772b7cf54b0798887c13e3ecc6cb037c3e9a` |
 | `autoshade-raw-denoise-v2.pth` (RAW denoiser weights, fetched on demand from the v1.6.0 release) | 130,590,559 bytes | `ffafa40a53f52092149db2fcf03636117ad6855e1068142d4f6b03b634e9f9c4` |
 
 </details>
