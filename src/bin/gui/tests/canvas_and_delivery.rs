@@ -366,6 +366,72 @@
         );
     }
 
+    /// User 2026-12-19: with 「Show mask overlay」 on, the red wash hid what a
+    /// slider was doing. An edit of the EFFECT — a slider inside the selected
+    /// mask, or a global one — hides the wash while it happens, while the
+    /// pointer is still held, and for a second after, then the wash comes
+    /// back by itself; an edit of WHERE the mask applies (here its gradient
+    /// moved, then inverted), or hovering another mask's row, brings it back
+    /// at once. The coverage key is the app's own (`overlay_coverage_key`), so
+    /// this also pins which edits count as which.
+    ///
+    /// MUTATION THIS CATCHES: put a mask's own sliders into `OverlayKey`
+    /// (the effect edit reads as a coverage edit and the wash stays), drop
+    /// the held-pointer arm (the wash returns mid-drag), drop the timer (it
+    /// never returns), or keep resting after a coverage edit or a hover.
+    #[test]
+    fn the_mask_overlay_steps_aside_while_the_effect_is_edited() {
+        use std::time::{Duration, Instant};
+        let mut app = AutoShadeApp {
+            base_preview: Some(Arc::new(image::DynamicImage::new_rgb8(8, 8))),
+            sel_mask: Some(0),
+            ..Default::default()
+        };
+        app.recipe.masks = vec![
+            autoshade::recipe::LocalAdjustment::default(),
+            autoshade::recipe::LocalAdjustment::default(),
+        ];
+        let mut rest = OverlayRest::default();
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut frame = |app: &AutoShadeApp, held: bool, ms: u64| {
+            let key = app.overlay_coverage_key(app.base_preview.as_ref().unwrap());
+            rest.frame(&app.recipe, key, held, at(ms))
+        };
+        assert_eq!(frame(&app, false, 0), None, "as opened: the wash shows");
+        // A slider inside the mask, dragged: hidden while held, even still.
+        app.recipe.masks[0].exposure_ev = 0.5;
+        assert_eq!(frame(&app, true, 10), Some(OverlayRest::FOR), "an effect edit hides the wash");
+        assert_eq!(frame(&app, true, 2000), Some(OverlayRest::FOR), "still held, still hidden");
+        // Released: a second more, then back by itself.
+        assert!(frame(&app, false, 2500).is_some_and(|d| d <= Duration::from_millis(500)), "back a second after the last held frame");
+        assert_eq!(frame(&app, false, 3001), None, "…and then it shows again with no input");
+        // A global slider is an effect edit too.
+        app.recipe.exposure_ev = 0.3;
+        assert!(frame(&app, false, 4000).is_some(), "a global setting hides the wash");
+        // Moving the gradient changes WHERE: the wash comes back at once,
+        // and stays while the knob is held.
+        app.recipe.masks[0].mask = autoshade::recipe::MaskGeometry::Linear { zero_x: 0.2, zero_y: 0.0, full_x: 0.2, full_y: 0.5 };
+        assert_eq!(frame(&app, true, 4100), None, "a coverage edit shows the wash");
+        assert_eq!(frame(&app, true, 4200), None, "held on the knob, still shown");
+        // An effect edit, then invert (a coverage edit): back at once.
+        app.recipe.masks[0].contrast = 20.0;
+        assert!(frame(&app, false, 5000).is_some());
+        app.recipe.masks[0].inverted = true;
+        assert_eq!(frame(&app, false, 5100), None, "inverting is about where, not what");
+        // An effect edit, then the pointer over another mask's row: its
+        // coverage previews at once.
+        app.recipe.masks[0].exposure_ev = -0.5;
+        assert!(frame(&app, false, 6000).is_some());
+        app.hover_mask = Some(1);
+        assert_eq!(frame(&app, false, 6100), None, "a hovered row previews as before");
+        // No mask to show: nothing to hide.
+        app.hover_mask = None;
+        app.sel_mask = None;
+        app.recipe.exposure_ev = 1.0;
+        assert_eq!(frame(&app, false, 7000), None);
+    }
+
     /// A second Export of one photo to the same folder, after more edits,
     /// keeps the first file and lands as `-2` — in our own output folder
     /// too, where the library guard allows a replace (the user's report: the

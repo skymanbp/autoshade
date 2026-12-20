@@ -211,6 +211,55 @@ impl AutoShadeApp {
         pre
     }
 
+    /// The coverage the overlay would show now over `base`: which mask —
+    /// a hovered row previews its coverage, otherwise the selection — and
+    /// every input of WHERE it applies ([`OverlayKey`]). `None`: no mask to
+    /// show. Shared by the overlay's rebuild and by [`OverlayRest`], which
+    /// tells an edit of the effect from an edit of the coverage by it.
+    pub(crate) fn overlay_coverage_key(&self, base: &Arc<image::DynamicImage>) -> Option<OverlayKey> {
+        let n = self.recipe.masks.len();
+        let i = self.hover_mask.filter(|&i| i < n).or_else(|| self.sel_mask.filter(|&i| i < n))?;
+        let mask = &self.recipe.masks[i];
+        let lp = &self.recipe.lens_profile;
+        Some(OverlayKey {
+            base: Arc::as_ptr(base) as usize,
+            target: i,
+            mask: mask.mask.clone(),
+            components: mask.components.clone(),
+            enabled: mask.enabled,
+            range: mask.range,
+            amount: mask.amount,
+            inverted: mask.inverted,
+            // The PREFIX reference with its geometry stripped — ONE builder,
+            // shared with the range eyedropper (`range_reference_recipe`,
+            // which carries the reasoning). The geometry the coverage WARP
+            // still depends on is keyed separately, below.
+            reference_recipe: mask.range.is_some().then(|| self.range_reference_recipe(i)),
+            straighten_deg: self.recipe.straighten_deg,
+            lens_distortion: self.recipe.lens_distortion,
+            profile_dist_on: lp.distortion_on && !lp.distortion.is_empty(),
+            profile_ca_on: lp.ca_on && !lp.ca_r.is_empty() && !lp.ca_b.is_empty(),
+            manual_ca: (self.recipe.ca_r, self.recipe.ca_b),
+        })
+    }
+
+    /// Whether the overlay steps aside this frame ([`OverlayRest`]): sets
+    /// `overlay_resting`, and asks for the frame on which it comes back, so
+    /// it returns without any input. The texture is kept — only its painting
+    /// is skipped — so it returns at once.
+    pub(crate) fn rest_mask_overlay(&mut self, ctx: &egui::Context) {
+        let key = match (&self.base_preview, self.show_mask_overlay) {
+            (Some(base), true) => self.overlay_coverage_key(base),
+            _ => None,
+        };
+        let held = ctx.input(|i| i.pointer.any_down());
+        let left = self.overlay_rest.frame(&self.recipe, key, held, Instant::now());
+        self.overlay_resting = left.is_some();
+        if let Some(left) = left {
+            ctx.request_repaint_after(left);
+        }
+    }
+
     /// (Re)build the translucent red coverage layer for the active mask. A
     /// coverage key prevents local effect sliders from rebuilding this full-
     /// frame raster: Exposure/Temp/Saturation change WHAT happens inside the
@@ -230,42 +279,17 @@ impl AutoShadeApp {
             self.overlay_key = None;
             return;
         };
-        // A hovered row previews its coverage; otherwise use the selection.
-        let target = self
-            .hover_mask
-            .filter(|&i| i < self.recipe.masks.len())
-            .or_else(|| self.sel_mask.filter(|&i| i < self.recipe.masks.len()));
-        let Some(i) = target else {
+        let Some(key) = self.overlay_coverage_key(&base) else {
             self.mask_overlay_tex = None;
             self.overlay_key = None;
             return;
         };
-        let mask = self.recipe.masks[i].clone();
-        // The PREFIX reference with its geometry stripped — ONE builder,
-        // shared with the range eyedropper (`range_reference_recipe`, which
-        // carries the reasoning). The geometry the coverage WARP still
-        // depends on is keyed separately, in OverlayKey below.
-        let pre = self.range_reference_recipe(i);
-        let lp = &self.recipe.lens_profile;
-        let key = OverlayKey {
-            base: Arc::as_ptr(&base) as usize,
-            target: i,
-            mask: mask.mask.clone(),
-            components: mask.components.clone(),
-            enabled: mask.enabled,
-            range: mask.range,
-            amount: mask.amount,
-            inverted: mask.inverted,
-            reference_recipe: mask.range.is_some().then(|| pre.clone()),
-            straighten_deg: self.recipe.straighten_deg,
-            lens_distortion: self.recipe.lens_distortion,
-            profile_dist_on: lp.distortion_on && !lp.distortion.is_empty(),
-            profile_ca_on: lp.ca_on && !lp.ca_r.is_empty() && !lp.ca_b.is_empty(),
-            manual_ca: (self.recipe.ca_r, self.recipe.ca_b),
-        };
         if self.overlay_key.as_ref() == Some(&key) && self.mask_overlay_tex.is_some() {
             return;
         }
+        let i = key.target;
+        let mask = self.recipe.masks[i].clone();
+        let pre = self.range_reference_recipe(i);
 
         // A geometry-only mask never reads reference pixels. Avoid the old
         // second develop entirely; only Range Masks need the masks-cleared
@@ -708,7 +732,9 @@ impl AutoShadeApp {
             if let Some(t) = &self.clip_tex {
                 ui.painter_at(rect).image(t.id(), rect, uv, egui::Color32::WHITE);
             }
-            if let Some(t) = &self.mask_overlay_tex {
+            // Not while an edit of the mask's effect is under way (and for a
+            // moment after): the wash would hide the change being made.
+            if let Some(t) = self.mask_overlay_tex.as_ref().filter(|_| !self.overlay_resting) {
                 ui.painter_at(rect).image(t.id(), rect, uv, egui::Color32::WHITE);
             }
         }

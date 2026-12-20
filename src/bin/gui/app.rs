@@ -365,6 +365,8 @@ pub(crate) struct AutoShadeApp {
     pub(crate) mask_overlay_tex: Option<egui::TextureHandle>,
     pub(crate) overlay_stale: bool,                   // check/rebuild coverage next frame
     pub(crate) overlay_key: Option<OverlayKey>,       // skips work when coverage is unchanged
+    pub(crate) overlay_rest: OverlayRest,             // tells effect edits from coverage edits
+    pub(crate) overlay_resting: bool,                 // overlay not painted this frame (an effect edit)
     pub(crate) hover_mask: Option<usize>,             // mask row under the cursor — previews its coverage
     pub(crate) batch_progress: Option<(usize, usize)>, // (done, total) while a batch render runs
     // Cached masks-cleared develop the coverage's range weights are judged
@@ -2065,6 +2067,8 @@ impl Default for AutoShadeApp {
             mask_overlay_tex: None,
             overlay_stale: false,
             overlay_key: None,
+            overlay_rest: OverlayRest::default(),
+            overlay_resting: false,
             overlay_ref: None,
             overlay_build_count: 0,
             hover_mask: None,
@@ -2259,6 +2263,7 @@ impl AutoShadeApp {
         if std::mem::take(&mut self.overlay_stale) {
             self.refresh_mask_overlay(ctx);
         }
+        self.rest_mask_overlay(ctx);
 
         self.upd_central(ctx);
 

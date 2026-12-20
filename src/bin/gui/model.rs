@@ -757,6 +757,68 @@ pub(crate) struct OverlayKey {
     pub(crate) manual_ca: (f32, f32),
 }
 
+/// When the mask overlay steps aside (user 2026-12-19: with 「Show mask
+/// overlay」 on, the red wash hid what a slider was doing). An edit that
+/// changes the develop while the overlay's coverage stays the same — a slider
+/// inside the mask, or any global setting — is about the EFFECT, so the wash
+/// is not painted while it happens, while the pointer is still held, and for
+/// [`OverlayRest::FOR`] after; then it comes back by itself. An edit that
+/// moves WHERE the mask applies (its [`OverlayKey`] changes: a knob, a brush
+/// stroke, the range, invert…) or a new hover / selection brings it back at
+/// once — shaping a mask needs the red.
+#[derive(Default)]
+pub(crate) struct OverlayRest {
+    /// The develop and the coverage key as the last frame left them.
+    recipe: Option<EditRecipe>,
+    key: Option<OverlayKey>,
+    /// The last effect edit (or the last frame the pointer was still held
+    /// after one); `None` = the overlay shows.
+    since: Option<std::time::Instant>,
+}
+
+impl OverlayRest {
+    /// How long the overlay stays away after the last effect edit.
+    pub(crate) const FOR: Duration = Duration::from_millis(1000);
+
+    /// One frame: this frame's develop, the coverage key the overlay would be
+    /// built under (`None`: no mask to show), whether the pointer is held,
+    /// and the time. Returns how much longer the overlay stays hidden, or
+    /// `None` when it is painted.
+    pub(crate) fn frame(
+        &mut self,
+        recipe: &EditRecipe,
+        key: Option<OverlayKey>,
+        held: bool,
+        now: std::time::Instant,
+    ) -> Option<Duration> {
+        // No mask to show: nothing to hide, and no copy of the develop kept
+        // (a slider drag would otherwise clone it on every frame).
+        if key.is_none() {
+            *self = Self::default();
+            return None;
+        }
+        if self.recipe.as_ref() != Some(recipe) {
+            let effect = self.recipe.is_some() && key == self.key;
+            self.since = effect.then_some(now);
+            self.recipe = Some(recipe.clone());
+        } else if key != self.key {
+            self.since = None;
+        }
+        self.key = key;
+        let since = self.since?;
+        if held {
+            self.since = Some(now);
+            return Some(Self::FOR);
+        }
+        let left = Self::FOR.saturating_sub(now.saturating_duration_since(since));
+        if left.is_zero() {
+            self.since = None;
+            return None;
+        }
+        Some(left)
+    }
+}
+
 /// Messages from worker threads back to the UI. The large payloads are boxed so
 /// the channel message stays small (clippy::large_enum_variant).
 pub(crate) enum Msg {
