@@ -1224,6 +1224,17 @@ impl AutoShadeApp {
         }
     }
 
+    /// One PART of mask `i` — its component `c`, or its base shape for `None`
+    /// (and for a component index that is gone) — the part the mask panel's
+    /// geometry controls act on.
+    pub(crate) fn part_geometry(&self, i: usize, part: Option<usize>) -> &MaskGeometry {
+        let m = &self.recipe.masks[i];
+        match part {
+            Some(c) if c < m.components.len() => &m.components[c].geometry,
+            _ => &m.mask,
+        }
+    }
+
     /// The on-image knobs of `g` (an ORIGINAL-frame geometry) on this canvas:
     /// [`mask_handle_points`] with the frame's shape and the original → view
     /// map, which is the identity unless straighten or a lens warp moves the
@@ -1945,7 +1956,15 @@ impl AutoShadeApp {
         draw_mask_overlay(ui, xf, &geom_to_view(&geom, dims, deg, &dist), dims.0 / dims.1, false, self.lang);
         if resp.drag_stopped() {
             let status: String = match target {
-                PlaceTarget::Redraw(i) if i < self.recipe.masks.len() => {
+                // The PART the redraw was armed on: the base shape, or one of
+                // the mask's components (2026-12-19 — before, only the base).
+                PlaceTarget::Redraw(i, part)
+                    if self
+                        .recipe
+                        .masks
+                        .get(i)
+                        .is_some_and(|m| part.is_none_or(|c| c < m.components.len())) =>
+                {
                     // Redraw replaces the AREA only — a radial's tuned feather /
                     // roundness / flipped / angle are slider+handle state, and
                     // silently resetting them made ↻ Redraw destructive. The
@@ -1955,6 +1974,11 @@ impl AutoShadeApp {
                     // imported mask's own Midpoint to 50 would be a loss with
                     // no surface to notice it on (R25 P5).
                     let mut geom = geom;
+                    let m = &mut self.recipe.masks[i];
+                    let slot = match part {
+                        Some(c) => &mut m.components[c].geometry,
+                        None => &mut m.mask,
+                    };
                     if let (
                         autoshade::recipe::MaskGeometry::Radial {
                             feather, roundness, flipped, angle, midpoint, mask_version, ..
@@ -1968,7 +1992,7 @@ impl AutoShadeApp {
                             mask_version: kept_v,
                             ..
                         },
-                    ) = (&mut geom, &self.recipe.masks[i].mask)
+                    ) = (&mut geom, &*slot)
                     {
                         *feather = *kept_f;
                         *roundness = *kept_r;
@@ -1977,7 +2001,7 @@ impl AutoShadeApp {
                         *midpoint = *kept_m;
                         *mask_version = *kept_v;
                     }
-                    self.recipe.masks[i].mask = geom;
+                    *slot = geom;
                     // A REDRAW kept the mask's existing (possibly nonzero)
                     // sliders — the "all 0 now" line below is only true for a
                     // brand-new mask.

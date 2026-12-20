@@ -41,3 +41,4 @@
     include!("tests/workshop_modules.rs");
     include!("tests/workshop_builtin.rs");
     include!("tests/workshop_refs.rs");
+    include!("tests/mask_parts.rs");

@@ -2142,8 +2142,9 @@ impl AutoShadeApp {
     }
 
     /// One develop-panel section — body extracted verbatim from
-    /// develop_panel (round-12 decomposition; spacing included).
-    fn dev_masks(&mut self, ui: &mut egui::Ui) -> bool {
+    /// develop_panel (round-12 decomposition; spacing included). Crate-wide
+    /// so a test can drive the mask rows alone, without the column's folds.
+    pub(crate) fn dev_masks(&mut self, ui: &mut egui::Ui) -> bool {
         let lang = self.lang;
         let mut changed = false;
 
@@ -2713,6 +2714,197 @@ impl AutoShadeApp {
                         self.overlay_stale = true;
                     }
                 });
+                // --- Shapes（组件）: compose extra geometry onto this mask —
+                // Lightroom's Add / Subtract / Intersect grammar. Every native
+                // shape projects through the same composition spelling; only
+                // Bitmap components remain a named geometry loss.
+                //
+                // Two rows since 2026-11-17: the mode dropdown takes the rest
+                // of its label's row, and the two shapes are two cells of the
+                // grid under it, armed like the tools above. As one row —
+                // label, a 96 px dropdown, two own-width labels — it was the
+                // widest row of the column: 5 px past its card in English at
+                // the default width, 13 px in Chinese at the old 280 floor,
+                // and the two shapes read as plain text beside a control.
+                //
+                // Since 2026-12-19 the shapes are ONE list of parts — part 1
+                // the base shape, then each component — and the geometry
+                // controls under the list (↻ Redraw, feather, angle, flip)
+                // act on the SELECTED part. Before, they always changed the
+                // base: a component's feather / angle / flip was fixed at
+                // creation, and the base could not be removed at all.
+                {
+                    ui.horizontal(|ui| {
+                        row_label(ui, tr(lang, "Shapes"), &mask_row_names(lang));
+                        let mode_label = |m: autoshade::recipe::MaskCombine| match m {
+                            autoshade::recipe::MaskCombine::Add => tr(lang, "＋ Add"),
+                            autoshade::recipe::MaskCombine::Subtract => tr(lang, "－ Subtract"),
+                            autoshade::recipe::MaskCombine::Intersect => tr(lang, "∩ Intersect"),
+                        };
+                        egui::ComboBox::from_id_salt("comp_mode")
+                            .selected_text(mode_label(self.component_mode))
+                            .width(rest_of_row(ui))
+                            .show_ui(ui, |ui| {
+                                for m in [
+                                    autoshade::recipe::MaskCombine::Add,
+                                    autoshade::recipe::MaskCombine::Subtract,
+                                    autoshade::recipe::MaskCombine::Intersect,
+                                ] {
+                                    ui.selectable_value(&mut self.component_mode, m, mode_label(m));
+                                }
+                            });
+                    });
+                    ui.horizontal(|ui| {
+                        let cell = columns(ui, 2);
+                        let mode = self.component_mode;
+                        let lin_armed = matches!(
+                            self.placing_mask,
+                            Some((MaskKind::Linear, PlaceTarget::Component(j, _))) if j == i
+                        );
+                        if toggle_in(ui, cell, lin_armed, tr(lang, "Linear"))
+                            .on_hover_text(tr(lang, "Drag on the image to add a linear shape to THIS mask"))
+                            .clicked()
+                        {
+                            self.disarm_tools();
+                            if !lin_armed {
+                                self.placing_mask =
+                                    Some((MaskKind::Linear, PlaceTarget::Component(i, mode)));
+                                self.status = tr(lang, "Drag on the image: the new shape composes onto this mask").into();
+                            }
+                        }
+                        let rad_armed = matches!(
+                            self.placing_mask,
+                            Some((MaskKind::Radial, PlaceTarget::Component(j, _))) if j == i
+                        );
+                        if toggle_in(ui, cell, rad_armed, tr(lang, "Radial"))
+                            .on_hover_text(tr(lang, "Drag on the image to add an elliptical shape to THIS mask"))
+                            .clicked()
+                        {
+                            self.disarm_tools();
+                            if !rad_armed {
+                                self.placing_mask =
+                                    Some((MaskKind::Radial, PlaceTarget::Component(i, mode)));
+                                self.status = tr(lang, "Drag on the image: the new shape composes onto this mask").into();
+                            }
+                        }
+                    });
+                    let kind_label = |g: &MaskGeometry| match g {
+                        MaskGeometry::Linear { .. } => tr(lang, "Linear"),
+                        MaskGeometry::Shaped { .. } => tr(lang, "Shaped gradient"),
+                        MaskGeometry::Radial { .. } => tr(lang, "Radial"),
+                        MaskGeometry::Bitmap { .. } => tr(lang, "Bitmap"),
+                        MaskGeometry::Brush { .. } => tr(lang, "Brush"),
+                        MaskGeometry::AiMask { .. } => tr(lang, "AI"),
+                    };
+                    let n_comp = self.recipe.masks[i].components.len();
+                    // `Some(None)` = delete the base, `Some(Some(c))` = component c.
+                    let mut del_part: Option<Option<usize>> = None;
+                    // The list shows once there is more than one part: a
+                    // one-shape mask IS its row above, and its delete is the
+                    // mask's own 🗑.
+                    if n_comp > 0 {
+                        // Part 1: the base shape. No mode (nothing before it
+                        // to combine with) and no Invert of its own here —
+                        // the mask's Invert above flips the whole result.
+                        ui.horizontal(|ui| {
+                            let selected = self.sel_component.is_none_or(|c| c >= n_comp);
+                            let promote = mask_without_base(&self.recipe.masks[i]);
+                            let (bin, name) = row_ending_in(
+                                ui,
+                                |ui| {
+                                    let bin = glyph(ui, promote.is_ok(), "🗑");
+                                    match promote {
+                                        Ok(_) => bin.on_hover_text(tr(lang, "Delete this shape: the next shape becomes the first")),
+                                        Err(why) => bin.on_disabled_hover_text(tr(lang, why)),
+                                    }
+                                },
+                                |ui| {
+                                    ui.selectable_label(selected, format!("1  {}", kind_label(&self.recipe.masks[i].mask)))
+                                        .on_hover_text(tr(lang, "Select this shape: its knobs show on the image and the controls below change it"))
+                                },
+                            );
+                            if name.clicked() {
+                                self.sel_component = None;
+                            }
+                            if bin.clicked() {
+                                del_part = Some(None);
+                            }
+                        });
+                    }
+                    for c in 0..n_comp {
+                        ui.horizontal(|ui| {
+                            let comp = &self.recipe.masks[i].components[c];
+                            // Number and kind only: the mode is the dropdown
+                            // beside it, and a ＋/－/∩ in front of the kind cut
+                            // the name to 「Lin…」 at the default width.
+                            let kind = kind_label(&comp.geometry);
+                            let selected = self.sel_component == Some(c);
+                            let (mut mode, mut inverted) = (comp.mode, comp.inverted);
+                            // The shape's name takes what its controls leave and
+                            // is cut there (2026-11-19; `row_ending_in`). Laid
+                            // name-first at its own width, the English row put
+                            // its 🗑 33 px past the column.
+                            let (bin, name) = row_ending_in(
+                                ui,
+                                |ui| {
+                                    let bin = glyph(ui, true, "🗑")
+                                        .on_hover_text(tr(lang, "Delete this shape"));
+                                    check(ui, &mut inverted, tr(lang, "Invert"));
+                                    egui::ComboBox::from_id_salt(("comp_row_mode", c))
+                                        .selected_text(match mode {
+                                            autoshade::recipe::MaskCombine::Add => tr(lang, "Add"),
+                                            autoshade::recipe::MaskCombine::Subtract => tr(lang, "Subtract"),
+                                            autoshade::recipe::MaskCombine::Intersect => tr(lang, "Intersect"),
+                                        })
+                                        .width(88.0)
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(&mut mode, autoshade::recipe::MaskCombine::Add, tr(lang, "Add"));
+                                            ui.selectable_value(&mut mode, autoshade::recipe::MaskCombine::Subtract, tr(lang, "Subtract"));
+                                            ui.selectable_value(&mut mode, autoshade::recipe::MaskCombine::Intersect, tr(lang, "Intersect"));
+                                        });
+                                    bin
+                                },
+                                |ui| {
+                                    ui.selectable_label(selected, format!("{}  {kind}", c + 2))
+                                        .on_hover_text(tr(lang, "Select this shape: its knobs show on the image and the controls below change it"))
+                                },
+                            );
+                            if name.clicked() {
+                                self.sel_component = Some(c);
+                            }
+                            let comp = &mut self.recipe.masks[i].components[c];
+                            if (mode, inverted) != (comp.mode, comp.inverted) {
+                                (comp.mode, comp.inverted) = (mode, inverted);
+                                self.overlay_stale = true;
+                                changed = true;
+                            }
+                            if bin.clicked() {
+                                del_part = Some(Some(c));
+                            }
+                        });
+                    }
+                    if let Some(part) = del_part
+                        && self.delete_mask_part(i, part)
+                    {
+                        changed = true;
+                    }
+                    // A ↻ Redraw armed on another part would rewrite THAT part on
+                    // the next drag while this one is highlighted: it dies with
+                    // the selection, like an armed tool on another mask.
+                    if matches!(
+                        self.placing_mask,
+                        Some((_, PlaceTarget::Redraw(j, p))) if j == i && p != self.sel_component
+                    ) {
+                        self.placing_mask = None;
+                        self.place_start = None;
+                    }
+                    if n_comp > 0 {
+                        explainer(ui, lang, tr(lang, "Shapes compose in order onto the first one. Select a shape to drag its knobs on the image and change it with the controls below. Linear, radial, brush and AI components export to Lightroom; bitmap components have a named loss."));
+                    }
+                }
+                // The part the geometry controls below act on: the selected
+                // component, else the base shape.
+                let part = self.sel_component.filter(|&c| c < self.recipe.masks[i].components.len());
                 // A linear or a radial mask was placed by a drag, so it can be
                 // dragged again — the one verb of its row, filling it
                 // (2026-11-19; it stood beside the name until then). The
@@ -2722,7 +2914,7 @@ impl AutoShadeApp {
                 // not moving a shape; a shaped gradient's curve was measured
                 // from a target, and redrawing its handles would keep a curve
                 // measured for another span.
-                let redraw_kind = match self.recipe.masks[i].mask {
+                let redraw_kind = match self.part_geometry(i, part) {
                     MaskGeometry::Linear { .. } => Some(MaskKind::Linear),
                     MaskGeometry::Radial { .. } => Some(MaskKind::Radial),
                     MaskGeometry::Bitmap { .. }
@@ -2733,7 +2925,7 @@ impl AutoShadeApp {
                 if let Some(kind) = redraw_kind {
                     let redraw_armed = matches!(
                         self.placing_mask,
-                        Some((k, PlaceTarget::Redraw(j))) if k == kind && j == i
+                        Some((k, PlaceTarget::Redraw(j, p))) if k == kind && j == i && p == part
                     );
                     let clicked = ui
                         .horizontal(|ui| {
@@ -2746,16 +2938,21 @@ impl AutoShadeApp {
                     if clicked {
                         self.disarm_tools();
                         if !redraw_armed {
-                            self.placing_mask = Some((kind, PlaceTarget::Redraw(i)));
+                            self.placing_mask = Some((kind, PlaceTarget::Redraw(i, part)));
                             self.status = tr(lang, "Re-drag this mask's area on the image").into();
                         }
                     }
                 }
                 // Radial geometry: edge feather (shown 0..100, LR's track) +
                 // rotation + inside/outside flip — all engine-rendered.
-                if let MaskGeometry::Radial { feather, flipped, angle, .. } =
-                    &mut self.recipe.masks[i].mask
-                {
+                // Spelled out rather than through `part_geometry`, so the
+                // borrow is of the recipe alone and the flags below stay free.
+                let m = &mut self.recipe.masks[i];
+                let part_geom = match part {
+                    Some(c) => &mut m.components[c].geometry,
+                    None => &mut m.mask,
+                };
+                if let MaskGeometry::Radial { feather, flipped, angle, .. } = part_geom {
                     // Each on a row of its own (2026-11-19). A slider takes the
                     // whole width of the row it is laid in, so 「Flip」 in one
                     // `horizontal` with 「Edge feather」 stood past the column —
@@ -2806,7 +3003,13 @@ impl AutoShadeApp {
                 // `Bitmap`": the reverse-fit zones are Select Sky components
                 // now and still ride an ordinary claimed PNG, while an AI mask
                 // whose alpha has not resolved has nothing to open.
-                if autoshade::render::geometry_raster_path(&self.recipe.masks[i].mask).is_some() {
+                //
+                // They bake into the BASE shape's raster (`bake_mask_raster`,
+                // `start_mask_brush`, `start_mask_refine` all name the mask
+                // only), so they show while the base is the selected part.
+                if part.is_none()
+                    && autoshade::render::geometry_raster_path(&self.recipe.masks[i].mask).is_some()
+                {
                     // R38: two aligned rows — the pair that opens a session
                     // or a full-size re-cut, then the three one-step
                     // morphologies — instead of five free-width buttons
@@ -2873,149 +3076,6 @@ impl AutoShadeApp {
                             );
                         }
                     });
-                }
-                // --- Shapes（组件）: compose extra geometry onto this mask —
-                // Lightroom's Add / Subtract / Intersect grammar. Every native
-                // shape projects through the same composition spelling; only
-                // Bitmap components remain a named geometry loss.
-                //
-                // Two rows since 2026-11-17: the mode dropdown takes the rest
-                // of its label's row, and the two shapes are two cells of the
-                // grid under it, armed like the tools above. As one row —
-                // label, a 96 px dropdown, two own-width labels — it was the
-                // widest row of the column: 5 px past its card in English at
-                // the default width, 13 px in Chinese at the old 280 floor,
-                // and the two shapes read as plain text beside a control.
-                {
-                    ui.horizontal(|ui| {
-                        row_label(ui, tr(lang, "Shapes"), &mask_row_names(lang));
-                        let mode_label = |m: autoshade::recipe::MaskCombine| match m {
-                            autoshade::recipe::MaskCombine::Add => tr(lang, "＋ Add"),
-                            autoshade::recipe::MaskCombine::Subtract => tr(lang, "－ Subtract"),
-                            autoshade::recipe::MaskCombine::Intersect => tr(lang, "∩ Intersect"),
-                        };
-                        egui::ComboBox::from_id_salt("comp_mode")
-                            .selected_text(mode_label(self.component_mode))
-                            .width(rest_of_row(ui))
-                            .show_ui(ui, |ui| {
-                                for m in [
-                                    autoshade::recipe::MaskCombine::Add,
-                                    autoshade::recipe::MaskCombine::Subtract,
-                                    autoshade::recipe::MaskCombine::Intersect,
-                                ] {
-                                    ui.selectable_value(&mut self.component_mode, m, mode_label(m));
-                                }
-                            });
-                    });
-                    ui.horizontal(|ui| {
-                        let cell = columns(ui, 2);
-                        let mode = self.component_mode;
-                        let lin_armed = matches!(
-                            self.placing_mask,
-                            Some((MaskKind::Linear, PlaceTarget::Component(j, _))) if j == i
-                        );
-                        if toggle_in(ui, cell, lin_armed, tr(lang, "Linear"))
-                            .on_hover_text(tr(lang, "Drag on the image to add a linear shape to THIS mask"))
-                            .clicked()
-                        {
-                            self.disarm_tools();
-                            if !lin_armed {
-                                self.placing_mask =
-                                    Some((MaskKind::Linear, PlaceTarget::Component(i, mode)));
-                                self.status = tr(lang, "Drag on the image: the new shape composes onto this mask").into();
-                            }
-                        }
-                        let rad_armed = matches!(
-                            self.placing_mask,
-                            Some((MaskKind::Radial, PlaceTarget::Component(j, _))) if j == i
-                        );
-                        if toggle_in(ui, cell, rad_armed, tr(lang, "Radial"))
-                            .on_hover_text(tr(lang, "Drag on the image to add an elliptical shape to THIS mask"))
-                            .clicked()
-                        {
-                            self.disarm_tools();
-                            if !rad_armed {
-                                self.placing_mask =
-                                    Some((MaskKind::Radial, PlaceTarget::Component(i, mode)));
-                                self.status = tr(lang, "Drag on the image: the new shape composes onto this mask").into();
-                            }
-                        }
-                    });
-                    let n_comp = self.recipe.masks[i].components.len();
-                    let mut del_comp: Option<usize> = None;
-                    for c in 0..n_comp {
-                        ui.horizontal(|ui| {
-                            let comp = &self.recipe.masks[i].components[c];
-                            let icon = match comp.mode {
-                                autoshade::recipe::MaskCombine::Add => "＋",
-                                autoshade::recipe::MaskCombine::Subtract => "－",
-                                autoshade::recipe::MaskCombine::Intersect => "∩",
-                            };
-                            let kind = match comp.geometry {
-                                MaskGeometry::Linear { .. } => tr(lang, "Linear"),
-                                MaskGeometry::Shaped { .. } => tr(lang, "Shaped gradient"),
-                                MaskGeometry::Radial { .. } => tr(lang, "Radial"),
-                                MaskGeometry::Bitmap { .. } => tr(lang, "Bitmap"),
-                                MaskGeometry::Brush { .. } => tr(lang, "Brush"),
-                                MaskGeometry::AiMask { .. } => tr(lang, "AI"),
-                            };
-                            let selected = self.sel_component == Some(c);
-                            let (mut mode, mut inverted) = (comp.mode, comp.inverted);
-                            // The shape's name takes what its controls leave and
-                            // is cut there (2026-11-19; `row_ending_in`). Laid
-                            // name-first at its own width, the English row put
-                            // its 🗑 33 px past the column.
-                            let (bin, name) = row_ending_in(
-                                ui,
-                                |ui| {
-                                    let bin = glyph(ui, true, "🗑");
-                                    check(ui, &mut inverted, tr(lang, "Invert"));
-                                    egui::ComboBox::from_id_salt(("comp_row_mode", c))
-                                        .selected_text(match mode {
-                                            autoshade::recipe::MaskCombine::Add => tr(lang, "Add"),
-                                            autoshade::recipe::MaskCombine::Subtract => tr(lang, "Subtract"),
-                                            autoshade::recipe::MaskCombine::Intersect => tr(lang, "Intersect"),
-                                        })
-                                        .width(88.0)
-                                        .show_ui(ui, |ui| {
-                                            ui.selectable_value(&mut mode, autoshade::recipe::MaskCombine::Add, tr(lang, "Add"));
-                                            ui.selectable_value(&mut mode, autoshade::recipe::MaskCombine::Subtract, tr(lang, "Subtract"));
-                                            ui.selectable_value(&mut mode, autoshade::recipe::MaskCombine::Intersect, tr(lang, "Intersect"));
-                                        });
-                                    bin
-                                },
-                                |ui| {
-                                    ui.selectable_label(selected, format!("{icon} {kind}"))
-                                        .on_hover_text(tr(lang, "Select to drag this shape's knobs on the image (the base mask's knobs come back when deselected)"))
-                                },
-                            );
-                            if name.clicked() {
-                                self.sel_component = if selected { None } else { Some(c) };
-                            }
-                            let comp = &mut self.recipe.masks[i].components[c];
-                            if (mode, inverted) != (comp.mode, comp.inverted) {
-                                (comp.mode, comp.inverted) = (mode, inverted);
-                                self.overlay_stale = true;
-                                changed = true;
-                            }
-                            if bin.clicked() {
-                                del_comp = Some(c);
-                            }
-                        });
-                    }
-                    if let Some(c) = del_comp {
-                        self.recipe.masks[i].components.remove(c);
-                        self.sel_component = match self.sel_component {
-                            Some(s) if s == c => None,
-                            Some(s) if s > c => Some(s - 1),
-                            other => other,
-                        };
-                        self.overlay_stale = true;
-                        changed = true;
-                    }
-                    if n_comp > 0 {
-                        explainer(ui, lang, tr(lang, "Shapes compose in order onto the base mask. Linear, radial, brush and AI components export to Lightroom; bitmap components have a named loss."));
-                    }
                 }
                 // --- Range Mask（LR 范围蒙版）: refines WHERE the geometry applies —
                 // final weight = geometry × range, live in preview + export + XMP.

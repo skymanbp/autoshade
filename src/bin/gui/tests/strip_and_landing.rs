@@ -122,7 +122,7 @@
         app.recipe.masks =
             vec![autoshade::recipe::LocalAdjustment::default(), Default::default()];
 
-        app.placing_mask = Some((MaskKind::Linear, PlaceTarget::Redraw(0)));
+        app.placing_mask = Some((MaskKind::Linear, PlaceTarget::Redraw(0, None)));
         app.place_start = Some((0.5, 0.5));
         assert!(!app.disarm_selection_bound_tools(Some(1)), "no brush session died");
         assert!(app.placing_mask.is_none(), "an armed Redraw dies with its row");
@@ -144,7 +144,7 @@
         assert!(app.crop_mode, "non-mask tools survive");
 
         // The kept row's own arming survives.
-        app.placing_mask = Some((MaskKind::Linear, PlaceTarget::Redraw(1)));
+        app.placing_mask = Some((MaskKind::Linear, PlaceTarget::Redraw(1, None)));
         app.disarm_selection_bound_tools(Some(1));
         assert!(app.placing_mask.is_some(), "the selected row keeps its arming");
     }

@@ -361,6 +361,11 @@
                         let mut app = app_with_every_button(lang);
                         app.recipe.masks = vec![autoshade::recipe::LocalAdjustment { range, ..mask.clone() }];
                         app.sel_mask = Some(0);
+                        // A selected COMPONENT lays the geometry rows for
+                        // that part (2026-12-19): the radial one under the
+                        // linear base, so its feather / angle / flip rows
+                        // are laid from a part's row too.
+                        app.sel_component = (kind == "linear").then_some(2);
                         app.range_picking = sampling.then_some(0);
                         app
                     };

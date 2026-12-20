@@ -11,6 +11,50 @@ pub(crate) fn stage_preview_png(base: &image::DynamicImage, tag: &str) -> anyhow
 }
 
 impl AutoShadeApp {
+    /// Delete one PART of mask `i`: `Some(c)` its component `c`, `None` its
+    /// base shape — which promotes the first component when
+    /// [`mask_without_base`] allows it. Returns whether anything changed. The
+    /// part selection follows the parts that stay, and a redraw armed on this
+    /// mask is disarmed: it names a part by its index, which just moved.
+    pub(crate) fn delete_mask_part(&mut self, i: usize, part: Option<usize>) -> bool {
+        let Some(m) = self.recipe.masks.get(i) else {
+            return false;
+        };
+        match part {
+            Some(c) if c < m.components.len() => {
+                self.recipe.masks[i].components.remove(c);
+                self.sel_component = match self.sel_component {
+                    Some(s) if s == c => None,
+                    Some(s) if s > c => Some(s - 1),
+                    other => other,
+                };
+            }
+            Some(_) => return false,
+            None => {
+                let Ok(promoted) = mask_without_base(m) else {
+                    return false;
+                };
+                self.recipe.masks[i] = promoted;
+                // Part 2 is part 1 now; the base itself stays selected.
+                self.sel_component = match self.sel_component {
+                    None | Some(0) => None,
+                    Some(s) => Some(s - 1),
+                };
+                // A raster-edit session on this mask was editing the base
+                // that just went; baking it would overwrite the promoted one.
+                if matches!(self.mask_brush, Some((Some(j), _)) if j == i) {
+                    self.end_mask_brush();
+                }
+            }
+        }
+        if matches!(self.placing_mask, Some((_, PlaceTarget::Redraw(j, _))) if j == i) {
+            self.placing_mask = None;
+            self.place_start = None;
+        }
+        self.overlay_stale = true;
+        true
+    }
+
     /// Run the AI segmentation sidecar on the ORIGINAL-frame preview and attach
     /// the resulting raster as a Bitmap local mask (gap batch A②). The AI only
     /// picks WHERE — every actual edit stays a deterministic recipe slider.

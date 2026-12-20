@@ -1878,8 +1878,9 @@ impl AutoShadeApp {
             // pre-v0.22 `Option<usize>` behaviour, kept); a vanished
             // component target must NOT — appending a component to nothing
             // has no sensible fallback, so the arm disarms.
-            PlaceTarget::Redraw(i) => {
-                Some((k, f(i).map_or(PlaceTarget::NewMask, PlaceTarget::Redraw)))
+            // The part index rides along: a mask's components travel with it.
+            PlaceTarget::Redraw(i, part) => {
+                Some((k, f(i).map_or(PlaceTarget::NewMask, |j| PlaceTarget::Redraw(j, part))))
             }
             PlaceTarget::Component(i, mode) => {
                 f(i).map(|j| (k, PlaceTarget::Component(j, mode)))
@@ -2459,7 +2460,7 @@ impl AutoShadeApp {
     pub(crate) fn disarm_selection_bound_tools(&mut self, keep: Option<usize>) -> bool {
         if matches!(
             self.placing_mask,
-            Some((_, PlaceTarget::Redraw(j) | PlaceTarget::Component(j, _))) if Some(j) != keep
+            Some((_, PlaceTarget::Redraw(j, _) | PlaceTarget::Component(j, _))) if Some(j) != keep
         ) {
             self.placing_mask = None;
             self.place_start = None;

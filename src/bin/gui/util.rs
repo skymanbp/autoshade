@@ -228,6 +228,38 @@ pub(crate) fn radial_outline(frame: autoshade::render::RadialFrame) -> impl Iter
     })
 }
 
+/// Mask `m` with its BASE shape deleted: the first component becomes the
+/// base, its combine mode dropped (the first part of a mask has nothing to
+/// combine with) and the rest kept in order. Refused — with the reason, a
+/// `tr` key — when that would change what the promoted shape covers: a
+/// component's `inverted` has to move into the geometry's own inversion bit,
+/// and only a radial's `flipped` says exactly the same thing (`1 − w` either
+/// way). A linear, shaped, bitmap shape has no such bit; a brush or AI part
+/// has one, but a missing raster is skipped as a component and silences the
+/// whole mask as a base, so it is refused as well rather than half-kept.
+pub(crate) fn mask_without_base(
+    m: &autoshade::recipe::LocalAdjustment,
+) -> Result<autoshade::recipe::LocalAdjustment, &'static str> {
+    let Some(first) = m.components.first() else {
+        return Err("This is the mask's only shape — delete the whole mask instead");
+    };
+    let mut geometry = first.geometry.clone();
+    if first.inverted {
+        match &mut geometry {
+            MaskGeometry::Radial { flipped, .. } => *flipped = !*flipped,
+            _ => {
+                return Err(
+                    "Can't delete the first shape: the next shape is inverted and can't stay inverted as the first one. Turn its 「Invert」 off first.",
+                );
+            }
+        }
+    }
+    let mut out = m.clone();
+    out.mask = geometry;
+    out.components.remove(0);
+    Ok(out)
+}
+
 /// The angle the rotation grip sets when dragged to the normalised point
 /// `at`: the grip is parked beyond the TOP axis end, so the angle is the
 /// pointer's PIXEL bearing from the centre + 90°, folded into (−180, 180].

@@ -1319,12 +1319,13 @@ pub(crate) enum VariantAction {
 pub(crate) const HANDLE_HIT: f32 = 12.0;
 
 /// What the next image drag defines (armed by the mask panel's buttons):
-/// a brand-new mask, a redraw of mask `i`'s base area, or a new COMPONENT
-/// appended to mask `i` with the given combine mode.
+/// a brand-new mask, a redraw of one PART of mask `i` (`None` = its base
+/// shape, `Some(c)` = its component `c`), or a new COMPONENT appended to mask
+/// `i` with the given combine mode.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum PlaceTarget {
     NewMask,
-    Redraw(usize),
+    Redraw(usize, Option<usize>),
     Component(usize, autoshade::recipe::MaskCombine),
 }
 
