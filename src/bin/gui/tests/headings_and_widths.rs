@@ -176,6 +176,99 @@
         );
     }
 
+    /// User 2026-12-19: while a side panel's edge is dragged, the buttons
+    /// inside stretched on every frame. Now the column keeps the width it was
+    /// laid at before the drag — standing still at the panel's outer edge —
+    /// while the panel itself follows the pointer, and re-fits to the new
+    /// width once the drag ends. Both sides: the controls (left) and the
+    /// Workshop's chat (right).
+    ///
+    /// MUTATION THIS CATCHES: `drag_owned_panel` laying the column at the
+    /// live width during the drag (the column grows with the panel), keeping
+    /// the held width after release (the column never re-fits), or holding
+    /// the right panel's column at its moving inner edge (it slides).
+    #[test]
+    fn a_side_panels_column_keeps_its_width_until_the_drag_ends() {
+        type Host = fn(&egui::Context);
+        let hosts: [(&str, egui::panel::Side, Host); 2] = [
+            ("controls", egui::panel::Side::Left, |ctx| {
+                crate::side_panel::controls_side_panel(ctx, |ui| {
+                    ui.allocate_exact_size(egui::vec2(40.0, 20.0), egui::Sense::hover());
+                });
+            }),
+            (crate::side_panel::CHAT_ID, egui::panel::Side::Right, |ctx| {
+                crate::side_panel::chat_side_panel(ctx, |ui| {
+                    ui.allocate_exact_size(egui::vec2(40.0, 20.0), egui::Sense::hover());
+                });
+            }),
+        ];
+        let screen = egui::vec2(1600.0, 900.0);
+        for (id, side, host) in hosts {
+            let ctx = egui::Context::default();
+            crate::theme::install_theme(&ctx, crate::theme::ThemePref::Dark);
+            // One frame with these events; the panel's stored width and the
+            // column it laid after it.
+            let frame = |events: Vec<egui::Event>| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+                    events,
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, host);
+                let panel = egui::containers::panel::PanelState::load(&ctx, egui::Id::new(id)).expect("stored").rect;
+                (panel, crate::side_panel::laid_column(id).expect("laid").0)
+            };
+            let (panel0, column0) = frame(Vec::new());
+            let edge = match side {
+                egui::panel::Side::Left => panel0.right(),
+                egui::panel::Side::Right => panel0.left(),
+            };
+            // Wider by 60 px: right for the left panel, left for the right one.
+            let out = match side {
+                egui::panel::Side::Left => 1.0,
+                egui::panel::Side::Right => -1.0,
+            };
+            let at = |dx: f32| egui::pos2(edge + out * dx, 400.0);
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            frame(vec![egui::Event::PointerMoved(at(0.0))]);
+            frame(vec![button(at(0.0), true)]);
+            let mut dragged = 0;
+            for step in 1..=6 {
+                let (panel, column) = frame(vec![egui::Event::PointerMoved(at(10.0 * step as f32))]);
+                if panel.width() > panel0.width() + 0.5 {
+                    dragged += 1;
+                    assert!(
+                        (column.width() - column0.width()).abs() < 0.5,
+                        "{id}, step {step}: the column is {:.1} px wide during the drag, not the {:.1} it had",
+                        column.width(),
+                        column0.width()
+                    );
+                    let (now, before) = match side {
+                        egui::panel::Side::Left => (column.left(), column0.left()),
+                        egui::panel::Side::Right => (column.right(), column0.right()),
+                    };
+                    assert!((now - before).abs() < 0.5, "{id}, step {step}: the column moved from {before} to {now}");
+                }
+            }
+            assert!(dragged >= 3, "{id}: the drag never widened the panel ({dragged} frames)");
+            frame(vec![button(at(60.0), false)]);
+            let (panel, column) = frame(Vec::new());
+            assert!(panel.width() > panel0.width() + 50.0, "{id}: the drag widened the panel: {:.1}", panel.width());
+            let margin = egui::Frame::side_top_panel(&ctx.style()).inner_margin.sum().x;
+            assert!(
+                (column.width() - (panel.width() - margin)).abs() < 0.5,
+                "{id}: after the drag the column is {:.1} px wide, not the panel's {:.1}",
+                column.width(),
+                panel.width() - margin
+            );
+        }
+    }
+
     /// User report 2026-11-19 (screenshot: a black band between the controls
     /// panel and the picture, the panel's rows cut off at the band). egui
     /// lays the REST of the window from the rect a side panel's content

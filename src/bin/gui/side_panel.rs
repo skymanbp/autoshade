@@ -210,8 +210,30 @@ fn drag_owned_panel<R>(
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
     let id = egui::Id::new(id);
+    // While the edge is being dragged (egui's resize handle, `id.with("__resize")`
+    // in panel.rs) the column keeps the width it was laid at before the drag
+    // began — user 2026-12-19: buttons stretching on every frame of a drag
+    // looked odd. The panel's edge and the canvas beside it still follow the
+    // pointer; the column re-fits once, on release.
+    let dragging = ctx.read_response(id.with("__resize")).is_some_and(|r| r.dragged());
+    let held_key = id.with("column-width-before-drag");
     egui::SidePanel::new(side, id).default_width(default).width_range(range).show(ctx, |ui| {
-        let given = ui.max_rect();
+        let live = ui.max_rect();
+        let given = match ctx.data(|d| d.get_temp::<f32>(held_key)).filter(|_| dragging) {
+            // Anchored at the panel's OUTER edge, which a drag never moves, so
+            // the rows stand still; a panel narrower than the held width clips
+            // them (egui clips a panel to its laid rect).
+            Some(w) => match side {
+                egui::panel::Side::Left => egui::Rect::from_min_size(live.min, egui::vec2(w, live.height())),
+                egui::panel::Side::Right => {
+                    egui::Rect::from_min_max(egui::pos2(live.max.x - w, live.min.y), live.max)
+                }
+            },
+            None => {
+                ctx.data_mut(|d| d.insert_temp(held_key, live.width()));
+                live
+            }
+        };
         let mut column = ui.new_child(egui::UiBuilder::new().id_salt("column").max_rect(given).layout(*ui.layout()));
         let out = add_contents(&mut column);
         #[cfg(test)]
@@ -220,8 +242,9 @@ fn drag_owned_panel<R>(
             l.push((id, given, column.min_rect()));
         });
         // No widget of its own: the rect is taken, nothing is sensed, so
-        // nothing lies over the column's controls.
-        ui.advance_cursor_after_rect(given);
+        // nothing lies over the column's controls. The LIVE rect, not the
+        // held one: what egui reads back is the panel's width.
+        ui.advance_cursor_after_rect(live);
         out
     })
 }
