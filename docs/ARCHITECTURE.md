@@ -1,6 +1,9 @@
 # AutoShade — Architecture
 
-> Status: **implemented** (v1.19.1 — a Workshop adjust, fill or reimagine takes bench photos the
+> Status: **implemented** (v1.19.2 — a second export to the destination folder takes the next free
+> -2, -3 instead of replacing the first, a mask's shapes are one list of editable parts, and a
+> radial's angle turns it rigidly in pixels, older turned radials restated once on their photo's frame;
+> v1.19.1 — a Workshop adjust, fill or reimagine takes bench photos the
 > photographer names as its references, the planner is told which bench photos it has no picture
 > of, and on Windows the desktop app runs one priority class down with its window's thread level;
 > v1.19.0 — the Workshop, a fourth mode: a conversation that plans and
