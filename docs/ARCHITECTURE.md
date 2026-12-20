@@ -1,6 +1,8 @@
 # AutoShade — Architecture
 
-> Status: **implemented** (v1.19.2 — a second export to the destination folder takes the next free
+> Status: **implemented** (v1.19.3 — the desktop reverse fit solves toward any card of the strip,
+> each rendered as it exports, or toward a picked reference file;
+> v1.19.2 — a second export to the destination folder takes the next free
 > -2, -3 instead of replacing the first, a mask's shapes are one list of editable parts, and a
 > radial's angle turns it rigidly in pixels, older turned radials restated once on their photo's frame;
 > v1.19.1 — a Workshop adjust, fill or reimagine takes bench photos the
