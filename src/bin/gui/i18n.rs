@@ -2021,7 +2021,7 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     ("Delete this shape: the next shape becomes the first",
         "删除这个形状：下一个形状变成第一个"),
     ("This is the mask's only shape — delete the whole mask instead",
-        "这是蒙版唯一的形状——请删除整个蒙版"),
+        "这个蒙版只有这一个形状——请删除整个蒙版"),
     ("Can't delete the first shape: the next shape is inverted and can't stay inverted as the first one. Turn its 「Invert」 off first.",
         "删不了第一个形状：下一个形状开着反转，变成第一个后没法保持反转。请先关掉它的「反转」。"),
     ("Shapes compose in order onto the first one. Select a shape to drag its knobs on the image and change it with the controls below. Linear, radial, brush and AI components export to Lightroom; bitmap components have a named loss.",

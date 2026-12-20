@@ -131,6 +131,9 @@ DYNAMIC_SITES = [
     (r"^MODES\[", "Upright modes"),
     (r"^upright_note\b", "Upright solver notes"),
     (r"^what\b", "clipping-triangle what"),
+    # A mask part's delete refused: the reason `mask_without_base` returns
+    # (util.rs), shown as the bin's hover; key set extracted below.
+    (r"^why\b", "mask_without_base refusals"),
     (r"^name\b", "named rows (CURVE_CHANNELS / HSL_BANDS / GRADE_VIEWS / MaskRole)"),
     (r"^label\b", "AI segmentation labels"),
     (r"^en\b", "MaskRole::en_name"),
@@ -204,6 +207,9 @@ DYNAMIC_SOURCES = [
     # decision_key is a free fn; the "impl_fn" extractor only needs the fn's
     # body braces, so anchoring on the pub declaration works the same way.
     ("impl_fn", "advisor", "pub fn decision_key", "fn decision_key"),
+    # The reasons a mask part's base delete is refused: the `Err` literals of
+    # this free fn, so a new refusal without a zh pair fails the gate.
+    ("impl_fn", "gui", "pub(crate) fn mask_without_base", "fn mask_without_base"),
     # The rationale note templates live in ONE module by contract, so a new
     # note key without a zh pair fails this gate (L12#2B).
     ("impl_fn", "rationale", "pub mod keys", "mod keys"),
