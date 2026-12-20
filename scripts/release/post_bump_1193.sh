@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# v1.19.1, after bump_1192.py --write and the release commit (from rel1185/release-1185/post_bump_1185.sh).
+# v1.19.2, after bump_1193.py --write and the release commit (from rel1185/release-1185/post_bump_1185.sh).
 # No local three-lane battery is run (the suite runs on the online runners). This reads what the bump can change
 # and nothing else (user rule 2026-10-13: run what was touched):
 #  - no "1.18.5" survives where a release-identity string lives; the mentions that remain are history, listed;
@@ -16,20 +16,20 @@
 #    with it); every test of the desktop window (About shows the version, the update row compares with it).
 #    grep `CARGO_PKG_VERSION` on 9aa8686: src/eval.rs, src/update.rs, src/xmp/payload.rs, the window's About page,
 #    and clap's own --version - nothing in workshop::, custom::, formula:: or pair:: reads it, so they are not run here.
-# The library's changed modules and clippy on both feature sets were run on the last code commit (local_1192.sh);
+# The library's changed modules and clippy on both feature sets were run on the last code commit (local_1193.sh);
 # the bump changes no Rust source.
 # No shared cargo lock (the owner's rule of 2026-11-30: AutoShade runs in parallel, heads-up messages only); pinned
 # to logical processors 8-15, -j 2, nice 10, no paid key. The two folders of real Lightroom material are gone (their
 # nine tests left in 9aa8686) and are not named. No calibration folder and no weights folder are offered. A build is
 # not started under 8000 MB of commit room.
-# usage: post_bump_1192.sh      -> release-1192/postbump/*.log
+# usage: post_bump_1193.sh      -> release-1193/postbump/*.log
 set -u
-L=/d/Projects/.worktrees/autoshade/rel1192
-LANE=/d/Projects/.worktrees/autoshade/rel1192/v1192
-PIN=$L/release-1192/tools/pinned.sh
+L=/d/Projects/.worktrees/autoshade/rel1193
+LANE=/d/Projects/.worktrees/autoshade/rel1193/mut
+PIN=$L/release-1193/tools/pinned.sh
 REPO=/d/Projects/autoshade
-OLD=1.19.1; NEW=1.19.2
-B=$L/release-1192/postbump
+OLD=1.19.2; NEW=1.19.3
+B=$L/release-1193/postbump
 mkdir -p "$B"
 cd "$REPO" || exit 9
 echo "postbump start $(date +%T) tree $(git rev-parse --short HEAD), $(git status --short | wc -l) dirty"
@@ -59,9 +59,9 @@ CUDA_VISIBLE_DEVICES= python -W error::RuntimeWarning -m unittest discover -s sc
 room=$(powershell.exe -NoProfile -Command "\$p=Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory; [int]((\$p.CommitLimit-\$p.CommittedBytes)/1MB)" | tr -d '\r')
 echo "== commit room before the builds: $room MB"
 if [ "${room:-0}" -lt 8000 ]; then echo "postbump STOPPED: commit room under 8000 MB, no build started"; exit 3; fi
-export CARGO_TARGET_DIR='D:\Projects\.worktrees\autoshade\rel1192\v1191-target'
+export CARGO_TARGET_DIR='D:\Projects\.worktrees\autoshade\rel1193\mut-target'
 cd "$LANE" || exit 9
-export AUTOSHADE_DATA_DIR='D:\Projects\.worktrees\autoshade\rel1192\release-1192\postbump\data'
+export AUTOSHADE_DATA_DIR='D:\Projects\.worktrees\autoshade\rel1193\release-1193\postbump\data'
 export CUDA_VISIBLE_DEVICES=-1 RAYON_NUM_THREADS=8
 unset AUTOSHADE_FIT_CALIBRATION_DIR AUTOSHADE_WEIGHTS_DIR AUTOSHADE_LR_PACK AUTOSHADE_LR_PAYLOAD_FIXTURES
 mkdir -p "$B/data"

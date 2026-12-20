@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Post-publish asset verification for v1.19.2 (from verify_assets_1190.sh: the version, the default folder and four bytes checks added): download every asset, check every
+# Post-publish asset verification for v1.19.3 (from verify_assets_1190.sh: the version, the default folder and four bytes checks added): download every asset, check every
 # digest against checksums.txt, compare the portable zip's executables with the standalone assets, hash EVERY
 # bundled sidecar against the repository at the tag, and ask the unpacked CLI its version. Never runs the GUI
 # executable (its new strings are looked for in the bytes instead).
@@ -12,10 +12,10 @@
 # passed ASSET_DIR by hand); the default is now release-1180/assets1180. And the v1.18.0 bytes check:
 # the CLI must carry the new full-size re-read note, so an asset built from an older tree cannot pass.
 set -u
-V=1.19.2
+V=1.19.3
 PINV=1.6.0
 REPO="${REPO:-/d/Projects/autoshade}"
-D="${ASSET_DIR:-/d/Projects/.worktrees/autoshade/rel1192/release-1192/assets1192}"
+D="${ASSET_DIR:-/d/Projects/.worktrees/autoshade/rel1193/release-1193/assets1193}"
 rm -rf "$D"; mkdir -p "$D"; cd "$D" || exit 2
 gh release download "v$V" -R skymanbp/autoshade -D "$D" || { echo "download failed"; exit 1; }
 echo "=== assets ==="; ls -l | awk 'NR>1 {print $5, $9}'
@@ -72,21 +72,23 @@ echo "GUI bytes carry the v1.18.5 update switch: $(grep -c -a "Check for updates
 echo "GUI bytes carry the v1.18.5 switch-off variable: $(grep -c -a "AUTOSHADE_NO_UPDATE_CHECK" "$g")"
 echo "GUI bytes carry the v1.18.5 latest-release address: $(grep -c -a "api.github.com/repos/skymanbp/autoshade/releases/latest" "$g")"
 echo "CLI bytes carry the latest-release address (the command line never checks): $(grep -c -a "api.github.com/repos/skymanbp/autoshade/releases/latest" "$c")"
-# v1.19.1: the Workshop and the models-folder setting, so an asset built from an older tree cannot pass (the
+# v1.19.2: the Workshop and the models-folder setting, so an asset built from an older tree cannot pass (the
 # installed v1.18.5 programs carry none of the four: 0 / 0 / 0 / 0 in both, read on 2026-11-30 before the run).
-echo "CLI bytes carry the v1.19.1 built-in module: $(grep -c -a "Two-photo composite" "$c")"
-echo "GUI bytes carry the v1.19.1 built-in module: $(grep -c -a "Two-photo composite" "$g")"
-echo "GUI bytes carry the v1.19.1 modules switch: $(grep -c -a "Let the Workshop write and run its own tools" "$g")"
-echo "GUI bytes carry the v1.19.1 Settings row: $(grep -c -a "Models folder" "$g")"
-# v1.19.2: the Workshop's reference photos, so an asset built from an older tree cannot pass (the installed v1.19.1
+echo "CLI bytes carry the v1.19.2 built-in module: $(grep -c -a "Two-photo composite" "$c")"
+echo "GUI bytes carry the v1.19.2 built-in module: $(grep -c -a "Two-photo composite" "$g")"
+echo "GUI bytes carry the v1.19.2 modules switch: $(grep -c -a "Let the Workshop write and run its own tools" "$g")"
+echo "GUI bytes carry the v1.19.2 Settings row: $(grep -c -a "Models folder" "$g")"
+# v1.19.3: the Workshop's reference photos, so an asset built from an older tree cannot pass (the installed v1.19.2
 # programs carry neither sentence: 0 in both, read on 2026-12-06 before the run).
-echo "CLI bytes carry the v1.19.1 template refusal: $(grep -c -a "has no place for a reference picture" "$c")"
-echo "GUI bytes carry the v1.19.1 template refusal: $(grep -c -a "has no place for a reference picture" "$g")"
-echo "CLI bytes carry the v1.19.1 named-references line: $(grep -c -a "photographs the photographer NAMED as the look to reach" "$c")"
-echo "GUI bytes carry the v1.19.1 named-references line: $(grep -c -a "photographs the photographer NAMED as the look to reach" "$g")"
-# v1.19.2: the numbered batch line and the mask-part refusal, so an asset built from an older tree cannot pass
-echo "GUI bytes carry the v1.19.2 numbered-batch line: $(grep -c -a "so no earlier file was replaced" "$g")"
-echo "GUI bytes carry the v1.19.2 mask-part refusal: $(grep -c -a "delete the whole mask instead" "$g")"
+echo "CLI bytes carry the v1.19.2 template refusal: $(grep -c -a "has no place for a reference picture" "$c")"
+echo "GUI bytes carry the v1.19.2 template refusal: $(grep -c -a "has no place for a reference picture" "$g")"
+echo "CLI bytes carry the v1.19.2 named-references line: $(grep -c -a "photographs the photographer NAMED as the look to reach" "$c")"
+echo "GUI bytes carry the v1.19.2 named-references line: $(grep -c -a "photographs the photographer NAMED as the look to reach" "$g")"
+# v1.19.3: the numbered batch line and the mask-part refusal, so an asset built from an older tree cannot pass
+echo "GUI bytes carry the v1.19.3 numbered-batch line: $(grep -c -a "so no earlier file was replaced" "$g")"
+echo "GUI bytes carry the v1.19.3 mask-part refusal: $(grep -c -a "delete the whole mask instead" "$g")"
+# v1.19.3 (this release): the reverse fit's target menu, so an asset built from an older tree cannot pass
+echo "GUI bytes carry the v1.19.3 same-card line: $(grep -c -a "The target and the starting point are the same card" "$g")"
 echo "the shipped sidecar pins the v$PINV weights: $(grep -c "releases/download/v$PINV\"" "$PY/denoise_raw.py")"
 cd "$D" && echo "=== macos / linux archives (listing only) ===" \
   && unzip -l "AutoShade-$V-macos-universal.zip" | tail -1 \

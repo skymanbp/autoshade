@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""The v1.19.2 bump (from bump_1190.py): every literal that names the shipped version, and nothing that
-names history (ARCHITECTURE's v1.19.1 status clause, earlier release notes). Asset sizes and hashes stay
-v1.19.1's until the release bytes exist (back-filled after the run by backfill_1180.py with BACKFILL_V=1.19.2).
-The test counts are not moved here: predoc_1192.py moves them BEFORE this script runs, so the anchors below
+"""The v1.19.3 bump (from bump_1190.py): every literal that names the shipped version, and nothing that
+names history (ARCHITECTURE's v1.19.2 status clause, earlier release notes). Asset sizes and hashes stay
+v1.19.2's until the release bytes exist (back-filled after the run by backfill_1180.py with BACKFILL_V=1.19.3).
+The test counts are not moved here: predoc_1193.py moves them BEFORE this script runs, so the anchors below
 read TECH_STACK's battery sentence as predoc left it and move only the version word beside the counts.
 The site's `?v=` keys, counted on main at b3c6b67 (2026-12-06): index.html 15, 404.html 1,
 architecture.html 2, site/README.md 2 (asserted below; the Workshop changed site text, not its keys).
@@ -13,7 +13,7 @@ import re
 import sys
 
 ROOT = [a for a in sys.argv[1:] if not a.startswith("--")][0].replace(chr(92), "/").rstrip("/") + "/"
-OLD, NEW = "1.19.1", "1.19.2"
+OLD, NEW = "1.19.2", "1.19.3"
 NL = chr(10)
 CRLF = chr(13) + chr(10)
 ASSETS = (f"AutoShade-Setup-{OLD}.exe", f"autoshade-{OLD}-windows-x64.zip", f"AutoShade-{OLD}-macos-universal.zip",
@@ -39,13 +39,13 @@ def once(s, old, new):
 
 out = {}
 
-# the counts predoc_1192.py pinned (TECH_STACK's battery sentence; README carried a copy until 2026-12-01, when the
+# the counts predoc_1193.py pinned (TECH_STACK's battery sentence; README carried a copy until 2026-12-01, when the
 # test counts left the README), so the anchors below follow them (the contract word too: v1.18.5 said 2+2; this
-# release's third contract program, tests/pair_cli_json.rs, is counted as predoc_1192.py's CONTRACT_WORD says)
+# release's third contract program, tests/pair_cli_json.rs, is counted as predoc_1193.py's CONTRACT_WORD says)
 _row = re.search(r"current battery is \*\*(\d+) library \(\d+ pass \+ \d+ `#\[ignore\]`d forensic\s+probes\) / (\d+) CLI / (\d+) GUI / ([0-9+]+) contract\*\*", load("docs/TECH_STACK.md")[0])
 assert _row, "TECH_STACK battery sentence"
 LIBN, CLIN, GUIN, CONTRACT = _row.groups()
-print(f"TECH_STACK battery sentence: {LIBN} library / {CLIN} CLI / {GUIN} GUI (predoc_1192.py must have run first)")
+print(f"TECH_STACK battery sentence: {LIBN} library / {CLIN} CLI / {GUIN} GUI (predoc_1193.py must have run first)")
 
 # -- Cargo -------------------------------------------------------------------
 t, c = load("Cargo.toml")
@@ -84,15 +84,14 @@ t = once(t, f"the release notes, [docs/RELEASE_NOTES_v{OLD}.md](RELEASE_NOTES_v{
 out["docs/DEEP_DIVE.md"] = (t, c)
 
 # -- ARCHITECTURE: the status line (v1.18.5's clause stays as history) -------------
-CLAUSE_1192 = (
-    f"> Status: **implemented** (v{NEW} — a second export to the destination folder takes the next free{NL}"
-    f"> -2, -3 instead of replacing the first, a mask's shapes are one list of editable parts, and a{NL}"
-    f"> radial's angle turns it rigidly in pixels, older turned radials restated once on their photo's frame;{NL}"
+CLAUSE_1193 = (
+    f"> Status: **implemented** (v{NEW} — the desktop reverse fit solves toward any card of the strip,{NL}"
+    f"> each rendered as it exports, or toward a picked reference file;{NL}"
 )
 t, c = load("docs/ARCHITECTURE.md")
-t = once(t, f"> Status: **implemented** (v{OLD} — a Workshop adjust, fill or reimagine takes bench photos the{NL}",
-         CLAUSE_1192 +
-         f"> v{OLD} — a Workshop adjust, fill or reimagine takes bench photos the{NL}")
+t = once(t, f"> Status: **implemented** (v{OLD} — a second export to the destination folder takes the next free{NL}",
+         CLAUSE_1193 +
+         f"> v{OLD} — a second export to the destination folder takes the next free{NL}")
 out["docs/ARCHITECTURE.md"] = (t, c)
 
 # -- TECH_STACK: the battery sentence's version word (counts as predoc left them) ---

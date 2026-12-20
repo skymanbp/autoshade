@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# v1.19.2: break the rules this release adds (mutate_1192.py), round by round, run the tests that guard them,
+# v1.19.3: break the rules this release adds (mutate_1193.py), round by round, run the tests that guard them,
 # restore after every round. Library rounds L1..L3 (`--lib`), window rounds GA, GB (`--features gui --bin`).
-# usage: mutate_1192.sh [rounds...]   (default: BL L1 L2 L3 BG GA GB; BL/BG = the clean baseline)
-R=/d/Projects/.worktrees/autoshade/rel1192
-O=$R/release-1192/local; PY="python -X utf8 $R/release-1192/mutate_1192.py"
+# usage: mutate_1193.sh [rounds...]   (default: BG G1 G2 G3 G4; BG = the clean baseline)
+R=/d/Projects/.worktrees/autoshade/rel1193
+O=$R/release-1193/local; PY="python -X utf8 $R/release-1193/mutate_1193.py"
 cd "$R/mut" || exit 2
-export CARGO_TARGET_DIR='D:\Projects\.worktrees\autoshade\rel1192\mut-target'
-export AUTOSHADE_DATA_DIR='D:\Projects\.worktrees\autoshade\rel1192\release-1192\local\data-mut'
+export CARGO_TARGET_DIR='D:\Projects\.worktrees\autoshade\rel1193\mut-target'
+export AUTOSHADE_DATA_DIR='D:\Projects\.worktrees\autoshade\rel1193\release-1193\local\data-mut'
 unset AUTOSHADE_FIT_CALIBRATION_DIR AUTOSHADE_WEIGHTS_DIR AUTOSHADE_LR_PACK AUTOSHADE_LR_PAYLOAD_FIXTURES
 mkdir -p "$O/data-mut"
 trap '$PY restore >> "$O/mut-summary.log" 2>&1' EXIT
-ROUNDS=${*:-BL L1 L2 L3 BG GA GB}
+ROUNDS=${*:-BG G1 G2 G3 G4}
 for r in $ROUNDS; do
   log="$O/mut-$r.log"; tests="$O/mut-$r-tests.log"
   $PY apply "$r" > "$log" 2>&1 || { echo "MUT_${r}_DONE apply failed" >> "$log"; exit 3; }
