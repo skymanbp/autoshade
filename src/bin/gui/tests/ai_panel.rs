@@ -855,3 +855,31 @@
             assert!(!seen.iter().any(|t| t == verb), "{lang:?}: a short analysis offers no {verb:?}");
         }
     }
+
+    /// A card target is really rendered: its develop lands in the pixels the
+    /// fit reads (+1 EV reads brighter than the same file read as it is), at
+    /// the file's own size when that is under the fit's edge, and the temp
+    /// render is gone afterwards.
+    #[test]
+    fn a_card_target_renders_its_develop_into_the_pixels() {
+        use crate::canvas::FitTarget;
+        let dir = std::env::temp_dir().join(format!("as_fit_card_target_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("frame.png");
+        image::RgbImage::from_fn(300, 200, |x, _| image::Rgb([60 + (x / 10) as u8, 70, 80])).save(&src).unwrap();
+        let mean = |img: &image::DynamicImage| {
+            let rgb = img.to_rgb8();
+            rgb.pixels().map(|p| p.0.iter().map(|&c| c as f64).sum::<f64>()).sum::<f64>() / (3.0 * rgb.pixels().len() as f64)
+        };
+        let before: Vec<_> = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains("fit_target")).map(|e| e.path()).collect();
+        let plain = FitTarget::File(src.clone()).pixels(crate::persist::resolve_ai_masks_locally).unwrap();
+        let recipe = EditRecipe { exposure_ev: 1.0, ..Default::default() };
+        let card = FitTarget::Card { source: src.clone(), recipe: Box::new(recipe), photo: None }
+            .pixels(crate::persist::resolve_ai_masks_locally)
+            .unwrap();
+        assert_eq!((card.width(), card.height()), (300, 200), "never upscaled to the fit's edge");
+        assert!(mean(&card) > mean(&plain) + 10.0, "the card's +1 EV is in the target: {} vs {}", mean(&card), mean(&plain));
+        let after: Vec<_> = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains("fit_target")).map(|e| e.path()).filter(|p| !before.contains(p)).collect();
+        assert!(after.is_empty(), "the temp render is removed: {after:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
