@@ -664,8 +664,8 @@ pub(crate) enum ExportOutcome {
         warns: Vec<String>,
         dest: PathBuf,
         /// How many of `errs` are `pipeline::SourceFolderRefused` — counted
-        /// by type in the worker, since `errs` carries text only (Normal's
-        /// numbered run never meets `OverwriteRefused`).
+        /// by type in the worker, since `errs` carries text only (the
+        /// numbered runs never meet `OverwriteRefused`).
         refused: usize,
     },
 }
@@ -674,13 +674,12 @@ pub(crate) enum ExportOutcome {
 /// (`start_render_with`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OutName {
-    /// The library guard decides (the workspace's Export).
-    Guarded,
-    /// A name the app made itself (Normal's output-folder save): never
-    /// replace a file there — claim the first free `-2`, `-3`, … beside it.
+    /// A name the app made itself (every mode's save to the destination
+    /// folder): never replace a file there — claim the first free `-2`,
+    /// `-3`, … beside it, so a second save after more edits keeps the first.
     Numbered,
     /// A file the user picked in the save window, which confirms a replace
-    /// itself (Normal): theirs to replace, so it is not numbered.
+    /// itself: theirs to replace, so it is not numbered.
     Chosen,
 }
 

@@ -328,7 +328,8 @@ impl AutoShadeApp {
     /// remembers the chosen folder only then (R22-7): the read-only-library
     /// guard below can refuse a target, and `ExportDest::LastUsed` would
     /// otherwise memorise a folder every future export is refused for.
-    pub(crate) fn start_render_to(&mut self, out: PathBuf) -> bool {
+    /// `name` is [`start_render_with`](Self::start_render_with)'s.
+    pub(crate) fn start_render_to(&mut self, out: PathBuf, name: OutName) -> bool {
         // A ◈ card's master IS the denoised negative: the export-time denoise
         // would run SCUNet over it a second time, so it sits out and the
         // status says so (`export_denoise_applies`, 2026-09-15).
@@ -337,7 +338,7 @@ impl AutoShadeApp {
         // its own), captured at the click like every other export input.
         let denoise_strength = self.selected_denoise_strength(true);
         let export = self.export_opts();
-        self.start_render_with(out, export, denoise.then_some(denoise_strength), self.save_denoise, OutName::Guarded)
+        self.start_render_with(out, export, denoise.then_some(denoise_strength), self.save_denoise, name)
     }
 
     /// [`start_render_to`](Self::start_render_to) with the delivery options
@@ -345,12 +346,12 @@ impl AutoShadeApp {
     /// group (`panels/normal.rs`) delivers a jpg at its own quality step.
     /// `denoise` is the AI denoise strength when it runs; `denoise_asked`
     /// says the switch was on even though it sits out (a ◈ card).
-    /// `name` says what a file already at `out` means ([`OutName`]): the
-    /// guard's refusal to replace an earlier photo stands for the
-    /// workspace; a name Normal made is numbered instead (the first free
-    /// `-2`, `-3`, … beside it, `pipeline::claim_numbered`); a file the user
-    /// picked in the save window is replaced. Every other refusal of the
-    /// guard stands for all three.
+    /// `name` says what a file already at `out` means ([`OutName`]): a name
+    /// the app made is numbered (the first free `-2`, `-3`, … beside it,
+    /// `pipeline::claim_numbered`) — in our own output folder the guard
+    /// would let it replace the earlier save, which is the user's earlier
+    /// work; a file the user picked in the save window is replaced. Every
+    /// other refusal of the guard stands for both.
     pub(crate) fn start_render_with(
         &mut self,
         out: PathBuf,
@@ -381,7 +382,7 @@ impl AutoShadeApp {
                 // A numbered save does not replace the file the guard
                 // protects (it takes a fresh name below); a chosen one is
                 // the user's confirmed replace.
-                if name != OutName::Guarded && e.is::<autoshade::pipeline::OverwriteRefused>() {
+                if e.is::<autoshade::pipeline::OverwriteRefused>() {
                     continue;
                 }
                 let t = self.plain_refusal(lang, &e).unwrap_or_else(|| e.to_string());
@@ -391,7 +392,9 @@ impl AutoShadeApp {
             }
         }
         // Claimed on this thread, before the status names it: the line and
-        // the landing name the file actually written.
+        // the landing name the file actually written. Numbered even inside
+        // our own output folder, where the guard allows a replace: a second
+        // export of one photo after more edits must not take the first away.
         let numbered = name == OutName::Numbered;
         let out = if numbered {
             match autoshade::pipeline::claim_numbered(&out) {
@@ -545,7 +548,9 @@ impl AutoShadeApp {
         let ext = self.exp_format.ext().to_string();
         let export = self.export_opts();
         let Some(dest) = self.export_dest_dir().or_else(|| self.pick_batch_folder()) else { return };
-        self.start_batch_render_for(targets, ext, export, dest, false);
+        // Numbered: a photo exported here before keeps its earlier file (a
+        // picked FOLDER confirms no replace, unlike a picked file).
+        self.start_batch_render_for(targets, ext, export, dest);
     }
 
     /// The batch's folder when the destination setting asks (`None` =
@@ -572,20 +577,19 @@ impl AutoShadeApp {
     }
 
     /// [`start_batch_render`](Self::start_batch_render) over `targets` into
-    /// `dest`, in the container `ext` with `export`'s options — the Normal
+    /// `dest`, in the container `ext` with `export`'s options — and the Normal
     /// mode's 「apply this look to every photo in the folder」
     /// (`panels/normal.rs`) renders every photo of the folder as a jpg without
     /// touching the Export section, into the folder it resolved before its
-    /// paste. `numbered` is [`start_render_with`](Self::start_render_with)'s:
-    /// a photo whose jpg is already in `dest` gets a `-2`, `-3`, … copy, and
-    /// each such name is disclosed in `renamed`.
+    /// paste. Numbered like [`start_render_with`](Self::start_render_with)'s
+    /// app-made names: a photo whose file is already in `dest` gets a `-2`,
+    /// `-3`, … copy, and each such name is disclosed in `renamed`.
     pub(crate) fn start_batch_render_for(
         &mut self,
         targets: Vec<PathBuf>,
         ext: String,
         export: autoshade::render::ExportOpts,
         dest: PathBuf,
-        numbered: bool,
     ) {
         if self.busy || targets.is_empty() {
             return;
@@ -651,9 +655,8 @@ impl AutoShadeApp {
                     // A selection can hold two same-stem photos (different
                     // folders). Batch-scope claims keep their deliverables
                     // apart; the summary disloses which photo took which
-                    // name. Single exports stay stem-keyed (re-export
-                    // replaces in place) — the dedup is batch-level by
-                    // decision.
+                    // name. A name already on disk from an earlier export
+                    // is stepped past by the numbered claim below.
                     let mut names = autoshade::pipeline::BatchNames::rooted(dest);
                     // Disclosure counter, like `names.renamed`: this worker
                     // was the one reader that repaired with nobody watching.
@@ -661,7 +664,7 @@ impl AutoShadeApp {
                     // Per-photo develop disclosures (L16-2) — the open
                     // path's warnings, shipped on the batch outcome.
                     let mut warns: Vec<String> = Vec::new();
-                    // The numbered run's fresh names, disclosed with the
+                    // The run's numbered names, disclosed with the
                     // same-stem ones.
                     let mut numbered_names: Vec<String> = Vec::new();
                     for p in &targets {
@@ -737,12 +740,12 @@ impl AutoShadeApp {
                             // — that is the library folder being protected; a
                             // baked master's own home is ./out, never a
                             // library.
-                            // A numbered run steps past an earlier jpg of
-                            // the same name instead of refusing it, and
+                            // The run steps past an earlier file of the same
+                            // name instead of refusing or replacing it, and
                             // claims its own (`start_render_with`'s rule).
                             let out = match autoshade::pipeline::guard_readonly(&named, p) {
-                                Err(e) if !(numbered && e.is::<autoshade::pipeline::OverwriteRefused>()) => return Err(e),
-                                _ if numbered => {
+                                Err(e) if !e.is::<autoshade::pipeline::OverwriteRefused>() => return Err(e),
+                                _ => {
                                     let out = autoshade::pipeline::claim_numbered(&named)?;
                                     if out != named {
                                         numbered_names.push(format!("{} ← {}", out.display(), p.display()));
@@ -750,7 +753,6 @@ impl AutoShadeApp {
                                     claimed = Some(out.clone());
                                     out
                                 }
-                                _ => named,
                             };
                             autoshade::pipeline::ensure_parent(&out)?;
                             let mut recipe = recipe;
@@ -858,7 +860,7 @@ impl AutoShadeApp {
     pub(crate) fn start_export(&mut self) {
         match self.export_route() {
             ExportRoute::Render(out) => {
-                self.start_render_to(out);
+                self.start_render_to(out, OutName::Numbered);
             }
             ExportRoute::Ask => self.export_to_chosen_path(),
         }
@@ -872,7 +874,8 @@ impl AutoShadeApp {
     pub(crate) fn export_to_chosen_path(&mut self) {
         let Some(p) = self.pick_export_path(self.exp_format.ext()) else { return };
         let dir = p.parent().map(|d| d.to_path_buf());
-        if self.start_render_to(p) {
+        // The save window already asked before replacing a file there.
+        if self.start_render_to(p, OutName::Chosen) {
             self.last_export_dir = dir;
         }
     }

@@ -749,15 +749,16 @@ impl AutoShadeApp {
                             if ok > 0 {
                                 self.last_export_dir = Some(dest.clone());
                             }
-                            // Same-stem photos were kept apart — disclose
-                            // WHICH photo took WHICH name, or the user hunts
-                            // for an export that "vanished".
+                            // Same-stem photos were kept apart, and a file
+                            // already there from an earlier export kept —
+                            // disclose WHICH photo took WHICH name, or the
+                            // user hunts for an export that "vanished".
                             let renames = if renamed.is_empty() {
                                 String::new()
                             } else {
                                 trf(
                                     lang,
-                                    " · same-name photos kept apart: {list}",
+                                    " · given a new name so no earlier file was replaced: {list}",
                                     &[("list", &renamed.join(", "))],
                                 )
                             };

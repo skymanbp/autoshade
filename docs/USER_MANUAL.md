@@ -1374,6 +1374,11 @@ sharpening, and sRGB, Display P3, or Adobe RGB delivery color space. Resizing is
 the last step, uses Lanczos3, preserves aspect ratio, and never enlarges a
 smaller image.
 
+An export never replaces a file exported earlier: when the destination folder
+already holds that name, the new file gets a number (`name.developed-2.tif`),
+and the status line says which file was written. A path you pick in the save
+window is yours to replace.
+
 A header's ● describes this photo. Saved preferences — Export's delivery
 settings and the AI Style, Strength, and Reverse-fit strength dials — never
 light it. The AI header lights only for a verdict on screen or a typed Direction.

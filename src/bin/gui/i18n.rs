@@ -1393,7 +1393,7 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     ("Batch-rendering {n} photos → {path} …", "批量渲染 {n} 张 → {path} …"),
     ("batch {n} done → {path}", "批量 {n} 张完成 → {path}"),
     ("Batch: {ok} succeeded, {fail} failed: {detail}", "批量：{ok} 成功、{fail} 失败：{detail}"),
-    (" · same-name photos kept apart: {list}", " · 同名照片已避让：{list}"),
+    (" · given a new name so no earlier file was replaced: {list}", " · 换了新名字，没有替换以前的文件：{list}"),
     (" · {n} base look(s) re-estimated (saved by an earlier version)", " · {n} 张的相机默认色调已重估（旧版本保存）"),
     ("Batch-rendering {done}/{total} …", "批量渲染 {done}/{total} …"),
     ("Pasting recipe to {n} photos…", "粘贴配方到 {n} 张…"),

@@ -528,7 +528,7 @@ impl AutoShadeApp {
         self.toasts.retain(|t| t.text != old);
         let targets = self.gallery.clone();
         let export = self.normal_export_opts();
-        self.start_batch_render_for(targets, "jpg".into(), export, dest, true);
+        self.start_batch_render_for(targets, "jpg".into(), export, dest);
         if self.busy {
             self.normal.delivering = true;
             // The open photo is one of them: its look counts as saved too.

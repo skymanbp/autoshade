@@ -737,8 +737,8 @@
     /// replace itself) is theirs: it is replaced, not numbered — and the next
     /// app-made name is numbered again. 「Apply to every photo」 into a folder
     /// already saved once writes every photo as `-2`, and says how many got a
-    /// number. Landscape, the control, keeps the library's refusal to replace
-    /// a photo outside its output areas.
+    /// number. (The workspace's Export numbers the same way:
+    /// `a_second_workspace_export_keeps_the_first_file`.)
     ///
     /// MUTATION THIS CATCHES: drop `OutName::Numbered` on either Normal path
     /// (the guard refuses the second save), number the picked file
@@ -824,11 +824,6 @@
             ],
             "every photo once bare, once with -2"
         );
-        // Landscape keeps the library's refusal (outside its output areas).
-        app.mode = Mode::Landscape;
-        app.start_render_to(out.join(names[0]));
-        assert!(!app.busy);
-        assert!(app.status.contains("refusing to overwrite"), "{}", app.status);
     }
 
     /// The marker says 「saved as jpg」 only while the card on screen, with its
@@ -926,7 +921,7 @@
         let files: Vec<_> = std::fs::read_dir(&own).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(files, vec![src.file_name().unwrap().to_os_string()], "nothing written beside the photo");
         app.mode = Mode::Landscape;
-        app.start_render_to(own.join(app.export_file_name_as("jpg")));
+        app.start_render_to(own.join(app.export_file_name_as("jpg")), OutName::Numbered);
         assert!(app.status.contains("refusing to write into"), "{}", app.status);
     }
 

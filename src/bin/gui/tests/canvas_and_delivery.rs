@@ -366,6 +366,83 @@
         );
     }
 
+    /// A second Export of one photo to the same folder, after more edits,
+    /// keeps the first file and lands as `-2` — in our own output folder
+    /// too, where the library guard allows a replace (the user's report: the
+    /// earlier save was silently replaced). The batch export of that photo
+    /// numbers the same way and says so; a file picked in the save window is
+    /// replaced, as that window confirmed. Both lines name the file written.
+    ///
+    /// MUTATION THIS CATCHES: route the destination's Export as `Chosen`
+    /// (the first file is replaced), send the batch past `claim_numbered`
+    /// (the first file is replaced), or number the picked file (a `-4`
+    /// appears), and an assert below fails.
+    #[test]
+    fn a_second_workspace_export_keeps_the_first_file() {
+        fn out_dir() -> PathBuf {
+            autoshade::config::delivery_root().join(format!("_gui_export_twice_{}", std::process::id()))
+        }
+        fn picked() -> Option<PathBuf> {
+            Some(out_dir().join("_gui_export_twice.developed.tif"))
+        }
+        let dir = std::env::temp_dir().join(format!("autoshade-gui-export-twice-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("_gui_export_twice.jpg");
+        image::RgbImage::from_pixel(32, 24, image::Rgb([90, 110, 130])).save(&src).unwrap();
+        let dev = autoshade::store::develop_dir(&src);
+        let out = out_dir();
+        let _ = std::fs::remove_dir_all(&out);
+        let _scrub = Scrub(vec![dir, dev, out.clone()]);
+        let mut app = AutoShadeApp {
+            src_path: Some(src.clone()),
+            exp_dest: ExportDest::LastUsed,
+            last_export_dir: Some(out.clone()),
+            exp_format: ExportFormat::Tiff16,
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        let land = |app: &mut AutoShadeApp| {
+            let start = std::time::Instant::now();
+            while app.busy {
+                assert!(start.elapsed() < std::time::Duration::from_secs(60), "never landed: {}", app.status);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                app.poll_workers(&ctx);
+            }
+        };
+        let names = ["_gui_export_twice.developed.tif", "_gui_export_twice.developed-2.tif"];
+        for (i, name) in names.iter().enumerate() {
+            app.recipe.exposure_ev = 0.5 * (i + 1) as f32;
+            app.start_export();
+            assert!(app.busy && app.status.contains(name), "export {}: {}", i + 1, app.status);
+            land(&mut app);
+            assert!(app.status.contains(name), "the landing names the file written: {}", app.status);
+        }
+        let first = std::fs::read(out.join(names[0])).unwrap();
+        let second = std::fs::read(out.join(names[1])).unwrap();
+        assert_ne!(first, second, "two different looks, both kept");
+        // The batch export of the same photo into the same folder: `-3`.
+        app.gallery = vec![src.clone()];
+        app.multi_sel = [0].into_iter().collect();
+        app.start_batch_render();
+        land(&mut app);
+        let third = out.join("_gui_export_twice.developed-3.tif");
+        assert!(third.is_file(), "the batch kept the earlier files: {}", app.status);
+        assert!(app.status.contains("given a new name so no earlier file was replaced"), "{}", app.status);
+        assert!(app.status.contains("_gui_export_twice.developed-3.tif"), "{}", app.status);
+        assert_eq!(std::fs::read(out.join(names[0])).unwrap(), first, "the first file is untouched");
+        // A file picked in the save window: replaced, not numbered.
+        app.exp_dest = ExportDest::Ask;
+        app.recipe.exposure_ev = -1.0;
+        crate::export::SAVE_DIALOG.with(|d| d.set(Some(picked)));
+        app.start_export();
+        crate::export::SAVE_DIALOG.with(|d| d.set(None));
+        assert!(app.busy, "the picked export runs: {}", app.status);
+        land(&mut app);
+        assert_ne!(std::fs::read(out.join(names[0])).unwrap(), first, "the picked file was replaced");
+        assert!(!out.join("_gui_export_twice.developed-4.tif").exists(), "a picked file is never numbered");
+    }
+
     /// R22 M1: the batch destination is remembered where the files LAND, not
     /// where the dialog pointed. Picking a folder inside the photo library made
     /// `guard_readonly` refuse every photo — and the old code had already
@@ -849,7 +926,7 @@
         };
         let export = |app: &mut AutoShadeApp, recipe: EditRecipe, name: &str| {
             app.recipe = recipe;
-            assert!(app.start_render_to(out.join(name)), "{}", app.status);
+            assert!(app.start_render_to(out.join(name), OutName::Numbered), "{}", app.status);
             land(app);
             mean(&out.join(name))
         };
@@ -919,7 +996,7 @@
         };
         let export = |app: &mut AutoShadeApp, recipe: EditRecipe, name: &str| {
             app.recipe = recipe;
-            assert!(app.start_render_to(out.join(name)), "{}", app.status);
+            assert!(app.start_render_to(out.join(name), OutName::Numbered), "{}", app.status);
             land(app);
             mean(&out.join(name))
         };
