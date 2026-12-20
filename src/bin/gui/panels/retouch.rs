@@ -673,12 +673,12 @@ impl AutoShadeApp {
         // Sidecar compute: Cancel discards the late result by epoch, and the
         // sidecar child is killed at its next poll (`model_scope`).
         let (epoch, flag) = self.arm_cancel();
-        let scope = self.model_scope(Some(&flag));
+        let (scope, cfg) = (self.model_scope(Some(&flag)), self.worker_config());
         self.spawn_worker(
             move || {
                 let _mem = crate::budget::heavy_permit(crate::budget::estimate_mb(Some(&path))); // full-frame commit budget (budget.rs)
                 let res = scope.run(|| -> RetouchDone {
-                    let cfg = autoshade::config::Config::load();
+                    let cfg = cfg();
                     let opts =
                         autoshade::denoise::DenoiseOpts::from_config(&cfg, None, strength);
                     autoshade::denoise::denoise_active(&opts, &path, &part, &out)?;

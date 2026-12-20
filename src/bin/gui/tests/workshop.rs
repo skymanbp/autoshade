@@ -940,8 +940,8 @@
     /// fourth request, and no error line is drawn).
     #[test]
     fn continue_runs_the_plan_and_a_failing_step_replans_up_to_the_cap() {
-        // The denoise sidecar is absent: the step fails, the planner is asked
-        // again and answers in words.
+        // Fails on any machine: the denoise worker reads `ws_cfg` (blank script,
+        // via `worker_config`), not the installed denoiser. The planner re-plans.
         let stub = ws_stub(
             vec![
                 ws_reply("A cleaner card.", serde_json::json!([{"step": "denoise"}])),
