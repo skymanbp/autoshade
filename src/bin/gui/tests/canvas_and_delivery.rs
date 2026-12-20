@@ -862,16 +862,17 @@
 
     /// A stand-in for `pipeline::resolve_develop_masks`: every AI mask without
     /// an alpha, and every face intent without a raster, gets an all-white
-    /// one (a real PNG, so the render reads it).
+    /// one (a real PNG, so the render reads it). The PNG sits beside the
+    /// photo, in the calling test's own dir: tests run in parallel threads
+    /// of one process, so one shared file was deleted by one test's scrub
+    /// (or read half-written) while another still exported with it.
     fn white_alpha_runner(
-        _photo: &std::path::Path,
+        photo: &std::path::Path,
         _pixels: &std::path::Path,
         r: &mut EditRecipe,
     ) -> autoshade::pipeline::DevelopMasks {
-        let alpha = std::env::temp_dir().join(format!("autoshade-gui-ai-alpha-{}.png", std::process::id()));
-        if !alpha.is_file() {
-            image::GrayImage::from_pixel(32, 24, image::Luma([255u8])).save(&alpha).unwrap();
-        }
+        let alpha = photo.with_extension("alpha.png");
+        image::GrayImage::from_pixel(32, 24, image::Luma([255u8])).save(&alpha).unwrap();
         let mut n = 0;
         for m in &mut r.masks {
             if let autoshade::recipe::MaskGeometry::AiMask { raster, .. } = &mut m.mask
@@ -961,8 +962,7 @@
         std::fs::create_dir_all(&dev).unwrap();
         let out = std::env::temp_dir().join(format!("autoshade-gui-ai-mask-out-{}", std::process::id()));
         std::fs::create_dir_all(&out).unwrap();
-        let alpha_png = std::env::temp_dir().join(format!("autoshade-gui-ai-alpha-{}.png", std::process::id()));
-        let _scrub = Scrub(vec![dir, dev, out.clone(), alpha_png]);
+        let _scrub = Scrub(vec![dir, dev, out.clone()]);
         let saved = EditRecipe { masks: vec![lightroom_sky()], ..Default::default() };
         std::fs::write(autoshade::store::recipe_target(&src), serde_json::to_string(&saved).unwrap()).unwrap();
         let mut app = AutoShadeApp { ai_mask_stub: Some(white_alpha_runner), ..Default::default() };
@@ -1030,8 +1030,7 @@
         }
         let out = std::env::temp_dir().join(format!("autoshade-gui-face-intent-out-{}", std::process::id()));
         std::fs::create_dir_all(&out).unwrap();
-        let alpha_png = std::env::temp_dir().join(format!("autoshade-gui-ai-alpha-{}.png", std::process::id()));
-        let mut scrub = vec![dir, out.clone(), alpha_png];
+        let mut scrub = vec![dir, out.clone()];
         scrub.extend(devs);
         let _scrub = Scrub(scrub);
         let mut app = AutoShadeApp { ai_mask_stub: Some(white_alpha_runner), ..Default::default() };
