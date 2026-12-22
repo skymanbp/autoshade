@@ -488,8 +488,12 @@
             assert_eq!(says_unsaved(&app), NOTHING, "{what}: an open is no edit: {}", app.status);
             app.commit_if_settled(&ctx);
             assert!(app.undo_stack.is_empty(), "{what}: …and no undo step");
-            let line = if two { "ready — restored saved edits ({kind})" } else { "ready — restored saved edits ({kind}); Reset returns to neutral" };
-            assert_eq!(app.status, trf(app.lang, line, &[("kind", "XMP")]), "{what}");
+            let line = if two {
+                trf(app.lang, "ready — restored saved edits ({kind})", &[("kind", "XMP")])
+            } else {
+                trf(app.lang, "ready — restored saved edits ({kind}); Reset returns to neutral", &[("kind", "XMP")])
+            };
+            assert_eq!(app.status, line, "{what}");
         }
         let of = |which: &str| said.iter().filter(|(w, _)| *w == which).map(|(_, t)| t.clone()).collect::<Vec<_>>();
         assert_eq!(of("two"), of("one"), "the same lines for a two-layer file as for a one-layer one");
