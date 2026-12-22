@@ -452,8 +452,11 @@ fn white_point(lut: &[f32]) -> f32 {
 /// `EditRecipe::has_tone_work` — and [`source_plate`] refuses a recipe this
 /// leaves an encoding on, so an input added there is not missed here in
 /// silence.
-fn before_pointwise(r: &EditRecipe) -> EditRecipe {
-    let mut bare = r.clone();
+///
+/// Of the base layer alone (v1.19.4, [`EditRecipe::base_only`]): the plate is
+/// a base's, and a two-layer develop's manual layer is no stage of it.
+pub(super) fn before_pointwise(r: &EditRecipe) -> EditRecipe {
+    let mut bare = r.base_only().into_owned();
     bare.lens_profile.vignette_on = false;
     bare.lens_vignette = 0.0;
     (bare.exposure_ev, bare.contrast, bare.highlights) = (0.0, 0.0, 0.0);
@@ -500,8 +503,10 @@ impl Plate {
 
     /// A fit source's pixels in `corrected`'s frame whose resamples run after
     /// `base`'s pointwise stages ([`BaseEncoding`]): the reverse fit's plate.
+    /// A two-layer `base` is read as its base layer, in either spelling
+    /// (v1.19.4, as [`source_plate`] reads it).
     pub fn fit_plate(image: DynamicImage, corrected: bool, base: &EditRecipe) -> Self {
-        Self::register(Arc::new(image), corrected, BaseEncoding::of(base))
+        Self::register(Arc::new(image), corrected, BaseEncoding::of(&base.base_only()))
     }
 
     fn register(image: Arc<DynamicImage>, corrected: bool, encoding: Option<Arc<BaseEncoding>>) -> Self {
@@ -591,7 +596,14 @@ impl Drop for Plate {
 /// ([`BaseEncoding::restore`]; read on a second develop, the same one before
 /// those stages). Its candidates are therefore rendered on the pixels the
 /// export develops, and every resample of it runs where the export's does.
+///
+/// A two-layer `base` is read as its BASE layer, in either spelling (v1.19.4,
+/// [`EditRecipe::base_only`]): the encoding is the pointwise stages of one
+/// develop, and the picture it is decoded from must be that develop's, not
+/// the manual layer's over it.
 pub fn source_plate(raw: &Path, base: &EditRecipe, edge: u32) -> Result<Plate> {
+    let base = base.base_only();
+    let base = &*base;
     let mut develop = base.clone();
     (develop.lens_profile.distortion_on, develop.lens_profile.ca_on) = (false, false);
     let colour_nr = BasePart::of(base).colour_nr();

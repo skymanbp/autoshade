@@ -81,7 +81,10 @@ pub(crate) fn gains_as_white(r: &EditRecipe, m: &crate::recipe::LocalAdjustment)
         amount: 1.0,
         ..m.clone()
     };
-    let base = EditRecipe { masks: Vec::new(), colour_field: None, retouch: Vec::new(), ..r.clone() };
+    // The base layer of a two-layer develop, in either spelling (v1.19.4): the
+    // probe is single-pass (`apply_develop_with_rasters`), so the answer is the
+    // same for both spellings and for the base alone.
+    let base = EditRecipe { masks: Vec::new(), colour_field: None, retouch: Vec::new(), ..r.base_only().into_owned() };
     let rasters = MaskRasterSnapshot::default();
     let shown = |mask: crate::recipe::LocalAdjustment| -> Vec<[f32; 3]> {
         let mut data = strip.clone();

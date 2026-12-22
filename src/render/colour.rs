@@ -433,20 +433,31 @@ pub fn point_color_rgb(p: &crate::recipe::PointColor) -> [f32; 3] {
 /// colours themselves removed, and everything before them left as it is. The
 /// Point Color eyedropper samples this, so a swatch sits on the pixels
 /// [`apply_point_colors`] will test rather than on the finished look.
+///
+/// A two-layer develop (v1.19.4) is cut in the layer being edited, the top
+/// level's. In Base focus the manual layer goes too: a base swatch is read on
+/// the base's picture, which the manual layer has not touched yet. In Manual
+/// focus the whole base layer stays under the cut, and with it what the base
+/// pass draws — the colour field, and the card's one colour noise reduction:
+/// the manual layer's point colours act on the base's finished picture.
 pub fn point_color_sampling_recipe(r: &EditRecipe) -> EditRecipe {
-    EditRecipe {
+    let cut = EditRecipe {
         point_colors: Vec::new(),
         color_grade: crate::recipe::ColorGrade::default(),
         clarity: 0.0,
         texture: 0.0,
         saturation: 0.0,
         vibrance: 0.0,
-        color_nr: 0.0,
         noise_reduction: 0.0,
         sharpening: 0.0,
         masks: Vec::new(),
-        colour_field: None,
         ..r.clone()
+    };
+    match r.layer_focus() {
+        crate::recipe::LayerFocus::Manual => cut,
+        crate::recipe::LayerFocus::Single | crate::recipe::LayerFocus::Base => {
+            EditRecipe { color_nr: 0.0, colour_field: None, manual_layer: None, ..cut }
+        }
     }
 }
 
