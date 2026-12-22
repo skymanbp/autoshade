@@ -53,7 +53,9 @@
     /// MUTATION THIS CATCHES: the flexible gap before the right zone removed
     /// (the zone then follows the left one and ends hundreds of px short);
     /// the Workshop's Save develop + Export drawn but left out of the zone's
-    /// measured width (the zone then runs under the window buttons).
+    /// measured width (the zone then runs under the window buttons); Reset laid
+    /// as a group of its own (a two-layer card's label then breaks the row, a
+    /// one-layer card's does not).
     #[test]
     fn the_right_zone_of_the_top_bar_stands_flush_right() {
         let width = 1400.0;
@@ -90,9 +92,6 @@
     /// the bar wraps only between its groups — no group is split across two
     /// lines — and nothing reaches the window buttons, now with the right
     /// zone present, and with the longer Reset of a two-layer card.
-    ///
-    /// MUTATION THIS CATCHES: the first group's measured width taken from the
-    /// word "Reset" alone (the group then splits, or runs under what follows).
     #[test]
     fn the_top_bar_wraps_between_groups_at_the_narrowest_window() {
         let width = 980.0;

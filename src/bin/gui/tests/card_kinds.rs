@@ -327,7 +327,7 @@
         assert_eq!(card("card-ai"), EditRecipe { contrast: 9.0, ..Default::default() }, "the AI card's own edit alone");
         let fit = card("card-fit");
         assert_eq!((fit.as_shot_k, fit.lens_profile), (shot.as_shot_k, shot.lens_profile), "the photo's own card keeps its own");
-        assert!(!app.unsaved_marker_dirty(), "an open leaves nothing to save: {}", app.status);
+        assert!(!app.nav_stash_gate_dirty(), "an open leaves nothing to save on any card: {}", app.status);
     }
 
     fn repaired_toasts(app: &AutoShadeApp) -> usize {
