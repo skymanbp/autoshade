@@ -312,9 +312,16 @@ pub(crate) use autoshade::paste::paste_recipe_for;
 /// snapshots produce the reverse — must not read as an edit, or the photo
 /// stays "unsaved" all session and Save-all writes sidecars for zero user
 /// edits.
+///
+/// The DEVELOP is compared, not its spelling (v1.19.4,
+/// `EditRecipe::same_develop`): which layer of a two-layer card is in focus is
+/// not an edit, so the canvas is read with the baseline's layer in focus. Asked
+/// on every frame, so nothing is copied while the two are equal and have the
+/// same layer in focus; two spellings cost one copy, a difference two.
 pub(crate) fn dirty_vs(canvas: &EditRecipe, baseline: &EditRecipe) -> bool {
-    canvas != baseline
-        && EditRecipe { version: 0, base_curve: Vec::new(), ..canvas.clone() }
+    let canvas = canvas.spelled_like(baseline);
+    *canvas != *baseline
+        && EditRecipe { version: 0, base_curve: Vec::new(), ..canvas.into_owned() }
             != EditRecipe { version: 0, base_curve: Vec::new(), ..baseline.clone() }
 }
 

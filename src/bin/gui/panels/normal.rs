@@ -722,7 +722,8 @@ impl AutoShadeApp {
             self.normal.look_mark = Some((photo, card.clone(), self.recipe.clone(), false));
         }
         let (_, at, look, saved) = self.normal.look_mark.as_ref()?;
-        if *look != self.recipe || *at != card {
+        // The look, whichever of its layers is in focus (`same_develop`).
+        if !look.same_develop(&self.recipe) || *at != card {
             Some(LookMark::Unsaved)
         } else if *saved {
             Some(LookMark::Saved)

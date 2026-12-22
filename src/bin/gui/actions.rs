@@ -1359,7 +1359,8 @@ impl AutoShadeApp {
     /// holder of an edit. A neutral recipe on the ✨ card forks nothing: a
     /// Reset there is the pristine image again. Returns whether it forked.
     pub(crate) fn fork_edited_card(&mut self) -> bool {
-        if self.recipe.is_noop() {
+        // The card first: every frame asks, and `is_noop` copies the recipe.
+        if self.active_variant().is_none_or(|v| v.kind != VariantKind::Generated) || self.recipe.is_noop() {
             return false;
         }
         self.fork_from_generated()
