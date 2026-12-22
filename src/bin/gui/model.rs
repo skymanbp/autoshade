@@ -1104,7 +1104,9 @@ impl FitReviewPlan {
 /// The reverse-fit result: recipe + errors + typed notes. `persisted` is
 /// false when the backup gate refused the store write — the ● baseline
 /// must NOT be advanced then. `rationale_notes` are the fit rationale's
-/// typed copy (L12#2B), installed for draw-time localization.
+/// typed copy (L12#2B), installed for draw-time localization. `recipe` is the
+/// card's as it was persisted: the look as the base layer, an empty manual
+/// layer over it (v1.19.4).
 pub(crate) struct FitOutcome {
     pub(crate) recipe: EditRecipe,
     pub(crate) err_before: f32,

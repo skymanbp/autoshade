@@ -4017,7 +4017,7 @@ impl AutoShadeApp {
     /// card in the strip, or (R23-6) any reference file the user chose
     /// ([`Self::fit_target`]).
     /// The result lands as a new「反推」variant (base = source neutral, look in
-    /// the recipe), and for a RAW the XMP sidecar is written immediately. The
+    /// the recipe's BASE layer with an empty manual layer in focus over it). The
     /// fit itself is deterministic and local; only the optional review calls
     /// out.
     ///
@@ -4437,6 +4437,13 @@ impl AutoShadeApp {
                     {
                         status.push(FitNote::ReferenceNotSameFrame);
                     }
+                    // What the solver made is the card's BASE layer, under an
+                    // empty manual one (owner's ruling 2026-12-21): the
+                    // photographer's sliders work on the finished look. Once,
+                    // HERE, so the store, the saved mark and the card hold one
+                    // recipe and the card opens as saved. The picture is the
+                    // same; the solver above only ever saw its own one layer.
+                    rep.recipe.push_down();
                     let mut persisted = false;
                     if let Some(p) = &src_path {
                         // Worker thread ⇒ Wait, ONE lock across gate →

@@ -290,6 +290,11 @@ pub fn english(n: &Note) -> String {
         keys::FILLED => format!("The area is regenerated in a new card, \"{}\".", a("card")),
         keys::FILLED_IN_PLACE => format!("The area is regenerated on \"{}\".", a("card")),
         keys::REIMAGINED => format!("A generated version is ready as a new card, \"{}\".", a("card")),
+        // The window's fit lands as a card's base layer, the CLI's as its one
+        // develop.
+        keys::FITTED if a("layer") == "base" => {
+            format!("The generated look is now the base layer of a new card, \"{}\"; the manual layer over it is empty.", a("card"))
+        }
         keys::FITTED => format!("The generated look is now in the sliders, in a new card, \"{}\".", a("card")),
         keys::EXPORTED => format!("Exported to {}.", a("path")),
         keys::EXPORT_DECLINED => "You closed the save dialog, so nothing was exported.".into(),

@@ -3038,17 +3038,17 @@ impl AutoShadeApp {
             ),
             FitNote::IncludesSkyZone => tr(
                 lang,
-                " · includes sky-zone correction (editable in the mask panel; native masks export to XMP and remaining losses are named)",
+                " · includes sky-zone correction (editable in the base layer's mask panel; native masks export to XMP and remaining losses are named)",
             )
             .to_string(),
             FitNote::IncludesRangeMasks => tr(
                 lang,
-                " · includes native range correction (adjustable in the mask panel and written to XMP)",
+                " · includes native range correction (adjustable in the base layer's mask panel and written to XMP)",
             )
             .to_string(),
             FitNote::IncludesSpatialTiles(n) => trf(
                 lang,
-                " · includes {n} spatial tile correction(s) (editable in the mask panel; native tiles export to XMP, retained rasters have a named loss)",
+                " · includes {n} spatial tile correction(s) (editable in the base layer's mask panel; native tiles export to XMP, retained rasters have a named loss)",
                 &[("n", &n.to_string())],
             ),
             FitNote::MaskRefinement { kept, abstained } => trf(
@@ -3184,7 +3184,9 @@ impl AutoShadeApp {
                         for n in &out.status {
                             note.push_str(&Self::render_fit_note(lang, n));
                         }
-                        // The generated look, solved back into an editable recipe,
+                        // The generated look, solved back into an editable recipe
+                        // — the card's base layer, an empty manual one over it
+                        // (the worker's `push_down`, before its persist) —
                         // becomes a NEW「反推」variant: base = the source neutral
                         // (same negative as Original), look carried by the recipe —
                         // so it is fully editable, exports XMP and renders at full

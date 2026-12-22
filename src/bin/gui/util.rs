@@ -5,21 +5,22 @@ use autoshade::recipe::MaskRole;
 
 /// Landing facts describe the finished recipe. The bounded note history
 /// can omit later attachments, and a truncated refinement census must never
-/// be presented as a complete kept/abstained count.
+/// be presented as a complete kept/abstained count. The fit's masks are in
+/// the card's base layer once it has landed, so both layers' are read.
 pub(crate) fn fit_mask_notes(recipe: &EditRecipe, notes: &[autoshade::rationale::Note]) -> Vec<FitNote> {
     use autoshade::rationale::{keys, TRUNCATED_SENTINEL};
     let mut out = Vec::new();
-    if recipe.masks.iter().any(|mask| mask.enabled && mask.range.is_none()
+    if recipe.all_masks().any(|mask| mask.enabled && mask.range.is_none()
         && matches!(mask.role, MaskRole::ZoneSky | MaskRole::ZoneLand))
     {
         out.push(FitNote::IncludesSkyZone);
     }
-    if recipe.masks.iter().any(|mask| mask.enabled && mask.range.is_some()) {
+    if recipe.all_masks().any(|mask| mask.enabled && mask.range.is_some()) {
         out.push(FitNote::IncludesRangeMasks);
     }
     // The producer's label is stable across native and raster carriers,
     // including older tile labels. Geometry is not a tile's identity.
-    let tiles = recipe.masks.iter().filter(|mask| mask.enabled
+    let tiles = recipe.all_masks().filter(|mask| mask.enabled
         && mask.role == MaskRole::Custom && mask.name.starts_with("Spatial tile ")).count();
     if tiles > 0 { out.push(FitNote::IncludesSpatialTiles(tiles)); }
     if !notes.iter().any(|note| note.key == TRUNCATED_SENTINEL) {

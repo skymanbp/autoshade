@@ -269,6 +269,9 @@ pub(crate) fn note_text(lang: Lang, n: &Note) -> String {
         keys::FILLED => trf(lang, "The area is regenerated in a new card, \"{card}\".", &[("card", a("card"))]),
         keys::FILLED_IN_PLACE => trf(lang, "The area is regenerated on \"{card}\".", &[("card", a("card"))]),
         keys::REIMAGINED => trf(lang, "A generated version is ready as a new card, \"{card}\".", &[("card", a("card"))]),
+        keys::FITTED if a("layer") == "base" => {
+            trf(lang, "The generated look is now the base layer of a new card, \"{card}\"; the manual layer over it is empty.", &[("card", a("card"))])
+        }
         keys::FITTED => trf(lang, "The generated look is now in the sliders, in a new card, \"{card}\".", &[("card", a("card"))]),
         keys::EXPORTED => trf(lang, "Exported to {path}.", &[("path", a("path"))]),
         keys::EXPORT_DECLINED => tr(lang, "You closed the save dialog, so nothing was exported.").into(),
@@ -671,7 +674,9 @@ impl AutoShadeApp {
             Step::Heal { .. } => Outcome::done(note(keys::HEALED_IN_PLACE, vec![("spots", facts.spots.unwrap_or(0).to_string()), ("card", card.clone())]), serde_json::Value::Null),
             Step::Fill { .. } => Outcome::done(note(keys::FILLED_IN_PLACE, vec![("card", card.clone())]), serde_json::Value::Null),
             Step::Reimagine { .. } => with_card(keys::REIMAGINED, Vec::new()),
-            Step::Fit {} => with_card(keys::FITTED, Vec::new()),
+            // In the window the look is the base layer and the sliders in
+            // focus are empty (`start_fit`): the planner reads which.
+            Step::Fit {} => with_card(keys::FITTED, vec![("layer", "base".to_string())]),
             Step::Export { .. } => {
                 let path = facts.path.map(|p| abs_display(&p)).unwrap_or_default();
                 Outcome::done(note(keys::EXPORTED, vec![("path", path.clone())]), serde_json::json!({"path": path}))
