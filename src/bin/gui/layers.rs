@@ -53,10 +53,17 @@ impl AutoShadeApp {
         }
     }
 
-    /// The row itself, first under the develop column's title: the two layers
-    /// as one row of two cells, the one being edited chosen, and one line that
-    /// says what the sliders act on — or the one verb that makes two of one.
+    /// The row itself, first under the develop column's title and inset like
+    /// the rows of the folds below it (a fold's body is an `indent`), so every
+    /// row of the column starts on one x: the two layers as one row of two
+    /// cells, the one being edited chosen, and one line that says what the
+    /// sliders act on — or the one verb that makes two of one.
     pub(crate) fn layer_row_ui(&mut self, ui: &mut egui::Ui, row: LayerRow) {
+        ui.indent("layer_row", |ui| self.layer_row_body(ui, row));
+        ui.add_space(SPACE_SM);
+    }
+
+    fn layer_row_body(&mut self, ui: &mut egui::Ui, row: LayerRow) {
         let lang = self.lang;
         match row {
             LayerRow::EditOnTop => {
@@ -86,7 +93,6 @@ impl AutoShadeApp {
                 }
             }
         }
-        ui.add_space(SPACE_SM);
     }
 
     /// Do the panels edit the MANUAL layer, whose input is the base layer's
