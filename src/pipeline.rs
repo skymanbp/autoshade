@@ -4281,7 +4281,9 @@ pub struct XmpImport {
     pub clamp: crate::recipe::ClampSummary,
     /// Numeric `crs:` settings that could not be parsed and were read as neutral.
     pub bad_numbers: Vec<String>,
-    /// The masks the file names that did not come with it, and how many did.
+    /// The masks the file names that did not come with it, and how many did:
+    /// the `crs:` block's, so the base layer's. A manual layer's masks were
+    /// never Lightroom's.
     pub mask_losses: Vec<xmp::MaskImportLoss>,
     pub imported_masks: usize,
     /// Global `crs:` settings the engine keeps but does not render.
@@ -4317,8 +4319,9 @@ pub fn import_xmp_onto(
 ) -> XmpImport {
     let diag = crate::diag::Diag::about(sink, raw);
     let (mut recipe, clamp) = xmp::xmp_to_recipe_clamped_with_diag(text, &diag);
-    // Both layers': an AutoShade .xmp can bring back a two-layer develop.
-    let imported_masks = recipe.all_masks().count();
+    // The base layer's, as the CLI's note and the window's open path count
+    // them: the reader leaves a two-layer develop in Base focus.
+    let imported_masks = recipe.masks.len();
     if !recipe.is_noop() {
         start.stamp_import(&mut recipe);
         recipe.lens_profile = fresh_lens_profile_for_sidecar(raw, Some(text));
@@ -10310,10 +10313,11 @@ mod develop_surface_tests {
 
     /// The export and import doors over a two-layer develop, in either form:
     /// the file is the same, the surfaces name the manual layer it cannot
-    /// carry for Lightroom, and importing it brings back both layers, counts
-    /// both layers' masks and places both layers' rasters.
+    /// carry for Lightroom, and importing it brings back both layers and places
+    /// both layers' rasters, while the count of Lightroom masks is the base
+    /// layer's, the only ones the `crs:` settings describe.
     ///
-    /// MUTATION: count `recipe.masks` in `import_xmp_onto` (one mask is
+    /// MUTATION: count `recipe.all_masks()` in `import_xmp_onto` (two masks are
     /// reported), or drop `base_form` from the writer (two files).
     #[test]
     fn a_two_layer_develop_leaves_and_comes_back_through_the_xmp_in_either_form() {
@@ -10349,7 +10353,7 @@ mod develop_surface_tests {
 
             let _ = std::fs::remove_dir_all(&dev);
             let imp = import_xmp(&raw, std::str::from_utf8(&bytes).unwrap(), crate::diag::silent());
-            assert_eq!((imp.imported_masks, imp.recipe.layer_focus()), (2, LayerFocus::Base), "{form}");
+            assert_eq!((imp.imported_masks, imp.recipe.layer_focus()), (1, LayerFocus::Base), "{form}");
             let manual_saturation = imp.recipe.manual_layer.as_ref().map(|m| m.saturation);
             assert_eq!((imp.recipe.exposure_ev, manual_saturation), (0.3, Some(-30.0)), "{form}: both layers");
             let mut brought = imp.recipe;
