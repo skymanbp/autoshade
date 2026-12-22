@@ -2899,7 +2899,8 @@ and a paste's strip of photo-bound masks. What is judged on the picture before
 it — a range mask (`EditRecipe::before_mask`), a point-colour sample
 (`render::point_color_sampling_recipe`) — is cut in the layer in focus: over the
 whole base layer when that is the manual one, without the manual layer when it
-is the base. Whether two recipes are the
+is the base. (The window's range reference, `range_reference_recipe`, also
+leaves out what that layer draws after its masks.) Whether two recipes are the
 same develop — the unsaved mark, the backup gate, a deleted version's
 fingerprint — is asked without regard to the spelling
 (`EditRecipe::same_develop`, `EditRecipe::base_form`).
@@ -4471,8 +4472,9 @@ landing asks `fork_from_generated` directly — a heal is an edit of the
 PIXELS, however neutral the recipe — so the retouched raster bakes into the
 ✎ card and the ✨ card keeps its own. A generative fill is not an in-place
 retouch (2026-09-15): the model is shown the active card's developed picture —
-since v1.19.4 the base layer's alone (`EditRecipe::base_only`), because the patch
-is laid under the manual layer, which would otherwise reach it twice.
+since v1.19.4 the base layer's alone and before the lens blur
+(`AutoShadeApp::base_picture_recipe`), because the patch is laid under both,
+which would otherwise reach it twice.
 Since 2026-10-01 its answer lands as a LAYER on that card
 (`RetouchKind::Layer`): `FillJob::layer` makes `generative::edit_onto` paste
 the generated pixels onto a transparent frame instead of the base, so the
@@ -4574,8 +4576,10 @@ landing while it is up re-targets it rather than stacking a second one.
 **The layer row (v1.19.4, [`src/bin/gui/layers.rs`](../src/bin/gui/layers.rs)).**
 The window's reverse fit pushes its finished recipe down once, in the worker and
 before the persist, so the saved develop and the card hold the same two layers
-with the manual one in focus and empty. The row stands first under the Develop
-title (`AutoShadeApp::layer_row`): on a two-layer card the switch, Manual layer /
+with the manual one in focus and empty; a fit that changed nothing stays one
+layer. The row stands first under the title of the first panel that edits a
+layer, Portraits' in that mode and Develop's elsewhere
+(`AutoShadeApp::layer_row_first`, `layer_row`): on a two-layer card the switch, Manual layer /
 Base layer, with a line saying what the sliders act on; on a one-layer card that
 carries AI-made content (a ◭ card whose develop is not empty, or any card with a
 colour field or a fill layer) one verb, Edit on top of this look, which is
@@ -4585,9 +4589,14 @@ each land in the focused mask list), and `reset_layer_ui` drops whatever names a
 mask or a curve point by its place in the layer that left the panels. The
 toolbar's Reset names and resets the layer in focus: the manual layer goes
 neutral with every card fact kept, or the base layer takes the fresh-open look,
-card facts included, with the manual layer kept. The colour field's row is drawn
-with the base layer in focus only, and the white-balance eyedropper of a manual
-layer reads the base's finished picture. A develop reopens in the form it was
+card facts included, with the manual layer kept — and with it the quarter turn,
+the stamps its masks are stated in and the white its own Temp moves from.
+Normal and the Workshop draw no row, so they work on the manual layer
+(`keep_the_manual_layer_in_focus`, a spelling and no undo step), and the
+Workshop's `reset` takes the whole card back to the opened photo. The colour
+field's row is drawn with the base layer in focus only, and the white-balance
+eyedropper of a manual layer reads the base's finished picture before the lens
+blur (`base_picture_recipe`). A develop reopens in the form it was
 saved in; one read from an `.xmp` is turned to its manual layer
 (`open_on_the_manual_layer`).
 
@@ -5188,17 +5197,18 @@ silently drops what you are looking at」 were both unrepresentable claims.
 
 | tier | engine renders | own `crs:` property | members today | disclosed by |
 |---|---|---|---|---|
-| `Rendered` | yes | yes | the ordinary controls — **98 global, 26 local** (counted from the registry 2026-09-18 and again for v1.17.0; R25 added global `texture` and the manual CA pair `ca_r`/`ca_b`; per mask, the four point curves, and v1.17.0 the Color tint pair `toning_amount`/`toning_hue`; v1.5.0 the Detail panel's eight shaping axes, the parametric curve's seven keys, the Calibration panel's seven, the B&W switch with its eight mixer bands, the Point Color swatch list, F6's Transform panel — seven sliders, its Upright mode and `crop_constrain_to_warp` — F7's `camera_profile`, which arrived by LEAVING `PassThrough` rather than by being invented, and F8's HDR edit mode with its headroom and the seven SDR-rendition controls) | — nothing to disclose |
+| `Rendered` | yes | yes | the ordinary controls — **99 global, 26 local** (counted from the registry for v1.19.4; R25 added global `texture` and the manual CA pair `ca_r`/`ca_b`; per mask, the four point curves, and v1.17.0 the Color tint pair `toning_amount`/`toning_hue`; v1.5.0 the Detail panel's eight shaping axes, the parametric curve's seven keys, the Calibration panel's seven, the B&W switch with its eight mixer bands, the Point Color swatch list, F6's Transform panel — seven sliders, its Upright mode and `crop_constrain_to_warp` — F7's `camera_profile`, which arrived by LEAVING `PassThrough` rather than by being invented, and F8's HDR edit mode with its headroom and the seven SDR-rendition controls) | — nothing to disclose |
 | `CarriedOnly` | no | yes | **1**: the mask `name`, a label rather than an operator — the one member that never had an engine stage to wait for. R25 ruled 24 globals into this tier under policy SF4-C; v1.5.0 rendered all of them, batch by batch (the eight Detail axes → `render/detail.rs`, the nine Effects → `render/finish.rs`, the auto-CA switch and the six de-fringe keys → `render/lens.rs`), so **`CARRIED_ONLY_GLOBAL` is now empty**. The list and its gates stay: emptiness is a measurement, and the next carried row discloses itself the day it is added | `xmp::global_render_gaps` → 「carried to Lightroom, not rendered here」, on the control and in the export-beside note |
 | `PassThrough` | no | verbatim | **1 row, 6 keys**: `passthrough`, a `BTreeMap<String,String>` over the named `xmp::PASSTHROUGH_CRS` block — what is left is exactly Lightroom's own Upright SOLVER bookkeeping (`UprightVersion`, `UprightCenterMode`, `UprightCenterNormX/Y`, `UprightFocalMode`, `UprightFocalLength35mm`). (R25 counted 16, the seven `CameraCalibration*` keys included; Lightroom writes no such key, and its Calibration panel renders since v1.5.0. It counted 9 until v1.5.0 F6, when the eight `crs:Perspective*` keys became owned controls, and 7 until F7, when `CameraProfile` became one — the tier shrinking by itself twice, which is what its own note hoped for.) A NAMED key set, deliberately not 「everything unknown」: the merge's strip universe is a static list, so a free-form map would desynchronise from what is actually written. `unmodelled_global_crs` keeps naming the rest — that is the feature, not the omission | the Transform section's read-only tail: values shown, no slider offered, because a slider on something never interpreted would be a lie. The section's own sliders above it are a different matter — those keys render |
 | `RenderedNotExported` | yes | no | **8 global** in registry order: `upright_transform` (F6), `base_curve`, `lens_profile`, `retouch` (F9), `pixel_layers` (v1.7.0), `lens_blur` (2026-10-13), `colour_field`, `manual_layer` (v1.19.4: the manual layer of a two-layer develop — the `crs:` block describes the base layer — and only when it changes the picture); per mask `enabled`, `color_gains`. F7's `look` left the tier in v1.17.0, when the writer began emitting `<crs:Look>` (it is `Rendered` now). The first three are quiet at the export-beside hand-off (`catalogue::STAMPED_CALIBRATION`) — nothing the photographer can act on, and for Adobe's Upright the merge preserves the document's own copy anyway — while `retouch`, `pixel_layers`, `lens_blur`, `colour_field` and `manual_layer` say so out loud. `retouch` is the sharpest illustration of the split: a MERGE keeps the photographer's `crs:RetouchAreas` byte for byte (this writer does not own the element, so it never strips it), and a FRESH `recipe_to_xmp` emits nothing at all for it. The tier names the worse half, because that is the half a disclosure is for | `xmp::global_export_losses` + the mask loss list |
 | `DerivedWriteOnly` | (yes) | no — only a derived value | `as_shot_k`/`as_shot_tint`, which reach the sidecar as `crs:Temperature`/`Tint` | — |
 
 `Control.tier` is `Option<Tier>`; `None` is not "unclassified" but "not a
-develop control" (the base curve's `version` stamp, the two era stamps, the
+develop control" (the base curve's `version` stamp, the three era stamps, the
 AI's own `rationale`/`confidence`, the solver's mask `role`, since v0.33.0
-the photographer's `quarter_turns`, and since v1.5.0 `explicit_zero`, the
-bookkeeping of which companion zeros are real — eight rows), and such a row
+the photographer's `quarter_turns`, since v1.5.0 `explicit_zero`, the
+bookkeeping of which companion zeros are real, and since v1.19.4 `base_layer`,
+which the sidecar carries as its own top level — ten rows), and such a row
 may never own a `crs:` property. The registry is enforced from three sides: adding a field to `EditRecipe` /
 `LocalAdjustment` already fails the build until it has a row (the `global_value`
 / `local_value` destructures, R23-1), the row cannot be written without a tier
@@ -8612,9 +8622,8 @@ carries it through a refine, because no response schema can state ninety-six
 vertices.
 
 It was the THIRD `Tier::RenderedNotExported` global (F6's `upright_transform`
-and F7's `look` have since joined ahead of it in registry order) and is still
-the only one that is an
-edit rather than a measurement, which moved a rule: `gui::util::xmp_loss_interrupts`
+and F7's `look` have since joined ahead of it in registry order) and the first
+one that is an edit rather than a measurement, which moved a rule: `gui::util::xmp_loss_interrupts`
 asked `engine_only` whether an export loss is actionable, which was the right
 answer for the wrong reason (every engine-only global that could be lost
 happened to be stamped calibration). It now asks
@@ -9911,7 +9920,8 @@ original-frame preview — `segment::segment_file` with the `subject` target and
 `face::detect_faces` — and its landing (`on_portrait_found`) adds or
 re-points four bitmap masks by `MaskRole` (`face::portrait_adjustment`,
 `face::skin_adjustment`, `face::background_adjustment`), so a second search
-moves the rasters and keeps the sliders. On a two-layer card the masks and the
+moves the rasters and keeps the sliders. A search that finds no face takes the
+face's masks off both layers. On a two-layer card the masks and the
 sliders are those of the layer in focus, while the skin limits, the face a heal
 is held to and the person a blur keeps sharp are read from both layers; a group
 whose masks are in the other layer says so. The skin, eyes and background sliders

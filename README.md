@@ -133,7 +133,7 @@ Six techniques you will not find in another RAW developer. Each is written up in
 
 - **One engine, three front ends** — desktop app, CLI and loopback web UI share one Rust library and one per-user develop store.
 - **Local first** — eight Python sidecars (masks, denoisers, embeddings, depth, faces) run on your machine; pixels leave it only for an AI operation you ask for.
-- **Non-destructive** — your photo library stays read-only; generated pixels always land on their own labelled card.
+- **Non-destructive** — your photo library stays read-only; generated pixels land on their own labelled card, or as a fill layer you can hide.
 
 <sub>Diagram generated from [autoshade.architecture.json](docs/architecture/autoshade.architecture.json) · [zoom it online](https://autoshade.dev/architecture.html) · full design in [ARCHITECTURE.md](docs/ARCHITECTURE.md) · measurements in [AutoShade in depth](docs/DEEP_DIVE.md#measured-numbers)</sub>
 

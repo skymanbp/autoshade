@@ -70,8 +70,7 @@ the analysis model set up in Settings (⚙) the app uses a simple built-in look
 instead and says so.
 
 **Fine-tune.** **Brightness**, **Contrast**, **Warmth** and **Vividness** take
-the photo further from where the one-click look left it: they are the look's
-own sliders, not a second set over it. Warmth runs from −100 (cooler) to
+the photo further from where the one-click look left it. Warmth runs from −100 (cooler) to
 +100 (warmer); 0 is the camera's own colour, and the two ends halve or double
 the colour temperature. **Back to the one-click result** puts the four sliders
 back where the last one-click left them.
@@ -132,9 +131,9 @@ colour of its skin) and **Background** (everything but the person) — which
 also appear in the mask list, where every other mask control works on them.
 On a card with [two layers](#manual-layer-and-base-layer) they join the layer
 you are adjusting; when they are in the other one, the groups below say so.
-Searching again moves them onto the new result and keeps their sliders; a
-search that finds the person and no face takes the **Face**, **Eyes** and
-**Skin** masks away.
+Searching again moves the masks of the layer you are adjusting onto the new
+result and keeps their sliders; a search that finds no face takes the
+**Face**, **Eyes** and **Skin** masks away, on both layers.
 **✨ AI portrait look** sends the photo to the AI with a short description of a
 portrait look — softer skin, brighter eyes, a calmer background — at the
 **Look strength** you set; it needs the analysis model in Settings (⚙), and
@@ -218,7 +217,7 @@ and settings.
 | "make it look like a film still", "in the style of B" | Generate image, into a new ✨ card; one bench photo you name goes to the image model as a reference |
 | "turn that look into sliders" | reverse-fit of the latest generated card, into a new ◭ card (the look is its [base layer](#manual-layer-and-base-layer)) |
 | "export a small jpg", "save" | Export (to the Destination in Settings — set to ask each time, the save window opens; closing it ends the message there) and Save develop |
-| "undo that", "go back to the original card", "start over" | undo / redo, switching cards, Reset (on a card with two layers, of the layer it is on; the answer says which) |
+| "undo that", "go back to the original card", "start over" | undo / redo, switching cards, and the photo as it opened (on a card with two layers, both are cleared) |
 | "give the other photos on the bench this look", "brighten every photo of the folder and export them" | each: the same steps on every other photo of the bench or of the folder, one after another (see **Every photo at once** below) |
 | "make me a tool that lifts the shadows with a slider", "use my glow on the sky", "delete the glow tool" | custom modules, once switched on: a tool of your own, made, run and deleted (see **Custom modules** below) |
 
@@ -502,10 +501,12 @@ curves, HSL, color grading, texture, clarity, dehaze, noise reduction,
 sharpening, vignette, crop, and lens-related settings, rendered through the
 same engine as `autoshade apply`.
 
-A card that carries something an AI made, a reverse fit or a generative fill,
-shows two buttons right under the **Develop** title: **Manual layer** and
-**Base layer**. They choose which of the card's two layers you are adjusting;
-see [Manual layer and base layer](#manual-layer-and-base-layer).
+A card with two layers, one an AI made and one of your own, shows two buttons
+right under the **Develop** title (in Portraits, under **Portraits**):
+**Manual layer** and **Base layer**. They choose which layer you are adjusting.
+A card an earlier version made with AI has one layer and one button, **Edit on
+top of this look**. See
+[Manual layer and base layer](#manual-layer-and-base-layer).
 
 On a photo that is slow to redraw — a large canvas, many masks, a colour field
 — the canvas follows a slider with a quick, slightly soft draft while you drag,
@@ -822,8 +823,9 @@ variants and the link to any retouched image — in the per-user develop store
 saved**. Nothing is written beside the photo, and no `.xmp` is written
 anywhere. On a photo you have not changed, `Ctrl+S` says there is nothing to
 save and saves nothing; once **Reset** has left no adjustment on it (on a card
-with two layers, on either layer) it clears what was saved and says so,
-and the photo's **● edited** mark in the library goes out. A `.xmp` an earlier
+with two layers, on either layer) and it has no other card, it clears what was
+saved and says so, and the photo's **● edited** mark in the library goes out. A
+saved develop this version could not read is kept under **Versions** first. A `.xmp` an earlier
 version of AutoShade kept inside the develop store is removed by the next
 save: your adjustments are in the develop itself.
 Upgrading from Autoshop v1.1.0 or earlier moves the old
@@ -844,8 +846,9 @@ a photo that is not a camera RAW and for a variant on AI-generated pixels
 nothing to export, and the click says that. Of a card with two layers,
 Lightroom gets the base layer
 ([Lightroom and XMP interoperability](#lightroom-and-xmp-interoperability)). That click is also the one moment
-AutoShade says what the `.xmp` cannot carry (the manual layer, bitmap masks, a lens blur, the
-camera base curve and the like; the develop AutoShade saved keeps all of it).
+AutoShade says what the `.xmp` cannot carry (a manual layer that changes the
+picture, bitmap masks, a lens blur, the camera base curve and the like; the
+develop AutoShade saved keeps all of it).
 Saving and an AI analysis say nothing about Lightroom: you did not ask for a
 Lightroom file then. A loss you can act on, such as one of your own masks, also
 raises a red notice; the camera base curve and lens profile that every RAW
@@ -867,7 +870,8 @@ Saturation at −100 turns a reverse-fitted photo black and white, and Exposure
 brightens a filled-in area along with the rest of the photo.
 
 **When a card has two.** A reverse fit lands as a base layer with an empty
-manual layer over it. A generative fill gives its card the same two layers:
+manual layer over it (a fit that found nothing to change leaves one layer). A
+generative fill gives its card the same two layers:
 the adjustments the card already had go into the base layer with the fill, and
 the manual layer starts empty. The picture does not change when a card gets
 its second layer. A photo with neither has one develop and shows no buttons.
@@ -883,7 +887,7 @@ and a message says so. The card reopens on the layer it was saved in.
 takes off your own adjustments and leaves everything else. **Reset base
 layer** takes the base layer back to the photo as it first opened, and clears
 the fills, the crop and the other settings the layers share; the manual layer
-stays.
+stays, and so does a turn of the photo.
 
 **What the layers share.** A card has one crop, straighten and Transform, one
 set of lens corrections, one colour noise reduction, one vignette and grain,
@@ -900,14 +904,15 @@ picture and the one layer it was saved with. When it is a **◭ Reverse-fit**
 card with adjustments, or carries a fill or a colour field, one button stands
 where the two would be: **Edit on top of this look** puts the current develop
 into a base layer and starts an empty manual layer over it. The picture does
-not change. A fit made on the command line opens the same way.
+not change. A fit made on the command line has one layer too.
 
 **In the rest of the app.** A version, **Paste** and the copy onto the
 **▣ Original** card take both layers along. **🤖 AI adjust** changes the layer
 you are adjusting and leaves the other as it is. **AI Analyze**, a one-click
 look and **✨ AI portrait look** start again from the photo and replace both.
-Normal mode, the Workshop and the browser draw both layers and have no buttons
-to switch them: an adjustment made there goes to the layer the card was left on.
+Normal mode and the Workshop draw both layers and always adjust the manual one.
+The browser draws both too, and adjusts the layer the card was saved on; its
+**Reset** clears both.
 
 ## 3. Add local masks
 
@@ -1135,14 +1140,14 @@ inner ring on the canvas marks where the fade starts), Flow is how much one pass
 lays down so a low flow builds up as you go over the same place; their defaults,
 0 and 100, are the hard full-strength brush of earlier versions. A generative fill does not touch the card's pixels. The model is shown the picture
 of the card's base layer — sliders and masks applied, in the uncropped
-frame the brush paints in, without the manual layer (a card with one develop
-is shown as it stands) — the painted area is regenerated (an empty prompt
+frame the brush paints in, without the manual layer and without the lens blur,
+which are both drawn over the result — the painted area is regenerated (an empty prompt
 removes it), and the result lands as a **fill layer** over the base layer's develop: the
 card's pixels, its crop and its ▣ negative stay as they were, and the fold lists the
 card's fill layers under its button, each with 👁 to hide it, ✕ to remove it and an
 opacity slider. A card that had one develop gets an empty
-[manual layer](#manual-layer-and-base-layer) over it in the same step, so the
-sliders you move next change the filled area too. Fill layers are saved with the card (Ctrl+S) and drawn on every
+[manual layer](#manual-layer-and-base-layer) over it in the same step, so what
+you adjust there next changes the filled area too. Fill layers are saved with the card (Ctrl+S) and drawn on every
 export; Ctrl+Z takes the last one off. The model redraws the whole frame a
 little brighter or darker than it was sent, so before the regenerated area is
 pasted it is levelled by how far the model moved the parts it was meant to
@@ -2011,8 +2016,8 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   [two layers](#manual-layer-and-base-layer) the model sees the picture both
   make and changes the layer you are adjusting; the other stays as it is. A card on
   AI-generated pixels is adjusted by the slider-value analysis: the model sees
-  the card and its current recipe and returns the complete recipe that
-  replaces it.
+  the card and its current settings and returns a complete set, which replaces
+  those of the layer you are adjusting.
 - **Reference library:** pick a folder of finished photos whose look you like
   (JPEG, TIFF or PNG exports — yours or anyone's) under **AI analysis & auto
   develop › Reference library**
