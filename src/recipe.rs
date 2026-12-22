@@ -1918,29 +1918,38 @@ impl EditRecipe {
         }
     }
 
-    /// Every mask of the card, both layers', in ONE order whatever the form:
-    /// the base layer's first, then the manual layer's. Positions therefore
-    /// agree between two copies of one card held in different forms, which
-    /// is what every walk that indexes the card's masks relies on.
+    /// The card's two mask lists, the BASE layer's first and then the MANUAL
+    /// layer's, whatever the form; a one-layer develop's list is the first and
+    /// the second is empty. The one owner of that order.
+    pub fn mask_lists(&self) -> [&[LocalAdjustment]; 2] {
+        match (&self.base_layer, &self.manual_layer) {
+            (Some(base), _) => [&base.masks, &self.masks],
+            (None, Some(manual)) => [&self.masks, &manual.masks],
+            (None, None) => [&self.masks, &[]],
+        }
+    }
+
+    /// [`mask_lists`](Self::mask_lists) as the lists themselves, for a walk
+    /// that takes masks OUT (`None`: a one-layer develop has no second one).
+    pub fn mask_lists_mut(&mut self) -> [Option<&mut Vec<LocalAdjustment>>; 2] {
+        match (&mut self.base_layer, &mut self.manual_layer) {
+            (Some(base), _) => [Some(&mut base.masks), Some(&mut self.masks)],
+            (None, Some(manual)) => [Some(&mut self.masks), Some(&mut manual.masks)],
+            (None, None) => [Some(&mut self.masks), None],
+        }
+    }
+
+    /// Every mask of the card, both layers', in ONE order whatever the form
+    /// ([`mask_lists`](Self::mask_lists)). Positions therefore agree between
+    /// two copies of one card held in different forms, which is what every
+    /// walk that indexes the card's masks relies on.
     pub fn all_masks(&self) -> impl Iterator<Item = &LocalAdjustment> {
-        let (first, second): (&[LocalAdjustment], &[LocalAdjustment]) =
-            match (&self.base_layer, &self.manual_layer) {
-                (Some(base), _) => (base.masks.as_slice(), self.masks.as_slice()),
-                (None, Some(manual)) => (self.masks.as_slice(), manual.masks.as_slice()),
-                (None, None) => (self.masks.as_slice(), Default::default()),
-            };
-        first.iter().chain(second)
+        self.mask_lists().into_iter().flatten()
     }
 
     /// [`all_masks`](Self::all_masks), mutably, in the same order.
     pub fn all_masks_mut(&mut self) -> impl Iterator<Item = &mut LocalAdjustment> {
-        let (first, second): (&mut [LocalAdjustment], &mut [LocalAdjustment]) =
-            match (&mut self.base_layer, &mut self.manual_layer) {
-                (Some(base), _) => (base.masks.as_mut_slice(), self.masks.as_mut_slice()),
-                (None, Some(manual)) => (self.masks.as_mut_slice(), manual.masks.as_mut_slice()),
-                (None, None) => (self.masks.as_mut_slice(), Default::default()),
-            };
-        first.iter_mut().chain(second.iter_mut())
+        self.mask_lists_mut().into_iter().flatten().flatten()
     }
 }
 
@@ -8047,10 +8056,11 @@ mod tests {
     }
 
     /// Every walk of the card's masks sees ONE order, base layer first, in
-    /// both forms.
+    /// both forms, and a walk that takes a mask out finds each layer's own
+    /// list.
     ///
-    /// MUTATION: chain the top level's masks first in Manual focus in
-    /// `all_masks` or `all_masks_mut`.
+    /// MUTATION: put the top level's masks first in Manual focus in
+    /// `mask_lists` or `mask_lists_mut`.
     #[test]
     fn all_masks_runs_base_then_manual_in_both_forms() {
         let named = |n: &str| LocalAdjustment { name: n.into(), ..Default::default() };
@@ -8070,6 +8080,15 @@ mod tests {
         let mut single = EditRecipe { masks: vec![named("only")], ..Default::default() };
         assert_eq!(names(&single), ["only"]);
         assert_eq!(names_mut(&mut single), ["only"]);
+        assert_eq!((single.mask_lists()[1].len(), single.mask_lists_mut()[1].is_none()), (0, true), "one list");
+        for _ in 0..2 {
+            assert_eq!(r.mask_lists().map(|l| l.len()), [1, 2], "the base layer's, then the manual layer's");
+            r.rotate_layers();
+        }
+        for list in r.mask_lists_mut().into_iter().flatten() {
+            list.retain(|m| m.name != "manual 1");
+        }
+        assert_eq!(names(&r), ["base 1", "manual 2"], "taken out of its own layer");
     }
 
     /// Clamp rule 1: never both nested fields. The base is kept, and the drop
