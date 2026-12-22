@@ -1857,6 +1857,30 @@ impl EditRecipe {
         }
     }
 
+    /// Is `other` the SAME DEVELOP, whichever layer each of the two has in
+    /// focus? Equality of the two spelled in Base focus: what every comparison
+    /// that decides a consequence asks (is there anything to save, is this
+    /// content already kept as a version), because which layer the user is
+    /// editing is not an edit. Two one-layer recipes are compared as they are,
+    /// nothing cloned. A two-layer develop with a neutral manual layer is NOT
+    /// the one-layer develop it shows: putting a develop underneath is a change
+    /// the user saves.
+    pub fn same_develop(&self, other: &EditRecipe) -> bool {
+        *self.base_form() == *other.base_form()
+    }
+
+    /// This develop cut off before mask `index` of the layer in FOCUS (the top
+    /// level's list): the picture that mask's range is judged on, since the
+    /// render runs the masks in order. In Manual focus the whole base layer
+    /// stays under the cut, because the manual layer develops its finished
+    /// picture. In Base focus the manual layer goes: a base mask runs before
+    /// it, and is judged on the base's picture alone.
+    pub fn before_mask(&self, index: usize) -> EditRecipe {
+        let mut cut = EditRecipe { manual_layer: None, ..self.clone() };
+        cut.masks.truncate(index);
+        cut
+    }
+
     /// Does the manual layer leave the base layer's picture as it is? `true`
     /// for a one-layer recipe, which has none.
     pub fn manual_is_neutral(&self) -> bool {
@@ -7882,6 +7906,59 @@ mod tests {
         two.rotate_layers();
         assert!(!two.manual_is_neutral(), "…in Base focus too");
         assert_eq!(*two.base_only(), single);
+    }
+
+    /// One develop in two spellings is one develop; anything that moves the
+    /// picture, a card fact or the number of layers is another. The last is
+    /// the conversion's own case: a develop pushed under a neutral manual
+    /// layer renders what it rendered and is still a change to save.
+    ///
+    /// MUTATION: compare the two recipes as they are spelled in
+    /// `same_develop`, or drop a neutral manual layer before comparing.
+    #[test]
+    fn the_same_develop_is_recognised_in_either_spelling_and_a_conversion_is_not_it() {
+        let single = card_facts_on(every_layer_field(1.0));
+        assert!(single.same_develop(&single.clone()));
+        assert!(!single.same_develop(&EditRecipe { contrast: single.contrast + 1.0, ..single.clone() }));
+        let mut manual_focus = single.clone();
+        manual_focus.push_down();
+        let neutral = manual_focus.clone();
+        manual_focus.saturation = -40.0;
+        let mut base_focus = manual_focus.clone();
+        base_focus.rotate_layers();
+        assert_ne!(manual_focus, base_focus, "premise: the two spellings differ as values");
+        assert!(manual_focus.same_develop(&base_focus) && base_focus.same_develop(&manual_focus));
+        for (what, other) in [
+            ("a manual slider", EditRecipe { saturation: -41.0, ..manual_focus.clone() }),
+            ("a card fact", EditRecipe { color_nr: 12.0, ..manual_focus.clone() }),
+            ("the base alone", base_focus.base_only().into_owned()),
+        ] {
+            assert!(!base_focus.same_develop(&other), "{what} makes another develop");
+        }
+        assert!(neutral.manual_is_neutral());
+        assert!(!neutral.same_develop(&single) && !single.same_develop(&neutral), "a conversion is a change to save");
+    }
+
+    /// The develop cut off before one mask: the top level's list is the one
+    /// cut. In Manual focus the base layer stays whole under it; in Base focus
+    /// the manual layer is gone; a one-layer recipe only loses its later masks.
+    ///
+    /// MUTATION: keep the manual layer in `before_mask`, or cut the nested
+    /// layer's masks too.
+    #[test]
+    fn a_develop_cut_before_a_mask_is_cut_in_the_layer_in_focus() {
+        let named = |n: &str| LocalAdjustment { name: n.into(), ..Default::default() };
+        let base = EditRecipe { contrast: 9.0, masks: vec![named("base 1"), named("base 2")], ..Default::default() };
+        assert_eq!(base.before_mask(1), EditRecipe { masks: vec![named("base 1")], ..base.clone() });
+        let mut manual_focus = base.clone();
+        manual_focus.push_down();
+        (manual_focus.shadows, manual_focus.masks) = (20.0, vec![named("manual 1"), named("manual 2")]);
+        let cut = manual_focus.before_mask(1);
+        assert_eq!(cut.base_layer, manual_focus.base_layer, "Manual focus: the whole base stays");
+        assert_eq!(cut, EditRecipe { masks: vec![named("manual 1")], ..manual_focus.clone() });
+        let mut base_focus = manual_focus.clone();
+        base_focus.rotate_layers();
+        assert_eq!(base_focus.before_mask(1), base.before_mask(1), "Base focus: the base's own cut");
     }
 
     /// Every walk of the card's masks sees ONE order, base layer first, in
