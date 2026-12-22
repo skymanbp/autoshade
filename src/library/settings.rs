@@ -181,8 +181,15 @@ pub(super) fn try_candidate(raw: &Path, root: &Path, finished: &image::DynamicIm
 /// The global controls of `r` that differ from neutral, as `name=value` in
 /// the recipe's own JSON field names — the names the advisor writes its
 /// proposal in, so it reads a reference's settings in its own vocabulary.
-/// Local masks are counted, not listed.
+/// Local masks are counted, not listed. Empty for a develop whose manual layer
+/// changes the picture: the reference was measured with both layers, and one
+/// layer's numbers would be told as the develop of the other's picture.
 pub fn settings_line(r: &EditRecipe) -> String {
+    if !r.manual_is_neutral() {
+        return String::new();
+    }
+    let spelled = r.base_form();
+    let r = spelled.as_ref();
     const SCALARS: &[&str] = &[
         "exposure_ev", "contrast", "highlights", "shadows", "whites", "blacks", "temperature_k", "tint",
         "vibrance", "saturation", "clarity", "dehaze", "texture", "param_shadows", "param_darks", "param_lights",

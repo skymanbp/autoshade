@@ -312,6 +312,43 @@ fn the_settings_line_lists_what_differs_from_neutral_in_recipe_names() {
     assert!(line.chars().count() <= MAX_SETTINGS_CHARS);
 }
 
+/// A reference developed in two layers looks like both of them, and no list of
+/// one layer's numbers describes it: read back from its .xmp it brings no
+/// settings line, so the advisor is told none. Under a manual layer nobody has
+/// touched, the base layer IS the develop, and its line is told in either form.
+///
+/// MUTATION: describe the top level whatever the manual layer does (the grey
+/// reference is told as a warm exposure), or skip `base_form` (the untouched
+/// Manual-focus develop has no line).
+#[test]
+fn a_reference_finished_in_a_manual_layer_is_told_no_settings() {
+    let one = crate::recipe::EditRecipe { exposure_ev: 0.3, vibrance: 20.0, ..Default::default() };
+    let line = settings_line(&one);
+    assert_eq!(line, "exposure_ev=+0.30, vibrance=+20.00", "premise");
+    let mut two = one.clone();
+    two.push_down();
+    for form in ["Manual focus", "Base focus"] {
+        assert_eq!(settings_line(&two), line, "{form}: an untouched manual layer");
+        two.rotate_layers();
+    }
+    two.saturation = -100.0;
+    let read = crate::xmp::xmp_to_recipe(&crate::xmp::recipe_to_xmp(&two));
+    assert_eq!((read.exposure_ev, read.manual_layer.as_ref().map(|m| m.saturation)), (0.3, Some(-100.0)), "premise: the sidecar's develop");
+    for (form, r) in [("Manual focus", &two), ("as the sidecar is read", &read)] {
+        assert_eq!(settings_line(r), "", "{form}");
+    }
+    let mut with = entry("a.jpg", toward(0, 2, 0.1), Some("grey"));
+    with.settings = Some(Settings {
+        raw: "a.arw".into(),
+        xmp: "a.xmp".into(),
+        xmp_stamp: Stamp { len: 1, modified: 1 },
+        match_de: 4.0,
+        line: settings_line(&read),
+    });
+    let block = reference_block(&search_plain(&library(vec![with])), &[], StyleVoice::Target).unwrap();
+    assert!(!block.contains("its settings"), "{block}");
+}
+
 #[test]
 fn the_match_reads_zero_for_the_same_picture_and_grows_with_a_shift() {
     let a = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(192, 128, |x, y| image::Rgb([(x % 256) as u8, (y * 2) as u8, 90])));
