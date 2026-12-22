@@ -1326,9 +1326,9 @@ impl AutoShadeApp {
                                 skip_repair,
                                 self.src_path.as_deref(),
                             );
-                            if unresolved {
-                                self.open_unresolved = true;
-                            }
+                            // Read again, so said again — for this photo.
+                            self.open_unresolved = unresolved;
+                            let mut older_start = false;
                             if stamp {
                                 stamp_calibration(&mut recipe, &start, &lens, as_shot);
                             } else if recipe.base_curve.is_empty()
@@ -1338,23 +1338,10 @@ impl AutoShadeApp {
                                 // A legacy save renders exactly as it was
                                 // tuned — on the old dark base. Say so, and
                                 // point at the way out, or the photo just
-                                // looks broken next to fresh opens. On two
-                                // layers the start is the base layer's, and
-                                // only its Reset stamps it again.
-                                open_note = Some(
-                                    if recipe.layer_focus() == autoshade::recipe::LayerFocus::Single {
-                                        tr(
-                                            lang,
-                                            "saved before this version's starting look — renders as originally tuned; Reset switches to the photo's fresh starting look",
-                                        )
-                                    } else {
-                                        tr(
-                                            lang,
-                                            "saved before this version's starting look — renders as originally tuned; Reset base layer switches to the photo's fresh starting look",
-                                        )
-                                    }
-                                    .into(),
-                                );
+                                // looks broken next to fresh opens. (In words
+                                // chosen below, for the canvas a stash may
+                                // still put in this one's place.)
+                                older_start = true;
                             }
                             // The saved develop is the ● baseline; a canvas
                             // stashed when the user navigated away THIS session
@@ -1518,6 +1505,23 @@ impl AutoShadeApp {
                                         open_note = merge_note(open_note, w);
                                     }
                                 }
+                            }
+                            if older_start {
+                                // On two layers the start is the base layer's,
+                                // and only its Reset stamps it again: asked of
+                                // the canvas the buttons are drawn for.
+                                let t = if recipe.layer_focus() == autoshade::recipe::LayerFocus::Single {
+                                    tr(
+                                        lang,
+                                        "saved before this version's starting look — renders as originally tuned; Reset switches to the photo's fresh starting look",
+                                    )
+                                } else {
+                                    tr(
+                                        lang,
+                                        "saved before this version's starting look — renders as originally tuned; Reset base layer switches to the photo's fresh starting look",
+                                    )
+                                };
+                                open_note = merge_note(open_note, t.to_string());
                             }
                             // The persisted strip record — the disk half of
                             // the session stash. Read even when the stash

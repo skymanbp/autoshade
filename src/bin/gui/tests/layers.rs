@@ -840,7 +840,11 @@
     /// line leaves it to the button. A save from before the starting look points
     /// at the reset that stamps it, which on two layers is the base layer's.
     ///
-    /// MUTATION THIS CATCHES: one line for both cards, in either place.
+    /// The buttons are drawn for the canvas, so that is what is asked: a photo
+    /// left with two layers unsaved comes back on two, over a one-layer file.
+    ///
+    /// MUTATIONS THIS CATCHES: one line for both cards, in either place; the
+    /// older start's asked of the file.
     #[test]
     fn an_opened_two_layer_card_does_not_promise_a_reset_to_neutral() {
         for lang in [Lang::En, Lang::Zh] {
@@ -849,20 +853,43 @@
             let one_note = tr(lang, "saved before this version's starting look — renders as originally tuned; Reset switches to the photo's fresh starting look");
             let two_note = tr(lang, "saved before this version's starting look — renders as originally tuned; Reset base layer switches to the photo's fresh starting look");
             assert!(two_note.contains(tr(lang, "Reset base layer")), "{lang:?}: named as the button is");
-            for (what, recipe) in [("one", EditRecipe { contrast: 20.0, ..Default::default() }), ("manual", two_layers()), ("base", two_layers_base_focus())] {
+            let one = EditRecipe { contrast: 20.0, ..Default::default() };
+            for (what, recipe, left) in [
+                ("one", one.clone(), None),
+                ("manual", two_layers(), None),
+                ("base", two_layers_base_focus(), None),
+                ("filled and left", one, Some(two_layers())),
+            ] {
                 for older in [false, true] {
+                    if left.is_some() && !older {
+                        continue; // what is restored then is the stash, with a line of its own
+                    }
                     let (seed, _scrub) = layer_photo(&format!("opened-{what}-{older}-{lang:?}"), VariantKind::Original, recipe.clone());
                     let src = seed.src_path.clone().unwrap();
                     std::fs::create_dir_all(autoshade::store::develop_dir(&src)).unwrap();
                     std::fs::write(autoshade::store::recipe_target(&src), serde_json::to_vec(&recipe).unwrap()).unwrap();
                     let ctx = egui::Context::default();
                     let mut app = AutoShadeApp { lang, src_path: Some(src.clone()), ..Default::default() };
+                    if let Some(canvas) = &left {
+                        let stash = StashEntry {
+                            id: ORIGINAL_VARIANT_ID.into(),
+                            name: None,
+                            recipe: canvas.clone(),
+                            base: None,
+                            origin: None,
+                            kind: VariantKind::Original,
+                            others: Vec::new(),
+                            active_pos: 0,
+                            unread: false,
+                        };
+                        app.nav_stash.insert(src.clone(), stash);
+                    }
                     let start = autoshade::pipeline::CanvasStart { base_curve: if older { vec![[0.0, 0.0], [0.5, 0.62], [1.0, 1.0]] } else { Vec::new() } };
                     app.tx
                         .send(Msg::Opened(Box::new(Ok((Arc::new(image::DynamicImage::new_rgb8(6, 4)), (start, Default::default()), Default::default(), None, None, (1280, None, None), None)))))
                         .unwrap();
                     app.poll_workers(&ctx);
-                    assert_eq!(app.recipe.layer_focus(), recipe.layer_focus(), "{lang:?}, {what}: premise: {}", app.status);
+                    assert_eq!(app.recipe.layer_focus(), left.as_ref().unwrap_or(&recipe).layer_focus(), "{lang:?}, {what}: premise: {}", app.status);
                     let said = format!("{} {}", app.status, toast_texts(&app).join(" "));
                     if older {
                         let (has, not) = if what == "one" { (one_note, two_note) } else { (two_note, one_note) };
