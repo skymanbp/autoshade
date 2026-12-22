@@ -1437,6 +1437,9 @@ pub(crate) struct PendingSave {
     /// The photo's strip record (background variants + active kind/position)
     /// when the strip is non-trivial — Save-all persists the WHOLE strip.
     pub(crate) strip: Option<autoshade::store::VariantsRecord>,
+    /// Nobody could read this photo's saved develop when it was opened
+    /// (`open_unresolved`): kept as a version before Save-all replaces it.
+    pub(crate) unread: bool,
 }
 
 /// The canvas snapshot navigation stashes for a photo with unsaved work:
@@ -1466,6 +1469,11 @@ pub(crate) struct StashEntry {
     pub(crate) others: Vec<StashedVariant>,
     /// Where the active variant sat in the strip (`others` = strip minus it).
     pub(crate) active_pos: usize,
+    /// The open could not read this photo's saved develop (`open_unresolved`,
+    /// which is about the photo on the canvas alone): the first save after it,
+    /// from here or from Save-all, still keeps that develop as a version, also
+    /// when the file has become readable since.
+    pub(crate) unread: bool,
 }
 
 /// One background variant in a [`StashEntry`] — thumb-less (textures do not

@@ -1420,6 +1420,7 @@ impl AutoShadeApp {
                                 self.src_path.as_ref().and_then(|p| self.nav_stash.remove(p))
                             {
                                 recipe = st.recipe;
+                                self.open_unresolved |= st.unread;
                                 active_kind = Some(st.kind);
                                 active_id = st.id;
                                 active_name = st.name;

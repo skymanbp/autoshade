@@ -64,14 +64,22 @@ fn backup_store_half_unlocked(
     src: &Path,
     incoming: Option<&EditRecipe>,
 ) -> std::io::Result<Option<u32>> {
-    let mut found: Option<(PathBuf, String)> = None;
+    let mut found: Option<(PathBuf, Option<String>)> = None;
     for rj in [recipe_target(src), legacy_recipe(src)] {
         match read_text_capped(&rj, MAX_STORE_JSON) {
             Ok(t) => {
-                found = Some((rj, t));
+                found = Some((rj, Some(t)));
                 break;
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            // Read, and not a develop's text (not UTF-8, or over the cap):
+            // its bytes are kept as they stand, by the unparsable arm below.
+            // Refused here, no save or clear of the photo could ever go
+            // through again in the app.
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                found = Some((rj, None));
+                break;
+            }
             // Unreadable ≠ absent (lock/permissions): refusing beats
             // overwriting a save we could not even look at.
             Err(e) => return Err(e),
@@ -84,7 +92,7 @@ fn backup_store_half_unlocked(
         // this call gates retires that file. Snapshot it too.
         return backup_xmp_only(src);
     };
-    let parsed = serde_json::from_str::<EditRecipe>(&text).ok();
+    let parsed = text.as_deref().and_then(|t| serde_json::from_str::<EditRecipe>(t).ok());
     // A NEUTRAL recipe.json IS what the readers restore since 2026-09-13
     // (the GUI's `SavedDevelop::NoopOnly`, the web's `api_recipe` and the
     // batch resolver all end their walk at it): the projection beside it is
@@ -123,7 +131,16 @@ fn backup_store_half_unlocked(
     // next programmatic write. NB this Ok(None) means the caller's write
     // then replaces the save with NO surviving copy — the delete said so
     // (see the [`DeletedVersions`] contract and the gate doc above).
-    if discarded_recipe_matches(&dev, &text, parsed.as_ref()) {
+    if discarded_recipe_matches(&dev, &rj, parsed.as_ref()) {
+        return Ok(None);
+    }
+    // A file nobody could parse has no develop to compare with `incoming`
+    // above, so its BYTES are compared with the newest version instead: a save
+    // that is refused after this gate (another member of the develop will not
+    // be replaced) and pressed again must not keep one copy per press.
+    if parsed.is_none()
+        && list_versions(src).last().is_some_and(|n| same_bytes(&rj, &version_target(src, *n)))
+    {
         return Ok(None);
     }
     // Atomically RESERVED number (see claim_version): the old list+1 pick
@@ -166,12 +183,7 @@ fn backup_store_half_unlocked(
         // wearing the final v<n>.recipe.json name (list_versions would then
         // count a corrupt snapshot as real).
         None => {
-            if let Err(e) = std::fs::copy(&rj, &tmp)
-                .and_then(|_| sync_staged(&tmp))
-                .and_then(|_| durable_os::replace(&tmp, &dst))
-                .and_then(|_| durable_os::finish_parent(&dst))
-            {
-                let _ = std::fs::remove_file(&tmp);
+            if let Err(e) = copy_atomic(&rj, &dst) {
                 let _ = std::fs::remove_file(&dst); // release the claim
                 return Err(e);
             }
@@ -191,6 +203,38 @@ fn backup_store_half_unlocked(
         },
     );
     Ok(Some(n))
+}
+
+/// Does this photo's saved develop exist and say nothing this build can read:
+/// not this build's JSON (damaged, or written by a newer version), not text at
+/// all, or a file the system will not open? The walk every reader makes — the
+/// store's recipe.json, then a legacy one, then the .xmp an older build kept
+/// where there is no recipe.json — and the first that is there answers. What a
+/// writer asks before it replaces or clears a develop nobody was shown.
+pub fn saved_develop_is_unread(src: &Path) -> bool {
+    for rj in [recipe_target(src), legacy_recipe(src)] {
+        match read_text_capped(&rj, MAX_STORE_JSON) {
+            Ok(t) => return serde_json::from_str::<EditRecipe>(&t).is_err(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return true,
+        }
+    }
+    for xp in [xmp_target(src), legacy_xmp(src)] {
+        match read_text_capped(&xp, MAX_STORE_JSON) {
+            Ok(_) => return false,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return true,
+        }
+    }
+    false
+}
+
+/// Do two files hold the same bytes? By length and hash, read in pieces: one
+/// of them may be over the cap every whole read stands on. `false` when either
+/// cannot be read — not proof, so the caller preserves.
+fn same_bytes(a: &Path, b: &Path) -> bool {
+    let len = |p: &Path| std::fs::metadata(p).ok().map(|m| m.len());
+    len(a).is_some() && len(a) == len(b) && file_fnv1a64(a).is_some_and(|h| file_fnv1a64(b) == Some(h))
 }
 
 /// Reserve the NEXT version number by atomically claiming its recipe file
@@ -260,20 +304,43 @@ pub fn claim_version(src: &Path) -> std::io::Result<(u32, PathBuf)> {
 /// lossless xmp bytes on disk beside it. A neutral/foreign sidecar is not a
 /// save (the NoopOnly rule) and needs no snapshot.
 fn backup_xmp_only(src: &Path) -> std::io::Result<Option<u32>> {
-    let mut found: Option<String> = None;
     for xp in [xmp_target(src), legacy_xmp(src)] {
         match read_text_capped(&xp, MAX_STORE_JSON) {
-            Ok(t) => {
-                found = Some(t);
-                break;
-            }
+            Ok(t) => return snapshot_xmp_text(src, t),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            // Not text, or over the cap: kept as it stands, as a recipe.json is.
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => return snapshot_xmp_bytes(src, &xp),
             // Same refusal as the recipe path: unreadable ≠ absent.
             Err(e) => return Err(e),
         }
     }
-    let Some(text) = found else { return Ok(None) };
-    snapshot_xmp_text(src, text)
+    Ok(None)
+}
+
+/// [`snapshot_xmp_text`] for a stored .xmp no reader can take in: its bytes
+/// under both of the version's names. There is no develop to derive, and the
+/// recipe name says so the way an unparsable recipe.json's copy does — the
+/// version is listed, loading it fails with the reason, and the file is there
+/// to be repaired by hand. Not kept twice, nor after the user deleted it.
+fn snapshot_xmp_bytes(src: &Path, xp: &Path) -> std::io::Result<Option<u32>> {
+    let dev = develop_dir(src);
+    let stem = crate::pipeline::stem(src);
+    let kept = list_versions(src).into_iter().rev().map(|n| dev.join(format!("v{n}.{stem}.xmp"))).find(|p| p.exists());
+    if kept.is_some_and(|p| same_bytes(xp, &p)) || discarded_xmp_matches(&dev, file_fnv1a64(xp)) {
+        return Ok(None);
+    }
+    let (n, dst) = claim_version(src)?;
+    let xmp_dst = dev.join(format!("v{n}.{stem}.xmp"));
+    if let Err(e) = copy_atomic(xp, &xmp_dst).and_then(|_| copy_atomic(xp, &dst)) {
+        let _ = std::fs::remove_file(&xmp_dst);
+        let _ = std::fs::remove_file(&dst); // release the claim
+        return Err(e);
+    }
+    let _ = record_version_meta_unlocked(
+        &dev,
+        &VersionMetaEntry { n, origin: Some(VERSION_ORIGIN_AUTO.to_string()), ..Default::default() },
+    );
+    Ok(Some(n))
 }
 
 /// The publish half of [`backup_xmp_only`]: dedup against the latest
@@ -309,7 +376,7 @@ fn snapshot_xmp_text(src: &Path, text: String) -> std::io::Result<Option<u32>> {
     // live witness above IS the deletable `v<n>.<stem>.xmp` — deleting the
     // version deleted the proof, and the next gated write resurrected the
     // snapshot byte-for-byte under a freshly recycled number.
-    if discarded_xmp_matches(&dev, &text) {
+    if discarded_xmp_matches(&dev, Some(fnv1a64(text.as_bytes()))) {
         return Ok(None);
     }
     let diag = crate::diag::photo(src);
@@ -674,6 +741,11 @@ pub(super) fn register_deleted_version(src: &Path, n: u32, must_exist: bool) -> 
                     return Err(e);
                 }
             }
+            // Not text, or over the cap: a copy of a file nobody could read
+            // (the gate's unparsable arm), recognised by its bytes alone.
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                entry.recipe_raw = file_fnv1a64(&version_target(src, n)).map(hex64);
+            }
             Err(_) => {}
         }
         let stem = crate::pipeline::stem(src);
@@ -690,14 +762,15 @@ pub(super) fn register_deleted_version(src: &Path, n: u32, must_exist: bool) -> 
 /// which additionally requires the referenced raster BYTES to match: equal
 /// references alone are not proof the pixels are the ones the user
 /// discarded. Registry unreadable → false (preserve anew; the claim right
-/// behind this probe reports the same corruption loudly).
-fn discarded_recipe_matches(dev: &Path, text: &str, parsed: Option<&EditRecipe>) -> bool {
+/// behind this probe reports the same corruption loudly). `file` is the save
+/// itself, hashed where it lies: it may be no text at all.
+fn discarded_recipe_matches(dev: &Path, file: &Path, parsed: Option<&EditRecipe>) -> bool {
     let Ok(reg) = read_deleted_versions(dev) else { return false };
     if reg.deleted.is_empty() {
         return false;
     }
-    let raw = hex64(fnv1a64(text.as_bytes()));
-    if reg.deleted.iter().any(|e| e.recipe_raw.as_deref() == Some(raw.as_str())) {
+    let raw = file_fnv1a64(file).map(hex64);
+    if raw.is_some() && reg.deleted.iter().any(|e| e.recipe_raw == raw) {
         return true;
     }
     let Some(parsed) = parsed else { return false };
@@ -722,9 +795,10 @@ fn discarded_recipe_matches(dev: &Path, text: &str, parsed: Option<&EditRecipe>)
 }
 
 /// The xmp arm of the discard probe: sidecar bytes the user discarded with
-/// a version are not re-preserved from a file that still spells them.
-fn discarded_xmp_matches(dev: &Path, text: &str) -> bool {
+/// a version are not re-preserved from a file that still spells them. `None`
+/// (a file that could not be hashed) matches nothing.
+fn discarded_xmp_matches(dev: &Path, bytes: Option<u64>) -> bool {
     let Ok(reg) = read_deleted_versions(dev) else { return false };
-    let h = hex64(fnv1a64(text.as_bytes()));
-    reg.deleted.iter().any(|e| e.xmp.as_deref() == Some(h.as_str()))
+    let h = bytes.map(hex64);
+    h.is_some() && reg.deleted.iter().any(|e| e.xmp == h)
 }

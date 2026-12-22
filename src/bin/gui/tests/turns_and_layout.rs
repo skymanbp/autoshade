@@ -771,21 +771,36 @@
         assert!(err.starts_with("read "), "the recipe loop's own phrasing: {err}");
     }
 
-    /// A saved develop this version cannot read — here one with a setting from a
-    /// newer version — is kept as a version, byte for byte, before a save takes
-    /// its place: an ordinary one, and the save of an EMPTY canvas, which clears
-    /// what is stored. That photo opens empty, so Ctrl+S on it is exactly the
-    /// clearing one. The same through "Save all & quit", for the open photo and
-    /// for one left behind with unsaved work.
+    /// A saved develop this version cannot read — one with a setting from a newer
+    /// version, or a file that is no text at all — is kept as a version, byte for
+    /// byte, before a save takes its place: an ordinary one, and the save of an
+    /// EMPTY canvas, which clears what is stored. That photo opens empty, so
+    /// Ctrl+S on it is exactly the clearing one. The same through "Save all &
+    /// quit", for the open photo and for one left behind with unsaved work — and
+    /// for one left behind whose file has become readable since: its develop was
+    /// never shown, which leaving the photo remembers.
     ///
     /// MUTATIONS THIS CATCHES: take `keep_unread_develop` out of `save_xmp`'s
-    /// clearing branch, or out of Save all (each loses the only copy).
+    /// clearing branch, or out of Save all (each loses the only copy); stash the
+    /// photo without the flag, or ask Save all's question of the file alone;
+    /// refuse a file that is no text (`backup_store_half_unlocked`).
     #[test]
     fn an_unread_develop_is_kept_as_a_version_before_a_save_clears_or_replaces_it() {
-        let newer = r#"{"contrast": 21.0, "a_setting_from_a_newer_version": 1}"#;
-        for door in ["ctrl_s", "save_all", "save_all_elsewhere"] {
+        let newer: &[u8] = br#"{"contrast": 21.0, "a_setting_from_a_newer_version": 1}"#;
+        let no_text: &[u8] = &[b'{', 0xff, 0xfe, 0x00];
+        for (bytes, door) in [
+            (newer, "ctrl_s"),
+            (newer, "save_all"),
+            (newer, "save_all_elsewhere"),
+            (newer, "left_and_readable_since"),
+            (no_text, "ctrl_s"),
+            (no_text, "save_all_elsewhere"),
+        ] {
             for moved in [false, true] {
-                let what = format!("{door}, moved {moved}");
+                if door == "left_and_readable_since" && !moved {
+                    continue; // nothing unsaved is left behind
+                }
+                let what = format!("{door}, moved {moved}, {} byte(s)", bytes.len());
                 let dir = std::env::temp_dir().join(format!("autoshade-gui-unread-{door}-{moved}-{}", std::process::id()));
                 let _ = std::fs::remove_dir_all(&dir);
                 std::fs::create_dir_all(&dir).unwrap();
@@ -795,7 +810,8 @@
                 std::fs::create_dir_all(&dev).unwrap();
                 let _scrub = Scrub(vec![dir, dev.clone()]);
                 let stored = autoshade::store::recipe_target(&src);
-                std::fs::write(&stored, newer).unwrap();
+                std::fs::write(&stored, bytes).unwrap();
+                let mut kept = bytes.to_vec();
                 let ctx = egui::Context::default();
                 let mut app = AutoShadeApp { src_path: Some(src.clone()), ..Default::default() };
                 land_cold_open(&mut app, &ctx, &src);
@@ -818,24 +834,30 @@
                         kind: VariantKind::Original,
                         others: Vec::new(),
                         active_pos: 0,
+                        unread: false,
                     };
-                    if door == "save_all_elsewhere" {
-                        app = AutoShadeApp::default();
-                        app.nav_stash.insert(src.clone(), left);
-                    } else {
-                        app.saved_recipe.contrast = 5.0; // the open canvas counts as unsaved
+                    match door {
+                        "save_all_elsewhere" => {
+                            app = AutoShadeApp::default();
+                            app.nav_stash.insert(src.clone(), left);
+                        }
+                        "save_all" => app.saved_recipe.contrast = 5.0, // the open canvas counts as unsaved
+                        _ => {
+                            leave_for_a_missing_photo(&mut app, &ctx, &src);
+                            // Repaired in the meantime, by hand or by another program.
+                            kept = serde_json::to_vec_pretty(&EditRecipe { contrast: 21.0, ..Default::default() }).unwrap();
+                            std::fs::write(&stored, &kept).unwrap();
+                        }
                     }
-                    let enter = egui::Event::Key {
-                        key: egui::Key::Enter,
-                        physical_key: None,
-                        pressed: true,
-                        repeat: false,
-                        modifiers: egui::Modifiers::NONE,
-                    };
-                    app.confirm_quit = true;
-                    let _ = ctx.run(egui::RawInput { events: vec![enter], ..Default::default() }, |ctx| app.confirm_quit_layer(ctx));
+                    save_all_and_quit(&mut app, &ctx);
                 }
-                assert_eq!(std::fs::read_to_string(dev.join("v1.recipe.json")).unwrap_or_default(), newer, "{what}: kept as it stood: {}", app.status);
+                let version = std::fs::read(dev.join("v1.recipe.json")).unwrap_or_default();
+                if door == "left_and_readable_since" {
+                    let v: EditRecipe = serde_json::from_slice(&version).unwrap_or_default();
+                    assert_eq!(v.contrast, 21.0, "{what}: the develop nobody was shown is kept: {}", app.status);
+                } else {
+                    assert!(version == kept, "{what}: kept as it stood: {}", app.status);
+                }
                 assert_eq!(stored.exists(), moved, "{what}: …and the save did what it says: {}", app.status);
                 if moved {
                     let now = std::fs::read_to_string(&stored).unwrap();
@@ -843,6 +865,139 @@
                 }
             }
         }
+    }
+
+    /// Leave the photo `src` with its unsaved work for one that is not there:
+    /// the stash the way the app makes it, and the other photo's open landed.
+    fn leave_for_a_missing_photo(app: &mut AutoShadeApp, ctx: &egui::Context, src: &std::path::Path) {
+        app.open_path(src.with_file_name("_not_there.png"));
+        assert!(app.nav_stash.contains_key(src), "premise: the unsaved work is held");
+        let landed = app.rx.as_ref().unwrap().recv_timeout(Duration::from_secs(60)).expect("the other open lands");
+        app.tx.send(landed).unwrap();
+        app.poll_workers(ctx);
+    }
+
+    /// Answer the close guard with "Save all & quit".
+    fn save_all_and_quit(app: &mut AutoShadeApp, ctx: &egui::Context) {
+        let enter = egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        app.confirm_quit = true;
+        let _ = ctx.run(egui::RawInput { events: vec![enter], ..Default::default() }, |ctx| app.confirm_quit_layer(ctx));
+    }
+
+    /// Cards nobody could read are never deleted by a save: while
+    /// `variants.json` cannot be read, a save that would clear the photo's
+    /// develop is refused with the sentence an ordinary save gives, through
+    /// Ctrl+S and through "Save all & quit", for the open photo and for one left
+    /// behind. The refusal comes before anything is written: the develop, the
+    /// cards and their earlier copy stay byte for byte, and no version is made,
+    /// however often the save is pressed. Mended, the photo saves again.
+    ///
+    /// MUTATIONS THIS CATCHES: take `refuse_unresolved_strip` out of `save_xmp`'s
+    /// clearing branch, or out of Save all (the cards are deleted); ask it after
+    /// `keep_unread_develop` (a version for a save that did not happen).
+    #[test]
+    fn a_save_never_deletes_cards_nobody_could_read() {
+        let newer = r#"{"contrast": 21.0, "a_setting_from_a_newer_version": 1}"#;
+        for door in ["ctrl_s", "save_all", "save_all_elsewhere"] {
+            for moved in [false, true] {
+                let what = format!("{door}, moved {moved}");
+                let dir = std::env::temp_dir().join(format!("autoshade-gui-cards-unread-{door}-{moved}-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                let src = dir.join("_cards.png");
+                let dev = autoshade::store::develop_dir(&src);
+                let _ = std::fs::remove_dir_all(&dev);
+                std::fs::create_dir_all(&dev).unwrap();
+                let _scrub = Scrub(vec![dir, dev.clone()]);
+                let (stored, cards) = (autoshade::store::recipe_target(&src), autoshade::store::variants_path(&src));
+                let earlier = dev.join("variants.json.bak");
+                for (file, text) in [(&stored, newer), (&cards, "cards from a newer version"), (&earlier, "and the ones before")] {
+                    std::fs::write(file, text).unwrap();
+                }
+                let ctx = egui::Context::default();
+                let mut app = AutoShadeApp { src_path: Some(src.clone()), ..Default::default() };
+                land_cold_open(&mut app, &ctx, &src);
+                assert!(app.open_unresolved && app.recipe.is_noop(), "{what}: premise: {}", app.status);
+                if moved {
+                    app.recipe.exposure_ev = 0.5;
+                }
+                if door == "save_all_elsewhere" {
+                    let left = StashEntry {
+                        id: ORIGINAL_VARIANT_ID.into(),
+                        name: None,
+                        recipe: app.recipe.clone(),
+                        base: None,
+                        origin: None,
+                        kind: VariantKind::Original,
+                        others: Vec::new(),
+                        active_pos: 0,
+                        unread: true,
+                    };
+                    app = AutoShadeApp::default();
+                    app.nav_stash.insert(src.clone(), left);
+                } else {
+                    app.saved_recipe.contrast = 5.0; // the open canvas counts as unsaved
+                }
+                let save = |app: &mut AutoShadeApp| if door == "ctrl_s" { app.save_xmp() } else { save_all_and_quit(app, &ctx) };
+                let why = autoshade::store::refuse_unresolved_strip(&src).expect_err("premise").to_string();
+                for press in 1..=2 {
+                    save(&mut app);
+                    let said = format!("{} {:?}", app.status, toast_texts(&app));
+                    // (`{:?}` doubles the backslashes of a Windows path.)
+                    let tail = why.split_once(" exists ").expect("the sentence").1;
+                    assert!(said.contains(tail), "{what}, press {press}: {said}");
+                    assert_eq!(std::fs::read_to_string(&stored).unwrap_or_default(), newer, "{what}, press {press}: the develop stays");
+                    assert_eq!(std::fs::read_to_string(&cards).unwrap_or_default(), "cards from a newer version", "{what}: the cards stay");
+                    assert_eq!(std::fs::read_to_string(&earlier).unwrap_or_default(), "and the ones before", "{what}: and the copy before them");
+                    assert!(autoshade::store::list_versions(&src).is_empty(), "{what}, press {press}: a refused save makes no version");
+                }
+                for file in [&cards, &earlier] {
+                    std::fs::remove_file(file).unwrap();
+                }
+                save(&mut app);
+                assert_eq!(std::fs::read_to_string(dev.join("v1.recipe.json")).unwrap_or_default(), newer, "{what}: mended, it saves: {}", app.status);
+                assert_eq!(stored.exists(), moved, "{what}: {}", app.status);
+            }
+        }
+    }
+
+    /// The photo itself remembers that its saved develop was never shown: left
+    /// with unsaved work and opened again, with the file readable by then, its
+    /// next Ctrl+S still keeps that develop as a version first.
+    ///
+    /// MUTATION THIS CATCHES: restore the stash without its flag.
+    #[test]
+    fn coming_back_to_an_unread_photo_still_keeps_its_develop() {
+        let dir = std::env::temp_dir().join(format!("autoshade-gui-unread-back-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("_unread_back.png");
+        let dev = autoshade::store::develop_dir(&src);
+        let _ = std::fs::remove_dir_all(&dev);
+        std::fs::create_dir_all(&dev).unwrap();
+        let _scrub = Scrub(vec![dir, dev.clone()]);
+        let stored = autoshade::store::recipe_target(&src);
+        std::fs::write(&stored, "{ torn").unwrap();
+        let ctx = egui::Context::default();
+        let mut app = AutoShadeApp { src_path: Some(src.clone()), ..Default::default() };
+        land_cold_open(&mut app, &ctx, &src);
+        app.recipe.exposure_ev = 0.5;
+        leave_for_a_missing_photo(&mut app, &ctx, &src);
+        std::fs::write(&stored, r#"{"contrast": 21.0}"#).unwrap();
+        app.src_path = Some(src.clone());
+        app.open_unresolved = false; // as `open_path` leaves it for every photo
+        land_cold_open(&mut app, &ctx, &src);
+        assert_eq!(app.recipe.exposure_ev, 0.5, "premise: the unsaved work is back: {}", app.status);
+        app.save_xmp();
+        let kept: EditRecipe = serde_json::from_slice(&std::fs::read(dev.join("v1.recipe.json")).unwrap_or_default()).unwrap_or_default();
+        assert_eq!(kept.contrast, 21.0, "{}", app.status);
+        assert!(!app.open_unresolved, "kept once, the next save is an ordinary one");
     }
 
     /// A strip entry's recipe is untrusted input like the active card's —

@@ -361,6 +361,7 @@
             name: app.variants[app.active].name.clone(),
             others,
             active_pos: app.active,
+            unread: false,
         };
         let stashed = crate::util::stash_strip_record(&st).expect("a stashed strip is recordable");
         assert_eq!(stashed.active_id.as_deref(), Some("card-b"));

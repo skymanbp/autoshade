@@ -1024,7 +1024,7 @@ fn api_recipe(request: &Request, state: &AppState) -> Result<ResponseBox> {
             header(
                 "X-Recipe-Warning",
                 "the saved recipe.json is unreadable - showing the older legacy ./out recipe \
-                 instead; saving overwrites the unreadable file",
+                 instead; saving keeps the unreadable file as a version and replaces it",
             )
         });
         // Bare raster names stay bare — api_develop/api_export re-anchor them
@@ -1161,7 +1161,7 @@ fn api_recipe(request: &Request, state: &AppState) -> Result<ResponseBox> {
                         "X-Recipe-Warning",
                         "the saved recipe.json is unreadable - showing the lossy XMP projection \
                          instead (bitmap masks and engine-only edits are missing); saving \
-                         overwrites the unreadable file",
+                         keeps the unreadable file as a version and replaces it",
                     ) {
                         resp = resp.with_header(h);
                     }
@@ -2594,6 +2594,26 @@ fn api_save(request: &mut Request, state: &AppState) -> Result<ResponseBox> {
         Ok(m) => m,
         Err(msg) => return Ok(status_response(400, &msg)),
     };
+    let clears = client_asked_to_clear && master.is_none() && !crate::store::has_pixel_source(&raw);
+    // A clear takes the photo's cards with it. Cards nobody could read refuse
+    // it, as they refuse the desktop app's, before a version is made for a
+    // clear that will not happen.
+    if clears && let Err(e) = crate::store::refuse_unresolved_strip(&raw) {
+        return Ok(status_response(500, &format!("could not clear the saved edits: {e}")));
+    }
+    // A saved develop nobody could read — damaged, or not this build's — was
+    // never on the page as it is (`api_recipe` warns). It is kept as a
+    // version before this save clears or replaces it, by the gate the desktop
+    // app keeps it with. A backup that fails is the save's own failure:
+    // nothing is overwritten.
+    if crate::store::saved_develop_is_unread(&raw)
+        && let Err(e) = crate::store::backup_saved_develop(&raw, Some(&req.recipe))
+    {
+        return Ok(status_response(
+            500,
+            &format!("not saved: the photo's earlier saved develop cannot be read and could not be backed up ({e}) - nothing was overwritten"),
+        ));
+    }
     // Reset-then-Save means "clear my edits", exactly as in the GUI's `save_xmp`:
     // writing a NEUTRAL pair would pin a permanent ● edited badge with no in-app
     // way to remove it (and the GUI then reports a no-op save on every open).
@@ -2617,7 +2637,7 @@ fn api_save(request: &mut Request, state: &AppState) -> Result<ResponseBox> {
     // state to consult, so the master's existence is the conservative proxy —
     // detaching a persisted retouch stays a GUI operation, and the
     // fall-through below DISCLOSES that the master was kept.
-    if client_asked_to_clear && master.is_none() && !crate::store::has_pixel_source(&raw) {
+    if clears {
         // ONE primitive for every surface (`store::clear_develop`). This branch
         // and the GUI's Ctrl+S each kept their own copy of the file list and
         // drifted twice: the marker landed only in the GUI, and BOTH unlinked
@@ -4239,6 +4259,79 @@ mod tests {
         assert!(!crate::store::xmp_target(&raw).exists(), "no .xmp in the store");
         assert!(!raw.with_extension("xmp").exists(), "none beside the photo");
 
+        let _ = std::fs::remove_dir_all(&dev);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A saved develop the page could not read is kept as a version before a web
+    /// save replaces it or a neutral one clears it; when it cannot be kept, the
+    /// save fails with the reason and the file stays. One that reads is replaced
+    /// as before, with no version. Cards nobody could read refuse the neutral
+    /// save, which would delete them.
+    ///
+    /// MUTATIONS THIS CATCHES: drop the backup from `api_save` (the only copy is
+    /// gone); go on with the save when it fails; clear without asking about the
+    /// cards.
+    #[test]
+    fn a_web_save_keeps_a_develop_it_could_not_read_as_a_version() {
+        let newer = r#"{"contrast": 21.0, "a_setting_from_a_newer_version": 1}"#;
+        let (dir, raw, state) = one_photo_state("save-unread", "_serve_unread.arw");
+        let dev = crate::store::develop_dir(&raw);
+        let stored = crate::store::recipe_target(&raw);
+        let save = |recipe: serde_json::Value| {
+            let body = serde_json::json!({ "id": 0, "recipe": recipe }).to_string();
+            let mut raw_http = format!(
+                "POST /api/save HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
+                 X-AutoShade-Gen: 0\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            )
+            .into_bytes();
+            raw_http.extend_from_slice(body.as_bytes());
+            let (_s, mut request, client) = loopback_request(raw_http);
+            let resp = api_save(&mut request, &state).unwrap();
+            let code = resp.status_code().0;
+            let text = String::from_utf8(body_of(resp)).unwrap();
+            drop(request);
+            client.join().unwrap();
+            (code, text)
+        };
+        for (what, recipe) in [("replaces", serde_json::json!({ "exposure_ev": 0.4 })), ("clears", serde_json::json!({}))] {
+            for kept in [true, false] {
+                let _ = std::fs::remove_dir_all(&dev);
+                std::fs::create_dir_all(&dev).unwrap();
+                std::fs::write(&stored, newer).unwrap();
+                if !kept {
+                    // A version register nobody can read: no number can be given out.
+                    std::fs::write(dev.join(".deleted-versions.json"), "not json").unwrap();
+                }
+                let (code, text) = save(recipe.clone());
+                let version = std::fs::read_to_string(dev.join("v1.recipe.json"));
+                if kept {
+                    assert_eq!((code, version.unwrap().as_str()), (200, newer), "{what}: {text}");
+                    assert_eq!(stored.exists(), what == "replaces", "{what}: {text}");
+                } else {
+                    assert_eq!(code, 500, "{what}: {text}");
+                    assert!(text.starts_with("not saved: ") && text.ends_with("nothing was overwritten"), "{what}: {text}");
+                    assert!(version.is_err(), "{what}: no version is claimed");
+                    assert_eq!(std::fs::read_to_string(&stored).unwrap(), newer, "{what}: the file stays");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dev);
+        std::fs::create_dir_all(&dev).unwrap();
+        let cards = crate::store::variants_path(&raw);
+        for (file, text) in [(&stored, newer), (&cards, "cards from a newer version")] {
+            std::fs::write(file, text).unwrap();
+        }
+        let (code, text) = save(serde_json::json!({}));
+        assert!(code == 500 && text.starts_with("could not clear the saved edits: "), "{code} {text}");
+        assert_eq!(std::fs::read_to_string(&cards).unwrap(), "cards from a newer version");
+        assert_eq!(std::fs::read_to_string(&stored).unwrap(), newer);
+        assert!(crate::store::list_versions(&raw).is_empty(), "a refused clear makes no version");
+        std::fs::remove_file(&cards).unwrap();
+        std::fs::write(&stored, r#"{"contrast": 21.0}"#).unwrap();
+        assert_eq!(save(serde_json::json!({ "exposure_ev": 0.4 })).0, 200);
+        assert!(crate::store::list_versions(&raw).is_empty(), "a develop the page showed is the user's to replace");
         let _ = std::fs::remove_dir_all(&dev);
         let _ = std::fs::remove_dir_all(&dir);
     }

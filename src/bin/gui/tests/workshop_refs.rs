@@ -108,6 +108,7 @@
             name: None,
             others: Vec::new(),
             active_pos: 0,
+            unread: false,
         };
         app.nav_stash.insert(other.clone(), stash(None));
         let held = app.ws_ref_photos(&refs(&["A"])).expect("A is on the bench");

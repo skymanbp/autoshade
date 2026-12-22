@@ -4159,3 +4159,55 @@ fn an_older_builds_save_saved_untouched_makes_no_version() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dev);
 }
+
+/// A saved develop this build cannot read is kept as a version by its BYTES,
+/// whatever is wrong with it: another build's JSON, bytes that are no text, a
+/// file past the size every reader stops at; and an .xmp an older build saved
+/// that is no text. Kept once: the same file met again (a save that was refused
+/// further on, pressed a second time) takes no second number, and a version the
+/// user deleted does not come back.
+///
+/// MUTATIONS THIS CATCHES: answer the read error for a file that is no text (no
+/// save or clear of that photo goes through again); drop the comparison with the
+/// newest version, or the bytes from what a deleted version leaves behind (a
+/// copy per press).
+#[test]
+fn a_saved_develop_nobody_can_read_is_kept_once_byte_for_byte() {
+    let newer: &[u8] = br#"{"contrast": 21.0, "a_setting_from_a_newer_version": 1}"#;
+    for (what, bytes, is_xmp) in [
+        ("newer", Some(newer), false),
+        ("not-text", Some(&[0xffu8, 0xfe, 0x00, 0x80][..]), false),
+        ("over-the-cap", None, false),
+        ("xmp-not-text", Some(&[0xffu8, 0xfe, 0x00, 0x81][..]), true),
+    ] {
+        let (dir, raw, dev) = commit_fixture(&format!("unread-{what}"));
+        let file = if is_xmp { xmp_target(&raw) } else { recipe_target(&raw) };
+        match bytes {
+            Some(b) => std::fs::write(&file, b).unwrap(),
+            None => std::fs::File::create(&file).unwrap().set_len(MAX_STORE_JSON + 1).unwrap(),
+        }
+        assert!(saved_develop_is_unread(&raw), "{what}");
+        let incoming = EditRecipe { contrast: 9.0, ..Default::default() };
+        assert_eq!(backup_saved_develop(&raw, Some(&incoming)).unwrap(), Some(1), "{what}: kept");
+        assert!(std::fs::read(version_target(&raw, 1)).unwrap() == std::fs::read(&file).unwrap(), "{what}: as it stands");
+        assert_eq!(backup_saved_develop(&raw, Some(&incoming)).unwrap(), None, "{what}: the same file again");
+        assert_eq!(list_versions(&raw), vec![1], "{what}");
+        delete_version(&raw, 1).unwrap();
+        assert_eq!(backup_saved_develop(&raw, Some(&incoming)).unwrap(), None, "{what}: deleted by the user, not kept again");
+        // Another file nobody can read is another develop.
+        let mut other = b"{ torn".to_vec();
+        other.push(0xff);
+        std::fs::write(&file, &other).unwrap();
+        assert_eq!(backup_saved_develop(&raw, None).unwrap(), Some(2), "{what}: a different one");
+        assert_eq!(std::fs::read(version_target(&raw, 2)).unwrap(), other, "{what}");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dev);
+    }
+    // One that reads is no such develop, and neither is a photo with none.
+    let (dir, raw, dev) = commit_fixture("unread-none");
+    assert!(!saved_develop_is_unread(&raw));
+    std::fs::write(recipe_target(&raw), b"{\"contrast\": 21.0}").unwrap();
+    assert!(!saved_develop_is_unread(&raw));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dev);
+}

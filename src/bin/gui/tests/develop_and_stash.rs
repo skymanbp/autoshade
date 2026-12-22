@@ -172,6 +172,7 @@
                     origin: Some(PathBuf::from("out/_chain_gen.png")),
                 }],
                 active_pos: 0,
+                unread: false,
             },
         );
         assert_eq!(app.open_dirty_variants(), 0, "this photo's strip is clean");

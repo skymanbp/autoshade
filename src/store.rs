@@ -61,7 +61,8 @@ mod variants;
 mod versions;
 
 pub use backup::{
-    backup_saved_develop, claim_version, delete_version, rollback_frozen_rasters, snapshot_rasters,
+    backup_saved_develop, claim_version, delete_version, rollback_frozen_rasters, saved_develop_is_unread,
+    snapshot_rasters,
 };
 use backup::{deleting_marker, read_deleted_versions, register_deleted_version};
 #[cfg(test)]
@@ -85,7 +86,7 @@ pub(crate) use durable::{
 };
 use durable::{
     copy_atomic, durable_os, durable_write_tracked, move_file_no_clobber, publish_no_clobber,
-    sibling_tmp, sync_staged, write_staged,
+    sibling_tmp, write_staged,
 };
 #[cfg(test)]
 use durable::{publish_no_clobber_with};
@@ -147,10 +148,10 @@ use snapshot::{revision_of};
 pub use variants::{
     ActiveWrite, CARD_KIND_WORDS, CommitMember, DENOISE_MASTER_TAG, MAX_STORE_NAME, STACK_MASTER_TAG,
     VariantEntry, VariantsRead, VariantsRecord,
-    active_card_is_denoised, clear_variants, read_variants, read_variants_checked, variants_member, variants_record_bytes,
-    write_variants,
+    active_card_is_denoised, clear_variants, read_variants, read_variants_checked, refuse_unresolved_strip,
+    variants_member, variants_record_bytes, write_variants,
 };
-use variants::{capped_name, refuse_unresolved_strip};
+use variants::{capped_name};
 pub use versions::{
     EditState, EditStateKind, VERSION_ORIGIN_AUTO, VERSION_ORIGIN_USER, VersionMetaEntry,
     list_edits, note_source, read_version_meta, record_version_meta, set_version_name,

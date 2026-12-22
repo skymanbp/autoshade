@@ -289,9 +289,10 @@ pub fn read_variants_checked(src: &Path) -> VariantsRead {
 /// The save-path floor shared by [`write_variants`] and [`clear_variants`]:
 /// an existing strip record this build cannot honour is someone's data, not
 /// noise — refusing here protects every caller at once (Ctrl+S, save-all).
-/// The EXPLICIT user clear (`clear_develop`) removes the file directly and
-/// deliberately does not pass through this gate.
-pub(super) fn refuse_unresolved_strip(src: &Path) -> std::io::Result<()> {
+/// `clear_develop` removes the file directly and does not pass through this
+/// gate, so a surface whose clear is a SAVE of an empty canvas (the window's
+/// Ctrl+S and Save all) asks it first: the user was never shown those cards.
+pub fn refuse_unresolved_strip(src: &Path) -> std::io::Result<()> {
     match read_variants_checked(src) {
         VariantsRead::Unresolved => Err(std::io::Error::other(format!(
             "{} exists but cannot be honoured — the background variants it records would be \

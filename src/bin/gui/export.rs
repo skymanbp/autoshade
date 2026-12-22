@@ -1118,6 +1118,10 @@ impl AutoShadeApp {
                 &path,
                 autoshade::store::DevelopLockMode::NoWait,
                 || {
+                    // The strip goes with a clear: cards nobody could read
+                    // refuse it, as they refuse the save below, before a
+                    // version is made for a clear that will not happen.
+                    autoshade::store::refuse_unresolved_strip(&path)?;
                     // An empty canvas over a develop that could not be read is
                     // not "clear my edits": the user never saw them. Kept as a
                     // version first, as the save below keeps it.
@@ -1235,6 +1239,9 @@ impl AutoShadeApp {
             &path,
             autoshade::store::DevelopLockMode::NoWait,
             || -> std::io::Result<()> {
+        // The commit below refuses over cards nobody could read; asked first,
+        // so a refused save leaves no version behind.
+        autoshade::store::refuse_unresolved_strip(&path)?;
         if self.open_unresolved {
             // The baseline came from an open that could not READ the saved
             // develop — snapshot whatever is on disk before overwriting it

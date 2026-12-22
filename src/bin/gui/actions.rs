@@ -430,6 +430,7 @@ impl AutoShadeApp {
                         name: self.active_variant().and_then(|v| v.name.clone()),
                         others,
                         active_pos,
+                        unread: self.open_unresolved,
                     },
                 );
             }
@@ -3408,6 +3409,7 @@ impl AutoShadeApp {
                 recipe: st.recipe.clone(),
                 pixels: st.origin.clone().map(|o| (o, st.kind.on_ai_pixels())),
                 strip: stash_strip_record(st),
+                unread: st.unread,
             })
             .collect();
         // Live-canvas override — skipped while a photo OPEN is in flight:
@@ -3437,6 +3439,7 @@ impl AutoShadeApp {
                     recipe: self.recipe.clone(),
                     pixels: pix,
                     strip: self.current_strip_record(),
+                    unread: self.open_unresolved,
                 });
             }
         }
@@ -3551,7 +3554,7 @@ impl AutoShadeApp {
             let mut failed: Option<String> = None;
             // Collected, not fatal — reported on the way out (see below).
             let mut clear_warns: Vec<String> = Vec::new();
-            for PendingSave { photo: p, recipe: r, pixels: pix, strip } in &pending {
+            for PendingSave { photo: p, recipe: r, pixels: pix, strip, unread } in &pending {
                 // ONE NoWait lock per photo across its whole persist compound
                 // (the Ctrl+S pairing). A develop busy in another process
                 // fails THIS photo — the quit bounces and reports below —
@@ -3560,10 +3563,17 @@ impl AutoShadeApp {
                     p,
                     autoshade::store::DevelopLockMode::NoWait,
                     || {
+                // Cards nobody could read refuse the photo's save, whether it
+                // would replace the strip or clear it with the develop, and
+                // before a version is made for a save that will not happen.
+                if let Err(e) = autoshade::store::refuse_unresolved_strip(p) {
+                    failed = Some(format!("{}: {e}", autoshade::pipeline::stem(p)));
+                    return Ok(());
+                }
                 // Ctrl+S's rule for a develop nobody read: a version first,
-                // whether the save below replaces it or clears it.
-                let unread = (self.open_unresolved && self.src_path.as_deref() == Some(p.as_path()))
-                    || matches!(read_saved_develop_locked(p).saved, SavedDevelop::Unreadable { .. });
+                // whether the save below replaces it or clears it. Unread at
+                // the open, or still.
+                let unread = *unread || matches!(read_saved_develop_locked(p).saved, SavedDevelop::Unreadable { .. });
                 if unread && let Err(e) = keep_unread_develop(p, r) {
                     failed = Some(format!("{}: {e}", autoshade::pipeline::stem(p)));
                     return Ok(());

@@ -962,6 +962,7 @@
                 name: None,
                 others: Vec::new(),
                 active_pos: 0,
+                unread: false,
             },
         );
         app.recipe.exposure_ev = -1.0;

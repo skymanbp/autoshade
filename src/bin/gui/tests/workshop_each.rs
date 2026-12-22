@@ -177,6 +177,7 @@
             name: None,
             others: Vec::new(),
             active_pos: 0,
+            unread: false,
         };
         app.nav_stash.insert(bench[1].clone(), held);
         let mut frame = 0;
