@@ -61,8 +61,14 @@ pub fn paste_payload(src: EditRecipe, paste_geometry: bool) -> PastePayload {
             .any(|g| matches!(g, crate::recipe::MaskGeometry::Bitmap { .. })
                 || (m.role.is_zone() && crate::render::geometry_raster_path(g).is_some()))
     };
-    let unpastable_masks = foreign.masks.iter().filter(|m| photo_keyed(m)).count();
+    // Both layers of a two-layer develop (v1.19.4): the nested one's masks
+    // name the source's rasters as much as the top level's do. Everything
+    // stripped below is a card fact, held at the top level only.
+    let unpastable_masks = foreign.all_masks().filter(|m| photo_keyed(m)).count();
     foreign.masks.retain(|m| !photo_keyed(m));
+    for layer in [&mut foreign.base_layer, &mut foreign.manual_layer].into_iter().flatten() {
+        layer.masks.retain(|m| !photo_keyed(m));
+    }
     // The R25 B4 PASS-THROUGH map is PER-DOCUMENT state, not a setting (R25
     // P8). Nothing in this app can author it — it is filled by reading one
     // photo's sidecar and by nothing else — so carrying it to another photo
@@ -188,4 +194,62 @@ pub fn paste_recipe_for(target: &std::path::Path, pasted: &EditRecipe) -> EditRe
     r.as_shot_k = ask;
     r.as_shot_tint = ast;
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::recipe::{LocalAdjustment, MaskGeometry, MaskRole};
+
+    /// Pasted onto ANOTHER photo, a two-layer develop leaves behind the masks
+    /// of BOTH layers whose pixels are the source photo's (a painted raster, a
+    /// reverse fit's zone alpha) and the card's own per-photo carriers, and the
+    /// count the user is told covers both layers; the masks drawn by geometry
+    /// and both layers' sliders travel, in the spelling copied. Pasted back
+    /// onto its own photo it is whole.
+    ///
+    /// MUTATION: strip or count `foreign.masks` alone in `paste_payload` (the
+    /// source photo's selection is rendered on another photo through the
+    /// nested layer, or the loss is under-reported).
+    #[test]
+    fn a_two_layer_paste_strips_and_counts_both_layers_photo_bound_masks() {
+        let mask = |name: &str, mask: MaskGeometry, role: MaskRole| LocalAdjustment {
+            name: name.into(),
+            mask,
+            role,
+            ..Default::default()
+        };
+        let linear = MaskGeometry::Linear { zero_x: 0.0, zero_y: 0.0, full_x: 1.0, full_y: 0.0 };
+        let sky = MaskGeometry::select_sky(0.5, 0.2, false, "mask-zone.png".into());
+        let mut manual_focus = EditRecipe {
+            contrast: 14.0,
+            masks: vec![mask("base zone", sky, MaskRole::ZoneSky), mask("base gradient", linear.clone(), MaskRole::Custom)],
+            colour_field: Some(Default::default()),
+            pixel_layers: vec![crate::render::PixelLayer { path: "fill.png".into(), ..Default::default() }],
+            lens_blur: Some(crate::render::LensBlur { depth_map: "depth.png".into(), ..Default::default() }),
+            ..Default::default()
+        };
+        manual_focus.push_down();
+        manual_focus.saturation = -20.0;
+        manual_focus.masks = vec![
+            mask("manual gradient", linear, MaskRole::Custom),
+            mask("manual brush", MaskGeometry::Bitmap { path: "mask-brush.png".into() }, MaskRole::Custom),
+        ];
+        let mut base_focus = manual_focus.clone();
+        base_focus.rotate_layers();
+        for (form, src) in [("Manual focus", manual_focus), ("Base focus", base_focus)] {
+            let p = paste_payload(src.clone(), true);
+            assert_eq!(p.own, src, "{form}: whole on its own photo");
+            assert_eq!(p.unpastable_masks, 2, "{form}: one in each layer");
+            assert_eq!((p.colour_field, p.layers, p.lens_blur), (true, 1, true), "{form}: told");
+            let f = &p.foreign;
+            assert!(f.colour_field.is_none() && f.pixel_layers.is_empty() && f.lens_blur.is_none(), "{form}: and dropped");
+            let kept: Vec<&str> = f.all_masks().map(|m| m.name.as_str()).collect();
+            assert_eq!(kept, ["base gradient", "manual gradient"], "{form}");
+            assert_eq!(f.layer_focus(), src.layer_focus(), "{form}: the spelling copied is the spelling pasted");
+            let two = f.base_form();
+            let manual = two.manual_layer.as_ref().map(|m| m.saturation);
+            assert_eq!((two.contrast, manual), (14.0, Some(-20.0)), "{form}: both layers' sliders");
+        }
+    }
 }
