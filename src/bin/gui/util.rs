@@ -586,7 +586,11 @@ pub(crate) fn xmp_loss_line(
             .iter()
             // A mask may legitimately have no name; an empty slot in a
             // comma list reads as a rendering bug.
-            .map(|n| if n.trim().is_empty() { tr(lang, "(unnamed)").to_string() } else { n.to_string() })
+            .map(|n| match n.strip_prefix(autoshade::xmp::MANUAL_LAYER_MASK) {
+                Some(own) => trf(lang, "manual layer: {name}", &[("name", own)]),
+                None if n.trim().is_empty() => tr(lang, "(unnamed)").to_string(),
+                None => n.to_string(),
+            })
             .collect::<Vec<_>>()
             .join(", ");
         match more {

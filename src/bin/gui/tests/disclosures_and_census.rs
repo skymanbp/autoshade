@@ -78,6 +78,12 @@
                 anon.contains(tr(lang, "(unnamed)")),
                 "{lang:?}: a nameless mask is labelled: {anon}"
             );
+            // A manual-layer mask says which layer it is in, in the UI's language.
+            // MUTATION: print the library's name as it is (the Chinese line reads English).
+            let manual = format!("{}sky", autoshade::xmp::MANUAL_LAYER_MASK);
+            let manual = xmp_loss_line(lang, &[loss(&manual, R::RasterNotEmbedded)], &[]).expect("a line");
+            let layer = if lang == crate::i18n::Lang::Zh { "手动层：sky" } else { "manual layer: sky" };
+            assert!(manual.contains(layer), "{lang:?}: {manual}");
             // ...and the cap holds: five bitmap masks show four names + the rest.
             let many: Vec<_> =
                 ["a", "b", "c", "d", "e"].iter().map(|n| loss(n, R::Bitmap)).collect();

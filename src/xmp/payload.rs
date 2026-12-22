@@ -217,12 +217,13 @@ pub fn written_lens_profile(xmp: &str) -> Option<crate::recipe::LensProfile> {
 /// re-derive — [`crate::recipe::LocalAdjustment::turnable_raster_paths_mut`]
 /// is that set, the bitmap tiles and the zone alphas, and NOT an AI mask's
 /// cached re-derivation — each once, as `{Name, Crc32, Data}` in the compact
-/// struct form. Both layers' masks are walked, the base layer's first
-/// ([`EditRecipe::all_masks`]), under the one budget. A raster that cannot be read, or that would push the document
-/// past [`RASTER_BUDGET`], is left out and named in the losses as
-/// [`MaskLossReason::RasterNotEmbedded`]: the recipe still references it by
-/// name, so a store that has the file keeps rendering, and a store that does
-/// not is told why the mask is inert.
+/// struct form. Both layers' masks are walked, the base layer's first, under
+/// the one budget. A raster that cannot be read, or that would push the
+/// document past [`RASTER_BUDGET`], is left out and its mask named in the
+/// losses as [`MaskLossReason::RasterNotEmbedded`]: the recipe still
+/// references it by name, so a store that has the file keeps rendering, and a
+/// store that does not is told why the mask is inert. A mask is named as its
+/// own layer numbers it, the manual layer's after [`super::MANUAL_LAYER_MASK`].
 ///
 /// `photo` anchors a RELATIVE path to the photo's develop dir, the way the
 /// store resolves one on load; an absolute path is read as given.
@@ -239,8 +240,15 @@ pub(super) fn rasters_element(
     let mut items = String::new();
     let mut used = 0usize;
     let develop = photo.map(crate::store::develop_dir);
-    for (i, m) in r.all_masks().enumerate() {
-        let mask_name = super::written_name(i, m);
+    let form = r.base_form();
+    let manual = form.manual_layer.as_deref().map_or(&[][..], |m| &m.masks);
+    let masks = form.masks.iter().enumerate().map(|at| ("", at));
+    for (layer, (i, m)) in masks.chain(manual.iter().enumerate().map(|at| (super::MANUAL_LAYER_MASK, at))) {
+        // ONE verdict per MASK, not per name: a mask naming the same missing
+        // raster through two geometries (an alpha and a component) recorded
+        // the same loss twice until 2026-09-24, and two masks that share a
+        // name are still two masks.
+        let mut said = false;
         let mut walk = m.clone();
         for path in walk.turnable_raster_paths_mut() {
             let name = bare_name(path);
@@ -269,15 +277,10 @@ pub(super) fn rasters_element(
                 seen.push((name, embedded));
                 embedded
             };
-            // ONE verdict per mask: a mask naming the same missing raster
-            // through two geometries (an alpha and a component) recorded the
-            // same loss twice until 2026-09-24.
-            let said = losses
-                .iter()
-                .any(|l| l.name == mask_name && l.reason == MaskLossReason::RasterNotEmbedded);
             if !embedded && !said {
+                said = true;
                 losses.push(MaskLoss {
-                    name: mask_name.clone(),
+                    name: format!("{layer}{}", super::written_name(i, m)),
                     reason: MaskLossReason::RasterNotEmbedded,
                 });
             }

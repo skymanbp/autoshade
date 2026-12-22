@@ -162,10 +162,17 @@ impl MaskLossReason {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MaskLoss {
     /// The name the sidecar uses for this correction (`crs:CorrectionName`):
-    /// the user's own label when set, else the generated `AutoShade <n>`.
+    /// the user's own label when set, else the generated `AutoShade <n>`. A
+    /// mask of the manual layer is no correction of the sidecar's: its name
+    /// follows [`MANUAL_LAYER_MASK`].
     pub name: String,
     pub reason: MaskLossReason,
 }
+
+/// What a [`MaskLoss`] puts before the name of a MANUAL layer's mask: each
+/// layer numbers and names its own masks, so the name alone says neither which
+/// layer to look in nor which of two masks called the same it is.
+pub const MANUAL_LAYER_MASK: &str = "manual layer: ";
 
 /// Why one Lightroom correction does not reach this engine WHOLE — the
 /// IMPORT-side twin of [`MaskLossReason`], produced by the READER itself

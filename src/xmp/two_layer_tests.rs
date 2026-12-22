@@ -164,8 +164,42 @@ fn the_payload_brings_back_both_layers_and_both_layers_rasters() {
             .filter(|l| l.reason == MaskLossReason::RasterNotEmbedded)
             .map(|l| l.name)
             .collect();
-        assert_eq!(lost, ["AutoShade 9"], "{form}: numbered over both layers, the base layer's first");
+        assert_eq!(lost, ["manual layer: AutoShade 3"], "{form}: the third mask of its own layer");
         raster_file(&dir, "manual-unnamed.png", 17);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Every mask whose raster the document could not take is one loss, under the
+/// name its own layer shows it by: masks that share a name, in one layer or
+/// across the two, are not one mask, and a mask that names its missing raster
+/// twice is not two.
+///
+/// MUTATION: look the verdict up by the mask's name (one of the base layer's two is
+/// silent), or drop the layer from the name (the last reads `Mask 1`).
+#[test]
+fn every_mask_whose_raster_is_left_out_is_named_once_in_its_own_layer() {
+    let dir = scratch("two-layer-same-name");
+    let missing = |file: &str| {
+        let geometry = MaskGeometry::Bitmap { path: dir.join(file).to_string_lossy().into_owned() };
+        LocalAdjustment {
+            name: "Mask 1".into(),
+            mask: geometry.clone(),
+            components: vec![MaskComponent { geometry, mode: MaskCombine::Intersect, inverted: false }],
+            exposure_ev: 0.5,
+            ..Default::default()
+        }
+    };
+    let mut r = EditRecipe { masks: vec![missing("a.png"), missing("b.png")], ..Default::default() };
+    r.push_down();
+    r.masks = vec![missing("c.png")];
+    for form in ["Manual focus", "Base focus"] {
+        let (element, losses) = payload::rasters_element(&r, "asr", None);
+        assert_eq!(element, "", "premise: no file is there to embed");
+        let lost: Vec<(&str, MaskLossReason)> = losses.iter().map(|l| (l.name.as_str(), l.reason)).collect();
+        let out = MaskLossReason::RasterNotEmbedded;
+        assert_eq!(lost, [("Mask 1", out), ("Mask 1", out), ("manual layer: Mask 1", out)], "{form}");
+        r.rotate_layers();
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

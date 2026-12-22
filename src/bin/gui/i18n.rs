@@ -1474,6 +1474,8 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     // today; the tier registry decides membership, not this list.
     ("+{n} more", "另 {n} 个"),
     ("(unnamed)", "（无名）"),
+    // A mask of the manual layer, named in the loss line: each layer numbers its own.
+    ("manual layer: {name}", "手动层：{name}"),
     ("Colour field", "颜色场"),
     ("engine-only", "仅本机引擎"),
     ("Show/mute the colour field without losing its amount",
