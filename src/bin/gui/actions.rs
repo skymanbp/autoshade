@@ -2893,6 +2893,13 @@ impl AutoShadeApp {
         for left in (0..n).rev() {
             let (from, to) = if back { (&mut self.undo_stack, &mut self.redo_stack) } else { (&mut self.redo_stack, &mut self.undo_stack) };
             let Some(step) = from.pop() else { return false };
+            // The head itself, spelled the same (what turning the card to its
+            // manual layer leaves under it): no step in any mode, so it is not
+            // carried over. The head in its other spelling is the workspace's
+            // layer switch, and stays one.
+            if left > 0 && step.same_pixels(&self.committed) && step.recipe == self.committed.recipe {
+                continue;
+            }
             to.push(self.committed.clone());
             if left > 0 {
                 self.committed = step;

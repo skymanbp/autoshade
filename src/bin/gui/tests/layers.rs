@@ -786,7 +786,8 @@
     /// MUTATIONS THIS CATCHES: `walk_history` that always walks one entry (the
     /// Workshop reports a step back and the picture stays); one that walks past
     /// a switch in the workspace that draws the row; the planner told the
-    /// stack's own length.
+    /// stack's own length; every entry walked past carried over, the head's own
+    /// copy too (a Redo in the workspace that changes nothing).
     #[test]
     fn an_undo_where_no_layer_row_is_drawn_takes_back_a_change() {
         use autoshade::workshop::{keys, Step};
@@ -823,6 +824,11 @@
                 assert!(app.redo(&ctx), "{mode:?}");
                 assert!(app.recipe.same_develop(&edited), "{mode:?}: and it comes back");
                 assert!(!app.can_redo() && !app.redo(&ctx), "{mode:?}");
+                // The walk left no copy of the head behind it: back in the
+                // workspace, where every entry is a step, there is none to redo.
+                app.choose_mode(Mode::Landscape);
+                assert_eq!((app.can_redo(), app.history_steps(true)), (false, 1), "{mode:?}: a redo that changes nothing");
+                app.choose_mode(mode);
                 assert!(app.undo(&ctx) && app.recipe.same_develop(&start), "{mode:?}: the walk goes both ways");
             } else {
                 assert!(app.undo(&ctx));
