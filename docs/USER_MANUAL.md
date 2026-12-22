@@ -821,7 +821,8 @@ variants and the link to any retouched image — in the per-user develop store
 (`%LOCALAPPDATA%\autoshade` on Windows), and the status line says **develop
 saved**. Nothing is written beside the photo, and no `.xmp` is written
 anywhere. On a photo you have not changed, `Ctrl+S` says there is nothing to
-save and saves nothing; after **Reset** it clears what was saved and says so,
+save and saves nothing; once **Reset** has left no adjustment on it (on a card
+with two layers, on either layer) it clears what was saved and says so,
 and the photo's **● edited** mark in the library goes out. A `.xmp` an earlier
 version of AutoShade kept inside the develop store is removed by the next
 save: your adjustments are in the develop itself.
