@@ -121,7 +121,7 @@ pub use develop::{
 pub(crate) use develop::{
     FieldFrame, apply_colour_field, field_guide_luma, field_owned_weights,
 };
-use develop::{apply_develop_with_rasters, dehaze_airlight, dehaze_px, luma601};
+use develop::{apply_develop_with_rasters, dehaze_airlight, dehaze_px, develop_layers, luma601};
 #[cfg(test)]
 use develop::{
     apply_dehaze, apply_develop_anon, apply_radial_gain, manual_vignette_lut, profile_vignette_lut,

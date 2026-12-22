@@ -186,15 +186,21 @@ fn with_preview_frame<T>(
 /// colour field's partition, whose band is read there
 /// (`masks::preview_field_sky_coverage`). Nothing is disclosed: the develop
 /// this stands in for says what there is to say.
+///
+/// Single-pass (v1.19.4): the colour field and its zone masks are the BASE
+/// layer's, so the frame is the base layer's before its masks and `then` is
+/// handed [`EditRecipe::base_only`] — the same answer for both spellings of a
+/// two-layer develop, and for its base alone.
 pub(super) fn preview_before_masks<T>(
     preview: &DynamicImage,
     recipe: &EditRecipe,
     then: impl FnOnce(&[[f32; 3]], (usize, usize), &EditRecipe, MaskFrame<'_>) -> T,
 ) -> T {
     with_preview_frame(preview, recipe, &crate::diag::dropped(), None, None, false, |data, (w, h), recipe, frame, film| {
+        let recipe = recipe.base_only();
         let corrected = corrected_map(frame, w, h);
-        develop_before_masks(data, w, h, recipe, corrected.as_ref(), film, false, false);
-        then(data, (w, h), recipe, frame)
+        develop_before_masks(data, w, h, &recipe, corrected.as_ref(), film, false, false);
+        then(data, (w, h), &recipe, frame)
     })
 }
 
@@ -231,7 +237,7 @@ fn apply_develop(
     colour_nr_in_pixels: bool,
 ) {
     let rasters = best_effort_mask_raster_snapshot(r, diag);
-    apply_develop_with_rasters(data, w, h, r, &rasters, frame, film, raw_source, colour_nr_in_pixels);
+    develop_layers(data, w, h, r, &rasters, frame, film, raw_source, colour_nr_in_pixels);
 }
 
 /// [`apply_develop`] on pixels with no owner and no caller to route to — the
@@ -344,6 +350,16 @@ pub(super) fn retouch_spots_in(
     out
 }
 
+/// The develop of ONE layer — steps 0- to 10 — in place, with the rasters
+/// already loaded: what a one-layer recipe is developed by
+/// ([`develop_layers`]), and what an analysis that develops a probe of a
+/// recipe calls (`mask_gains::gains_as_white`).
+///
+/// **Single-pass, whatever it is handed** (v1.19.4): it develops
+/// [`EditRecipe::base_only`] — the recipe itself when it has one layer, the
+/// BASE layer's picture of a two-layer develop in either spelling — and never
+/// runs a manual layer. The three develops that make a picture call
+/// [`develop_layers`] instead.
 #[allow(clippy::too_many_arguments)] // `apply_develop`'s frame with the rasters already loaded
 pub(super) fn apply_develop_with_rasters(
     data: &mut [[f32; 3]],
@@ -356,10 +372,103 @@ pub(super) fn apply_develop_with_rasters(
     raw_source: bool,
     colour_nr_in_pixels: bool,
 ) {
+    let r = r.base_only();
     let corrected = corrected_map(frame, w, h);
     let corrected = corrected.as_ref();
-    develop_before_masks(data, w, h, r, corrected, film, raw_source, colour_nr_in_pixels);
-    develop_from_masks(data, w, h, r, rasters, frame, film, corrected);
+    develop_before_masks(data, w, h, &r, corrected, film, raw_source, colour_nr_in_pixels);
+    develop_from_masks(data, w, h, &r, rasters, frame, film, corrected);
+    apply_lens_blur(data, w, h, &r, rasters, corrected);
+}
+
+/// The develop of a picture, every layer of it (v1.19.4), in place: what the
+/// three develops that make a picture call — the preview
+/// ([`develop_preview`] and its forms, through [`apply_develop`]), the RAW
+/// export's (`source::finish_develop`) and the baked one's
+/// ([`render_baked_to_image`]) — each on the float frame, before it is packed.
+///
+/// A ONE-LAYER recipe is [`apply_develop_with_rasters`]: the same stages in
+/// the same order on the same recipe, nothing cloned, so every picture a
+/// recipe made before there were two layers is made to the bit.
+///
+/// A TWO-LAYER develop ([`EditRecipe::base_layer`]) is the owner's ruling of
+/// 2026-12-21 — the photographer's own develop always has the last word.
+/// The BASE layer develops first: its stages up to and including the fill
+/// layers, on [`EditRecipe::base_only`], so no stage of it reads the manual
+/// layer and its mask pass's memory ([`MaskChain`], keyed on the whole recipe
+/// less its masks) is not lost when only a manual slider moves. Then the
+/// MANUAL layer develops the base's finished picture
+/// ([`develop_manual_layer`]). Then the lens blur, the last develop stage,
+/// blurs what both made; it is a card fact, read from the top level like the
+/// colour field and the fill layers the base pass drew.
+///
+/// `r` may be in either spelling: it is read in Base focus
+/// ([`EditRecipe::base_form`]), which borrows a recipe already in it — as all
+/// three callers' are, each being downstream of `ValidatedRecipe::new`.
+#[allow(clippy::too_many_arguments)] // `apply_develop_with_rasters`'s frame, which it stands in for
+pub(super) fn develop_layers(
+    data: &mut [[f32; 3]],
+    w: usize,
+    h: usize,
+    r: &EditRecipe,
+    rasters: &MaskRasterSnapshot,
+    frame: MaskFrame<'_>,
+    film: FilmScale,
+    raw_source: bool,
+    colour_nr_in_pixels: bool,
+) {
+    let r = r.base_form();
+    let Some(manual) = r.manual_layer.as_deref() else {
+        apply_develop_with_rasters(data, w, h, &r, rasters, frame, film, raw_source, colour_nr_in_pixels);
+        return;
+    };
+    let base = r.base_only();
+    let corrected = corrected_map(frame, w, h);
+    let corrected = corrected.as_ref();
+    develop_before_masks(data, w, h, &base, corrected, film, raw_source, colour_nr_in_pixels);
+    develop_from_masks(data, w, h, &base, rasters, frame, film, corrected);
+    develop_manual_layer(data, w, h, &r, manual, rasters, frame, film, corrected);
+    apply_lens_blur(data, w, h, &r, rasters, corrected);
+}
+
+/// The MANUAL layer of a two-layer develop over the base layer's finished
+/// picture, in place on the float frame the base pass left: the layer's white
+/// balance, its develop up to its masks as a baked source's — no default
+/// capture sharpening, and no colour noise reduction, the develop's one
+/// stage of which belongs to the card and has run — and its masks.
+///
+/// The recipe it develops is the layer's content (`manual`, read through
+/// [`EditRecipe::layer_content`]) with exactly TWO card facts of `card`
+/// stamped in: `as_shot_k`, the white its Temperature is measured from — a
+/// Temperature equal to it is no move, as on the top level — and
+/// `mask_wb_era`, the scale its masks' Temp and Tint are stated on. Every
+/// other card fact stays at its default there, and that is what keeps each
+/// once-per-card stage — spot removal, de-fringe, the lens vignette, the
+/// camera's base curve and its Look — from running twice. No stage is skipped
+/// by a test of this function's own: a neutral layer leaves every pixel as it
+/// is through each stage's own gate, which a test pins bit for bit.
+///
+/// Its masks are read in the base's frame and from the develop's one raster
+/// snapshot, which holds both layers' rasters; their pass keeps nothing
+/// ([`MaskChain::off`]) — the pass's memory is sized for one chain, of one
+/// canvas and one draft, and that chain is the base's.
+#[allow(clippy::too_many_arguments)] // the develop's frame, the card and the layer
+fn develop_manual_layer(
+    data: &mut [[f32; 3]],
+    w: usize,
+    h: usize,
+    card: &EditRecipe,
+    manual: &EditRecipe,
+    rasters: &MaskRasterSnapshot,
+    frame: MaskFrame<'_>,
+    film: FilmScale,
+    corrected: Option<&MaskUnwarp>,
+) {
+    let view = EditRecipe { as_shot_k: card.as_shot_k, mask_wb_era: card.mask_wb_era, ..manual.layer_content() };
+    apply_recipe_wb(data, &view);
+    develop_before_masks(data, w, h, &view, corrected, film, false, true);
+    if !view.masks.is_empty() {
+        apply_masks(data, w, h, &view, rasters, frame, film, &mut MaskChain::off());
+    }
 }
 
 /// The develop up to its masks — steps 0- to 4 — in place: the frame the
@@ -546,8 +655,10 @@ fn develop_before_masks(
     }
 }
 
-/// The develop from its masks on — steps 6 to 10 — in place, on the frame
-/// [`develop_before_masks`] left.
+/// The develop from its masks on — steps 6 to 9 — in place, on the frame
+/// [`develop_before_masks`] left. Step 10, the lens blur, is
+/// [`apply_lens_blur`]: a two-layer develop runs its manual layer between
+/// the two ([`develop_layers`]).
 #[allow(clippy::too_many_arguments)] // `apply_develop_with_rasters`'s frame less the source's own two
 fn develop_from_masks(
     data: &mut [[f32; 3]],
@@ -635,12 +746,23 @@ fn develop_from_masks(
             layers::composite(data, w, h, img, layer.opacity, map);
         }
     }
-    // 10) the AI lens blur (2026-10-13, `lens_blur.rs`), last of all: a lens
-    //     blurs the whole scene in front of it, fill layers included, and it
-    //     reads the depth of what the finished picture shows. A blur that
-    //     names a protect mask the snapshot could not load is not drawn (the
-    //     loader already said why): drawn without it, it would blur exactly
-    //     what the photographer asked to keep sharp.
+}
+
+/// Step 10 of the develop, in place: the AI lens blur (2026-10-13,
+/// `lens_blur.rs`), last of all — after a two-layer develop's manual layer too
+/// ([`develop_layers`]): a lens blurs the whole scene in front of it, fill
+/// layers and every edit included, and it reads the depth of what the
+/// finished picture shows. A blur that names a protect mask the snapshot
+/// could not load is not drawn (the loader already said why): drawn without
+/// it, it would blur exactly what the photographer asked to keep sharp.
+fn apply_lens_blur(
+    data: &mut [[f32; 3]],
+    w: usize,
+    h: usize,
+    r: &EditRecipe,
+    rasters: &MaskRasterSnapshot,
+    corrected: Option<&MaskUnwarp>,
+) {
     if let (Some(lb), Some(depth)) = (r.lens_blur.as_ref().filter(|l| l.draws()), rasters.depth()) {
         let protect = rasters.blur_protect();
         if lb.protect.is_none() || protect.is_some() {

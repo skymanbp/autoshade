@@ -373,6 +373,16 @@ struct Run {
 }
 
 impl MaskChain {
+    /// A pass with no memory: nothing is looked up, nothing is kept, nothing
+    /// is traced. A two-layer develop's manual layer runs its masks with it
+    /// (`develop::develop_manual_layer`): a second chain open beside the
+    /// base's would key a slot of its own on the base's finished picture,
+    /// and [`CHAIN_BYTES`] holds one canvas and one draft, so each develop's
+    /// manual slot would push the base's out.
+    pub(super) fn off() -> Self {
+        Self(None)
+    }
+
     pub(super) fn open(
         data: &[[f32; 3]],
         (w, h): (usize, usize),

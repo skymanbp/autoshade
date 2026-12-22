@@ -443,8 +443,9 @@ pub(super) fn finish_develop(
     let geom = geometry_profile(recipe);
     let frame = MaskFrame::of_base(&geom, recipe.lens_distortion, false);
     // A RAW negative: an absent Sharpening amount renders at Lightroom's own
-    // RAW default (`EditRecipe::capture_sharpening`, v1.6.0).
-    apply_develop_with_rasters(&mut data, w, h, recipe, rasters, frame, film, true, linear_colour);
+    // RAW default (`EditRecipe::capture_sharpening`, v1.6.0). Every layer of
+    // the develop, before the pack (`develop_layers`).
+    develop_layers(&mut data, w, h, recipe, rasters, frame, film, true, linear_colour);
 
     // --- pack to 16-bit (highest precision; JPEG downconverts at encode).
     // Orientation was applied BEFORE develop (see orient_f32 above), so the
@@ -1240,7 +1241,8 @@ pub fn render_baked_to_image(
     let film = FilmScale::of(film_short, w, h);
     // A baked raster: Lightroom gives a JPEG / TIFF no sharpening by default,
     // so an absent amount renders none (`EditRecipe::capture_sharpening`).
-    apply_develop_with_rasters(&mut data, w, h, recipe, &rasters, frame, film, false, colour_nr_in_pixels);
+    // Every layer of the develop, before the pack (`develop_layers`).
+    develop_layers(&mut data, w, h, recipe, &rasters, frame, film, false, colour_nr_in_pixels);
 
     let mut buf: Vec<u16> = vec![0u16; w * h * 3];
     buf.par_chunks_mut(3).zip(data.par_iter()).for_each(|(o, px)| {
