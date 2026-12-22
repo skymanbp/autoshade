@@ -1079,6 +1079,30 @@ fn xmp_document(r: &EditRecipe, desc: &str) -> String {
     )
 }
 
+/// Does an export of `r` have nothing for Lightroom to show? `true` when this
+/// writer states, for the develop, exactly what it states for the photo with no
+/// adjustment on it at all (its start, calibration included): every slider and
+/// curve of the document is then at rest, and merged over a file that holds
+/// some, the export sets them back to neutral. Asked of the writer's own output,
+/// so a control it learns to write is counted with no list here. The develop is
+/// the BASE layer's, as in [`crs_description`]: neutral under a manual layer or
+/// a fill, neither of which an .xmp gives Lightroom.
+pub fn export_is_neutral(r: &EditRecipe, frame: Option<FrameAspect>) -> bool {
+    let spelled = r.base_form();
+    let start = EditRecipe {
+        schema_era: r.schema_era,
+        passthrough: r.passthrough.clone(),
+        // A part the photographer switched off is an adjustment.
+        lens_profile: if r.lens_profile.is_as_stamped() { r.lens_profile.clone() } else { Default::default() },
+        ..r.start_only()
+    };
+    let stated = |r: &EditRecipe| {
+        let r = in_source_frame(r, frame);
+        (owned_attrs(&r, frame), owned_children(&r, true, frame).0)
+    };
+    stated(&spelled) == stated(&start)
+}
+
 /// The `rdf:Description` carrying everything this writer owns — the ONE
 /// definition, so a fresh document and a spliced-in one cannot drift. Carries
 /// the mask-loss verdicts out with it (see [`owned_children`]).

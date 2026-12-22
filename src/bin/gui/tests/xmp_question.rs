@@ -439,6 +439,39 @@
         assert!(!src.with_extension("xmp").exists(), "and the door writes nothing: {}", app.status);
     }
 
+    /// The first click on an export over an .xmp that is already there says that
+    /// a second one replaces it, and, when the base layer has nothing for
+    /// Lightroom, that the adjustments in that file go back to neutral; with a
+    /// slider in the base layer it says only the first. The words change nothing
+    /// else: the file is untouched until the second click, which is not refused.
+    ///
+    /// MUTATION: drop the question from `export_xmp_beside`, or ask the canvas's
+    /// `is_noop` (a manual layer over a neutral base is no no-op).
+    #[test]
+    fn export_xmp_says_when_it_would_set_their_adjustments_to_neutral() {
+        for lang in [Lang::En, Lang::Zh] {
+            for neutral_base in [true, false] {
+                let (src, xmp, _dev, _scrub) = xmp_beside_fixture(&format!("neutral-{lang:?}-{neutral_base}"));
+                let theirs = std::fs::read(&xmp).unwrap();
+                let ctx = egui::Context::default();
+                let mut app = AutoShadeApp { lang, src_path: Some(src.clone()), ..Default::default() };
+                land_cold_open(&mut app, &ctx, &src);
+                app.xmp_prompt = None;
+                app.recipe = EditRecipe { exposure_ev: if neutral_base { 0.0 } else { 0.5 }, ..app.recipe.clone() };
+                app.recipe.push_down();
+                app.recipe.contrast = 21.0;
+                app.export_xmp_beside();
+                assert!(app.xmp_beside_confirm, "{lang:?}: the second click is asked for: {}", app.status);
+                let neutral = tr(lang, " · this develop has nothing for Lightroom to show, so the slider and curve adjustments already in that file are set back to neutral");
+                assert_eq!(app.status.ends_with(neutral), neutral_base, "{lang:?}: {}", app.status);
+                assert!(toast_texts(&app).contains(&app.status), "{lang:?}: {:?}", toast_texts(&app));
+                assert_eq!(std::fs::read(&xmp).unwrap(), theirs, "{lang:?}: nothing is written yet");
+                app.export_xmp_beside();
+                assert_ne!(std::fs::read(&xmp).unwrap(), theirs, "{lang:?}: {}", app.status);
+            }
+        }
+    }
+
     /// The Export section's 「Import adjustments from an .xmp…」 lands like the
     /// question's "Read them in": ONE undoable, unsaved step from any .xmp the
     /// user picks. Picking the very file beside the photo also answers the

@@ -260,3 +260,73 @@ fn a_payload_nested_past_two_layers_is_bounded_on_the_way_in() {
         }
     }
 }
+
+/// Whether an export has anything for Lightroom is read off what the writer
+/// states for the BASE layer against what it states for the untouched photo: a
+/// neutral base under a manual layer, a fill or a colour field has nothing,
+/// whichever layer is in focus and whatever start the photo develops from; one
+/// slider, a curve, a crop, a turn of the horizon, a mask or a switched-off lens
+/// correction is something.
+///
+/// MUTATIONS THIS CATCHES: ask it of the recipe as it is given (the manual
+/// layer's sliders are not in the file); ask `is_noop` (a fill, which is not in
+/// the file either, counts); leave the start out of the comparison (a photo with
+/// a camera profile always has something).
+#[test]
+fn an_export_is_neutral_when_the_base_layer_gives_lightroom_nothing() {
+    let frame = FrameAspect::from_size(6000.0, 4000.0);
+    let start = EditRecipe {
+        base_curve: vec![[0.0, 0.0], [1.0, 1.0]],
+        camera_profile: "Camera Neutral".into(),
+        as_shot_k: Some(5200.0),
+        lens_profile: crate::recipe::LensProfile { distortion: vec![1.0, 0.98], distortion_on: true, ..Default::default() },
+        ..Default::default()
+    };
+    let over = |base: EditRecipe| {
+        let mut r = base;
+        r.push_down();
+        (r.exposure_ev, r.saturation, r.temperature_k) = (0.4, -100.0, Some(6100.0));
+        r.masks = vec![LocalAdjustment { mask: radial(), exposure_ev: 0.6, ..Default::default() }];
+        r
+    };
+    let turned = |r: EditRecipe| {
+        let mut r = r;
+        r.rotate_layers();
+        r
+    };
+    let field = ColourField { x: 1, y: 1, b: 1, grid: vec![[0.1, 0.0, 0.0, 0.0, 0.0]], ..Default::default() };
+    let filled = EditRecipe {
+        pixel_layers: vec![crate::render::PixelLayer { path: "fill.png".into(), ..Default::default() }],
+        colour_field: Some(field),
+        ..start.clone()
+    };
+    for (what, r) in [
+        ("the untouched photo", start.clone()),
+        ("a manual layer over it", over(start.clone())),
+        ("the same, base in focus", turned(over(start.clone()))),
+        ("a fill and a colour field", filled.clone()),
+        ("both under a manual layer", over(filled)),
+        ("the default", EditRecipe::default()),
+    ] {
+        assert!(export_is_neutral(&r, frame), "{what}");
+    }
+    let mut told_0 = start.clone();
+    told_0.set_resolved("sharpening", 0.0);
+    let mut lens_off = start.clone();
+    lens_off.lens_profile.distortion_on = false;
+    let curve = [(0, 10), (255, 250)].map(|(input, output)| crate::recipe::CurvePoint { input, output }).to_vec();
+    for (what, base) in [
+        ("a slider", EditRecipe { contrast: 5.0, ..start.clone() }),
+        ("no sharpening, said", told_0),
+        ("a curve", EditRecipe { tone_curve: curve, ..start.clone() }),
+        ("grain", EditRecipe { grain: 20.0, ..start.clone() }),
+        ("a crop", EditRecipe { crop: Some(crate::recipe::Crop { left: 0.1, top: 0.1, right: 0.9, bottom: 0.9 }), ..start.clone() }),
+        ("the horizon", EditRecipe { straighten_deg: 2.0, ..start.clone() }),
+        ("a mask", EditRecipe { masks: vec![LocalAdjustment { mask: radial(), exposure_ev: 0.6, ..Default::default() }], ..start.clone() }),
+        ("a lens correction switched off", lens_off),
+    ] {
+        for (form, r) in [("one layer", base.clone()), ("under a manual layer", over(base.clone())), ("base in focus", turned(over(base)))] {
+            assert!(!export_is_neutral(&r, frame), "{what}, {form}");
+        }
+    }
+}

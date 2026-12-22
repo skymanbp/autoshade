@@ -107,7 +107,7 @@ use scan::{
 #[cfg(test)]
 use scan::{CRS_URI, crs_scope_inner};
 pub use write::{
-    recipe_to_xmp, recipe_to_xmp_in_frame, recipe_to_xmp_in_frame_for_photo,
+    export_is_neutral, recipe_to_xmp, recipe_to_xmp_in_frame, recipe_to_xmp_in_frame_for_photo,
     recipe_to_xmp_with_losses,
 };
 pub(crate) use write::{bare_document, owned_attr_keys};

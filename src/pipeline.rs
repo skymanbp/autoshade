@@ -4457,6 +4457,58 @@ fn write_xmp_doc(
     Ok((out, note, losses))
 }
 
+/// What [`build_xmp_doc`] says when the file it replaces keeps settings and
+/// this develop has none for Lightroom ([`xmp::export_is_neutral`]). The window
+/// says it in its own language, with its "click again to replace it"
+/// (`export.rs`).
+const XMP_EXPORT_IS_NEUTRAL: &str =
+    "this develop has nothing for Lightroom to show, so the slider and curve adjustments already in the .xmp are set back to neutral";
+
+/// Would exporting `recipe` for `raw` set the settings of an .xmp already there
+/// back to neutral ([`xmp::export_is_neutral`], in the frame the export writes)?
+pub fn xmp_export_is_neutral(raw: &Path, recipe: &EditRecipe) -> bool {
+    xmp::export_is_neutral(recipe, export_frame(recipe, Some(raw)))
+}
+
+/// The frame the geometry projection writes INTO (`xmp::FrameAspect`).
+/// A base sidecar that declares its own `tiff:ImageWidth/ImageLength` still
+/// wins over this — see `merge_recipe_into_xmp_in_frame`. Unreadable = no
+/// frame = the loss is disclosed rather than guessed, the same tri-state
+/// `migrate_recipe_coord_frame` takes on the orientation it cannot read.
+///
+/// R27 WIDENED THE GATE. v0.32.0 paid for this only on a rotated radial,
+/// because nothing else in the projection needed an aspect. Two
+/// measurements changed that: a tilted CROP is a rotated-corner encoding in
+/// the source frame and cannot be written without `W/H`
+/// (`P3-cropangle-model.md` §2), and EVERY geometry on a portrait capture
+/// has to be turned back into the sensor frame before it is written
+/// (`P1-portrait-mask-frame.md` §5). So the gate is now "does this recipe
+/// carry frame coordinates at all", which is one memoised metadata read per
+/// photo per process — and it is no longer "a cost for nothing".
+///
+/// R29 C1 widened what that PREDICATE answers rather than the gate itself: a
+/// brush group is a frame coordinate now, so a brush-only recipe fetches the
+/// aspect where it used to skip it. That is not incidental — `in_source_
+/// frame` needs the frame to un-turn the dab stream, and without this the
+/// writer would have emitted a portrait capture's brush in the display
+/// frame while its `tiff:` block declared the sensor one.
+///
+/// W14 widened it once more, for the same reason and one field further out:
+/// a QUARTER TURN is a frame fact even when the recipe holds no coordinate
+/// at all. Without this a photo rotated in AutoShade and saved with nothing
+/// else on it wrote a sidecar that declared no orientation, so the rotation
+/// never reached Lightroom — the export half of the same law the import
+/// half now reads (`render::quarter_turns_between`).
+fn export_frame(recipe: &EditRecipe, photo: Option<&Path>) -> Option<xmp::FrameAspect> {
+    photo
+        .filter(|_| {
+            crate::render::recipe_has_frame_coords(recipe)
+                || recipe.straighten_deg != 0.0
+                || !recipe.quarter_turns.is_multiple_of(4)
+        })
+        .and_then(|p| photo_frame_aspect(p, recipe.quarter_turns))
+}
+
 /// The document half of [`write_xmp_doc`]: the projection's text plus its
 /// two disclosures, with nothing written. `out` is only NAMED here — the
 /// regenerated-base note says which file lost what — so the same builder
@@ -4482,42 +4534,13 @@ fn build_xmp_doc(
     bounded.clamp();
     let recipe = &bounded;
     let base_path = merge_base.as_ref().map(|(p, _)| p.clone());
-    // The frame the geometry projection writes INTO (`xmp::FrameAspect`).
-    // A base sidecar that declares its own `tiff:ImageWidth/ImageLength` still
-    // wins over this — see `merge_recipe_into_xmp_in_frame`. Unreadable = no
-    // frame = the loss is disclosed rather than guessed, the same tri-state
-    // `migrate_recipe_coord_frame` takes on the orientation it cannot read.
-    //
-    // R27 WIDENED THE GATE. v0.32.0 paid for this only on a rotated radial,
-    // because nothing else in the projection needed an aspect. Two
-    // measurements changed that: a tilted CROP is a rotated-corner encoding in
-    // the source frame and cannot be written without `W/H`
-    // (`P3-cropangle-model.md` §2), and EVERY geometry on a portrait capture
-    // has to be turned back into the sensor frame before it is written
-    // (`P1-portrait-mask-frame.md` §5). So the gate is now "does this recipe
-    // carry frame coordinates at all", which is one memoised metadata read per
-    // photo per process — and it is no longer "a cost for nothing".
-    //
-    // R29 C1 widened what that PREDICATE answers rather than the gate itself: a
-    // brush group is a frame coordinate now, so a brush-only recipe fetches the
-    // aspect where it used to skip it. That is not incidental — `in_source_
-    // frame` needs the frame to un-turn the dab stream, and without this the
-    // writer would have emitted a portrait capture's brush in the display
-    // frame while its `tiff:` block declared the sensor one.
-    //
-    // W14 widened it once more, for the same reason and one field further out:
-    // a QUARTER TURN is a frame fact even when the recipe holds no coordinate
-    // at all. Without this a photo rotated in AutoShade and saved with nothing
-    // else on it wrote a sidecar that declared no orientation, so the rotation
-    // never reached Lightroom — the export half of the same law the import
-    // half now reads (`render::quarter_turns_between`).
-    let frame = photo
-        .filter(|_| {
-            crate::render::recipe_has_frame_coords(recipe)
-                || recipe.straighten_deg != 0.0
-                || !recipe.quarter_turns.is_multiple_of(4)
-        })
-        .and_then(|p| photo_frame_aspect(p, recipe.quarter_turns));
+    let frame = export_frame(recipe, photo);
+    // The export replaces a file that is there and gives Lightroom nothing in
+    // return: said here, before the caller's own refusal or write, in words
+    // that are true of both.
+    if merge_base.is_some() && xmp::export_is_neutral(recipe, frame) {
+        diag.warn(format!("{XMP_EXPORT_IS_NEUTRAL} ({})", out.display()));
+    }
     let merged = merge_base.and_then(|(_, b)| {
         xmp::merge_recipe_into_xmp_in_frame_for_photo(&b, recipe, frame, photo)
     });
@@ -5895,6 +5918,50 @@ mod guard_tests {
 
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&dev);
+    }
+
+    /// Exported over an .xmp that is there, a develop with nothing for Lightroom
+    /// (its sliders are in the manual layer, over a neutral base) sets that
+    /// file's adjustments back to neutral, so the builder says so before the
+    /// caller refuses or writes: once, naming the file. Into an empty place there
+    /// is nothing to lose, and a base layer with a slider replaces the settings
+    /// with its own: neither says it.
+    ///
+    /// MUTATION: drop the line from `build_xmp_doc`, or say it without asking
+    /// for the file or for the base layer.
+    #[test]
+    fn an_export_that_sets_an_xmps_adjustments_to_neutral_says_so() {
+        let dir = std::env::temp_dir().join(format!("autoshade-pipe-xmp-neutral-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = dir.join("_pipe_xmp_neutral.arw");
+        std::fs::write(&raw, b"raw").unwrap();
+        let there = dir.join("_pipe_xmp_neutral.xmp");
+        let mut over = EditRecipe::default();
+        over.push_down();
+        over.contrast = 30.0;
+        let mut own = EditRecipe { contrast: 12.0, ..Default::default() };
+        own.push_down();
+        for (what, recipe, file, said) in [
+            ("a neutral base, no file", &over, false, false),
+            ("a neutral base over a file", &over, true, true),
+            ("a base with a slider over a file", &own, true, false),
+        ] {
+            let _ = std::fs::remove_file(&there);
+            if file {
+                std::fs::write(&there, xmp::recipe_to_xmp(&EditRecipe { exposure_ev: 1.0, ..Default::default() })).unwrap();
+            }
+            let heard = crate::diag::Collector::new();
+            let (bytes, _, _) = xmp_export_bytes(&raw, recipe, &there, &heard).unwrap();
+            let lines: Vec<String> = heard.take().into_iter().map(|l| l.shipped()).collect();
+            let about: Vec<&String> = lines.iter().filter(|l| l.contains(XMP_EXPORT_IS_NEUTRAL)).collect();
+            assert_eq!(about.len(), usize::from(said), "{what}: {lines:?}");
+            assert!(about.iter().all(|l| l.contains(&there.display().to_string())), "{what}: {lines:?}");
+            let written = String::from_utf8(bytes).unwrap();
+            assert!(!written.contains("crs:Exposure2012=\"+1.00\""), "{what}: premise: their Exposure is not kept: {written}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(crate::store::develop_dir(&raw));
     }
 
     /// L05#4 end-to-end: an export whose recipe HAS masks over a sidecar
