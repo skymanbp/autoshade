@@ -1755,6 +1755,11 @@ pub(crate) fn carry_over_unrepresentable(
     recipe.retouch = base.retouch.clone();
     recipe.pixel_layers = base.pixel_layers.clone();
     recipe.lens_blur = base.lens_blur.clone();
+    // …and so does the nested layer of a two-layer develop (v1.19.4), untouched:
+    // the schema never asks for it, the response edits top-level keys only, and
+    // a refine that dropped it would delete a whole layer from the card.
+    recipe.base_layer = base.base_layer.clone();
+    recipe.manual_layer = base.manual_layer.clone();
     carry_unless_stated!(post_crop_vignette);
     carry_unless_stated!(post_crop_vignette_mid);
     carry_unless_stated!(post_crop_vignette_feather);
@@ -5358,7 +5363,8 @@ mod guard_tests {
     /// deleted them from the card.
     ///
     /// MUTATION: delete any one of the carry lines for `retouch`,
-    /// `pixel_layers`, `colour_field` or `lens_blur` and this names it.
+    /// `pixel_layers`, `colour_field`, `lens_blur`, `base_layer` or
+    /// `manual_layer` and this names it.
     #[test]
     fn every_crs_less_engine_carrier_survives_a_refine() {
         use crate::advisor::catalogue::{Shape, RECIPE_CONTROLS};
@@ -5384,7 +5390,11 @@ mod guard_tests {
                 "retouch",
                 "pixel_layers",
                 "lens_blur",
-                "colour_field"
+                "colour_field",
+                // v1.19.4: the nested layer of a two-layer develop, in either
+                // spelling; probed below, one base per spelling.
+                "base_layer",
+                "manual_layer"
             ],
             "a new crs-less carrier needs a carry line and a probe value here"
         );
@@ -5403,6 +5413,17 @@ mod guard_tests {
         for name in rows {
             assert_ne!(field(&base, name), field(&neutral, name), "{name}: the probe must move the field");
             assert_eq!(field(&proposed, name), field(&base, name), "{name}: a refine dropped it");
+        }
+        let layer = || Some(Box::new(EditRecipe { saturation: -100.0, ..Default::default() }));
+        for (name, base) in [
+            ("base_layer", EditRecipe { base_layer: layer(), ..Default::default() }),
+            ("manual_layer", EditRecipe { manual_layer: layer(), ..Default::default() }),
+        ] {
+            let mut proposed = EditRecipe { exposure_ev: 0.4, ..Default::default() };
+            carry_over_unrepresentable(&mut proposed, &base, Opinions::default(), None);
+            assert_ne!(field(&base, name), field(&neutral, name), "{name}: the probe must move the field");
+            assert_eq!(field(&proposed, name), field(&base, name), "{name}: a refine dropped it");
+            assert_eq!(proposed.exposure_ev, 0.4, "{name}: …and the refine itself stands");
         }
     }
 
