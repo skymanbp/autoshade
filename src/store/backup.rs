@@ -107,7 +107,10 @@ fn backup_store_half_unlocked(
         // untouched would snapshot itself. Only this COPY is converted — the
         // snapshot below is written from the file as it stands.
         crate::pipeline::convert_legacy_masks(src, &mut existing);
-        if existing == *inc {
+        // The develop, not its spelling (`EditRecipe::same_develop`): a
+        // two-layer develop saved with one layer in focus and rewritten with
+        // the other is the same content.
+        if existing.same_develop(inc) {
             return Ok(None); // rewriting the same content needs no snapshot
         }
     }
@@ -569,8 +572,13 @@ fn strip_frozen_raster_prefix(r: &mut EditRecipe, n: u32) {
 
 /// The structural fingerprint: compact re-serialization of the parsed
 /// recipe. None = unserializable — fail toward preservation.
+///
+/// Of the develop, not of its spelling (v1.19.4): a two-layer develop is
+/// hashed in Base focus (`EditRecipe::base_form`), so a discarded version is
+/// recognised whichever layer the save has in focus. A one-layer recipe is
+/// hashed as it is, and every fingerprint an earlier build recorded holds.
 fn recipe_struct_hash(r: &EditRecipe) -> Option<String> {
-    serde_json::to_string(r).ok().map(|j| hex64(fnv1a64(j.as_bytes())))
+    serde_json::to_string(&*r.base_form()).ok().map(|j| hex64(fnv1a64(j.as_bytes())))
 }
 
 /// Streaming file hash — bounded memory whatever the raster size. None on

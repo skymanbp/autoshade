@@ -1,5 +1,8 @@
 use super::*;
 
+/// The two-layer develop's saves, versions and rasters (v1.19.4).
+mod two_layers;
+
 /// A scratch parent directory nobody else shares, for the adoption tests.
 /// Never `%LOCALAPPDATA%`: these tests MOVE directories, and a test that
 /// can move the real develop store is a test that can lose the user's work.

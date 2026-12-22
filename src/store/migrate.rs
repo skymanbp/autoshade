@@ -294,7 +294,7 @@ fn migrate_one_recipe(from: &Path, to: &Path, stem: &str, dev: &Path, legacy_out
         return move_file_no_clobber(from, to).is_ok();
     };
     let raster_prefix = format!("{stem}.");
-    for m in &mut r.masks {
+    for m in r.all_masks_mut() {
         for path in m.bitmap_paths_mut() {
             let mut p = PathBuf::from(path.as_str());
             if p.is_absolute() {
