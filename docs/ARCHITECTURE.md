@@ -2845,6 +2845,70 @@ strip's `#[serde(flatten)]` capture-all above): it is a LIST the two builds
 share, so tolerating and carrying unknown members is the correct behaviour
 there, while a recipe is a complete statement and a partial reading of one is
 never safe.
+The two-layer develop of v1.19.4 (next) follows the recipe's rule: a recipe
+that holds two layers is refused by v1.19.3 and older, by the name of the key,
+and one that holds one layer is written without either key, byte for byte as
+before.
+
+**A develop can hold two layers (v1.19.4, owner's ruling 2026-12-21: the
+photographer's own develop always has the last word).** What an AI made — a
+reverse fit's look, a generative fill — is the BASE layer; the photographer's
+develop is the MANUAL layer, applied to the base's finished picture. The recipe
+holds the second layer nested in one of two fields, both an optional boxed
+`EditRecipe`, and which field is set says which layer the top level is
+(`EditRecipe::layer_focus`):
+
+| `LayerFocus` | the top level holds | nested in |
+|---|---|---|
+| `Single` | the one develop, as in every earlier recipe | — |
+| `Manual` | the manual layer | `base_layer` holds the base layer |
+| `Base` | the base layer | `manual_layer` holds the manual layer |
+
+`Manual` and `Base` are two spellings of one develop and draw the same picture
+bit for bit (`EditRecipe::rotate_layers` turns one into the other). The
+desktop's panels edit top-level fields, so the spelling IS the layer being
+edited and nothing else records it. `EditRecipe::push_down` makes two layers of
+one: the develop becomes the base under a neutral manual layer, the picture
+unchanged.
+
+Every field is classified in one place, the `layer_classification!` table in
+[`src/recipe.rs`](../src/recipe.rs). LAYER CONTENT is swapped by a rotation and
+means something inside a nested recipe: tone, white balance, presence, the
+colour controls, sharpening and luminance noise reduction, the Calibration
+sliders, the curves and the masks. A CARD FACT is top-level in every form and
+belongs to both layers: the era stamps, the as-shot anchor, the camera start,
+the lens, colour noise reduction, the geometry, the post-crop vignette and
+grain, the HDR fields, the spot removals, the colour field, the fill layers and
+the lens blur. The table expands to a destructure with no rest pattern, so a
+new field does not compile until it is put in one of the two lists;
+`explicit_zero` is split entry by entry (`LAYER_COMPANIONS`).
+
+`EditRecipe::clamp` holds the shape: never both nested fields (the base is
+kept), one level deep, card facts at their defaults inside a nested recipe, the
+same value bands and the 64-mask cap for each layer. A nested layer it drops is
+counted (`ClampSummary::dropped_layers`) and said. The engine reads one form
+only: `ValidatedRecipe::new` clamps and turns the recipe to `Base`, so every
+stage below it finds the base layer at the top level, as it always did.
+
+What walks a card's masks or rasters walks both layers, the base layer's first
+whatever the form (`EditRecipe::mask_lists`, `all_masks`, `raster_paths_mut`):
+the store's path resolve, version freeze and detach, the quarter turn and the
+frame migrations, the mask-scale conversions (under the top level's one stamp),
+the AI and face mask resolves, the raster snapshot under its one byte budget,
+and a paste's strip of photo-bound masks. What is judged on the picture before
+it — a range mask (`EditRecipe::before_mask`), a point-colour sample
+(`render::point_color_sampling_recipe`) — is cut in the layer in focus: over the
+whole base layer when that is the manual one, without the manual layer when it
+is the base. Whether two recipes are the
+same develop — the unsaved mark, the backup gate, a deleted version's
+fingerprint — is asked without regard to the spelling
+(`EditRecipe::same_develop`, `EditRecipe::base_form`).
+
+A model is told one layer: a prompt spells the layer in focus and never the
+nested one (`pipeline::advise::prompt_json`) beside the picture of both, and
+`pipeline::carry_over_unrepresentable` puts the nested layer back on the answer
+untouched. The CLI's `match` and `analyze` write one-layer recipes; `apply`
+renders either.
 
 **One dispatch, enforced at the gate (R22).** "A RAW" has a single definition
 app-wide (`decode::is_raw`), and the two ways into pixels are separate by
@@ -2981,6 +3045,35 @@ every recipe (v1.17.0): a camera profile or creative Look the recipe names
 adds colour tables in the base develop and changes no stage here. A camera
 profile is colour data read from the user's own Camera Raw install, like a
 lens profile; it never changes how a control behaves.
+
+The pixel stage does not end at the masks: the colour field reads the frame
+they leave, then the SDR rendition when the photo is in HDR edit mode, then the
+generative fill's layers are drawn, and the lens blur is last.
+
+**A two-layer develop runs a base pass and a manual pass** (v1.19.4,
+`render::develop::develop_layers`, the one function at the three develops that
+make a picture: the preview's, the RAW export's and the baked one's):
+
+1. the BASE pass: the stages above on the base layer alone
+   (`EditRecipe::base_only`), through the masks, the colour field and the SDR
+   rendition to the fill layers;
+2. the MANUAL pass (`develop_manual_layer`) on the float frame the base left,
+   before anything is packed: the manual layer's white balance, its develop up
+   to its masks, and its masks. It develops a finished picture, as a baked
+   source's develop does: no capture sharpening by default, no second colour
+   noise reduction, and no camera start, lens vignette or spot removal, which
+   are card facts and have run. Two card facts are stamped into it: `as_shot_k`,
+   the anchor its Temperature is measured from, and `mask_wb_era`;
+3. the lens blur, over what both made; then the frame stage and the finish, as
+   for any develop.
+
+A one-layer recipe takes the path it always took, nothing cloned. A neutral
+manual layer changes no bit of the base's picture, light above white included:
+each stage it runs is a no-op at rest, which `src/render/tests/two_layer_develop.rs`
+pins. What the base pass clipped is gone before the manual pass starts, so a
+manual slider cannot recover it. The readers of a single pass —
+`apply_develop_with_rasters`, `preview_before_masks`, the source plate — are
+handed or take the base layer alone.
 
 **The writer always pairs channel curves with a composite curve since
 v1.17.0** (`xmp::write`). Camera Raw IGNORES `crs:ToneCurvePV2012Red` /
@@ -3142,7 +3235,9 @@ field on a baked raster. The kind is a parameter of the develop
 RAW export arm passes `true`, the baked arm `false`; the GUI canvas, its Range
 and Point Color references, the retouch models' picture of a card and
 `serve`'s preview pass `decode::is_raw` of the source
-(`AutoShadeApp::source_is_raw`); the analysis forms (`develop_preview`,
+(`AutoShadeApp::source_is_raw`; a two-layer develop's manual pass is always the
+baked kind, so its Sharpening row asks `AutoShadeApp::layer_source_is_raw` and
+shows 0 there); the analysis forms (`develop_preview`,
 `develop_preview_with` — the reverse fit and the judge) develop as baked, which
 is what they did before the default existed. The sidecar writer emits
 `crs:Sharpness` only when the amount states something, so an absent amount
@@ -3336,8 +3431,8 @@ ABSOLUTE normalised coordinates of the donor centre despite the second name;
 read as a relative offset, one of the five that state them lands at 1.76, off
 the image. `HealSpot::source` is an offset, so the centre is subtracted there.
 
-**Where it runs, and why no unwarp.** First in `apply_develop_with_rasters`,
-before every spatial stage, so nothing sharpens a patch seam and no removed
+**Where it runs, and why no unwarp.** First in `develop_before_masks` (the base
+pass of a two-layer develop: the areas are card facts), before every spatial stage, so nothing sharpens a patch seam and no removed
 object votes in the local contrast around it. At STORED coordinates, with none
 of the `MaskFrame` transport a RADIAL mask needs — because `crs:pm_whole_image_*`
 is stated in pixels and its extent is exactly the native sensor rectangle every
@@ -3490,8 +3585,9 @@ the photographer approved for SDR output.
 It is the develop's last EDIT stage, after the colour field, because that is
 what it is: not another edit but the mapping of the finished edit into the
 range this engine can publish. A control that ran before the masks would be one
-they could then undo. Only the generative fill's pixel layers (v1.7.0) are drawn
-after it: they are pictures of that finished develop, not edits of it.
+they could then undo. Only the generative fill's layers (v1.7.0) are drawn
+after it: they are pictures of that finished develop, not edits of it. Since
+v1.19.4 a card's manual layer develops the picture those leave.
 
 The model is one tone pass plus Clarity, and the headroom gets its OWN curve:
 
@@ -4005,7 +4101,10 @@ weakly, so a file repainted under its path, which the loader decodes anew,
 is another. A range mask needs no entry of its own: its weight is read from
 the pixels the mask finds, and those are the kept frame's. A slider of the
 whole photo, or of the first mask, leaves nothing before it unchanged, and
-the pass runs whole.
+the pass runs whole. Of a two-layer develop the memory is the base pass's: its
+key is the base layer alone, so a manual slider leaves every kept frame of the
+base good, and the manual pass runs its own masks with no memory
+(`MaskChain::off`), since the byte limit below is sized for one chain.
 
 A frame is copied from its second sight on (a 64-bit hint of 4096 of its
 pixels says it was seen before, and never says two frames are one), so a
@@ -4371,16 +4470,20 @@ record ever names the ✨ card as an edit's holder. The in-place retouch
 landing asks `fork_from_generated` directly — a heal is an edit of the
 PIXELS, however neutral the recipe — so the retouched raster bakes into the
 ✎ card and the ✨ card keeps its own. A generative fill is not an in-place
-retouch (2026-09-15): the model is shown the active card's developed picture.
+retouch (2026-09-15): the model is shown the active card's developed picture —
+since v1.19.4 the base layer's alone (`EditRecipe::base_only`), because the patch
+is laid under the manual layer, which would otherwise reach it twice.
 Since 2026-10-01 its answer lands as a LAYER on that card
 (`RetouchKind::Layer`): `FillJob::layer` makes `generative::edit_onto` paste
 the generated pixels onto a transparent frame instead of the base, so the
 published RGBA file is the patch with the feathered painted area as its
 alpha; the landing pushes a `render::PixelLayer` (absolute path, switch,
 opacity) onto `recipe.pixel_layers` as one undo step (forking a pristine ✨
-card to ✎ first), and `render/layers.rs` composites the drawing layers as
-the LAST step of `apply_develop_with_rasters`, after the SDR rendition, at
-stored (pre-geometry) coordinates. The layer files load through the mask
+card to ✎ first, and since v1.19.4 pushing a one-layer develop down under an
+empty manual layer), and `render/layers.rs` composites the drawing fill layers
+after the SDR rendition (`develop_from_masks`), at
+stored (pre-geometry) coordinates; of the develop stages only the manual pass
+and the lens blur follow, so the photographer's later sliders reach the patch. The layer files load through the mask
 raster snapshot under the same aggregate budget — strict (an export bails on
 an unreadable one), best-effort in the preview. The catalogue row is
 `EngineCarrier` / `RenderedNotExported`, so the advisor never states it and
@@ -4429,7 +4532,8 @@ through repeated frames, taps/drags, erasure, card switches and rebinding.
 `start_adjust` snapshots the live recipe and `active_source_path()` at the
 click. `developed_card_pixels`, extracted from `start_fill`, develops that
 raster at its film edge with `MaskFrame::AsRendered`; both verbs call
-the same helper. A painted mask takes `generative::retouch_onto` with `FillJob`
+the same helper, an adjust with the whole live recipe and a fill with its base
+layer. A painted mask takes `generative::retouch_onto` with `FillJob`
 (blank = `fill_prompt`'s removal instruction); no mask takes the new
 `generative::adjust_onto` with `AdjustJob { prompt, quality, out }`, which refuses
 blank words before decoding or calling the model. Both preflight output first.
@@ -4466,6 +4570,26 @@ and drops — and owns nothing of the fit: its source list is the fold's
 (`reimagine_fidelity`), and「Reverse-fit」sets `fit_from`, clears `fit_ref`
 (which would otherwise win `fit_target`) and calls `start_fit`. A second
 landing while it is up re-targets it rather than stacking a second one.
+
+**The layer row (v1.19.4, [`src/bin/gui/layers.rs`](../src/bin/gui/layers.rs)).**
+The window's reverse fit pushes its finished recipe down once, in the worker and
+before the persist, so the saved develop and the card hold the same two layers
+with the manual one in focus and empty. The row stands first under the Develop
+title (`AutoShadeApp::layer_row`): on a two-layer card the switch, Manual layer /
+Base layer, with a line saying what the sliders act on; on a one-layer card that
+carries AI-made content (a ◭ card whose develop is not empty, or any card with a
+colour field or a fill layer) one verb, Edit on top of this look, which is
+`push_down`; on any other card nothing. A switch or a conversion is one undo
+step, refused while `busy` (a segmentation, a mask refine and a people search
+each land in the focused mask list), and `reset_layer_ui` drops whatever names a
+mask or a curve point by its place in the layer that left the panels. The
+toolbar's Reset names and resets the layer in focus: the manual layer goes
+neutral with every card fact kept, or the base layer takes the fresh-open look,
+card facts included, with the manual layer kept. The colour field's row is drawn
+with the base layer in focus only, and the white-balance eyedropper of a manual
+layer reads the base's finished picture. A develop reopens in the form it was
+saved in; one read from an `.xmp` is turned to its manual layer
+(`open_on_the_manual_layer`).
 
 The fifth kind, `VariantKind::Denoised` (「◈ Denoised
 negative」, store word `"denoised"`, 2026-09-15), is what an AI denoise lands
@@ -5179,6 +5303,16 @@ finds it regardless. The merge strips the previous payload (attributes and
 the `Rasters` element, by the prefix the base bound) and appends the new one,
 the strip-then-append discipline the `crs:` keys already follow.
 
+A two-layer develop (v1.19.4) is written with the base layer at the top level,
+whichever is in focus (`EditRecipe::base_form`), so the layer being edited
+changes no byte of the file. The `crs:` settings and masks are the base layer's
+— of a base nobody touched they are neutral, and Lightroom shows the photo
+unedited — while the payload carries both layers and `<asr:Rasters>` both layers'
+mask files, the base's first, under the one budget; a manual layer's mask left
+out is named "manual layer: " and its name (`xmp::MANUAL_LAYER_MASK`). The
+export names the manual layer itself as a loss when it changes the picture
+(`EditRecipe::manual_is_neutral`), and says nothing of an empty one.
+
 The reader decodes the `crs:` settings exactly as before, then RECONCILES
 (`payload::restore`). Three recipes meet: **P**, the payload; **C**, the crs
 reading of the document, where Lightroom's edits live; **W**, the crs reading
@@ -5210,7 +5344,11 @@ its read-back by order and name and then with the document's by name; a
 pair Lightroom removed is dropped, a correction Lightroom added is
 appended. A payload this build cannot trust — a
 format version it does not know, bytes that do not inflate, a CRC mismatch,
-an unknown recipe field — is disclosed and the crs reading stands alone.
+an unknown recipe field — is disclosed and the crs reading stands alone. A
+two-layer payload is reconciled on its base layer, the one the document
+describes; the nested manual layer comes back as it was written. The reader ends
+in `EditRecipe::clamp`, so an imported payload is bounded like any recipe, nested
+layer included, and the count of imported masks is the base layer's.
 
 Why W is the record (v1.17.1): a merge keeps every key of its base this
 writer does not own — the camera profile, the creative Look and the
@@ -5293,7 +5431,7 @@ had no place once the entries carry no settings.
 | Search | `library/search.rs` | Scene (image↔image cosine) AND light: an entry needs scene ≥ `SCENE_FLOOR` (0.70) and light overlap ≥ `LIGHT_FLOOR` (0.5), ranked by their product; a version of the same frame (scene ≥ 0.97) is exempt from the light floor and ranks by scene; the photo being developed is excluded; versions of one shot (image cosine ≥ 0.97 between two candidates) take one slot; up to 3, possibly none. |
 | Light | `library/light.rs` | Zero-shot light from the stored image vector: softmax (the model's logit scale) of its cosine to five bundled SigLIP 2 text vectors — daylight, golden hour, dusk, night, overcast (`light_classes.json`, regenerated by `scripts/light_classes.py`, pinned to the checkpoint by a test). Two pictures agree by Σ min(pᵢ, qᵢ). Nothing is stored per entry, so older library files search with it unchanged. |
 | Voice and block | `library/voice.rs` | `StyleVoice` (ceiling / target, by Style) and the `REFERENCE LOOKS` block the proposer reads, one line per reference, numbered against the images that went with it. |
-| Settings | `library/settings.rs` | The optional RAW settings check: a finished photo names its RAW by file-stem prefix under the `--raw-root` folder; the RAW's sidecar is developed at the frame size (camera base look, lens profile and as-shot WB as on open; AI masks inert) and kept only within `MATCH_DE_MAX` = 11 mean ΔE76 of the finished photo. A kept `Settings` carries the non-neutral global controls as one `name=value` line, which the reference block prints under its reference. Re-checked only when a candidate sidecar changes. |
+| Settings | `library/settings.rs` | The optional RAW settings check: a finished photo names its RAW by file-stem prefix under the `--raw-root` folder; the RAW's sidecar is developed at the frame size (camera base look, lens profile and as-shot WB as on open; AI masks inert) and kept only within `MATCH_DE_MAX` = 11 mean ΔE76 of the finished photo. A kept `Settings` carries the non-neutral global controls as one `name=value` line, which the reference block prints under its reference; a develop whose manual layer changes the picture gives no line, since no one layer's numbers describe it. Re-checked only when a candidate sidecar changes. |
 | Switches | `library/switches.rs` | The embed and describe switches as values (flag > environment > preference) and the model stamp. |
 
 Three surfaces build it through the same `rebuild` call: `autoshade
@@ -9773,7 +9911,10 @@ original-frame preview — `segment::segment_file` with the `subject` target and
 `face::detect_faces` — and its landing (`on_portrait_found`) adds or
 re-points four bitmap masks by `MaskRole` (`face::portrait_adjustment`,
 `face::skin_adjustment`, `face::background_adjustment`), so a second search
-moves the rasters and keeps the sliders. The skin, eyes and background sliders
+moves the rasters and keeps the sliders. On a two-layer card the masks and the
+sliders are those of the layer in focus, while the skin limits, the face a heal
+is held to and the person a blur keeps sharp are read from both layers; a group
+whose masks are in the other layer says so. The skin, eyes and background sliders
 write `LocalAdjustment` fields of the mask with that role (soften = texture
 and half as much clarity, crisp = sharpness and half as much clarity, darken =
 exposure, fade = saturation), and the background group's blur is the card's
