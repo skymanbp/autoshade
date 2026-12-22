@@ -573,8 +573,9 @@ impl AutoShadeApp {
                 self.ws_started(Await::Exported)
             }
             Step::Save {} => {
-                self.save_xmp();
-                if self.unsaved_marker_dirty() {
+                // A refused clear leaves the canvas as it was, not unsaved:
+                // the save's own answer is asked first.
+                if !self.save_xmp() || self.unsaved_marker_dirty() {
                     Started::Now(failed(self.status.clone()))
                 } else {
                     Started::Now(Outcome::done(note(keys::SAVED, Vec::new()), serde_json::Value::Null))

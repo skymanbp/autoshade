@@ -221,6 +221,8 @@ DYNAMIC_SOURCES = [
     # the plain first-arg collector cannot see it: this kind takes the first
     # string literal ANYWHERE inside each call's parens.
     ("call_str", "gui", "persist_postponed("),
+    # …and its words alone, for the save that has more to say.
+    ("call_str", "gui", "postponed_words("),
     # The built-in modules' window words: only the `ui_words("...")`
     # literals of the descriptor table are keys (names, step words and
     # commands are not), so a new built-in without a zh pair fails the gate.

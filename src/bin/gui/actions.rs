@@ -437,10 +437,13 @@ impl AutoShadeApp {
         }
         let lang = self.lang;
         self.busy = true;
-        // Every open starts resolved-until-proven-otherwise; the Opened
-        // handler's Unreadable arm re-arms it for THIS photo when the read
-        // fails.
-        self.open_unresolved = false;
+        // Every open that READS the saved develop starts resolved until its
+        // landing says otherwise. A preview-size change reads no develop: what
+        // nobody could read is still unread after it, whether the re-decode
+        // lands or fails, and the next save still keeps it as a version.
+        if !(self.keep_recipe && self.open_same_path) {
+            self.open_unresolved = false;
+        }
         self.src_path = Some(path.clone());
         // The version list describes the photo `src_path` NAMES, so it dies
         // with the old value of that field — not later, when the decode lands.
@@ -1039,16 +1042,33 @@ impl AutoShadeApp {
         busy_key: &'static str,
         args: &[(&str, &str)],
     ) {
+        let t = self.postponed_words(e, busy_key, args);
+        self.status = t.clone();
+        self.toast(ToastKind::Error, t);
+    }
+
+    /// [`Self::persist_postponed`]'s line, for a caller that has more to say.
+    pub(crate) fn postponed_words(&self, e: &std::io::Error, busy_key: &'static str, args: &[(&str, &str)]) -> String {
         let es = e.to_string();
         let mut a: Vec<(&str, &str)> = args.to_vec();
         a.push(("err", &es));
-        let t = if e.kind() == std::io::ErrorKind::WouldBlock {
+        if e.kind() == std::io::ErrorKind::WouldBlock {
             trf(self.lang, busy_key, &a)
         } else {
             trf(self.lang, "not saved — a develop-store write failed: {err}", &a)
-        };
-        self.status = t.clone();
-        self.toast(ToastKind::Error, t);
+        }
+    }
+
+    /// A save of `photo` went through (`Save all`): what nobody could read
+    /// before it is a version now, or gone with a clear, and the store holds
+    /// the user's own develop — on the canvas and in the stash alike.
+    fn forget_unread(&mut self, photo: &std::path::Path) {
+        if self.src_path.as_deref() == Some(photo) {
+            self.open_unresolved = false;
+        }
+        if let Some(st) = self.nav_stash.get_mut(photo) {
+            st.unread = false;
+        }
     }
 
     /// Make `self.active`'s recipe + base pixels the live working state and
@@ -3639,6 +3659,7 @@ impl AutoShadeApp {
                     // left behind for the next open to republish.
                     match autoshade::store::clear_develop(p) {
                         Ok(o) => {
+                            self.forget_unread(p);
                             // clear_develop took variants.json with it — the
                             // open photo's mirror must follow, or the guard's
                             // way-out re-check compares live-trivial against
@@ -3721,6 +3742,7 @@ impl AutoShadeApp {
                 })();
                 match res {
                     Ok(()) => {
+                        self.forget_unread(p);
                         // The disclosure travels with the mutation (the
                         // Ctrl+S rule): the commit landed whole, so the
                         // re-estimated curve IS on disk.

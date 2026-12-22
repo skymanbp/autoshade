@@ -867,6 +867,159 @@
         }
     }
 
+    /// A photo `src` in a folder of its own whose stored develop is `bytes`,
+    /// and that develop's folder; both are removed with the guard.
+    fn photo_with_stored(tag: &str, bytes: &str) -> (PathBuf, PathBuf, Scrub) {
+        let dir = std::env::temp_dir().join(format!("autoshade-gui-stored-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("_stored.png");
+        image::RgbImage::from_pixel(12, 8, image::Rgb([90, 120, 150])).save(&src).unwrap();
+        let dev = autoshade::store::develop_dir(&src);
+        let _ = std::fs::remove_dir_all(&dev);
+        std::fs::create_dir_all(&dev).unwrap();
+        std::fs::write(autoshade::store::recipe_target(&src), bytes).unwrap();
+        (src, dev.clone(), Scrub(vec![dir, dev]))
+    }
+
+    /// Changing the preview size keeps the canvas and reads no saved develop, so
+    /// a develop nobody could read is still unread after it: the next Ctrl+S
+    /// keeps it as a version first, on an untouched canvas (a clear) and on an
+    /// edited one, whether the photo decoded at the new size or could not.
+    ///
+    /// MUTATION THIS CATCHES: `open_path` clears `open_unresolved` whatever the
+    /// flight (the only copy is replaced, or deleted).
+    #[test]
+    fn a_preview_size_change_does_not_forget_that_the_develop_was_unread() {
+        for decodes in [true, false] {
+            for edited in [false, true] {
+                let what = format!("decodes {decodes}, edited {edited}");
+                let (src, dev, _scrub) = photo_with_stored(&format!("keep-{decodes}-{edited}"), "{ torn");
+                let ctx = egui::Context::default();
+                let mut app = AutoShadeApp { src_path: Some(src.clone()), preview_edge: 1280, ..Default::default() };
+                land_cold_open(&mut app, &ctx, &src);
+                assert!(app.open_unresolved, "{what}: premise: {}", app.status);
+                if edited {
+                    app.recipe.exposure_ev = 0.5;
+                }
+                // The preview-size box's own lines, and the real decode (at a
+                // size the headless context can hold).
+                let aside = src.with_extension("aside");
+                if !decodes {
+                    std::fs::rename(&src, &aside).unwrap();
+                }
+                (app.edge_before_flight, app.preview_edge, app.keep_recipe) = (Some(1280), 1600, true);
+                app.open_path(src.clone());
+                let landed = app.rx.as_ref().unwrap().recv_timeout(Duration::from_secs(60)).expect("the re-decode lands");
+                app.tx.send(landed).unwrap();
+                app.poll_workers(&ctx);
+                if !decodes {
+                    std::fs::rename(&aside, &src).unwrap();
+                }
+                assert_eq!((app.busy, app.preview_edge), (false, if decodes { 1600 } else { 1280 }), "{what}: premise: {}", app.status);
+                assert_eq!(app.recipe.exposure_ev, if edited { 0.5 } else { 0.0 }, "{what}: premise: the canvas is kept");
+                assert!(app.save_xmp(), "{what}: {}", app.status);
+                assert_eq!(std::fs::read_to_string(dev.join("v1.recipe.json")).unwrap_or_default(), "{ torn", "{what}: {}", app.status);
+                assert_eq!(autoshade::store::recipe_target(&src).exists(), edited, "{what}");
+            }
+        }
+    }
+
+    /// The Workshop's `save` says what happened. A save that is refused on a
+    /// canvas nobody changed leaves that canvas as clean as it was, so the
+    /// unsaved mark alone would read as "Saved.": the step fails with the
+    /// refusal's own sentence, and nothing is deleted or written.
+    ///
+    /// MUTATION THIS CATCHES: `Step::Save` ignores what `save_xmp` returns.
+    #[test]
+    fn a_workshop_save_that_was_refused_does_not_say_saved() {
+        use autoshade::workshop::Step;
+        let newer = r#"{"contrast": 21.0, "a_setting_from_a_newer_version": 1}"#;
+        let (src, _dev, _scrub) = photo_with_stored("ws-save", newer);
+        let cards = autoshade::store::variants_path(&src);
+        std::fs::write(&cards, "cards from a newer version").unwrap();
+        let ctx = egui::Context::default();
+        let mut app = AutoShadeApp { src_path: Some(src.clone()), ..Default::default() };
+        land_cold_open(&mut app, &ctx, &src);
+        assert!(app.recipe.is_noop() && !app.unsaved_marker_dirty(), "premise: a clean, empty canvas: {}", app.status);
+        let save = |app: &mut AutoShadeApp| {
+            let crate::panels::workshop_steps::Started::Now(o) = app.ws_start(&Step::Save {}, None) else { panic!("a save is done at once") };
+            (o.ok, crate::panels::workshop_steps::note_text(Lang::En, &o.note))
+        };
+        let why = autoshade::store::refuse_unresolved_strip(&src).expect_err("premise").to_string();
+        let (ok, said) = save(&mut app);
+        assert!(!ok && said.contains(why.split_once(" exists ").expect("the sentence").1), "{said}");
+        assert_eq!(std::fs::read_to_string(&cards).unwrap(), "cards from a newer version");
+        assert_eq!(std::fs::read_to_string(autoshade::store::recipe_target(&src)).unwrap(), newer);
+        assert!(autoshade::store::list_versions(&src).is_empty(), "no version for a save that did not happen");
+        std::fs::remove_file(&cards).unwrap();
+        let (ok, said) = save(&mut app);
+        assert!(ok && said == tr(Lang::En, "Saved."), "mended, it saves: {said}");
+    }
+
+    /// A save refused over cards nobody could read still says that the photo
+    /// just changed: the camera's look was re-estimated on the canvas before the
+    /// store was asked, and an unexplained brighter picture reads as a fault.
+    ///
+    /// MUTATION THIS CATCHES: leave the sentence to the save's own error arm,
+    /// which the refusal no longer reaches.
+    #[test]
+    fn a_refused_save_still_says_the_camera_look_was_re_estimated() {
+        let (src, _dev, _scrub) = photo_with_stored("relook", "{}");
+        std::fs::write(autoshade::store::variants_path(&src), "cards from a newer version").unwrap();
+        let primed = vec![[0.0, 0.0], [0.5, 0.62], [1.0, 1.0]];
+        autoshade::pipeline::prime_curve_memo(&src, autoshade::pipeline::curve_ident(&src), primed.clone());
+        // An earlier version's washed curve (`the_history_gate_...`).
+        let recipe = EditRecipe { version: 1, base_curve: vec![[0.0, 0.0], [0.6, 0.4], [1.0, 1.0]], contrast: 5.0, ..Default::default() };
+        let mut app = AutoShadeApp { src_path: Some(src.clone()), recipe, ..Default::default() };
+        assert!(!app.save_xmp(), "{}", app.status);
+        assert_eq!(app.recipe.base_curve, primed, "premise: the canvas was re-estimated");
+        let why = autoshade::store::refuse_unresolved_strip(&src).expect_err("premise").to_string();
+        let healed = tr(app.lang, "camera base look re-estimated — this photo was saved by an earlier version, whose estimate of the camera's tone this version replaces");
+        assert!(app.status.contains(&why) && app.status.ends_with(healed), "{}", app.status);
+        assert!(toast_texts(&app).contains(&app.status), "{:?}", toast_texts(&app));
+    }
+
+    /// "Save all" stops at a photo it may not save, and the photos it did save
+    /// before that are ordinary ones from then on: what nobody could read is
+    /// kept, once, and the user's own develop saved over it is not taken for it
+    /// by the next save.
+    ///
+    /// MUTATION THIS CATCHES: leave the stashed photo's `unread` as it was
+    /// after its save (a version of the user's own fresh develop).
+    #[test]
+    fn save_all_forgets_the_unread_develop_of_a_photo_it_saved() {
+        let (left, _dev, _scrub) = photo_with_stored("all-left", "{ torn");
+        let (open, _dev2, _scrub2) = photo_with_stored("all-open", "{}");
+        std::fs::write(autoshade::store::variants_path(&open), "cards from a newer version").unwrap();
+        let ctx = egui::Context::default();
+        // The stash is saved before the open photo, whose save is refused.
+        let mut app = AutoShadeApp { src_path: Some(open.clone()), ..Default::default() };
+        land_cold_open(&mut app, &ctx, &open);
+        app.recipe.contrast = 9.0;
+        let stash = StashEntry {
+            id: ORIGINAL_VARIANT_ID.into(),
+            name: None,
+            recipe: EditRecipe { exposure_ev: 0.5, ..Default::default() },
+            base: None,
+            origin: None,
+            kind: VariantKind::Original,
+            others: Vec::new(),
+            active_pos: 0,
+            unread: true,
+        };
+        app.nav_stash.insert(left.clone(), stash);
+        save_all_and_quit(&mut app, &ctx);
+        assert!(app.nav_stash.contains_key(&left), "premise: the open photo's refusal kept the window: {}", app.status);
+        assert_eq!(autoshade::store::list_versions(&left), vec![1], "premise: it was saved, the unread develop kept: {}", app.status);
+        assert!(!app.nav_stash[&left].unread);
+        app.nav_stash.get_mut(&left).unwrap().recipe.exposure_ev = 0.9;
+        save_all_and_quit(&mut app, &ctx);
+        let now: EditRecipe = serde_json::from_slice(&std::fs::read(autoshade::store::recipe_target(&left)).unwrap()).unwrap();
+        assert_eq!(now.exposure_ev, 0.9, "premise: saved again: {}", app.status);
+        assert_eq!(autoshade::store::list_versions(&left), vec![1], "the user's own save is no unread develop");
+    }
+
     /// Leave the photo `src` with its unsaved work for one that is not there:
     /// the stash the way the app makes it, and the other photo's open landed.
     fn leave_for_a_missing_photo(app: &mut AutoShadeApp, ctx: &egui::Context, src: &std::path::Path) {
@@ -944,7 +1097,7 @@
                 } else {
                     app.saved_recipe.contrast = 5.0; // the open canvas counts as unsaved
                 }
-                let save = |app: &mut AutoShadeApp| if door == "ctrl_s" { app.save_xmp() } else { save_all_and_quit(app, &ctx) };
+                let save = |app: &mut AutoShadeApp| if door == "ctrl_s" { app.save_xmp(); } else { save_all_and_quit(app, &ctx) };
                 let why = autoshade::store::refuse_unresolved_strip(&src).expect_err("premise").to_string();
                 for press in 1..=2 {
                     save(&mut app);

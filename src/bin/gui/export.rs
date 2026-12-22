@@ -1081,7 +1081,11 @@ impl AutoShadeApp {
     /// written anywhere (2026-11-18): an .xmp is made only by 「Export .xmp
     /// beside the photo」, and a save retires the projection older builds kept
     /// in the develop folder. Always keyed to the original RAW `src_path`.
-    pub(crate) fn save_xmp(&mut self) {
+    ///
+    /// Returns whether it went through: `true` when the store holds what the
+    /// canvas holds (saved, cleared, or nothing there to save), `false` when it
+    /// was refused, postponed or failed. The status line says which.
+    pub(crate) fn save_xmp(&mut self) -> bool {
         // Flush every typed-but-uncommitted name FIRST (U10): a save entry
         // point (Ctrl+S, the Save develop button) must write the names the
         // user sees in the boxes, not the pre-focus snapshots — and the
@@ -1096,7 +1100,7 @@ impl AutoShadeApp {
         // stale projection that refusal left standing.)
         self.fork_edited_card();
         let lang = self.lang;
-        let Some(path) = self.src_path.clone() else { return };
+        let Some(path) = self.src_path.clone() else { return false };
         // Reset-then-save means "clear my edits": writing a neutral pair would
         // only pin a misleading ● badge with no in-app way to remove it —
         // delete the working sidecars instead (version snapshots are kept).
@@ -1119,7 +1123,7 @@ impl AutoShadeApp {
             // NoWait wrapper: clear_develop locks internally, but with Wait —
             // on this UI thread a develop held by another process must fail
             // into the error arm below, not freeze the window.
-            match autoshade::store::with_develop_lock(
+            return match autoshade::store::with_develop_lock(
                 &path,
                 autoshade::store::DevelopLockMode::NoWait,
                 || {
@@ -1171,12 +1175,13 @@ impl AutoShadeApp {
                             };
                         }
                     }
+                    true
                 }
                 Err(e) => {
                     self.persist_postponed(&e, "could not clear the saved edits: {err}", &[]);
+                    false
                 }
-            }
-            return;
+            };
         }
         // recipe.json is the source of truth for EVERY source type (the badge,
         // batch render and reopening all read it).
@@ -1240,6 +1245,7 @@ impl AutoShadeApp {
         // process cannot interleave between the halves.
         // NoWait — a busy develop postpones the save, ● stays lit, the canvas
         // loses nothing, and Ctrl+S retries.
+        let mut went = false;
         let locked_save = autoshade::store::with_develop_lock(
             &path,
             autoshade::store::DevelopLockMode::NoWait,
@@ -1314,6 +1320,7 @@ impl AutoShadeApp {
         })();
         match committed {
             Ok(()) => {
+                went = true;
                 self.open_unresolved = false;
                 let retouched = origin.is_some();
                 // The strip mirror advances WITH the commit (all-or-nothing:
@@ -1372,12 +1379,25 @@ impl AutoShadeApp {
             },
         );
         if let Err(e) = locked_save {
-            self.persist_postponed(
+            let mut t = self.postponed_words(
                 &e,
                 "save postponed: this photo is being changed by another AutoShade process ({err}); your canvas remains unsaved — retry",
                 &[],
             );
+            if relooked {
+                // As where the write itself fails: the canvas healed above.
+                t.push_str(&format!(
+                    " · {}",
+                    tr(
+                        lang,
+                        "camera base look re-estimated — this photo was saved by an earlier version, whose estimate of the camera's tone this version replaces",
+                    )
+                ));
+            }
+            self.status = t.clone();
+            self.toast(ToastKind::Error, t);
         }
+        went
     }
 
     /// Paste the copied recipe onto every Ctrl+click-selected photo on a worker

@@ -2601,11 +2601,11 @@ fn api_save(request: &mut Request, state: &AppState) -> Result<ResponseBox> {
     if clears && let Err(e) = crate::store::refuse_unresolved_strip(&raw) {
         return Ok(status_response(500, &format!("could not clear the saved edits: {e}")));
     }
-    // A saved develop nobody could read — damaged, or not this build's — was
-    // never on the page as it is (`api_recipe` warns). It is kept as a
-    // version before this save clears or replaces it, by the gate the desktop
-    // app keeps it with. A backup that fails is the save's own failure:
-    // nothing is overwritten.
+    // A saved develop this build cannot read: a damaged file was never shown
+    // on the page (`api_recipe` warns), and a newer build's was, but what it
+    // holds this build cannot tell. It is kept as a version before this save
+    // clears or replaces it, by the gate the desktop app keeps it with. A
+    // backup that fails is the save's own failure: nothing is overwritten.
     if crate::store::saved_develop_is_unread(&raw)
         && let Err(e) = crate::store::backup_saved_develop(&raw, Some(&req.recipe))
     {
