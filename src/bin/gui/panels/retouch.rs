@@ -4,8 +4,9 @@ use crate::*;
 
 /// The picture `recipe` makes of the card, before straighten and crop. Shared
 /// by adjust, which hands it the card's live recipe (the picture the canvas
-/// shows), and fill, which hands it the base layer's alone; at the source's
-/// film edge; downstream crop/straighten stay on the view.
+/// shows), and fill, which hands it what the patch is laid on
+/// (`AutoShadeApp::base_picture_recipe`: the base layer, before the lens blur);
+/// at the source's film edge; downstream crop/straighten stay on the view.
 ///
 /// In the frame the card's base is in (v1.17.0): lens-corrected under Camera
 /// Raw's law, so the model is shown the corrected picture the canvas shows.
@@ -343,8 +344,9 @@ impl AutoShadeApp {
         let full_res = self.fill_fullres;
         // The card's live develop, captured at the click like every other
         // input the worker reads — the layer the patch is laid in, without the
-        // manual one over it; the source kind decides the working size.
-        let recipe = self.recipe.base_only().into_owned();
+        // manual one and the lens blur over it; the source kind decides the
+        // working size.
+        let recipe = self.base_picture_recipe();
         let edge = self.canvas_edge(); // show at the CANVAS's res (canvas_edge)
         let out_claim = out.clone(); // release the claim on failure (worker tail)
         let out_panic = out.clone(); // …and on a worker panic (see the error closure)

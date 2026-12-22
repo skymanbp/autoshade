@@ -352,7 +352,10 @@ impl AutoShadeApp {
             // No face this time: the face, eyes and skin masks of an earlier
             // search stood on a face that is not found — left in place they
             // keep acting with their sliders while the groups say "no face".
-            self.recipe.masks.retain(|m| !matches!(m.role, MaskRole::Face | MaskRole::Eyes | MaskRole::Skin));
+            // In either layer: the photo has one answer to "is there a face".
+            for list in self.recipe.mask_lists_mut().into_iter().flatten() {
+                list.retain(|m| !matches!(m.role, MaskRole::Face | MaskRole::Eyes | MaskRole::Skin));
+            }
         }
         if let Ok(Some(f)) = &found.faces {
             faces_n = f.n;

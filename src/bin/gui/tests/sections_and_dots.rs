@@ -759,7 +759,12 @@
     /// changed with this one, and it is stated here rather than left to look
     /// covered.
     ///
-    /// MUTATION: read `convert_to_grayscale` at the mixer site.
+    /// A manual layer over such a photograph draws the colour mixer, because the
+    /// profile is drawn under it (`render::develop_layers`) and its own B&W mix
+    /// would move nothing until its own switch is on.
+    ///
+    /// MUTATION: read `convert_to_grayscale` at the mixer site, or
+    /// `renders_grayscale` over a base.
     #[test]
     fn a_monochrome_profile_turns_the_mixer_black_and_white_too() {
         use autoshade::recipe::CreativeLook;
@@ -781,6 +786,14 @@
                 seen.iter().any(|t| t == tr(lang, "B&W mix")),
                 "{lang:?}: a grey photograph gets the B&W mixer: {seen:?}"
             );
+            // The same profile, with the manual layer in focus and then the base.
+            app.recipe.push_down();
+            let shows = |app: &mut AutoShadeApp| tall_frame(app, |a, ui| a.develop_panel(ui)).iter().any(|t| t == tr(lang, "B&W mix"));
+            assert!(!shows(&mut app), "{lang:?}: a manual layer has the colour mixer");
+            app.recipe.convert_to_grayscale = true;
+            assert!(shows(&mut app), "{lang:?}: …until its own switch is on");
+            app.recipe.rotate_layers();
+            assert!(!app.recipe.convert_to_grayscale && shows(&mut app), "{lang:?}: the base has the profile's");
             // The complement, which is what makes the line above discriminating
             // rather than a caption that is always there. The colour mixer's own
             // 「Hue / Saturation / Luminance」 tabs are NOT the probe: Color

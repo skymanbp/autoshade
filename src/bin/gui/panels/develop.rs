@@ -1125,8 +1125,8 @@ impl AutoShadeApp {
                 // with the photographer's own switch still off, and a panel
                 // offering the colour mixer over a grey canvas is a row of
                 // sliders that move numbers and no pixels. `render::apply_develop`
-                // asks the same question the same way.
-                let mono = self.recipe.renders_grayscale();
+                // asks the same question the same way, of the layer it develops.
+                let mono = self.layer_renders_grayscale();
                 // LR's mixer layout: pick ONE property (Hue / Saturation /
                 // Luminance) and see all 8 bands at once. The old band picker
                 // showed one band at a time — every other band's state was
@@ -1204,7 +1204,7 @@ impl AutoShadeApp {
         ui.add_space(SPACE_SM);
         // Point Color has no colour to act on in black and white, whichever of
         // the two switches produced it (v1.5.0 F7 — see the mixer above).
-        ui.add_enabled_ui(!self.recipe.renders_grayscale(), |ui| {
+        ui.add_enabled_ui(!self.layer_renders_grayscale(), |ui| {
             // The caption on the left and the verb in the grid's right-hand
             // cell (2026-11-17). Placed straight after the caption, the
             // button began wherever the caption's text ended — a different x

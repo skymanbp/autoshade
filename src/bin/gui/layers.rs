@@ -127,6 +127,23 @@ impl AutoShadeApp {
         self.recipe.layer_focus() == LayerFocus::Manual
     }
 
+    /// The recipe of the picture the manual layer develops: the base layer's,
+    /// without the manual layer and without the lens blur, which is drawn over
+    /// both. What the fill model is shown (its patch goes under the blur with
+    /// the rest of the photo, so sent blurred it would be blurred twice), and
+    /// what a manual layer's white-balance eyedropper reads.
+    pub(crate) fn base_picture_recipe(&self) -> EditRecipe {
+        EditRecipe { lens_blur: None, ..self.recipe.base_only().into_owned() }
+    }
+
+    /// Does the layer in focus develop its picture to black and white? The
+    /// camera's creative Look can too, but it is the card's and is drawn in the
+    /// base pass alone (`render::develop_layers`): a manual layer mixes greys
+    /// only by its own switch.
+    pub(crate) fn layer_renders_grayscale(&self) -> bool {
+        if self.over_the_base() { self.recipe.convert_to_grayscale } else { self.recipe.renders_grayscale() }
+    }
+
     /// Does the layer in focus develop a RAW's pixels? A manual layer develops
     /// a finished picture, as a baked source's develop does
     /// (`render::develop_layers`), so its Sharpening has no default of its own:

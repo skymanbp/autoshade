@@ -58,6 +58,14 @@
         (app, scrub)
     }
 
+    /// A lens blur that is really drawn: everything but the left edge is as far
+    /// from its focus as a depth map can say. The map is a file in `dir`.
+    fn drawn_blur(dir: &std::path::Path) -> autoshade::render::LensBlur {
+        let map = dir.join("_depth.png");
+        image::ImageBuffer::<image::Luma<u16>, Vec<u16>>::from_fn(96, 64, |x, _| image::Luma([if x < 4 { u16::MAX } else { 0 }])).save(&map).unwrap();
+        autoshade::render::LensBlur { depth_map: map.to_string_lossy().into_owned(), amount: 100.0, range: 0.0, focus: [0.0, 0.5], ..Default::default() }
+    }
+
     /// A point inside the masks of [`two_layers`], where the base's sky mask
     /// recolours the plate.
     const PICK: (f32, f32) = (0.4, 0.45);
@@ -76,15 +84,20 @@
     /// develops, the base layer's finished picture: the spot clicked comes out
     /// grey in the picture the card then shows. (Solved on the photo's own
     /// plate, the base's colours would stay in it.) With the base in focus, or
-    /// on a one-layer card, it solves on the plate as it always did.
+    /// on a one-layer card, it solves on the plate as it always did. The photo
+    /// carries its camera's white, which a manual Temperature is measured from,
+    /// and a lens blur, which is drawn after the manual layer and is no part of
+    /// what that layer develops.
     ///
-    /// MUTATION THIS CATCHES: sample the plate in Manual focus
+    /// MUTATIONS THIS CATCHES: sample the plate in Manual focus
     /// (`white_balance_input` without its focus question), or the whole card
-    /// (`self.recipe` for `base_only`: the manual sliders are in it twice).
+    /// (`self.recipe` for `base_only`: the manual sliders are in it twice);
+    /// solve from another white than the card's; leave the blur in.
     #[test]
     fn the_eyedropper_over_the_base_makes_the_spot_grey_in_the_finished_picture() {
         let tool = AutoShadeApp::handle_wb_pick;
-        let before = two_layers();
+        let shot = |r: EditRecipe| EditRecipe { as_shot_k: Some(4300.0), ..r };
+        let before = shot(two_layers());
         let (mut app, _scrub) = layer_photo("wb-manual", VariantKind::Fitted, before.clone());
         assert!(spread(developed_at(&app, &before)) > 0.08, "premise: the spot has a cast: {:?}", developed_at(&app, &before));
         app.wb_picking = true;
@@ -96,8 +109,15 @@
         assert_eq!(unmoved, before, "only the manual layer's white balance moved");
         let picked = (app.recipe.temperature_k, app.recipe.tint);
 
-        let plate = autoshade::render::solve_wb_for(PLATE.map(|v| f32::from(v) / 255.0), &EditRecipe::default());
-        for (what, recipe) in [("base in focus", two_layers_base_focus()), ("one layer", ai_look())] {
+        let blurred = EditRecipe { lens_blur: Some(drawn_blur(app.src_path.as_ref().unwrap().parent().unwrap())), ..before.clone() };
+        app.recipe = blurred.clone();
+        let read = app.white_balance_input().unwrap().to_rgb8();
+        let under = |r: &EditRecipe| autoshade::render::develop_preview(app.base_preview.as_ref().unwrap(), &r.base_only()).to_rgb8();
+        assert_eq!(read, under(&before), "the picture before the blur");
+        assert_ne!(read, under(&blurred), "premise: the blur is drawn");
+
+        let plate = autoshade::render::solve_wb_for(PLATE.map(|v| f32::from(v) / 255.0), &shot(EditRecipe::default()));
+        for (what, recipe) in [("base in focus", shot(two_layers_base_focus())), ("one layer", shot(ai_look()))] {
             let (mut app, _scrub) = layer_photo("wb-plate", VariantKind::Fitted, recipe);
             app.wb_picking = true;
             click_canvas(&mut app, PICK, tool);
@@ -110,24 +130,37 @@
     /// A range mask is judged, and its colour sampled, on the picture that mask
     /// runs on: a manual mask's keeps the whole base layer under the manual
     /// masks before it; a base mask's is the base's alone, exactly the one-layer
-    /// develop's; and the geometry is out of it in every form.
+    /// develop's; and the geometry is out of it in every form. Nor is what a
+    /// layer's masks do not see yet: the lens blur in any form, and — unless the
+    /// mask runs over the finished base — the colour field, the SDR rendition and
+    /// the fill layers.
     ///
-    /// MUTATION THIS CATCHES: cut a clone of the recipe instead of
+    /// MUTATIONS THIS CATCHES: cut a clone of the recipe instead of
     /// `before_mask` (the manual layer stays in a base mask's reference), or cut
-    /// the base's list in Manual focus.
+    /// the base's list in Manual focus; leave one of the four in, or take the
+    /// three from under a manual mask.
     #[test]
     fn a_range_reference_is_the_picture_before_its_mask_in_its_own_layer() {
+        // What the card draws after its masks, all of it.
+        let patch = autoshade::render::PixelLayer { path: "_no-such-fill.png".into(), ..Default::default() };
+        let after = |r: EditRecipe| EditRecipe { hdr_edit: true, pixel_layers: vec![patch.clone()], ..r };
         let first = |mut r: EditRecipe| {
             r.masks.truncate(1);
             EditRecipe { crop: None, straighten_deg: 0.0, ..r }
         };
         let base_alone = EditRecipe { manual_layer: None, ..two_layers_base_focus() };
         assert_eq!(base_alone, ai_look(), "premise: the base in focus is the develop it was");
+        assert!(base_alone.colour_field.is_some(), "premise: with a colour field");
+        let not_yet = |r: EditRecipe| EditRecipe { colour_field: None, ..first(r) };
+        let blur_dir = Scrub(vec![std::env::temp_dir().join(format!("autoshade-gui-range-blur-{}", std::process::id()))]);
+        std::fs::create_dir_all(&blur_dir.0[0]).unwrap();
+        let blur = drawn_blur(&blur_dir.0[0]);
         for (what, recipe, want) in [
-            ("one layer", ai_look(), first(ai_look())),
-            ("the base layer", two_layers_base_focus(), first(base_alone)),
-            ("the manual layer", two_layers(), first(two_layers())),
+            ("one layer", after(ai_look()), not_yet(ai_look())),
+            ("the base layer", after(two_layers_base_focus()), not_yet(base_alone)),
+            ("the manual layer", after(two_layers()), first(after(two_layers()))),
         ] {
+            let recipe = EditRecipe { lens_blur: Some(blur.clone()), ..recipe };
             let (mut app, _scrub) = layer_photo("range", VariantKind::Fitted, EditRecipe { straighten_deg: 1.0, ..recipe });
             assert_eq!(app.range_reference_recipe(1), want, "{what}: the masks before it, on what it runs on");
             // The colour sampler reads that very picture.
@@ -411,7 +444,8 @@
     /// layers', in either focus.
     ///
     /// MUTATION THIS CATCHES: read only the top level in `face_raster`,
-    /// `subject_raster` or `after_portrait_depth`; drop the other-layer answer
+    /// `subject_raster` or `after_portrait_depth`; clear only the layer in focus
+    /// when no face is found; drop the other-layer answer
     /// from `portrait_face_gate` or from the background group, or name the
     /// layer in focus in it.
     #[test]
@@ -463,6 +497,25 @@
                 assert_eq!(autoshade::face::skin_values_beyond(&app.recipe), 0);
                 assert!(app.switch_layer());
             }
+        }
+        // A search that finds no face takes the face's masks off BOTH layers and
+        // says so: a face mask left on the other one would keep changing the
+        // picture, and the panel would point the user at it.
+        for base_focus in [false, true] {
+            let mut app = portrait_app(Lang::En, true);
+            app.recipe.push_down();
+            app.recipe.masks.extend(found_masks());
+            if base_focus {
+                app.recipe.rotate_layers();
+            }
+            let photo = app.src_path.clone().unwrap();
+            let faces = [autoshade::recipe::MaskRole::Face, autoshade::recipe::MaskRole::Eyes, autoshade::recipe::MaskRole::Skin];
+            let left = |app: &AutoShadeApp| app.recipe.mask_lists().map(|l| (l.len(), l.iter().filter(|m| faces.contains(&m.role)).count()));
+            let before = left(&app);
+            assert!(before.iter().all(|(_, n)| *n > 0), "premise: a face on both layers: {before:?}");
+            app.on_portrait_found(Lang::En, crate::panels::portrait::PortraitFind { photo, subject: Err("not asked".into()), faces: Ok(None) });
+            assert_eq!(left(&app), before.map(|(all, n)| (all - n, 0)), "base in focus {base_focus}: the other masks stay");
+            assert_eq!(app.portrait_face_gate(Lang::En), Some("No face found in this photo"), "base in focus {base_focus}");
         }
         // Nobody was looked for, in either layer: that is still what is said.
         let mut none = portrait_app(Lang::En, false);

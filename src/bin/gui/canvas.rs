@@ -292,6 +292,11 @@ impl AutoShadeApp {
     /// it is no part of the reference, and `develop_preview_framed` has no
     /// geometry stage — left in, the fields only broke the cache key.
     ///
+    /// Out of it, too, is what the develop draws AFTER a layer's masks
+    /// (v1.19.4): the lens blur always, and for a one-layer or a base mask the
+    /// colour field, the SDR rendition and the fill layers. A manual mask runs
+    /// over the finished base, so for it those three stay.
+    ///
     /// ONE builder for the coverage overlay (`refresh_mask_overlay`) and the
     /// range eyedropper (`handle_range_pick`), which SHARE the one-slot
     /// `overlay_ref` cache compared by recipe equality. The two used to be
@@ -305,6 +310,12 @@ impl AutoShadeApp {
         pre.ca_r = 0.0;
         pre.ca_b = 0.0;
         pre.crop = None;
+        pre.lens_blur = None;
+        if !self.over_the_base() {
+            pre.colour_field = None;
+            pre.hdr_edit = false;
+            pre.pixel_layers.clear();
+        }
         pre
     }
 
@@ -1159,7 +1170,7 @@ impl AutoShadeApp {
         if !self.over_the_base() {
             return Some(base);
         }
-        let reference = EditRecipe { lens_blur: None, ..self.recipe.base_only().into_owned() };
+        let reference = self.base_picture_recipe();
         let film = self.film_short_edge();
         let source = self.source_frame().ok()?;
         let composed = autoshade::render::geometry_profile(&self.recipe);
