@@ -185,6 +185,11 @@
     /// artifact by its absolute path. One Ctrl+Z takes the layer off. On a
     /// pristine ✨ card the layer is that card's first edit, so it continues
     /// on an ✎ card and the ✨ card stays as generated.
+    ///
+    /// Changed for v1.19.4 (owner's ruling 2026-12-21: the photographer's
+    /// sliders have the last word): the develop the card had is now its BASE
+    /// layer, under an empty manual one, so it is read there; undo gives the
+    /// one-layer develop back.
     #[test]
     fn a_fill_lands_as_a_layer_on_the_card_it_was_made_on() {
         let ctx = egui::Context::default();
@@ -224,7 +229,9 @@
         assert!(layers[0].draws(), "a new layer is on, at full opacity");
         let abs = std::path::absolute(&out).unwrap();
         assert_eq!(layers[0].path, abs.display().to_string(), "the layer names its file absolutely");
-        assert_eq!(app.recipe.contrast, 7.0, "the card keeps its develop under the layer");
+        assert_eq!(app.recipe.layer_focus(), LayerFocus::Manual, "the sliders are over the finished picture");
+        assert!(app.recipe.manual_is_neutral(), "…and at rest");
+        assert_eq!(app.recipe.base_only().contrast, 7.0, "the card keeps its develop under the layer");
         assert!(
             app.variants[0].base.as_ref().is_some_and(|b| std::sync::Arc::ptr_eq(b, &b0)),
             "…and its base"
@@ -233,7 +240,7 @@
         assert!(app.status.contains("layer"), "{}", app.status);
         app.undo(&ctx);
         assert!(app.recipe.pixel_layers.is_empty(), "one Ctrl+Z takes the layer off");
-        assert_eq!(app.recipe.contrast, 7.0, "…and only the layer");
+        assert_eq!(app.recipe, developed, "…and gives back the develop as it was");
 
         // On a pristine ✨ card: the layer continues on an ✎ card.
         let generated = EditRecipe::default();
@@ -246,6 +253,7 @@
         assert_eq!(app.active, 1, "the ✎ card is under the canvas");
         assert!(app.variants[0].recipe.pixel_layers.is_empty(), "the ✨ card stays as generated");
         assert_eq!(app.recipe.pixel_layers.len(), 1, "the layer is the ✎ card's");
+        assert_eq!(app.recipe.layer_focus(), LayerFocus::Manual, "…with a manual layer over it, as on any card");
 
         // The verb's own choices are pinned in the source (the house pattern
         // for a worker whose model call cannot run offline): the fill develops
@@ -905,6 +913,10 @@
     /// card develops and the fit was solved on — sharing the ▣ card's decoded
     /// base, and the ● pixel mirror follows the link the worker persisted.
     /// Without a master the fit keeps landing on the loaded photo, origin-free.
+    ///
+    /// Changed for v1.19.4 (owner's ruling 2026-12-21): the worker hands over
+    /// the fit put underneath an empty manual layer, so the outcome here is
+    /// spelled that way and the fit's develop is read in the base layer.
     #[test]
     fn a_reverse_fit_lands_on_the_negatives_master() {
         let ctx = egui::Context::default();
@@ -939,8 +951,10 @@
             Some(master.as_path()),
             "the ▣ card's master is the negative even while the ✨ card is active"
         );
+        let mut recipe = EditRecipe { contrast: 9.0, ..Default::default() };
+        recipe.push_down();
         let outcome = |negative: Option<std::path::PathBuf>| FitOutcome {
-            recipe: EditRecipe { contrast: 9.0, ..Default::default() },
+            recipe: recipe.clone(),
             err_before: 0.3,
             err_after: 0.1,
             rationale_notes: Vec::new(),
@@ -965,7 +979,8 @@
             Some(master.as_path()),
             "the ● pixel mirror follows the persisted link"
         );
-        assert_eq!(app.recipe.contrast, 9.0, "the fit's develop is live on the new card");
+        assert_eq!(app.recipe, recipe, "the fit is live on the new card as the worker saved it");
+        assert_eq!(app.recipe.base_only().contrast, 9.0, "…its develop in the base layer");
 
         // No master on the negative: the fit lands on the loaded photo, as
         // it always did.

@@ -97,7 +97,7 @@
         let (mut app, ctx, _scrub, _b) = ws_tool_app("tool-off", &stub.url, false);
         let mut frame = 0;
         ws_say(&ctx, &mut app, &mut frame, "make me a glow tool");
-        let seen = stub.seen.lock().unwrap().clone();
+        let seen = stub.bodies();
         stub.join();
         // The first request: the later one carries the reply in its transcript.
         assert!(!seen[0].contains("make_tool") && !seen[0].contains("MODULES"), "the planner is told nothing of modules");

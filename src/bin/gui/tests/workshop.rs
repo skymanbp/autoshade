@@ -663,7 +663,7 @@
     /// is answered (a test holds a request there, or raises a cancel).
     struct WsStub {
         url: String,
-        seen: Arc<std::sync::Mutex<Vec<String>>>,
+        seen: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
         handle: std::thread::JoinHandle<()>,
     }
 
@@ -679,7 +679,7 @@
                 let Ok(mut req) = server.recv() else { return };
                 let mut raw = Vec::new();
                 let _ = std::io::Read::read_to_end(req.as_reader(), &mut raw);
-                record.lock().unwrap().push(String::from_utf8_lossy(&raw).into_owned());
+                record.lock().unwrap().push(raw);
                 hook(i);
                 let header = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap();
                 let _ = req.respond(tiny_http::Response::from_string(body).with_header(header));
@@ -690,6 +690,11 @@
 
     impl WsStub {
         fn bodies(&self) -> Vec<String> {
+            self.raw_bodies().iter().map(|raw| String::from_utf8_lossy(raw).into_owned()).collect()
+        }
+
+        /// The requests as they came, for one that carries a picture.
+        fn raw_bodies(&self) -> Vec<Vec<u8>> {
             self.seen.lock().unwrap().clone()
         }
 
