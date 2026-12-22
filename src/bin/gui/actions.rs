@@ -4045,6 +4045,8 @@ impl AutoShadeApp {
         }
         let src_path = self.src_path.clone();
         let ai_masks = self.ai_mask_runner();
+        #[cfg(test)]
+        let solved = self.fit_stub.clone();
         // The source the fold names (`fit_source_index`: the user's pick, else
         // the automatic negative): the source frame below, the ◭ card's origin
         // and the persisted pixel link all read this ONE capture, so the three
@@ -4239,6 +4241,10 @@ impl AutoShadeApp {
                     // terminal full-size reading ride every run.
                     let run_zoned = |seg_on: bool|
                      -> anyhow::Result<(autoshade::fit::FitReport, Option<std::path::PathBuf>)> {
+                        #[cfg(test)]
+                        if let Some(r) = &solved {
+                            return Ok((autoshade::fit::rescore_report(&base, fit_target, r, &fit_base, 1.0, &[]), None));
+                        }
                         let seg = autoshade::segment::SegmentOpts::from_config(
                             &autoshade::config::Config::load(),
                             "sky",

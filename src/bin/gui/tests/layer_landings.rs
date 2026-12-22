@@ -50,10 +50,12 @@
 
     /// A reverse fit lands as the card's BASE layer under an empty manual layer
     /// that is in focus — from the AI panel and from the Workshop's fit step
-    /// alike, through the real worker — and the card opens as SAVED: the
+    /// alike, through the real worker with a stand-in for the solver's answer
+    /// — and the card opens as SAVED: the
     /// store, the saved mark and the canvas hold one recipe, and a reopen
     /// brings it back as it is. What the photographer does next has the last
-    /// word: Saturation -100 leaves no colour in the fitted picture.
+    /// word: Saturation -100 leaves no colour in the fitted picture. The status
+    /// line still names the fit's local corrections, and where they are.
     ///
     /// MUTATIONS THIS CATCHES: the worker's `push_down` dropped (one layer);
     /// `push_down` after the persist (the store holds another develop than
@@ -74,8 +76,7 @@
             let finished = photo.with_file_name("_finished.png");
             let picture = autoshade::render::develop_preview(app.source_preview.as_ref().unwrap(), &look);
             picture.save(&finished).unwrap();
-            // The whole-frame fit: local, no sidecar.
-            app.fit_level = autoshade::fit::FitLevel::Light;
+            app.fit_stub = Some(EditRecipe { masks: vec![named_radial("Spatial tile r0c0", 0.1)], ..look.clone() });
             let mut frame = 0;
             if door == "panel" {
                 app.fit_ref = Some(finished);
@@ -105,7 +106,9 @@
             assert_eq!(app.recipe.layer_focus(), LayerFocus::Manual, "{what}: the sliders are the photographer's");
             assert!(app.recipe.manual_is_neutral(), "{what}: …and empty");
             let under = app.recipe.base_only().into_owned();
-            assert!(!under.is_noop(), "{what}: the fit moved something: {}", app.status);
+            assert_eq!((under.exposure_ev, under.masks.len()), (0.6, 1), "{what}: the fit is underneath");
+            let tile = trf(lang, " · includes {n} spatial tile correction(s) (editable in the base layer's mask panel; native tiles export to XMP, retained rasters have a named loss)", &[("n", "1")]);
+            assert!(toast_texts(&app).iter().any(|t| t.contains(&tile)), "{what}: {:?}", toast_texts(&app));
             assert_eq!(app.layer_row(), Some(LayerRow::Switch(LayerFocus::Manual)), "{what}");
 
             assert_eq!(app.saved_recipe, app.recipe, "{what}: the saved mark holds the card's own recipe");
@@ -376,7 +379,8 @@
     /// layer question from `resync_recipe_display` (the selection stays).
     #[test]
     fn an_ai_adjust_moves_the_layer_in_focus_and_keeps_the_other() {
-        for before in [two_layers(), two_layers_base_focus()] {
+        let [_, manual, base] = colours_under_grey();
+        for before in [manual, base] {
             let focus = before.layer_focus();
             let steps = serde_json::json!([{"step": "adjust", "direction": "brighter", "from": "current", "refine": false}]);
             let stub = ws_stub(vec![ws_reply("Brighter.", steps), ws_edits()], |_| {});
@@ -393,14 +397,13 @@
                 assert!(app.recipe.exposure_ev > before.exposure_ev, "{focus:?}, {when}: the edit landed in the layer in focus: {lines:?}");
                 let others = |r: &EditRecipe| (r.base_layer.clone(), r.manual_layer.clone());
                 assert_eq!(others(&app.recipe), others(&before), "{focus:?}, {when}: the other layer stands");
-                assert_eq!(app.recipe.colour_field, before.colour_field, "{focus:?}, {when}");
                 assert_eq!(app.saved_recipe, app.recipe, "{focus:?}, {when}: saved as the card holds it: {}", app.status);
                 assert_eq!(others(&stored_recipe(&photo)), others(&before), "{focus:?}, {when}: the store holds both layers");
             };
             landed(&app, "adjusted");
 
             assert!(app.switch_layer());
-            app.sel_mask = Some(1);
+            app.sel_mask = Some(0);
             let stub = ws_stub(vec![ws_edits(), ws_check()], |_| {});
             app.workshop_run.cfg = Some(ws_cfg(&stub.url));
             app.workshop.intents.push(Intent::Refine);

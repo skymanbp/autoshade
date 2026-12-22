@@ -523,6 +523,11 @@ pub(crate) struct AutoShadeApp {
     /// `ai_mask_runner`) on the open and export paths.
     #[cfg(test)]
     pub(crate) ai_mask_stub: Option<crate::persist::AiMaskRunner>,
+    /// Test seam: the recipe the reverse fit's solver answers with, in place
+    /// of the minutes the solve takes (`start_fit`). Everything after the
+    /// solve — the report on it, the store, the landing — is the real one.
+    #[cfg(test)]
+    pub(crate) fit_stub: Option<EditRecipe>,
     // --- batch recipe copy / paste ---
     pub(crate) multi_sel: HashSet<usize>,             // Ctrl+click gallery multi-selection
     pub(crate) copied: Option<EditRecipe>,            // the recipe "clipboard" (in-app only)
@@ -2044,6 +2049,8 @@ impl Default for AutoShadeApp {
             ai_library_build_enabled: None,
             #[cfg(test)]
             ai_mask_stub: None,
+            #[cfg(test)]
+            fit_stub: None,
             multi_sel: HashSet::new(),
             copied: None,
             copied_from: None,
