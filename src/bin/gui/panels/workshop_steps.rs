@@ -279,12 +279,7 @@ pub(crate) fn note_text(lang: Lang, n: &Note) -> String {
         keys::UNDONE => trf(lang, "Went back {n} step(s).", &[("n", a("n"))]),
         keys::REDONE => trf(lang, "Went forward {n} step(s).", &[("n", a("n"))]),
         keys::CARD => trf(lang, "Now on \"{card}\".", &[("card", a("card"))]),
-        keys::RESET => match a("layer") {
-            "manual" => tr(lang, "Every adjustment is off the manual layer; the base layer is unchanged."),
-            "base" => tr(lang, "The base layer is back to the photograph as it opened; the manual layer is unchanged."),
-            _ => tr(lang, "Back to the photograph as it opened."),
-        }
-        .into(),
+        keys::RESET => tr(lang, "Back to the photograph as it opened.").into(),
         keys::WAITING => trf(lang, "Waiting for you to confirm: {steps}.", &[("steps", a("steps"))]),
         keys::FAILED => match n.args.iter().find(|(k, _)| *k == "shown") {
             Some((_, shown)) => trf(lang, "That did not work: {why}.", &[("why", shown)]),
@@ -310,15 +305,6 @@ impl AutoShadeApp {
         (0..plain.len())
             .map(|i| if plain.iter().filter(|l| **l == plain[i]).count() > 1 { self.numbered_card_label(i) } else { plain[i].clone() })
             .collect()
-    }
-
-    /// [`step_words`] for the card on the canvas: a reset names the layer it
-    /// resets, in the toolbar's own words, when the card has two.
-    pub(crate) fn ws_step_words(&self, step: &Step) -> String {
-        match step {
-            Step::Reset {} if self.recipe.layer_focus() != LayerFocus::Single => self.reset_words(self.lang).0.into(),
-            _ => step_words(self.lang, step),
-        }
     }
 
     /// The card on the canvas, as [`Self::ws_card_names`] names it.
@@ -618,16 +604,13 @@ impl AutoShadeApp {
                 Started::Now(Outcome::done(note(keys::CARD, vec![("card", names[i].clone())]), serde_json::Value::Null))
             }
             Step::Reset {} => {
-                // The toolbar's Reset: of a two-layer card it resets the layer
-                // in focus, and the note says which.
-                let layer = match self.recipe.layer_focus() {
-                    LayerFocus::Single => Vec::new(),
-                    LayerFocus::Manual => vec![("layer", "manual".to_string())],
-                    LayerFocus::Base => vec![("layer", "base".to_string())],
-                };
-                self.reset_develop();
+                // The whole photo, as the planner promises it ("goes back to
+                // the photograph as it opened"): the Workshop draws no layer
+                // row, so the toolbar's Reset of one layer would leave an AI's
+                // look in place with no way to say so.
+                self.reset_whole_develop();
                 self.commit_now();
-                Started::Now(Outcome::done(note(keys::RESET, layer), serde_json::Value::Null))
+                Started::Now(Outcome::done(note(keys::RESET, Vec::new()), serde_json::Value::Null))
             }
             Step::Each { .. } => self.ws_each_start(step),
             Step::Look {} => refused(tr(lang, "a look runs only inside an each")),

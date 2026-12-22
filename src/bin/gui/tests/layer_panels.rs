@@ -521,30 +521,25 @@
         }
     }
 
-    /// The Workshop on a two-layer card: `set` writes the layer in focus and
-    /// keeps the other, and `reset` is the toolbar's Reset — of the layer in
-    /// focus — so its step line, the closing line and what the planner reads
-    /// name that layer instead of saying the photo is back as it opened. On a
-    /// one-layer card every word is as it was.
+    /// The Workshop on a two-layer card: `set` writes the manual layer and keeps
+    /// the base, whichever the card was left on; and `reset` is what its
+    /// planner and its line say, the photo as it opened — BOTH layers, in one
+    /// undo step, the way it took a one-layer card's whole look off. (There is
+    /// no layer to name in a chat, and no switch in this mode.)
     ///
-    /// MUTATION THIS CATCHES: drop the layer from the reset's note, or read
-    /// `step_words` alone for the step line.
+    /// MUTATION THIS CATCHES: the toolbar's `reset_develop` for the step (an
+    /// empty manual layer is cleared, and the AI's look and the fill stay).
     #[test]
-    fn a_workshop_reset_says_which_layer_it_reset() {
-        use autoshade::rationale::Note;
-        use autoshade::workshop::{english, keys};
+    fn a_workshop_reset_goes_back_to_the_photo_as_it_opened() {
         for lang in [Lang::En, Lang::Zh] {
-            for (focus, recipe, step, note) in [
-                ("manual", two_layers(), tr(lang, "Reset manual layer"), tr(lang, "Every adjustment is off the manual layer; the base layer is unchanged.")),
-                ("base", two_layers_base_focus(), tr(lang, "Reset base layer"), tr(lang, "The base layer is back to the photograph as it opened; the manual layer is unchanged.")),
-                ("", ai_look(), tr(lang, "Go back to the photo as it opened"), tr(lang, "Back to the photograph as it opened.")),
-            ] {
+            for (what, recipe) in [("manual", two_layers()), ("base", two_layers_base_focus()), ("one", ai_look())] {
                 let steps = serde_json::json!([
                     {"step": "set", "values": [{"control": "sharpening", "value": 33}]},
                     {"step": "reset"}
                 ]);
                 let stub = ws_stub(vec![ws_reply("Starting over.", steps)], |_| {});
-                let (mut app, ctx, _scrub) = ws_photo_app(&format!("layer-reset-{focus}-{lang:?}"), lang, &stub.url);
+                let (mut app, ctx, _scrub) = ws_photo_app(&format!("layer-reset-{what}-{lang:?}"), lang, &stub.url);
+                let opened = app.recipe.clone();
                 app.recipe = recipe.clone();
                 app.commit_now();
                 let mut frame = 0;
@@ -553,19 +548,14 @@
                 let lines = &app.workshop.view.lines;
                 let steps: Vec<&str> =
                     lines.iter().filter_map(|l| if let Line::Step { text, .. } = l { Some(text.as_str()) } else { None }).collect();
-                assert_eq!(steps.last(), Some(&step), "{lang:?}, {focus:?}: {steps:?}");
-                assert!(ws_last_text(&app).contains(note), "{lang:?}, {focus:?}: {}", ws_last_text(&app));
-                let was_set = &app.undo_stack.last().expect("the reset is a step of its own").recipe;
-                assert_eq!(*was_set, EditRecipe { sharpening: 33.0, ..recipe.clone() }, "{focus:?}: the set wrote the layer in focus alone");
-                match focus {
-                    "manual" => assert!(app.recipe.manual_is_neutral() && app.recipe.base_layer == recipe.base_layer),
-                    "base" => assert!((app.recipe.contrast, app.recipe.sharpening) == (0.0, 0.0) && app.recipe.manual_layer == recipe.manual_layer),
-                    _ => assert!(app.recipe.is_noop()),
-                }
-                if lang == Lang::En {
-                    let args = if focus.is_empty() { Vec::new() } else { vec![("layer", focus.to_string())] };
-                    assert_eq!(english(&Note::new(keys::RESET, args)), note, "the planner reads the same sentence");
-                }
+                assert_eq!(steps.last(), Some(&tr(lang, "Go back to the photo as it opened")), "{lang:?}, {what}: {steps:?}");
+                assert!(ws_last_text(&app).contains(tr(lang, "Back to the photograph as it opened.")), "{lang:?}, {what}: {}", ws_last_text(&app));
+                assert_eq!(app.recipe, opened, "{lang:?}, {what}: the whole look is off, and the photo is as it opened");
+                let mut set = if what == "one" { ai_look() } else { two_layers() };
+                set.sharpening = 33.0;
+                assert_eq!(app.undo_stack.last().expect("the reset is a step of its own").recipe, set, "{what}: the set wrote the manual layer alone");
+                app.undo(&ctx);
+                assert_eq!(app.recipe, set, "{what}: one undo brings it back");
             }
         }
     }

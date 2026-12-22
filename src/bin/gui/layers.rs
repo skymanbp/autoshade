@@ -65,7 +65,20 @@ impl AutoShadeApp {
         }
     }
 
-    /// The row itself, first under the develop column's title and inset like
+    /// The layer row, where the first panel that edits a layer begins: under
+    /// Portraits' own title in Portraits (its skin, eyes and background write
+    /// the layer in focus), under Develop's elsewhere. Behind the sections'
+    /// mid-open gate, because it moves the open photo's recipe. Laid only where
+    /// there is a row, so an ordinary photo's column is exactly what it was.
+    pub(crate) fn layer_row_first(&mut self, ui: &mut egui::Ui, in_portraits: bool) {
+        if self.mode.shell().portrait_panel == in_portraits
+            && let Some(row) = self.layer_row()
+        {
+            ui.add_enabled_ui(!self.open_in_flight, |ui| self.layer_row_ui(ui, row));
+        }
+    }
+
+    /// The row itself, first under its panel's title and inset like
     /// the rows of the folds below it (a fold's body is an `indent`), so every
     /// row of the column starts on one x: the two layers as one row of two
     /// cells, the one being edited chosen, and one line that says what the
@@ -121,6 +134,28 @@ impl AutoShadeApp {
     /// touch would write it over the base layer's.
     pub(crate) fn layer_source_is_raw(&self) -> bool {
         !self.over_the_base() && self.source_is_raw()
+    }
+
+    /// Normal and the Workshop draw no layer row, so nothing there says which
+    /// layer a slider or a step writes, or lets the user choose: what they
+    /// change is the photographer's own, and goes to the MANUAL layer, whichever
+    /// layer the card was left or saved on (owner's ruling 2026-12-21).
+    ///
+    /// Asked once per frame, for `sync_base_turns`' reason — a mode change, an
+    /// open, a card switch, a version and an undo can each bring a card in on
+    /// its base — and before each Workshop step. It is a spelling, not an edit:
+    /// the head of the history is turned with the recipe, so there is no undo
+    /// step and a redo stays. Not under a running job, whose landing indexes the
+    /// focused mask list (`move_layers`); the frame after it lands asks again.
+    pub(crate) fn keep_the_manual_layer_in_focus(&mut self) {
+        let shell = self.mode.shell();
+        if self.busy || !(shell.one_click_sidebar || shell.chat_panel) || self.recipe.layer_focus() != LayerFocus::Base {
+            return;
+        }
+        self.commit_pending_names();
+        open_on_the_manual_layer(&mut self.recipe);
+        open_on_the_manual_layer(&mut self.committed.recipe);
+        self.reset_layer_ui();
     }
 
     /// Put the other layer of a two-layer card under the panels: one undo

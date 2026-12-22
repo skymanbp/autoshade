@@ -109,7 +109,7 @@ impl AutoShadeApp {
     pub(crate) fn ws_plan_words(&self, step: &Step) -> String {
         match step {
             Step::Each { over, .. } => each_words(self.lang, step, Some(self.ws_each_targets(*over).0.len())),
-            _ => self.ws_step_words(step),
+            _ => step_words(self.lang, step),
         }
     }
 

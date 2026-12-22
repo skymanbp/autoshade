@@ -372,27 +372,35 @@
 
     /// An AI adjust edits the layer in focus and nothing in the window drops
     /// the other: through the real request (a stand-in answers with one
-    /// exposure change), its landing and its save. A Refine started after the
-    /// photographer switched layers runs the same words from the develop the
-    /// adjust started from, whose layer comes back in focus — and the mask
-    /// selection, which named a mask of the other layer, goes.
+    /// exposure change), its landing and its save — in the Workshop, which
+    /// works on the manual layer, and from the AI panel with the base in focus.
+    /// A Refine started after a switch in the workspace runs the same words
+    /// from the develop the adjust started from, on the layer it was — and the
+    /// mask selection, which named a mask of the other layer, goes.
     ///
     /// MUTATIONS THIS CATCHES: strip the nested layer in `on_analyzed`; send
-    /// `base_only()` as the adjust's base (the manual layer is lost); drop the
-    /// layer question from `resync_recipe_display` (the selection stays).
+    /// `base_only()` as the adjust's base (the manual layer is lost).
     #[test]
     fn an_ai_adjust_moves_the_layer_in_focus_and_keeps_the_other() {
         let [_, manual, base] = colours_under_grey();
         for before in [manual, base] {
             let focus = before.layer_focus();
+            let in_the_workshop = focus == LayerFocus::Manual;
             let steps = serde_json::json!([{"step": "adjust", "direction": "brighter", "from": "current", "refine": false}]);
-            let stub = ws_stub(vec![ws_reply("Brighter.", steps), ws_edits()], |_| {});
+            let script = if in_the_workshop { vec![ws_reply("Brighter.", steps), ws_edits()] } else { vec![ws_edits(), ws_check()] };
+            let stub = ws_stub(script, |_| {});
             let (mut app, ctx, _scrub) = ws_photo_app(&format!("adjust-layers-{focus:?}"), Lang::En, &stub.url);
             let photo = app.src_path.clone().unwrap();
             app.recipe = before.clone();
             app.commit_now();
             let mut frame = 0;
-            ws_say(&ctx, &mut app, &mut frame, "make it brighter");
+            if in_the_workshop {
+                ws_say(&ctx, &mut app, &mut frame, "make it brighter");
+            } else {
+                app.choose_mode(Mode::Landscape);
+                app.start_analyze(Some("make it brighter".into()));
+                until_landed(&mut app, &ctx);
+            }
             stub.join();
             let landed = |app: &AutoShadeApp, when: &str| {
                 let lines = &app.workshop.view.lines;
@@ -404,6 +412,9 @@
                 assert_eq!(others(&stored_recipe(&photo)), others(&before), "{focus:?}, {when}: the store holds both layers");
             };
             landed(&app, "adjusted");
+            if !in_the_workshop {
+                continue;
+            }
 
             assert!(app.switch_layer());
             app.sel_mask = Some(0);

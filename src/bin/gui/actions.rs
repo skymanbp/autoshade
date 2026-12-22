@@ -2832,14 +2832,14 @@ impl AutoShadeApp {
         }
     }
 
-    /// Reset = back to this photo's fresh-open look — the toolbar's Reset
-    /// (and the Workshop's `reset` step): sliders neutral on the photo's
-    /// camera-matched base, the box cleared. One undo brings it back.
+    /// Reset = back to this photo's fresh-open look — the toolbar's Reset:
+    /// sliders neutral on the photo's camera-matched base, the box cleared.
+    /// One undo brings it back.
     ///
     /// On a two-layer card it resets the layer in FOCUS and the button says
     /// which (`reset_words`, v1.19.4): the manual layer goes neutral with the
     /// base and the card's own facts untouched, or the base layer takes the
-    /// fresh-open look below and the manual layer stays over it.
+    /// fresh-open look and the manual layer stays over it.
     pub(crate) fn reset_develop(&mut self) {
         if self.recipe.layer_focus() == autoshade::recipe::LayerFocus::Manual {
             self.recipe.clear_layer();
@@ -2847,6 +2847,43 @@ impl AutoShadeApp {
             self.dirty = true;
             return;
         }
+        let mut fresh = self.fresh_open_recipe();
+        // Base focus: the manual layer is not what is being reset, so what its
+        // numbers are measured from stays with it: the turn and the stamps its
+        // masks' places and Temp are stated in, and the white its own Temp
+        // moves from (a card saved before the anchor has none, and today's
+        // under that Temp would be another colour).
+        if let Some(manual) = self.recipe.manual_layer.take() {
+            let was = &self.recipe;
+            (fresh.quarter_turns, fresh.coord_era, fresh.mask_wb_era) = (was.quarter_turns, was.coord_era, was.mask_wb_era);
+            if manual.temperature_k.is_some() {
+                (fresh.as_shot_k, fresh.as_shot_tint) = (was.as_shot_k, was.as_shot_tint);
+            }
+            fresh.manual_layer = Some(manual);
+        }
+        self.install_reset(fresh);
+    }
+
+    /// The whole card back to the photo as it opened, both layers of a
+    /// two-layer card with it: the Workshop's `reset`, whose planner promises
+    /// just that and whose user has no layer to name. One undo brings it back.
+    pub(crate) fn reset_whole_develop(&mut self) {
+        let fresh = self.fresh_open_recipe();
+        self.install_reset(fresh);
+    }
+
+    fn install_reset(&mut self, fresh: EditRecipe) {
+        self.recipe = fresh;
+        self.region = None;
+        self.dirty = true;
+        // The old AI rationale/verdict describe the recipe Reset
+        // just discarded — showing them under neutral sliders lies.
+        self.resync_recipe_display();
+    }
+
+    /// The develop this photo opens with when nothing is saved for it, for the
+    /// kind of card on the canvas.
+    fn fresh_open_recipe(&self) -> EditRecipe {
         // Reset = the fresh-open look: sliders neutral on this
         // photo's camera-matched base. RE-STAMP the open knots
         // rather than keeping the canvas curve — a legacy save
@@ -2881,14 +2918,7 @@ impl AutoShadeApp {
         };
         let start: autoshade::pipeline::CanvasStart = start;
         start.stamp(&mut fresh);
-        // Base focus: the manual layer is not what is being reset.
-        fresh.manual_layer = self.recipe.manual_layer.take();
-        self.recipe = fresh;
-        self.region = None;
-        self.dirty = true;
-        // The old AI rationale/verdict describe the recipe Reset
-        // just discarded — showing them under neutral sliders lies.
-        self.resync_recipe_display();
+        fresh
     }
 
     /// A modal layer is up — the quit confirm, the fit prompt or the .xmp

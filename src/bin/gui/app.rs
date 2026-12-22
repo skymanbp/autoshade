@@ -2233,6 +2233,8 @@ impl AutoShadeApp {
 
         self.upd_status_bar(ctx);
 
+        // Before the panels that would write another layer are drawn.
+        self.keep_the_manual_layer_in_focus();
         self.upd_strips_and_side_panels(ctx);
         // "Keep skin natural" (Portraits, `panels/portrait.rs`): whatever this
         // frame wrote into the recipe — a slider, a paste, an AI landing —

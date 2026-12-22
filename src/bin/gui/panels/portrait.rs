@@ -674,6 +674,7 @@ impl AutoShadeApp {
         let editable = !self.open_in_flight;
         ui.add_space(SPACE_LG);
         panel_heading(ui, tr(lang, "Portraits"), false, |_| {});
+        self.layer_row_first(ui, true);
         let mut changed = false;
         ui.add_enabled_ui(editable, |ui| {
             self.portrait_people(ui);

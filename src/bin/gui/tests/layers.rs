@@ -665,6 +665,108 @@
         }
     }
 
+    /// Resetting the base layer keeps the manual layer where it is and what it
+    /// is: the photo stays turned the way the manual masks were drawn on, and a
+    /// manual Temp keeps the white it was measured from, on a card saved before
+    /// the photo's own was kept. With no manual Temp the base takes the photo's
+    /// own white, as any reset does.
+    ///
+    /// MUTATION THIS CATCHES: leave `quarter_turns` or the anchor to the fresh
+    /// recipe in `reset_develop` (the masks stand on a photo turned back under
+    /// them; the colour of the manual layer moves).
+    #[test]
+    fn resetting_the_base_leaves_the_manual_layer_in_its_own_frame_and_colour() {
+        for temperature_k in [Some(5500.0), None] {
+            let mut recipe = two_layers();
+            recipe.temperature_k = temperature_k;
+            recipe.crop = None;
+            recipe.base_layer.as_mut().unwrap().masks.clear();
+            recipe.rotate_layers();
+            let (mut app, _scrub) = layer_photo("reset-turned", VariantKind::Original, recipe);
+            app.active = 0;
+            app.photo_as_shot = Some((4300.0, 0.0));
+            let ctx = egui::Context::default();
+            app.rotate_photo(1, &ctx);
+            let (turned, plate) = (app.recipe.clone(), app.base_preview.clone().unwrap());
+            assert_eq!((turned.quarter_turns, plate.width(), plate.height()), (1, 32, 48), "premise: it turned: {}", app.status);
+            assert!(turned.manual_layer.as_ref().unwrap().masks[0] != two_layers().masks[0], "premise: its masks with it");
+            app.reset_develop();
+            app.sync_base_turns(&ctx);
+            let r = &app.recipe;
+            assert_eq!(r.manual_layer, turned.manual_layer, "the manual layer is untouched");
+            assert_eq!((r.quarter_turns, r.contrast, r.colour_field.is_none()), (1, 0.0, true), "the base is reset, in the frame it is shown in");
+            assert_eq!(app.base_preview.as_ref().unwrap().width(), 32, "the plate did not turn back under the masks");
+            let white = if temperature_k.is_some() { None } else { Some(4300.0) };
+            assert_eq!(r.as_shot_k, white, "manual Temp {temperature_k:?}: the white it is measured from");
+        }
+    }
+
+    /// Normal and the Workshop draw no layer row, so their sliders and steps
+    /// write the MANUAL layer: a card left on its base, from the workspace, a
+    /// save or an undo, is on its manual layer by the time a panel is drawn —
+    /// no undo step, no redo lost, nothing unsaved, no selection of the layer
+    /// that left. The workspaces that draw the row leave the card as it is, and
+    /// a running job keeps its layer until it has landed. In Normal a slider
+    /// then moves the filled area too.
+    ///
+    /// MUTATION THIS CATCHES: drop the call from the frame; ask it in every
+    /// mode; leave `committed` as it was (an undo step nobody made); drop the
+    /// `busy` question.
+    #[test]
+    fn the_modes_without_a_layer_row_work_on_the_manual_layer() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        crate::theme::install_theme(&ctx, crate::theme::ThemePref::Dark);
+        let size = egui::vec2(1400.0, 900.0);
+        for mode in Mode::ALL {
+            let no_row = matches!(mode, Mode::Normal | Mode::Workshop);
+            let mut app = layer_app(Lang::En, VariantKind::Fitted, two_layers_base_focus());
+            app.normal.key_present = Some(true);
+            app.choose_mode(mode);
+            app.sel_mask = Some(1);
+            app.busy = true;
+            app_frame(&ctx, &mut app, size, 0, Vec::new());
+            assert_eq!(app.recipe, two_layers_base_focus(), "{mode:?}: not under a running job");
+            app.busy = false;
+            app_frame(&ctx, &mut app, size, 1, Vec::new());
+            let want = if no_row { two_layers() } else { two_layers_base_focus() };
+            assert_eq!(app.recipe, want, "{mode:?}");
+            assert_eq!(app.sel_mask, (!no_row).then_some(1), "{mode:?}");
+            assert_eq!((app.undo_stack.len(), says_unsaved(&app)), (0, NOTHING), "{mode:?}: it is no edit");
+
+            // An undo to a step that had the base in focus, and its redo.
+            let head = app.recipe.clone();
+            app.undo_stack = vec![UndoStep { recipe: EditRecipe { grain: 3.0, ..two_layers_base_focus() }, base: None, origin: None, keep_skin: None }];
+            app.undo(&ctx);
+            app_frame(&ctx, &mut app, size, 2, Vec::new());
+            let focus = if no_row { LayerFocus::Manual } else { LayerFocus::Base };
+            assert_eq!((app.recipe.grain, app.recipe.layer_focus(), app.redo_stack.len()), (3.0, focus, 1), "{mode:?}: the redo is kept");
+            app.redo(&ctx);
+            assert_eq!(app.recipe, head, "{mode:?}");
+        }
+    }
+
+    /// The layer row stands above the first panel that edits a layer: in
+    /// Portraits under that panel's own title, since its groups write the layer
+    /// in focus and send the user to the switch, and not a second time under
+    /// Develop; in Landscape under Develop.
+    ///
+    /// MUTATION THIS CATCHES: drop the mode question from `layer_row_first`
+    /// (the row twice), or the call from `portrait_panel`.
+    #[test]
+    fn the_layer_row_stands_above_the_first_panel_that_edits_a_layer() {
+        for lang in [Lang::En, Lang::Zh] {
+            for mode in [Mode::Landscape, Mode::Portraits] {
+                let mut app = layer_app(lang, VariantKind::Fitted, two_layers());
+                app.choose_mode(mode);
+                let row = |texts: Vec<String>| texts.iter().filter(|t| *t == tr(lang, "Manual layer")).count();
+                let portraits = mode == Mode::Portraits;
+                assert_eq!(row(portrait_panel_texts(&mut app)), usize::from(portraits), "{lang:?}, {mode:?}: Portraits' panel");
+                assert_eq!(row(tall_frame(&mut app, |a, ui| a.develop_panel(ui))), usize::from(!portraits), "{lang:?}, {mode:?}: Develop's");
+            }
+        }
+    }
+
     /// No lens-profile tick over an AI image's pixels, where the choice would
     /// be dropped by everything the card becomes: the place says why instead.
     /// A card on the photo's own pixels draws the ticks as before.
