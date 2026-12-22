@@ -47,6 +47,49 @@ fn an_existing_mask_is_listed_with_what_it_measures() {
     assert!(lines[0].contains(&format!("{:.1}", look.l[2])) && lines[0].contains("it spans x 0.00-0.5"), "{}", lines[0]);
 }
 
+/// A range mask's coverage on a two-layer develop is judged on the picture as
+/// it stands when the mask runs, in the layer in focus: a manual mask on the
+/// base's finished picture under the manual layer's own tone, a base mask on
+/// the base alone, exactly as on the one-layer develop it came from.
+///
+/// MUTATION: keep the manual layer in `EditRecipe::before_mask` (the base mask
+/// reads the manual layer's tone), or drop the base layer there (the manual
+/// mask reads the untouched photo).
+#[test]
+fn a_range_masks_coverage_is_judged_on_the_layer_it_belongs_to() {
+    let plate = crate::render::Plate::baked(image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(64, 16, |x, _| {
+        let v = (20 + x * 3) as u8;
+        image::Rgb([v, v, v])
+    })));
+    let ranged = |name: &str| LocalAdjustment {
+        name: name.into(),
+        mask: MaskGeometry::Linear { zero_x: -1.0, zero_y: 0.5, full_x: -0.5, full_y: 0.5 },
+        range: Some(crate::recipe::RangeMask::Luminance { lo_outer: 0.4, lo: 0.5, hi: 1.0, hi_outer: 1.0 }),
+        ..LocalAdjustment::default()
+    };
+    let base = EditRecipe { exposure_ev: 1.0, masks: vec![ranged("base")], ..EditRecipe::default() };
+    let mut two = base.clone();
+    two.push_down();
+    (two.exposure_ev, two.masks) = (-1.5, vec![ranged("manual")]);
+
+    // The manual mask, focused: its range read on the picture with the whole
+    // base and the manual tone, and no manual mask.
+    let before = EditRecipe { masks: Vec::new(), ..two.clone() };
+    let shown = crate::render::develop_preview(&plate, &before).to_rgb8();
+    let rm = two.masks[0].range.as_ref().unwrap();
+    let want: Vec<f32> =
+        shown.pixels().map(|p| crate::render::range_weight(rm, &p.0.map(|v| f32::from(v) / 255.0))).collect();
+    let got = coverage_of(&two.masks[0], 0, &plate, &two);
+    assert_eq!(got, want, "the manual mask, on the base's finished picture");
+    let alone = EditRecipe { base_layer: None, ..two.clone() };
+    assert_ne!(got, coverage_of(&two.masks[0], 0, &plate, &alone), "premise: the base under it is what it reads");
+
+    // The base mask, focused: as on the one-layer develop.
+    two.rotate_layers();
+    let got = coverage_of(&two.masks[0], 0, &plate, &two);
+    assert_eq!(got, coverage_of(&base.masks[0], 0, &plate, &base), "the base mask, on the base alone");
+}
+
 fn set(control: &str, value: f32) -> SetValue {
     SetValue { control: control.into(), value }
 }

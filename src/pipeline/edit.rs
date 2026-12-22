@@ -421,13 +421,14 @@ pub(crate) fn area_goals(
 /// AS IT STANDS WHEN THE MASK RUNS — the globals and the masks before it
 /// applied — since a range reads the developed pixels, not the source's (a
 /// darkening global edit lets a luminance range take in more of the frame).
+/// `index` counts the masks of the layer in focus, the ones the round edits;
+/// what stands before one is [`EditRecipe::before_mask`]'s answer.
 pub(crate) fn coverage_of(m: &crate::recipe::LocalAdjustment, index: usize, plate: &image::DynamicImage, recipe: &EditRecipe) -> Vec<f32> {
     let unranged = crate::recipe::LocalAdjustment { range: None, ..m.clone() };
     let mut cov: Vec<f32> =
         crate::render::preview_mask_coverage(&unranged, plate, recipe).pixels().map(|p| f32::from(p.0[0]) / 255.0).collect();
     if let Some(rm) = &m.range {
-        let mut prefix = without_framing(recipe);
-        prefix.masks.truncate(index);
+        let prefix = without_framing(&recipe.before_mask(index));
         let before = crate::render::develop_preview(plate, &prefix).to_rgb8();
         for (c, p) in cov.iter_mut().zip(before.pixels()) {
             if *c > 0.0 {
