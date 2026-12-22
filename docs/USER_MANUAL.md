@@ -284,8 +284,9 @@ go to the Destination in Settings; set to ask each time, the workshop asks for
 a folder once, before it starts. The top bar shows how far it has got, and
 **Stop** stops it between photos and inside one; the photos already done keep
 their new develop. It ends with one line: how many were done, left out, and
-failed, with the first failure's reason. One photo that does not work does
-not stop the others.
+failed, with the first failure's reason. When the base layer of some of them
+keeps a sharpening or noise reduction the steps set, a second line says on how
+many. One photo that does not work does not stop the others.
 
 **Built-in modules.** The **Modules** fold under the
 bench always lists the app's own built-in modules first, marked as built in,
@@ -504,8 +505,9 @@ same engine as `autoshade apply`.
 A card with two layers, one an AI made and one of your own, shows two buttons
 right under the **Develop** title (in Portraits, under **Portraits**):
 **Manual layer** and **Base layer**. They choose which layer you are adjusting.
-A card of an earlier version that a reverse fit made, or that carries a fill or
-a colour field, has one layer and one button, **Edit on top of this look**. See
+A card with one layer shows one button instead, **Edit on top of this look**,
+when it carries a fill or a colour field, or is a reverse-fit card whose
+sliders, curves or masks hold something. See
 [Manual layer and base layer](#manual-layer-and-base-layer).
 
 On a photo that is slow to redraw — a large canvas, many masks, a colour field
@@ -840,9 +842,10 @@ canvas as they are at that moment — changes you have not saved included — as
 a `.xmp` in the photo's own folder, where Lightroom reads it. A `.xmp` already
 there (Lightroom's own, for instance) is never replaced by one click: the
 button says so and asks for a second click, and the file that replaces it
-keeps whatever in the old one AutoShade does not model. When the develop has
-nothing for Lightroom to show (an untouched base layer under a manual layer or
-a fill), the message adds that the adjustments in that file go back to neutral.
+keeps whatever in the old one AutoShade does not model. When Lightroom gets no
+slider, curve or mask from the develop (an untouched base layer under a manual
+layer or a fill), the message adds that the slider and curve adjustments in
+that file go back to neutral.
 The button is off for
 a photo that is not a camera RAW and for a variant on AI-generated pixels
 (✨ / ✎), whose look no `.xmp` can carry; a variant with no adjustments has
@@ -904,7 +907,7 @@ clipped to white or black. Recover that on the base layer.
 
 **Cards with one layer.** A card saved by v1.19.3 or earlier opens with the
 picture and the one layer it was saved with. When it is a **◭ Reverse-fit**
-card with adjustments, or carries a fill or a colour field, one button stands
+card with a slider, a curve or a mask moved, or carries a fill or a colour field, one button stands
 where the two would be: **Edit on top of this look** puts the current develop
 into a base layer and starts an empty manual layer over it. The picture does
 not change. A fit made on the command line has one layer too.

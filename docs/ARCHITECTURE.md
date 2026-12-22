@@ -4591,7 +4591,8 @@ the Workshop's line about the fit asks too). The row stands first under the titl
 layer, Portraits' in that mode and Develop's elsewhere
 (`AutoShadeApp::layer_row_first`, `layer_row`): on a two-layer card the switch, Manual layer /
 Base layer, with a line saying what the sliders act on; on a one-layer card that
-carries AI-made content (a ◭ card whose develop is not empty, or any card with a
+carries AI-made content (a ◭ card with something for a base layer to hold,
+`fills_a_base_layer`: a layer control or a mask off its default; or any card with a
 colour field or a fill layer) one verb, Edit on top of this look, which is
 `push_down`; on any other card nothing. A switch or a conversion is one undo
 step, refused while `busy` (a segmentation, a mask refine and a people search

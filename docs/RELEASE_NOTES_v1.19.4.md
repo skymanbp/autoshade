@@ -53,9 +53,9 @@ The picture does not change.
 An exported `.xmp` gives Lightroom the base layer. A manual layer that changes
 the picture is named at the export as something Lightroom will not show, so
 make the adjustments Lightroom should have on the base layer. Over an `.xmp`
-that is already there, a develop with nothing for Lightroom sets that file's
-adjustments back to neutral, and the question before the second click now says
-so. AutoShade reads both layers back from its own `.xmp`.
+that is already there, a develop that gives Lightroom no slider, curve or mask
+sets that file's slider and curve adjustments back to neutral, and the question
+before the second click now says so. AutoShade reads both layers back from its own `.xmp`.
 
 ## Also changed
 
@@ -69,7 +69,8 @@ so. AutoShade reads both layers back from its own `.xmp`.
 - The Workshop always adjusts the manual layer, and says so when the base layer
   keeps a sharpening or noise reduction of its own.
 - Picking a colour or brightness range for a mask reads the photo as that mask
-  sees it: before the colour field, the fills and the lens blur.
+  sees it: before the lens blur, and for a mask of the base layer or of a
+  one-layer card also before the colour field and the fills.
 - On a card whose pixels are an AI image, the **Lens** fold no longer offers
   the camera's lens corrections, and says why. A choice made there was lost
   when the photo was saved and opened again.
@@ -77,8 +78,8 @@ so. AutoShade reads both layers back from its own `.xmp`.
 ## Compatibility
 
 **Do not go back to v1.19.3 or earlier on a photo that has a card with two
-layers**, which a fill and any reverse fit that finds a look give it in this
-version's window. The older version can show the photo as unedited, hide its
+layers**, which a fill, any reverse fit that finds a look, and **Edit on top of
+this look** give it in this version's window. The older version can show the photo as unedited, hide its
 other cards or refuse to save it, and a save there can remove the develop and
 the cards it hides. An `.xmp`
 exported from such a card reads there as it does in
