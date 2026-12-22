@@ -766,6 +766,8 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     ("Per-channel radius correction: removes red/blue colour fringing at edges",
         "分通道半径校正：去除边缘的红/蓝色边"),
     ("No in-camera lens correction data in this file", "此文件不含机内镜头校正数据"),
+    ("This card's pixels are an AI image — the camera's lens corrections are not applied to it",
+        "这个变体的像素是 AI 生成的图——不再套用相机的镜头校正"),
     // R25 B2: was ("Vignette", "暗角"). The Effects section now carries
     // Lightroom's POST-CROP vignette, so the bare word named two different
     // operators in two sections — a collision, renamed at the source rather

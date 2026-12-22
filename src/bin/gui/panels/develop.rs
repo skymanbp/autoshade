@@ -1719,12 +1719,21 @@ impl AutoShadeApp {
                 // database. Toggling a component ON whose data a legacy
                 // restore dropped re-fills it from this photo's metadata.
                 let photo = self.photo_lens.clone();
+                let on_ai_pixels = self.active_on_ai_pixels();
                 let lp = &mut self.recipe.lens_profile;
                 let has_v = !lp.vignette.is_empty() || !photo.vignette.is_empty();
                 let has_d = !lp.distortion.is_empty() || !photo.distortion.is_empty();
                 let has_c = (!lp.ca_r.is_empty() || !photo.ca_r.is_empty())
                     && (!lp.ca_b.is_empty() || !photo.ca_b.is_empty());
-                if has_v || has_d || has_c {
+                if on_ai_pixels && (has_v || has_d || has_c) {
+                    // No ticks over an AI image's pixels (v1.19.4). The
+                    // profile is this RAW's own calibration, which every such
+                    // card is stripped of (`strip_baked_start`: save, reopen,
+                    // batch export, Reset), so a tick here rendered on the
+                    // canvas and was gone from everything the card became.
+                    steady_note(ui, tr(lang, "This card's pixels are an AI image — the camera's lens corrections are not applied to it"));
+                    ui.add_space(SPACE_MD);
+                } else if has_v || has_d || has_c {
                     steady_label(ui, tr(lang, "Profile corrections (from camera metadata)"));
                     let mut pch = false;
                     // Three own-width switches: a row that wraps, and wraps
