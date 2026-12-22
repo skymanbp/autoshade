@@ -298,7 +298,8 @@ stops above it headroom (`crs:HDRMaxValue`). Every file this engine writes is
 SDR, so it renders such a photograph's SDR
 rendition, tuned by the seven `crs:SDR*` controls that panel shows only in HDR
 mode. `render/hdr.rs` renders it as the develop's last edit stage (only the
-generative fill's pixel layers are drawn after it) — one tone pass
+generative fill's layers are drawn after it, and a card's manual layer develops
+the picture both leave) — one tone pass
 through the already-calibrated knot model plus the Basic panel's own Clarity
 operator at the same radius (`clarity_radius`, now one definition instead of
 two). The headroom enters as a negative Highlights push, which is what an
@@ -451,7 +452,10 @@ photo is black and white), RGB point curves, eight-band HSL and the point
 colours, colour grading,
 clarity, Texture, saturation/vibrance, noise reduction, sharpening, local
 adjustments, the colour field, the SDR rendition when the photo is in HDR edit
-mode, and last the generative fill's pixel layers. The frame is then resampled — lens geometry, the Transform/Upright projective
+mode, and the generative fill's layers. A card with two layers (v1.19.4) runs
+all of that for its base layer; its manual layer then develops the finished
+picture, from white balance to its own local adjustments, as a baked source's
+develop would. The lens blur comes last. The frame is then resampled — lens geometry, the Transform/Upright projective
 step (`render/perspective.rs`), straighten, crop —
 and only after that does the **finishing pass** run: the post-crop vignette and
 film grain, whose whole definition is "after the crop" (`render/finish.rs`).
