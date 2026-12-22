@@ -452,12 +452,17 @@ fn raster_projected_bytes(path: &str) -> Option<usize> {
 /// NOT de-duplicated: the loader skips a path it already HOLDS (its `held_bytes`
 /// is the truth about what is charged), while the precheck de-duplicates by
 /// path — two different, correct answers to "have I counted this already?".
+///
+/// Both layers' masks of a two-layer develop (v1.19.4), base layer first, in
+/// either spelling (`EditRecipe::all_masks`): the develop's one snapshot
+/// serves both of its passes, so the manual layer's rasters are loaded, their
+/// frame markers checked against the card's own lens (the top level's, where
+/// every card fact is), and charged to the ONE budget the base layer's are.
 fn active_bitmap_rasters(
     recipe: &EditRecipe,
 ) -> impl Iterator<Item = (&crate::recipe::LocalAdjustment, &MaskGeometry, &str)> {
     recipe
-        .masks
-        .iter()
+        .all_masks()
         .filter(|m| m.enabled && m.amount != 0.0 && engine_active(m))
         .flat_map(|m| {
             std::iter::once(&m.mask)
