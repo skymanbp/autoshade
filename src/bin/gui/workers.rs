@@ -2861,6 +2861,16 @@ impl AutoShadeApp {
                                 self.commit_pending_names();
                                 self.commit_now();
                                 self.fork_from_generated();
+                                // The patch is the BASE layer's (owner's
+                                // ruling 2026-12-21): a card with one develop
+                                // puts it underneath, the picture unchanged,
+                                // so the next slider moves the filled area
+                                // with the rest. On two layers the patch is a
+                                // card fact and needs no move.
+                                if self.recipe.layer_focus() == autoshade::recipe::LayerFocus::Single {
+                                    self.recipe.push_down();
+                                    self.reset_layer_ui();
+                                }
                                 // Absolute, so the saved recipe finds it from
                                 // any working directory.
                                 let path = std::path::absolute(&saved).unwrap_or(saved);

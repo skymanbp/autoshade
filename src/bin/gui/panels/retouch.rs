@@ -2,9 +2,10 @@
 
 use crate::*;
 
-/// The picture the canvas shows, before straighten and crop. Shared by fill
-/// and adjust so the model sees the card's live recipe at the source's film
-/// edge; downstream crop/straighten stay on the view.
+/// The picture `recipe` makes of the card, before straighten and crop. Shared
+/// by adjust, which hands it the card's live recipe (the picture the canvas
+/// shows), and fill, which hands it the base layer's alone; at the source's
+/// film edge; downstream crop/straighten stay on the view.
 ///
 /// In the frame the card's base is in (v1.17.0): lens-corrected under Camera
 /// Raw's law, so the model is shown the corrected picture the canvas shows.
@@ -286,8 +287,10 @@ impl AutoShadeApp {
     /// the card's own pixel source under its live recipe, in the original
     /// frame the mask is painted in (geometry is a view, not a pixel) — the
     /// painted area is regenerated from the prompt (blank = remove), and the
-    /// result lands as a NEW「✨ AI generated」card whose look lives in its
-    /// pixels; the card you filled from is untouched. Heal / clone / denoise
+    /// result lands as a layer of this card's base (`RetouchKind::Layer`). Of
+    /// a two-layer card (v1.19.4) the picture is the BASE layer's, never the
+    /// manual one's: the patch is laid in the base, under the manual layer,
+    /// which would otherwise reach it twice. Heal / clone / denoise
     /// stay in-place touch-ups of the neutral master: they are pixel
     /// arithmetic, not a model that has to see the picture. Through v1.3.4
     /// this too was in-place on the neutral base, so the model was shown a
@@ -339,8 +342,9 @@ impl AutoShadeApp {
         let quality = ["high", "medium", "low"][self.fill_quality.min(2)].to_string();
         let full_res = self.fill_fullres;
         // The card's live develop, captured at the click like every other
-        // input the worker reads; the source kind decides the working size.
-        let recipe = self.recipe.clone();
+        // input the worker reads — the layer the patch is laid in, without the
+        // manual one over it; the source kind decides the working size.
+        let recipe = self.recipe.base_only().into_owned();
         let edge = self.canvas_edge(); // show at the CANVAS's res (canvas_edge)
         let out_claim = out.clone(); // release the claim on failure (worker tail)
         let out_panic = out.clone(); // …and on a worker panic (see the error closure)
@@ -1379,7 +1383,7 @@ impl AutoShadeApp {
                 if primary_row(ui, ready, verb).on_hover_text(hint).clicked() {
                     self.start_fill();
                 }
-                explainer(ui, lang, tr(lang, "Write what to change and press ✨ AI edit — the model finds where. Or paint an area first: an empty prompt then removes it, words fill it. Either way the result is a layer over this card (its own pixels never change), levelled to the colours around it; a layer keeps the look it was made with, so after a large slider change, run it again. Needs an image API (OPENAI_API_KEY, or the OAuth image bridge in Settings)."));
+                explainer(ui, lang, tr(lang, "Write what to change and press ✨ AI edit — the model finds where. Or paint an area first: an empty prompt then removes it, words fill it. Either way the result is a layer over this card (its own pixels never change), levelled to the colours around it. Later slider changes on the manual layer reach it too; after a large change to the base layer, run it again. Needs an image API (OPENAI_API_KEY, or the OAuth image bridge in Settings)."));
                 self.layer_rows(ui);
             });
 
