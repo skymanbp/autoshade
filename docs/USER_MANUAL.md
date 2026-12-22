@@ -504,8 +504,8 @@ same engine as `autoshade apply`.
 A card with two layers, one an AI made and one of your own, shows two buttons
 right under the **Develop** title (in Portraits, under **Portraits**):
 **Manual layer** and **Base layer**. They choose which layer you are adjusting.
-A card an earlier version made with AI has one layer and one button, **Edit on
-top of this look**. See
+A card of an earlier version that a reverse fit made, or that carries a fill or
+a colour field, has one layer and one button, **Edit on top of this look**. See
 [Manual layer and base layer](#manual-layer-and-base-layer).
 
 On a photo that is slow to redraw — a large canvas, many masks, a colour field
@@ -840,7 +840,10 @@ canvas as they are at that moment — changes you have not saved included — as
 a `.xmp` in the photo's own folder, where Lightroom reads it. A `.xmp` already
 there (Lightroom's own, for instance) is never replaced by one click: the
 button says so and asks for a second click, and the file that replaces it
-keeps whatever in the old one AutoShade does not model. The button is off for
+keeps whatever in the old one AutoShade does not model. When the develop has
+nothing for Lightroom to show (an untouched base layer under a manual layer or
+a fill), the message adds that the adjustments in that file go back to neutral.
+The button is off for
 a photo that is not a camera RAW and for a variant on AI-generated pixels
 (✨ / ✎), whose look no `.xmp` can carry; a variant with no adjustments has
 nothing to export, and the click says that. Of a card with two layers,
@@ -870,7 +873,7 @@ Saturation at −100 turns a reverse-fitted photo black and white, and Exposure
 brightens a filled-in area along with the rest of the photo.
 
 **When a card has two.** A reverse fit lands as a base layer with an empty
-manual layer over it (a fit that found nothing to change leaves one layer). A
+manual layer over it (a fit that found nothing to match leaves one layer). A
 generative fill gives its card the same two layers:
 the adjustments the card already had go into the base layer with the fill, and
 the manual layer starts empty. The picture does not change when a card gets
@@ -910,7 +913,11 @@ not change. A fit made on the command line has one layer too.
 **▣ Original** card take both layers along. **🤖 AI adjust** changes the layer
 you are adjusting and leaves the other as it is. **AI Analyze**, a one-click
 look and **✨ AI portrait look** start again from the photo and replace both.
-Normal mode and the Workshop draw both layers and always adjust the manual one.
+Normal mode and the Workshop draw both layers and always adjust the manual one;
+undo there takes back the last change and passes over a switch of layers made
+elsewhere. What the base layer applies stays: asked for no sharpening, the
+Workshop turns off the manual layer's and says what the base layer keeps, which
+you change on the **Base layer** in Landscape or Portraits.
 The browser draws both too, and adjusts the layer the card was saved on; its
 **Reset** clears both.
 
@@ -1083,7 +1090,10 @@ rasters, and `.version-meta.json` provenance (`from_kind`/`from_id`, name, and
 `user` or `auto` origin). Loading a version replaces the active card's canvas
 as one undo step. Deleting one cannot be undone, and its number is not used
 again. `auto` versions are snapshots made by the backup gate before it replaces
-a saved develop.
+a saved develop. A saved develop this version cannot read, such as one from a
+newer version, is kept there too before a save in the app or the browser
+replaces or clears it. If it is the file with the photo's other cards that
+cannot be read, the app refuses the save and changes nothing.
 
 An AI-generated variant carries its look in pixels and has no editable XMP
 develop. Reverse-fit estimates an engine recipe from that look; copy the
@@ -1767,7 +1777,9 @@ settings it reads in the `.xmp` are the base layer's. A
 [manual layer](#manual-layer-and-base-layer) that changes the picture is named
 at the export as something Lightroom will not show; an empty one is not
 mentioned. If you left the base layer untouched and made every adjustment on
-the manual layer, Lightroom shows the photo unedited. What Lightroom should
+the manual layer, Lightroom shows the photo unedited, and exporting over a
+`.xmp` that is already there sets the adjustments in it back to neutral; the
+export says so, in the window and on the command line. What Lightroom should
 have, adjust on the base layer. AutoShade reads both layers back from its own
 `.xmp`, with their masks. A mask whose pixels cannot be packed into the file is
 named at the export; one that belongs to the manual layer reads "manual layer:"

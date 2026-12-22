@@ -3227,7 +3227,9 @@ default and `explicit_zero` names the companions whose 0 is a real value:
 written back as `"0"`, read from a sidecar that states `"0"`, carried through
 a refine, the era gate and the payload reconcile, and costing no byte until
 something is in it — `recipe.json` and `store::recipe_struct_hash` of every
-earlier recipe are unchanged. The Sharpening amount is the one companion whose
+earlier recipe are unchanged. Radius and the vignette's Style have no 0 to
+state (`recipe::COMPANIONS_WITHOUT_A_ZERO`). The Sharpening amount is the one
+companion whose
 default is the SOURCE KIND's — Lightroom sharpens a RAW at 40 (radius 1.0,
 detail 25, masking 0) and a baked raster not at all — so it is read through
 `EditRecipe::capture_sharpening(raw_source)`: `resolved` on a RAW, the stored
@@ -4440,7 +4442,14 @@ resolver and `store::read_develop_snapshot` — consult the projection only
 when the develop has NO `recipe.json`: a neutral recipe is a saved fact (the
 pristine ✨ card), not an absence, and the projection is a fallback for the
 pre-v0.13 stores that had nothing else. The backup gate no longer preserves a
-projection on a neutral recipe's behalf for the same reason.
+projection on a neutral recipe's behalf for the same reason. A saved file it
+cannot parse, or that is no text at all, it keeps byte for byte, once; the
+window asks it when the open could not read the develop (a photo left with
+unsaved work remembers that) and the web save when
+`store::saved_develop_is_unread` says so, before a save that replaces the
+develop and before one that clears it. Over an unresolved `variants.json` a
+save in the window and a clear on either surface are refused first
+(`store::refuse_unresolved_strip`), so they leave no version behind.
 `store::recorded_pixel_source` — the record-level half of
 `read_pixel_source`, which does not ask whether the master still exists —
 answers the question the writers that hold no live card ask (the web save
@@ -4576,8 +4585,9 @@ landing while it is up re-targets it rather than stacking a second one.
 **The layer row (v1.19.4, [`src/bin/gui/layers.rs`](../src/bin/gui/layers.rs)).**
 The window's reverse fit pushes its finished recipe down once, in the worker and
 before the persist, so the saved develop and the card hold the same two layers
-with the manual one in focus and empty; a fit that changed nothing stays one
-layer. The row stands first under the title of the first panel that edits a
+with the manual one in focus and empty; a fit that found no look stays one
+layer, whatever calibration it carries (`EditRecipe::fills_a_base_layer`, which
+the Workshop's line about the fit asks too). The row stands first under the title of the first panel that edits a
 layer, Portraits' in that mode and Develop's elsewhere
 (`AutoShadeApp::layer_row_first`, `layer_row`): on a two-layer card the switch, Manual layer /
 Base layer, with a line saying what the sliders act on; on a one-layer card that
@@ -4591,9 +4601,16 @@ toolbar's Reset names and resets the layer in focus: the manual layer goes
 neutral with every card fact kept, or the base layer takes the fresh-open look,
 card facts included, with the manual layer kept — and with it the quarter turn,
 the stamps its masks are stated in and the white its own Temp moves from.
-Normal and the Workshop draw no row, so they work on the manual layer
-(`keep_the_manual_layer_in_focus`, a spelling and no undo step), and the
-Workshop's `reset` takes the whole card back to the opened photo. The colour
+Normal and the Workshop draw no row (`Shell::draws_layer_row`), so they work on
+the manual layer (`keep_the_manual_layer_in_focus`, a spelling and no undo
+step), and the library's `Session`, behind the command line and every `each`,
+turns its card the same way before each step. While a job runs the card cannot
+be turned, and with the base in focus Normal's fine-tune sliders are off
+(`held_on_the_base`). An undo or redo there walks past a step that only switched
+layers (`entries_to_a_change`), and the Workshop counts the same steps. The
+Workshop's `reset` takes the whole card back to the opened photo; its `set`
+names what the base layer still applies of the controls it moved
+(`workshop::kept_by_the_base`). The colour
 field's row is drawn with the base layer in focus only, and the white-balance
 eyedropper of a manual layer reads the base's finished picture before the lens
 blur (`base_picture_recipe`). A develop reopens in the form it was
@@ -5493,7 +5510,9 @@ path it returns — which is why the develop chain's own beside-the-RAW sites th
 are also a WRITE target (`store::xmp_beside_target`, and `store::external_xmp`,
 which must recognise this app's own export under the very name it was written
 to) deliberately stay on the old spelling. An export's merge base is the file
-it replaces, so it needs no pairing of its own. The build now
+it replaces, so it needs no pairing of its own; when the export states nothing
+an untouched photo's would not (`xmp::export_is_neutral`), it says that the
+settings in that file go back to neutral. The build now
 also discloses the RAWs it could not pair (count, first ten stems), so "you
 pointed me at the wrong folder" no longer reads as "you have edited 40
 photographs".
