@@ -42,7 +42,7 @@ use crate::rationale::Note;
 
 #[path = "workshop/step.rs"]
 mod step;
-pub use step::{reply_schema, reply_schema_for, step_schema, step_schema_for, with_values, Area, FillTarget, Format, Over, Region, SetValue, StackWord, Start, Step, ToolValue, Weight, INNER_STEPS, MAX_HISTORY_STEPS, MODULE_STEPS, STEP_NAMES};
+pub use step::{reply_schema, reply_schema_for, step_schema, step_schema_for, with_values, Area, FillTarget, Format, Over, Region, SetValue, StackWord, Start, Step, ToolValue, Weight, kept_by_the_base, kept_words, INNER_STEPS, MAX_HISTORY_STEPS, MODULE_STEPS, STEP_NAMES};
 
 #[path = "workshop/transcript.rs"]
 mod transcript;
@@ -159,6 +159,10 @@ pub mod keys {
     /// The judged loop ran and its check could not be made.
     pub const ADJUSTED_UNCHECKED: &str = "workshop.adjusted_unchecked";
     pub const SET: &str = "workshop.set";
+    /// A `set` on a two-layer card moved the manual layer, and the base layer
+    /// applies some of the same controls itself: `what` (each with the base
+    /// layer's value).
+    pub const SET_BASE_KEEPS: &str = "workshop.set_base_keeps";
     pub const FRAMED: &str = "workshop.framed";
     pub const DENOISED: &str = "workshop.denoised";
     pub const STACKED: &str = "workshop.stacked";
@@ -170,6 +174,8 @@ pub mod keys {
     pub const FILLED_IN_PLACE: &str = "workshop.filled_in_place";
     pub const REIMAGINED: &str = "workshop.reimagined";
     pub const FITTED: &str = "workshop.fitted";
+    /// A fit that found no look: its card is the photo as it was.
+    pub const FITTED_NOTHING: &str = "workshop.fitted_nothing";
     pub const EXPORTED: &str = "workshop.exported";
     /// The user closed the save dialog an export opened: the turn ends there.
     pub const EXPORT_DECLINED: &str = "workshop.export_declined";
@@ -282,6 +288,10 @@ pub fn english(n: &Note) -> String {
         keys::ADJUSTED_CHECKED => format!("Done, and checked against your words ({}/100).", a("score")),
         keys::ADJUSTED_UNCHECKED => format!("Done, but the check against your words could not be made: {}.", a("why")),
         keys::SET => format!("Changed {}.", a("what")),
+        keys::SET_BASE_KEEPS => format!(
+            "The base layer keeps its own {}: the Workshop adjusts the manual layer. Change that on the base layer, in the app's Landscape or Portraits mode.",
+            a("what")
+        ),
         keys::FRAMED => "The framing is changed.".into(),
         keys::DENOISED => format!("Denoised into a new card, \"{}\".", a("card")),
         keys::STACKED => format!("Merged {} frames into a new card, \"{}\".", a("frames"), a("card")),
@@ -296,6 +306,7 @@ pub fn english(n: &Note) -> String {
             format!("The generated look is now the base layer of a new card, \"{}\"; the manual layer over it is empty.", a("card"))
         }
         keys::FITTED => format!("The generated look is now in the sliders, in a new card, \"{}\".", a("card")),
+        keys::FITTED_NOTHING => format!("The fit found nothing it could match, so the new card, \"{}\", is the photo unchanged.", a("card")),
         keys::EXPORTED => format!("Exported to {}.", a("path")),
         keys::EXPORT_DECLINED => "You closed the save dialog, so nothing was exported.".into(),
         keys::SAVED => "Saved.".into(),

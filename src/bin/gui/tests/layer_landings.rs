@@ -146,24 +146,37 @@
     /// AI panel and from the Workshop alike, and neither says that the look is in
     /// a base layer: there is no look, and an empty layer under an empty layer
     /// would be written to the store, counted as a develop and lost by a reader
-    /// that knows one layer.
+    /// that knows one layer. The same when the fit carries calibration, which is
+    /// no look either: a camera profile read from the photo's .xmp, or a lens
+    /// correction switched off for a target exported as shot. The Workshop says
+    /// that nothing was found, and the card offers no layer to make of it.
     ///
-    /// MUTATIONS THIS CATCHES: `push_down` without asking `is_noop`; the
-    /// status line's sentence, or the step's `layer`, without asking the card.
+    /// MUTATIONS THIS CATCHES: ask `is_noop` before `push_down` (calibration is
+    /// put underneath), or nothing; the status line's sentence, or the step's
+    /// `layer`, without asking the card; the Workshop's "in the sliders" for a
+    /// fit that found nothing.
     #[test]
     fn a_fit_that_changed_nothing_lands_as_one_layer() {
-        for door in ["panel", "workshop"] {
+        let off = autoshade::recipe::LensProfile { distortion: vec![1.0, 0.99], distortion_on: false, ..Default::default() };
+        assert!(!EditRecipe { lens_profile: off.clone(), ..Default::default() }.is_noop(), "premise: it is no no-op");
+        let fits = [
+            ("nothing", EditRecipe::default()),
+            ("a camera profile", EditRecipe { camera_profile: "Camera Neutral".into(), ..Default::default() }),
+            ("a lens correction off", EditRecipe { lens_profile: off, ..Default::default() }),
+        ];
+        for ((carries, found), door) in fits.into_iter().flat_map(|f| ["panel", "workshop"].map(|door| (f.clone(), door))) {
+            let what = format!("{door}, {carries}");
             let script = match door {
                 "panel" => Vec::new(),
                 _ => vec![ws_reply("I'll turn it into sliders.", serde_json::json!([{"step": "fit"}]))],
             };
             let stub = ws_stub(script, |_| {});
-            let (mut app, ctx, _scrub) = ws_photo_app(&format!("fit-nothing-{door}"), Lang::En, &stub.url);
+            let (mut app, ctx, _scrub) = ws_photo_app(&format!("fit-nothing-{}", what.replace([' ', ','], "-")), Lang::En, &stub.url);
             let photo = app.src_path.clone().unwrap();
             let finished = photo.with_file_name("_finished.png");
             let picture = (**app.source_preview.as_ref().unwrap()).clone();
             picture.save(&finished).unwrap();
-            app.fit_stub = Some(EditRecipe::default());
+            app.fit_stub = Some(found.clone());
             if door == "panel" {
                 app.fit_ref = Some(finished);
                 app.start_fit();
@@ -185,16 +198,22 @@
                 app.on_workshop_intent(Intent::ConfirmPlan);
                 assert!(ws_until(&ctx, &mut app, &mut frame, |a| !a.workshop_run.in_turn()), "{:?}", app.workshop.view.lines);
                 let card = app.ws_card_names()[app.active].clone();
-                let line = tr(Lang::En, "The generated look is now in the sliders, in a new card, \"{card}\".");
-                assert_eq!(ws_last_text(&app), line.replace("{card}", &card));
+                let line = tr(Lang::En, "The fit found nothing it could match, so the new card, \"{card}\", is the photo unchanged.");
+                assert_eq!(ws_last_text(&app), line.replace("{card}", &card), "{what}");
             }
             stub.join();
-            assert_eq!(app.active_variant().map(|v| v.kind), Some(VariantKind::Fitted), "{door}: {}", app.status);
-            assert_eq!(app.recipe.layer_focus(), LayerFocus::Single, "{door}");
-            assert!(app.recipe.is_noop(), "{door}");
+            assert_eq!(app.active_variant().map(|v| v.kind), Some(VariantKind::Fitted), "{what}: {}", app.status);
+            assert_eq!(app.recipe.layer_focus(), LayerFocus::Single, "{what}");
+            assert!(!app.recipe.fills_a_base_layer(), "{what}");
+            assert_eq!(
+                (&app.recipe.camera_profile, app.recipe.lens_profile.distortion_on),
+                (&found.camera_profile, false),
+                "{what}: the card keeps its calibration"
+            );
+            assert_eq!(app.layer_row(), None, "{what}: nothing to edit on top of");
             let said = toast_texts(&app);
-            assert!(said.iter().any(|t| t.contains("Reverse-fit done")), "{door}: premise: {said:?}");
-            assert!(!said.iter().any(|t| t.contains("base layer")), "{door}: {said:?}");
+            assert!(said.iter().any(|t| t.contains("Reverse-fit done")), "{what}: premise: {said:?}");
+            assert!(!said.iter().any(|t| t.contains("base layer")), "{what}: {said:?}");
         }
     }
 
@@ -389,7 +408,9 @@
     /// older build's stored .xmp is the photo's develop — although the file
     /// spells the base first. In everything else the import behaves as a
     /// one-layer file's does: the same line and toasts, one undo step, the
-    /// unsaved mark, a save that reads as saved, a reopen on the same layer.
+    /// unsaved mark, a save that reads as saved, a reopen on the same layer. Only
+    /// the line of the stored one's open differs: it says what Reset does on the
+    /// one-layer card alone, because on two layers Reset takes the one in focus.
     ///
     /// MUTATIONS THIS CATCHES: install the reader's spelling (`read_xmp_in` or
     /// `resolve_saved_develop` without `open_on_the_manual_layer`); make the
@@ -467,7 +488,8 @@
             assert_eq!(says_unsaved(&app), NOTHING, "{what}: an open is no edit: {}", app.status);
             app.commit_if_settled(&ctx);
             assert!(app.undo_stack.is_empty(), "{what}: …and no undo step");
-            said.push((what, vec![app.status.clone()]));
+            let line = if two { "ready — restored saved edits ({kind})" } else { "ready — restored saved edits ({kind}); Reset returns to neutral" };
+            assert_eq!(app.status, trf(app.lang, line, &[("kind", "XMP")]), "{what}");
         }
         let of = |which: &str| said.iter().filter(|(w, _)| *w == which).map(|(_, t)| t.clone()).collect::<Vec<_>>();
         assert_eq!(of("two"), of("one"), "the same lines for a two-layer file as for a one-layer one");

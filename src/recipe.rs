@@ -1274,8 +1274,8 @@ pub const V150_CONTROLS: [&str; 45] = [
 /// `SharpenDetail="25"`, the Detail and Smoothness 50s) and off Lightroom's
 /// panels for the effects block.
 /// Style 1 is Highlight Priority. Radius and Style have no real 0 in
-/// Lightroom (bands 0.5..3 and 1..3); the list still names them so every
-/// member resolves the same way. The Sharpening amount (v1.6.0) is the one
+/// Lightroom ([`COMPANIONS_WITHOUT_A_ZERO`]); the list still names them so
+/// every member resolves the same way. The Sharpening amount (v1.6.0) is the one
 /// member whose default is the SOURCE KIND's — [`LR_RAW_SHARPENING`] on a
 /// RAW negative, none on a baked raster — so the render reads it through
 /// [`EditRecipe::capture_sharpening`], never through `resolved` alone.
@@ -1292,6 +1292,14 @@ pub const LR_COMPANION_DEFAULTS: [(&str, f32); 11] = [
     ("post_crop_vignette_feather", 50.0),
     ("post_crop_vignette_style", 1.0),
 ];
+
+/// The [`LR_COMPANION_DEFAULTS`] members that have no real 0: Lightroom's
+/// Radius starts at 0.5, and Style numbers the three vignette operators 1..3.
+/// Their stored 0 only ever means "nothing said", so a writer handed a 0 from
+/// outside a slider (a Workshop `set`, whose band has to reach the absent
+/// value) clears them ([`EditRecipe::clear_resolved`]). Stated as an explicit
+/// zero it would go out in the .xmp as a style no Lightroom has.
+pub const COMPANIONS_WITHOUT_A_ZERO: [&str; 2] = ["sharpen_radius", "post_crop_vignette_style"];
 
 /// Lightroom's default Sharpening amount for a RAW negative — `Sharpness="40"`
 /// on every RAW sidecar the user's Lightroom wrote untouched (six of the seven
@@ -1788,6 +1796,17 @@ impl EditRecipe {
     /// the layer is neutral.
     pub fn layer_content(&self) -> EditRecipe {
         self.clone().into_layer_content()
+    }
+
+    /// Is there anything here for a BASE layer to hold: a layer control or a
+    /// mask off its default, a colour field, or a fill layer? What a fit is
+    /// asked before its develop is put underneath, and what the words about it
+    /// go by. Calibration (a camera profile, a lens profile with a part
+    /// switched off for a target exported as shot) and the card's own settings
+    /// are not a look, so this is not [`is_noop`](Self::is_noop), which counts
+    /// them. Asked of a develop that is still one layer.
+    pub fn fills_a_base_layer(&self) -> bool {
+        self.colour_field.is_some() || !self.pixel_layers.is_empty() || self.layer_content() != EditRecipe::default()
     }
 
     /// [`layer_content`](Self::layer_content), consuming the recipe.

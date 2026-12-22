@@ -205,6 +205,18 @@ fn set_words(lang: Lang, values: &[ws::SetValue]) -> String {
         .join(", ")
 }
 
+/// [`ws::kept_by_the_base`]'s controls as the user reads them: the slider's name
+/// and the base layer's value the way that slider shows it.
+fn kept_shown(lang: Lang, kept: &[ws::SetValue]) -> String {
+    kept.iter()
+        .map(|v| match control_label(lang, &v.control) {
+            Some((label, shown)) => trf(lang, "{control} ({value})", &[("control", &label), ("value", &shown.of(v.value))]),
+            None => format!("{} ({})", v.control.replace('_', " "), v.value),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// A `set` the library refuses for a value outside its control's range, in
 /// the sliders' words (the refusal itself names the catalogue control, for the
 /// planner). `None` for any other refusal.
@@ -261,6 +273,10 @@ pub(crate) fn note_text(lang: Lang, n: &Note) -> String {
             Some((_, shown)) => trf(lang, "Changed {what}.", &[("what", shown)]),
             None => trf(lang, "Changed {what}.", &[("what", a("what"))]),
         },
+        keys::SET_BASE_KEEPS => {
+            let what = n.args.iter().find(|(k, _)| *k == "shown").map_or(a("what"), |(_, shown)| shown.as_str());
+            trf(lang, "The base layer keeps its own {what}: the Workshop adjusts the manual layer. Change that on the base layer, in the app's Landscape or Portraits mode.", &[("what", what)])
+        }
         keys::FRAMED => tr(lang, "The framing is changed.").into(),
         keys::DENOISED => trf(lang, "Denoised into a new card, \"{card}\".", &[("card", a("card"))]),
         keys::STACKED => trf(lang, "Merged {frames} frames into a new card, \"{card}\".", &[("frames", a("frames")), ("card", a("card"))]),
@@ -273,6 +289,7 @@ pub(crate) fn note_text(lang: Lang, n: &Note) -> String {
             trf(lang, "The generated look is now the base layer of a new card, \"{card}\"; the manual layer over it is empty.", &[("card", a("card"))])
         }
         keys::FITTED => trf(lang, "The generated look is now in the sliders, in a new card, \"{card}\".", &[("card", a("card"))]),
+        keys::FITTED_NOTHING => trf(lang, "The fit found nothing it could match, so the new card, \"{card}\", is the photo unchanged.", &[("card", a("card"))]),
         keys::EXPORTED => trf(lang, "Exported to {path}.", &[("path", a("path"))]),
         keys::EXPORT_DECLINED => tr(lang, "You closed the save dialog, so nothing was exported.").into(),
         keys::SAVED => tr(lang, "Saved.").into(),
@@ -396,13 +413,18 @@ impl AutoShadeApp {
                     Ok(r) => r,
                     Err(e) => return Started::Now(failed(e.to_string())),
                 };
+                let kept = ws::kept_by_the_base(&self.recipe, values, self.source_is_raw());
                 self.ws_write_recipe(recipe);
                 // The note's argument is the catalogue's words, which the
                 // planner reads in the transcript; the chat line is the
                 // sliders' names (`set_words`, rendered by `note_text`).
                 let what = values.iter().map(|s| format!("{} to {}", s.control, s.value)).collect::<Vec<_>>().join(", ");
                 let o = Outcome::done(note(keys::SET, vec![("what", what), ("shown", set_words(lang, values))]), serde_json::json!({"set": values}));
-                Started::Now(o)
+                let mut caveats = Vec::new();
+                if !kept.is_empty() {
+                    caveats.push(note(keys::SET_BASE_KEEPS, vec![("what", ws::kept_words(&kept)), ("shown", kept_shown(lang, &kept))]));
+                }
+                Started::Now(o.with_caveats(caveats))
             }
             Step::Frame { crop, aspect, straighten_deg, turn } => {
                 if let Some(t) = turn.filter(|t| t.rem_euclid(4) != 0) {
@@ -652,7 +674,10 @@ impl AutoShadeApp {
             Step::Reimagine { .. } => with_card(keys::REIMAGINED, Vec::new()),
             // In the window the look is the base layer and the sliders in
             // focus are empty (`start_fit`): the planner reads which. A fit
-            // that changed nothing is one layer, as the CLI's always is.
+            // that found no look is one layer, and there is none to speak of.
+            Step::Fit {} if !self.recipe.fills_a_base_layer() && self.recipe.layer_focus() == LayerFocus::Single => {
+                with_card(keys::FITTED_NOTHING, Vec::new())
+            }
             Step::Fit {} => {
                 let under = self.recipe.layer_focus() != LayerFocus::Single;
                 with_card(keys::FITTED, if under { vec![("layer", "base".to_string())] } else { Vec::new() })

@@ -93,6 +93,39 @@ fn an_each_with_a_look_saves_the_canvas_look_on_every_other_bench_photo() {
     assert!(t.closing.iter().any(|l| l == "Done on 3 of 3 photo(s)."), "{:?}", t.closing);
 }
 
+/// The steps of an `each` work on the manual layer of a photo whose saved
+/// develop has its BASE layer in focus, and so do the steps after a `look` that
+/// brings the canvas card in that way: the base layer comes out of the run
+/// exactly as it went in, and the save keeps both layers. The canvas card's own
+/// spelling is not a session's, so the job is handed it as it stands.
+///
+/// MUTATIONS THIS CATCHES: hand the stored develop to the session as it is
+/// spelled (the first photo's base is sharpened); turn it only where the session
+/// opens (the second's is, after the look).
+#[test]
+fn an_each_changes_the_manual_layer_of_a_photo_left_on_its_base() {
+    let (dir, files) = photos("base-focus", 2);
+    let _clean = Clean(dir, files.clone());
+    let base = EditRecipe { exposure_ev: 0.4, sharpening: 12.0, saturation: 30.0, ..EditRecipe::default() };
+    let mut stored = base.clone();
+    stored.push_down();
+    stored.contrast = 20.0;
+    stored.rotate_layers();
+    assert_eq!((stored.sharpening, stored.layer_focus()), (12.0, crate::recipe::LayerFocus::Base), "premise: the base is in focus");
+    crate::pipeline::commit_analyzed_develop(&files[0], &stored, crate::diag::silent()).expect("a develop saved with its base in focus");
+    let set = Step::Set { values: vec![SetValue { control: "sharpening".into(), value: 33.0 }] };
+    for (photo, steps) in [(&files[0], vec![set.clone()]), (&files[1], vec![Step::Look {}, set])] {
+        let steps_named: Vec<&str> = steps.iter().map(Step::name).collect();
+        let job = EachJob { over: Over::Bench, targets: targets(std::slice::from_ref(photo)), left_out: 0, steps: &steps, look: &stored, skin_held: &[], export_dir: None, modules: false };
+        let r = run_each(&stub_cfg("http://127.0.0.1:1"), &tools(), &job, &mut |_, _| {});
+        assert_eq!((r.done, r.failed.len()), (1, 0), "{steps_named:?}: {:?}", r.failed);
+        let now = saved(photo).expect("saved");
+        assert_eq!((now.contrast, now.sharpening), (20.0, 33.0), "{steps_named:?}: the set is in the manual layer");
+        let under = now.base_layer.as_ref().expect("both layers are saved");
+        assert_eq!(serde_json::to_string(&under.layer_content()).unwrap(), serde_json::to_string(&base.layer_content()).unwrap(), "{steps_named:?}: the base layer is as it was");
+    }
+}
+
 /// The edits' answer of one adjust: one global exposure change.
 fn edits_reply() -> String {
     responses(json!({

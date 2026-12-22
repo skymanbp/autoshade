@@ -295,14 +295,15 @@ fn a_turn_runs_the_direct_steps_and_holds_the_confirm_ones() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A turn on a two-layer card: `set` moves the layer in focus and keeps the
-/// other, the planner is never told of a nested layer, and the exported file
-/// is the picture of both (the manual layer's Saturation -100 over the base:
-/// grey).
+/// A turn on a two-layer card that comes in with its BASE layer in focus: `set`
+/// moves the manual layer and leaves the base as it was, the planner is never
+/// told of a nested layer, and the exported file is the picture of both (the
+/// manual layer's Saturation -100 over the base: grey).
 ///
-/// MUTATION: rebuild the card from the top level's controls in `set` (the
-/// manual layer is gone and the export has its colour back), or print the
-/// recipe's JSON in the planner's request.
+/// MUTATION: hand the session the develop as it was stored, in `Session::with`
+/// and in `execute` (the base is sharpened); rebuild the card from the top
+/// level's controls in `set` (the base is gone); print the recipe's JSON in the
+/// planner's request.
 #[test]
 fn a_turn_on_a_two_layer_card_keeps_and_exports_both_layers() {
     let steps = json!([
@@ -311,14 +312,16 @@ fn a_turn_on_a_two_layer_card_keeps_and_exports_both_layers() {
     ]);
     let (url, seen, handle) = stub_endpoint(vec![(200, "application/json", reply("Sharper, and a copy.", steps))]);
     let (dir, png) = fixture_png("two-layer");
+    let base = EditRecipe { exposure_ev: 0.2, ..EditRecipe::default() };
     let manual = Some(Box::new(EditRecipe { saturation: -100.0, ..EditRecipe::default() }));
-    let card = EditRecipe { exposure_ev: 0.2, manual_layer: manual.clone(), ..EditRecipe::default() };
+    let card = EditRecipe { manual_layer: manual, ..base.clone() };
     let mut s = Session::with(&png, Vec::new(), card);
     let t = s.turn(&stub_cfg(&url), &tools(), "sharpen it, then export", false, &Cancel::new());
     join_stub(handle);
     assert_eq!(t.ran.iter().map(|(st, o)| (st.name(), o.ok)).collect::<Vec<_>>(), [("set", true), ("export", true)]);
     let r = &s.card().recipe;
-    assert_eq!((r.exposure_ev, r.sharpening, &r.manual_layer), (0.2, 25.0, &manual), "the layer in focus moved, the other stands");
+    assert_eq!((r.saturation, r.sharpening), (-100.0, 25.0), "the manual layer moved");
+    assert_eq!((r.base_layer.as_deref(), &r.manual_layer), (Some(&base), &None), "the base layer stands");
     for body in seen.lock().unwrap().iter() {
         assert!(!body.contains("base_layer") && !body.contains("manual_layer"), "the planner's request spells a nested layer: {body}");
     }
@@ -332,19 +335,32 @@ fn a_turn_on_a_two_layer_card_keeps_and_exports_both_layers() {
 /// A `set` of 0 is a 0 in the picture, on every control `set` may change whose
 /// default is another number: it is stated (`explicit_zero`), as a slider
 /// dragged there states it, and a `set` to the default takes the statement
-/// back. Sharpening has a default of its own only over a RAW: over a baked photo
-/// 0 is simply no value, and 40 is one. Through the session's own step, on a
-/// photo whose name says RAW and on one whose does not, and in the manual layer
-/// of the first.
+/// back. A control that has no 0 (Sharpening's Radius, the vignette's Style)
+/// takes one as nothing said: a stated one would leave in the .xmp as a style
+/// no Lightroom has. Sharpening has a default of its own only over a RAW: over
+/// a baked photo 0 is simply no value, and 40 is one. Through the session's own
+/// step, on a photo whose name says RAW and on one whose does not, and in the
+/// manual layer of the first.
 ///
 /// MUTATIONS THIS CATCHES: write the bare number (a 0 renders at Lightroom's
-/// 40); ask the file alone, not the layer, whether the source is a RAW.
+/// 40); state the 0 of a control that has none; ask the file alone, not the
+/// layer, whether the source is a RAW.
 #[test]
 fn a_set_to_zero_is_a_stated_zero() {
-    use crate::recipe::LR_COMPANION_DEFAULTS;
+    use crate::recipe::{COMPANIONS_WITHOUT_A_ZERO, LR_COMPANION_DEFAULTS};
     let one = |control: &str, value: f32| vec![SetValue { control: control.into(), value }];
     let fresh = EditRecipe::default();
-    for (name, default) in LR_COMPANION_DEFAULTS.into_iter().filter(|(n, _)| *n != "sharpening") {
+    let named: Vec<(&str, f32)> = LR_COMPANION_DEFAULTS.into_iter().filter(|(n, _)| *n != "sharpening" && settable(n).is_some()).collect();
+    assert!(named.iter().any(|(n, _)| COMPANIONS_WITHOUT_A_ZERO.contains(n)), "premise: `set` may name one that has no 0: {named:?}");
+    for (name, default) in COMPANIONS_WITHOUT_A_ZERO.map(|n| LR_COMPANION_DEFAULTS.into_iter().find(|(d, _)| *d == n).unwrap()) {
+        let two = with_values(&fresh, &one(name, 2.0), true).unwrap();
+        assert_eq!(two.resolved(name), 2.0, "{name}");
+        for from in [&fresh, &two] {
+            let zero = with_values(from, &one(name, 0.0), true).unwrap();
+            assert_eq!((&zero, zero.resolved(name)), (&fresh, default), "{name}: a 0 there says nothing");
+        }
+    }
+    for (name, default) in named.into_iter().filter(|(n, _)| !COMPANIONS_WITHOUT_A_ZERO.contains(n)) {
         let zero = with_values(&fresh, &one(name, 0.0), true).unwrap();
         assert_eq!((zero.resolved(name), zero.explicit_zero.as_slice()), (0.0, &[name.to_string()][..]), "{name}");
         assert_eq!(with_values(&zero, &one(name, default), true).unwrap(), fresh, "{name}: back to its default");
@@ -371,8 +387,63 @@ fn a_set_to_zero_is_a_stated_zero() {
             let r = &s.card().recipe;
             assert_eq!((r.sharpening, r.explicit_zero.len()), (stored, stated), "{what}, {value}");
             let raw_layer = what == "a RAW";
-            assert_eq!(r.capture_sharpening(raw_layer), value, "{what}: what is rendered is what was asked for");
+            assert_eq!(r.capture_sharpening(raw_layer), value, "{what}: the layer's own Sharpening is what was asked for");
             assert_eq!(r.base_layer, card.base_layer, "{what}: the base is not touched");
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A `set` on a two-layer card writes the manual layer, which cannot take off
+/// what the base layer applies, so the step says which of its controls the base
+/// still has and at what value: in the closing text, in the conversation the
+/// planner reads next, and nowhere else. The base over a RAW has the RAW's own
+/// Sharpening until it is told otherwise; a control the base does not use, a
+/// setting the whole card shares, and a card with one develop say nothing.
+///
+/// MUTATIONS THIS CATCHES: leave the caveat out of the step; compare the bare
+/// numbers (the RAW's 40 is not named); ask it of the card's shared settings'
+/// top-level value; say it on a one-layer card.
+#[test]
+fn a_set_over_a_base_layer_says_what_the_base_still_applies() {
+    let (dir, png) = fixture_png("set-base-keeps");
+    let raw = dir.join("photo.ARW"); // is_raw goes by the name, and nothing here decodes it
+    std::fs::copy(&png, &raw).unwrap();
+    let under = |base: EditRecipe| {
+        let mut r = base;
+        r.push_down();
+        r
+    };
+    let look = EditRecipe { exposure_ev: 0.2, ..EditRecipe::default() };
+    let mut told_0 = look.clone();
+    told_0.set_resolved("sharpening", 0.0);
+    let smoothed = EditRecipe { noise_reduction: 30.0, grain_size: 60.0, ..EditRecipe::default() };
+    let names = ["sharpening", "noise_reduction", "grain_size"];
+    assert!(names.iter().all(|n| settable(n).is_some()), "premise: a `set` may name each");
+    for (what, photo, card, kept) in [
+        ("one layer over a RAW", &raw, look.clone(), None),
+        ("over a RAW", &raw, under(look.clone()), Some("sharpening (40)")),
+        ("over a RAW whose base said 0", &raw, under(told_0), None),
+        ("over a baked photo", &png, under(look), None),
+        ("over a noise reduction", &png, under(smoothed.clone()), Some("noise_reduction (30)")),
+        ("over both", &raw, under(smoothed), Some("sharpening (40), noise_reduction (30)")),
+    ] {
+        let values: Vec<Value> = names.iter().map(|n| json!({"control": n, "value": 0})).collect();
+        let steps = json!([{"step": "set", "values": values}]);
+        let (url, _, handle) = stub_endpoint(vec![(200, "application/json", reply("Done.", steps))]);
+        let mut s = Session::with(photo, Vec::new(), card);
+        let t = s.turn(&stub_cfg(&url), &tools(), "no sharpening, no noise reduction", false, &Cancel::new());
+        join_stub(handle);
+        assert!(t.ran.iter().all(|(_, o)| o.ok) && t.ran.len() == 1, "{what}: {:?}", t.closing);
+        let said: Vec<&String> = t.closing.iter().filter(|l| l.contains("base layer")).collect();
+        let conversation = s.transcript.render(1 << 20);
+        match kept {
+            Some(k) => {
+                let want = format!("The base layer keeps its own {k}: ");
+                assert!(said.len() == 1 && said[0].starts_with(&want), "{what}: {said:?}");
+                assert!(conversation.contains(&want), "{what}: {conversation}");
+            }
+            None => assert!(said.is_empty() && !conversation.contains("base layer"), "{what}: {said:?} {conversation}"),
         }
     }
     let _ = std::fs::remove_dir_all(dir);

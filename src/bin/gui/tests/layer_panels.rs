@@ -577,25 +577,64 @@
     /// The Workshop's `set` of Sharpening means what the slider beside it would
     /// show: over a RAW's own develop a 0 is a stated 0 (a bare one renders at
     /// 40), and in the manual layer, which develops a finished picture, it is no
-    /// value at all.
+    /// value at all. There the picture still has the sharpening the base layer
+    /// gives it, and the step says so in the sliders' words, with the base
+    /// layer's own number; a card with one develop says nothing of the kind.
     ///
-    /// MUTATION THIS CATCHES: write the bare number in the window's `set`, or ask
-    /// `source_is_raw` instead of `layer_source_is_raw`.
+    /// MUTATIONS THIS CATCHES: write the bare number in the window's `set`, or
+    /// ask `source_is_raw` instead of `layer_source_is_raw`; leave the base
+    /// layer's sentence out, or say it on every card.
     #[test]
     fn a_workshop_set_of_no_sharpening_is_what_the_slider_would_write() {
         use autoshade::workshop::{SetValue, Step};
         let mut over = ai_look();
         over.push_down();
-        for (what, recipe, stated) in [("one layer", ai_look(), 1), ("the manual layer", over, 0)] {
-            let mut app = layer_app(Lang::En, VariantKind::Fitted, recipe);
+        let cards = |lang| [(lang, "one layer", ai_look(), 1), (lang, "the manual layer", over.clone(), 0)];
+        for (lang, what, recipe, stated) in [Lang::En, Lang::Zh].into_iter().flat_map(cards) {
+            let mut app = layer_app(lang, VariantKind::Fitted, recipe);
             app.src_path = Some(PathBuf::from("D:/library/_layers.ARW"));
             assert!(app.source_is_raw(), "premise");
             let step = Step::Set { values: vec![SetValue { control: "sharpening".into(), value: 0.0 }] };
             let crate::panels::workshop_steps::Started::Now(o) = app.ws_start(&step, None) else { panic!("a set is done at once") };
             assert!(o.ok, "{what}");
             assert_eq!((app.recipe.sharpening, app.recipe.explicit_zero.len()), (0.0, stated), "{what}");
-            assert_eq!(app.recipe.capture_sharpening(app.layer_source_is_raw()), 0.0, "{what}: what is rendered");
+            assert_eq!(app.recipe.capture_sharpening(app.layer_source_is_raw()), 0.0, "{what}: what the layer's slider shows");
+            let said: Vec<String> = o.caveats.iter().map(|n| crate::panels::workshop_steps::note_text(lang, n)).collect();
+            let held = trf(lang, "{control} ({value})", &[("control", tr(lang, "Sharpening")), ("value", "40")]);
+            let line = trf(
+                lang,
+                "The base layer keeps its own {what}: the Workshop adjusts the manual layer. Change that on the base layer, in the app's Landscape or Portraits mode.",
+                &[("what", &held)],
+            );
+            let want = if what == "one layer" { Vec::new() } else { vec![line] };
+            assert_eq!(said, want, "{lang:?}, {what}");
         }
+    }
+
+    /// Several steps of one reply run in one frame, and an undo among them can
+    /// bring back a develop that was left with its base in focus: the step after
+    /// it still writes the manual layer.
+    ///
+    /// MUTATION THIS CATCHES: drop `keep_the_manual_layer_in_focus` from the
+    /// Workshop's step loop, which the once-a-frame call does not cover.
+    #[test]
+    fn a_set_after_an_undo_in_one_reply_writes_the_manual_layer() {
+        let steps = serde_json::json!([
+            {"step": "undo", "n": 1},
+            {"step": "set", "values": [{"control": "sharpening", "value": 33}]}
+        ]);
+        let stub = ws_stub(vec![ws_reply("Back, and sharper.", steps)], |_| {});
+        let (mut app, ctx, _scrub) = ws_photo_app("undo-then-set", Lang::En, &stub.url);
+        app.recipe = two_layers_base_focus();
+        app.commit_now();
+        app.recipe = EditRecipe { contrast: 55.0, ..two_layers() };
+        app.commit_now();
+        assert_eq!(app.undo_stack.last().unwrap().recipe.layer_focus(), LayerFocus::Base, "premise: the undo lands on the base");
+        let mut frame = 0;
+        ws_say(&ctx, &mut app, &mut frame, "go back one step, and sharpen it");
+        stub.join();
+        assert_eq!(ws_kinds(&app), ["user", "workshop", "step:Done", "step:Done", "workshop"], "{:?}", app.workshop.view.lines);
+        assert_eq!(app.recipe, EditRecipe { sharpening: 33.0, ..two_layers() }, "the base layer is as it was");
     }
 
     /// The Workshop on a two-layer card: `set` writes the manual layer and keeps

@@ -171,10 +171,10 @@ pub(crate) struct AutoShadeApp {
     /// "unsaved" — the quit dialog then re-armed forever.
     pub(crate) saved_strip: Option<autoshade::store::VariantsRecord>,
     pub(crate) nav_stash: HashMap<PathBuf, StashEntry>,
-    /// The live develop last asked "is this a no-op?", and the answer
-    /// (`layers.rs` `live_develop_is_noop`): the layer row asks on every
-    /// frame, and answering copies the recipe.
-    pub(crate) layer_noop: Option<(EditRecipe, bool)>,
+    /// The live develop last asked "is there anything here for a base layer?",
+    /// and the answer (`layers.rs` `live_develop_fills_a_base`): the layer row
+    /// asks on every frame, and answering copies the recipe.
+    pub(crate) layer_fills: Option<(EditRecipe, bool)>,
     /// Master decodes in flight, keyed (photo, origin): repeat clicks into a
     /// still-decoding cold card must coalesce, not stack a fresh full-res
     /// decode thread per click.
@@ -1930,7 +1930,7 @@ impl Default for AutoShadeApp {
             pixels_on_disk: None,
             saved_strip: None,
             nav_stash: HashMap::new(),
-            layer_noop: None,
+            layer_fills: None,
             master_loads: std::collections::HashSet::new(),
             master_cache: Vec::new(),
             open_unresolved: false,

@@ -38,8 +38,10 @@ pub struct SetValue {
 /// sliders write them (`EditRecipe::set_resolved`): a control whose default is
 /// not 0 stores its 0 as a stated one — bare, it would read as "nothing said"
 /// and render at the default — and a value that IS the default goes back to
-/// nothing said. `raw_source`: whether the layer in focus develops a RAW, the
-/// one case in which Sharpening has a default of its own.
+/// nothing said, as does a 0 on a control that has none
+/// (`recipe::COMPANIONS_WITHOUT_A_ZERO`). `raw_source`: whether the layer in
+/// focus develops a RAW, the one case in which Sharpening has a default of its
+/// own.
 pub fn with_values(recipe: &crate::recipe::EditRecipe, values: &[SetValue], raw_source: bool) -> anyhow::Result<crate::recipe::EditRecipe> {
     let mut v = serde_json::to_value(recipe)?;
     for s in values {
@@ -49,13 +51,51 @@ pub fn with_values(recipe: &crate::recipe::EditRecipe, values: &[SetValue], raw_
     for s in values {
         let Some((name, lr)) = crate::recipe::LR_COMPANION_DEFAULTS.iter().find(|(n, _)| *n == s.control) else { continue };
         let default = if *name == "sharpening" && !raw_source { 0.0 } else { *lr };
-        if s.value == default {
+        if s.value == default || (s.value == 0.0 && crate::recipe::COMPANIONS_WITHOUT_A_ZERO.contains(name)) {
             r.clear_resolved(name);
         } else {
             r.set_resolved(name, s.value);
         }
     }
     Ok(r)
+}
+
+/// What the BASE layer of a two-layer develop still applies of the controls a
+/// `set` names, whatever the set wrote: a `set` moves the manual layer, which
+/// develops the base layer's finished picture and cannot take anything off it.
+/// Each control whose value in the base layer is not the one an untouched
+/// manual layer has, with the base layer's value. `raw_source`: whether the
+/// CARD's pixels are a RAW's — the base layer develops them, so its Sharpening
+/// has the RAW's own default. Empty with the manual layer not in focus.
+///
+/// A card fact needs no line of its own: a nested layer holds it at its
+/// default (`recipe::EditRecipe::base_layer`), which is what it is compared
+/// with here.
+pub fn kept_by_the_base(recipe: &crate::recipe::EditRecipe, values: &[SetValue], raw_source: bool) -> Vec<SetValue> {
+    let Some(base) = recipe.base_layer.as_deref() else { return Vec::new() };
+    let untouched = crate::recipe::EditRecipe::default();
+    let applied = |r: &crate::recipe::EditRecipe, control: &str, raw: bool| -> Option<f32> {
+        if control == "sharpening" {
+            return Some(r.capture_sharpening(raw));
+        }
+        if crate::recipe::LR_COMPANION_DEFAULTS.iter().any(|(n, _)| *n == control) {
+            return Some(r.resolved(control));
+        }
+        serde_json::to_value(r).ok()?.get(control)?.as_f64().map(|v| v as f32)
+    };
+    values
+        .iter()
+        .filter_map(|s| {
+            let held = applied(base, &s.control, raw_source)?;
+            (Some(held) != applied(&untouched, &s.control, false)).then(|| SetValue { control: s.control.clone(), value: held })
+        })
+        .collect()
+}
+
+/// [`kept_by_the_base`]'s controls in the catalogue's words, each with the base
+/// layer's value: the note's argument the planner reads and the CLI prints.
+pub fn kept_words(kept: &[SetValue]) -> String {
+    kept.iter().map(|s| format!("{} ({})", s.control, s.value)).collect::<Vec<_>>().join(", ")
 }
 
 /// A box on the frame, each edge a fraction 0..1 of the displayed frame.

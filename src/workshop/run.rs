@@ -178,6 +178,17 @@ fn refused(why: impl Into<String>) -> Outcome {
     Outcome::failed(note(keys::REFUSED, vec![("why", why.into())]))
 }
 
+/// The Workshop changes the photographer's own develop, so a two-layer card is
+/// worked on with its MANUAL layer in focus, whichever layer it was saved in
+/// (owner's ruling 2026-12-21; the window's own rule is
+/// `keep_the_manual_layer_in_focus`). The same develop in its other spelling:
+/// the picture does not change, and a one-layer develop is left as it is.
+fn turn_to_the_manual_layer(recipe: &mut EditRecipe) {
+    if recipe.layer_focus() == crate::recipe::LayerFocus::Base {
+        recipe.rotate_layers();
+    }
+}
+
 impl Session {
     /// The photograph's saved develop, or its initial develop.
     pub fn open(photo: &Path, bench: Vec<PathBuf>, tools: &Tools<'_>) -> Result<Self> {
@@ -195,8 +206,10 @@ impl Session {
         Ok(Self::with(photo, bench, recipe))
     }
 
-    /// A session on `recipe`, the store not read.
-    pub fn with(photo: &Path, bench: Vec<PathBuf>, recipe: EditRecipe) -> Self {
+    /// A session on `recipe`, the store not read. A two-layer develop comes in
+    /// with its MANUAL layer in focus ([`turn_to_the_manual_layer`]).
+    pub fn with(photo: &Path, bench: Vec<PathBuf>, mut recipe: EditRecipe) -> Self {
+        turn_to_the_manual_layer(&mut recipe);
         let bench_info = bench_photos(photo, &bench);
         Session {
             bench_info,
@@ -406,11 +419,14 @@ impl Session {
     }
 
     /// Run one step; never panics, never fails the turn: what went wrong is
-    /// the outcome.
+    /// the outcome. Every step finds the manual layer in focus, whatever the
+    /// step before it left on the card (a `look` lands in the canvas card's
+    /// spelling, an undo or a card switch in the one the card was in).
     pub fn execute(&mut self, cfg: &Config, tools: &Tools<'_>, step: &Step) -> Outcome {
         if crate::advisor::spend::cancelled() {
             return Outcome::failed(note(keys::STOPPED, Vec::new()));
         }
+        turn_to_the_manual_layer(&mut self.cards[self.active].recipe);
         match self.execute_inner(cfg, tools, step) {
             Ok(o) => o,
             Err(e) if crate::advisor::spend::cancelled() || e.downcast_ref::<AdvisorError>().is_some_and(|a| matches!(a, AdvisorError::Cancelled)) => {
@@ -460,12 +476,18 @@ impl Session {
             }
             Step::Set { values } => {
                 let card = &self.card().recipe;
-                let raw = card.layer_focus() != crate::recipe::LayerFocus::Manual && crate::decode::is_raw(&self.source());
+                let raw_card = crate::decode::is_raw(&self.source());
+                let raw = card.layer_focus() != crate::recipe::LayerFocus::Manual && raw_card;
                 let recipe = super::with_values(card, values, raw).context("the controls could not be set")?;
+                let kept = super::kept_by_the_base(card, values, raw_card);
                 self.remember();
                 self.cards[self.active].recipe = recipe;
                 let what = values.iter().map(|s| format!("{} to {}", s.control, s.value)).collect::<Vec<_>>().join(", ");
-                Ok(Outcome::done(note(keys::SET, vec![("what", what)]), json!({"set": values.len()})))
+                let mut caveats = Vec::new();
+                if !kept.is_empty() {
+                    caveats.push(note(keys::SET_BASE_KEEPS, vec![("what", super::kept_words(&kept))]));
+                }
+                Ok(Outcome::done(note(keys::SET, vec![("what", what)]), json!({"set": values.len()})).with_caveats(caveats))
             }
             Step::Frame { crop, aspect, straighten_deg, turn } => {
                 let mut r = self.card().recipe.clone();
@@ -595,8 +617,9 @@ impl Session {
                     reread: Some(&self.photo),
                     sink: tools.sink,
                 })?;
+                let key = if report.recipe.fills_a_base_layer() { keys::FITTED } else { keys::FITTED_NOTHING };
                 let card = self.add_card("Fitted", report.recipe, None, false);
-                Ok(Outcome::done(note(keys::FITTED, vec![("card", card.clone())]), json!({"err_before": report.err_before, "err_after": report.err_after})).with_card(card))
+                Ok(Outcome::done(note(key, vec![("card", card.clone())]), json!({"err_before": report.err_before, "err_after": report.err_after})).with_card(card))
             }
             Step::Export { format, long_edge, quality } => {
                 let format = format.unwrap_or(Format::Jpeg);

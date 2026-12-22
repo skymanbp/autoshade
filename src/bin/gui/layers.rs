@@ -35,23 +35,25 @@ pub(crate) fn open_on_the_manual_layer(recipe: &mut EditRecipe) {
 }
 
 impl AutoShadeApp {
-    /// Is the live develop a no-op? Judged once per change of the recipe and
-    /// remembered: `EditRecipe::is_noop` copies the recipe, and the layer row
-    /// asks on every frame.
-    fn live_develop_is_noop(&mut self) -> bool {
-        match &self.layer_noop {
-            Some((of, noop)) if *of == self.recipe => *noop,
+    /// Is there anything in the live develop for a base layer to hold
+    /// (`EditRecipe::fills_a_base_layer`, the question a landing fit is asked)?
+    /// Judged once per change of the recipe and remembered: the answer copies
+    /// the recipe, and the layer row asks on every frame.
+    fn live_develop_fills_a_base(&mut self) -> bool {
+        match &self.layer_fills {
+            Some((of, fills)) if *of == self.recipe => *fills,
             _ => {
-                let noop = self.recipe.is_noop();
-                self.layer_noop = Some((self.recipe.clone(), noop));
-                noop
+                let fills = self.recipe.fills_a_base_layer();
+                self.layer_fills = Some((self.recipe.clone(), fills));
+                fills
             }
         }
     }
 
     /// The layer row of the open card, or `None` where it would say nothing: a
     /// card with one develop that no AI made — an ordinary photo gains no
-    /// control — or whose develop is empty. AI-made is a reverse-fit card, or
+    /// control — or whose develop has nothing to put underneath. AI-made is a
+    /// reverse-fit card, or
     /// any card that carries a colour field or a fill layer (which no empty
     /// develop does).
     pub(crate) fn layer_row(&mut self) -> Option<LayerRow> {
@@ -59,7 +61,7 @@ impl AutoShadeApp {
             LayerFocus::Single => {
                 let carries = self.recipe.colour_field.is_some() || !self.recipe.pixel_layers.is_empty();
                 let fitted = self.active_variant().is_some_and(|v| v.kind == VariantKind::Fitted);
-                (carries || (fitted && !self.live_develop_is_noop())).then_some(LayerRow::EditOnTop)
+                (carries || (fitted && self.live_develop_fills_a_base())).then_some(LayerRow::EditOnTop)
             }
             focus => Some(LayerRow::Switch(focus)),
         }
