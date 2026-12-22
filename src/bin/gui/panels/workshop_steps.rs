@@ -658,8 +658,12 @@ impl AutoShadeApp {
             Step::Fill { .. } => Outcome::done(note(keys::FILLED_IN_PLACE, vec![("card", card.clone())]), serde_json::Value::Null),
             Step::Reimagine { .. } => with_card(keys::REIMAGINED, Vec::new()),
             // In the window the look is the base layer and the sliders in
-            // focus are empty (`start_fit`): the planner reads which.
-            Step::Fit {} => with_card(keys::FITTED, vec![("layer", "base".to_string())]),
+            // focus are empty (`start_fit`): the planner reads which. A fit
+            // that changed nothing is one layer, as the CLI's always is.
+            Step::Fit {} => {
+                let under = self.recipe.layer_focus() != LayerFocus::Single;
+                with_card(keys::FITTED, if under { vec![("layer", "base".to_string())] } else { Vec::new() })
+            }
             Step::Export { .. } => {
                 let path = facts.path.map(|p| abs_display(&p)).unwrap_or_default();
                 Outcome::done(note(keys::EXPORTED, vec![("path", path.clone())]), serde_json::json!({"path": path}))

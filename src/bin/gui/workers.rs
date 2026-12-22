@@ -3186,12 +3186,16 @@ impl AutoShadeApp {
                                 ("after", &format!("{:.3}", out.err_after)),
                             ],
                         );
+                        if out.recipe.layer_focus() != autoshade::recipe::LayerFocus::Single {
+                            note.push_str(tr(lang, " · the look is in the base layer; the manual layer over it is empty"));
+                        }
                         for n in &out.status {
                             note.push_str(&Self::render_fit_note(lang, n));
                         }
                         // The generated look, solved back into an editable recipe
                         // — the card's base layer, an empty manual one over it
-                        // (the worker's `push_down`, before its persist) —
+                        // (the worker's `push_down`, before its persist; a fit
+                        // that changed nothing stays one layer) —
                         // becomes a NEW「反推」variant: base = the source neutral
                         // (same negative as Original), look carried by the recipe —
                         // so it is fully editable, exports XMP and renders at full

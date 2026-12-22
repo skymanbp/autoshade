@@ -1645,6 +1645,8 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         "已改动画面的 {pct}% → {path}（作为填充图层盖在底层之上——Ctrl+Z 可撤下；变体自己的像素不动）"),
     ("filled → {path} (a fill layer over the base layer — Ctrl+Z takes it off; the card's own pixels are untouched)",
         "已填充 → {path}（作为填充图层盖在底层之上——Ctrl+Z 可撤下；变体自己的像素不动）"),
+    (" · the look is in the base layer; the manual layer over it is empty",
+        " · 样子在底层，上面的手动层是空的"),
     (" · your earlier adjustments are in the base layer too, and the sliders over it start at 0",
         " · 之前的调整也在底层，它上面的滑杆从 0 开始"),
     ("paint the spots first (🖌 Paint area, in this section), then Heal area",

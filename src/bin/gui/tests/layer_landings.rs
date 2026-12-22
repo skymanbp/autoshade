@@ -51,17 +51,18 @@
     /// A reverse fit lands as the card's BASE layer under an empty manual layer
     /// that is in focus — from the AI panel and from the Workshop's fit step
     /// alike, through the real worker with a stand-in for the solver's answer
-    /// — and the card opens as SAVED: the
-    /// store, the saved mark and the canvas hold one recipe, and a reopen
-    /// brings it back as it is. What the photographer does next has the last
-    /// word: Saturation -100 leaves no colour in the fitted picture. The status
+    /// — and the store, the saved recipe and the card hold ONE recipe, which a
+    /// reopen brings back as it is, with nothing to save. (The strip's new card
+    /// is recorded by the user's own save, as it always was, so the unsaved mark
+    /// is lit until then.) What the photographer does next has the last word: Saturation -100 leaves no colour in the fitted picture. The status
     /// line still names the fit's local corrections, and where they are.
     ///
     /// MUTATIONS THIS CATCHES: the worker's `push_down` dropped (one layer);
     /// `push_down` after the persist (the store holds another develop than
-    /// the card); the Workshop's note without its layer.
+    /// the card); the Workshop's note without its layer; the status line
+    /// without the sentence that says where the look is.
     #[test]
-    fn a_reverse_fit_lands_under_an_empty_manual_layer_and_opens_as_saved() {
+    fn a_reverse_fit_lands_under_an_empty_manual_layer_and_is_stored_as_the_card_holds_it() {
         for (door, lang) in [("panel", Lang::En), ("workshop", Lang::En), ("workshop", Lang::Zh)] {
             let what = format!("{door}, {lang:?}");
             let script = match door {
@@ -109,6 +110,8 @@
             assert_eq!((under.exposure_ev, under.masks.len()), (0.6, 1), "{what}: the fit is underneath");
             let tile = trf(lang, " · includes {n} spatial tile correction(s) (editable in the base layer's mask panel; native tiles export to XMP, retained rasters have a named loss)", &[("n", "1")]);
             assert!(toast_texts(&app).iter().any(|t| t.contains(&tile)), "{what}: {:?}", toast_texts(&app));
+            let where_it_is = tr(lang, " · the look is in the base layer; the manual layer over it is empty");
+            assert!(toast_texts(&app).iter().any(|t| t.contains(where_it_is)), "{what}: {:?}", toast_texts(&app));
             assert_eq!(app.layer_row(), Some(LayerRow::Switch(LayerFocus::Manual)), "{what}");
 
             assert_eq!(app.saved_recipe, app.recipe, "{what}: the saved mark holds the card's own recipe");
@@ -136,6 +139,62 @@
             land_cold_open(&mut again, &ctx, &photo);
             assert_eq!(again.recipe, on_disk, "{what}: it reopens in the layer it was left in");
             assert!(!again.unsaved_marker_dirty(), "{what}: {}", again.status);
+        }
+    }
+
+    /// A fit that changed nothing lands as ONE layer with empty sliders, from the
+    /// AI panel and from the Workshop alike, and neither says that the look is in
+    /// a base layer: there is no look, and an empty layer under an empty layer
+    /// would be written to the store, counted as a develop and lost by a reader
+    /// that knows one layer.
+    ///
+    /// MUTATIONS THIS CATCHES: `push_down` without asking `is_noop`; the
+    /// status line's sentence, or the step's `layer`, without asking the card.
+    #[test]
+    fn a_fit_that_changed_nothing_lands_as_one_layer() {
+        for door in ["panel", "workshop"] {
+            let script = match door {
+                "panel" => Vec::new(),
+                _ => vec![ws_reply("I'll turn it into sliders.", serde_json::json!([{"step": "fit"}]))],
+            };
+            let stub = ws_stub(script, |_| {});
+            let (mut app, ctx, _scrub) = ws_photo_app(&format!("fit-nothing-{door}"), Lang::En, &stub.url);
+            let photo = app.src_path.clone().unwrap();
+            let finished = photo.with_file_name("_finished.png");
+            let picture = (**app.source_preview.as_ref().unwrap()).clone();
+            picture.save(&finished).unwrap();
+            app.fit_stub = Some(EditRecipe::default());
+            if door == "panel" {
+                app.fit_ref = Some(finished);
+                app.start_fit();
+                assert!(app.busy, "the fit runs: {}", app.status);
+                until_landed(&mut app, &ctx);
+            } else {
+                let generated = Variant {
+                    kind: VariantKind::Generated,
+                    id: new_variant_id(),
+                    name: None,
+                    recipe: EditRecipe::default(),
+                    base: Some(Arc::new(picture)),
+                    origin: Some(finished),
+                    thumb: None,
+                };
+                app.push_variant(generated, &ctx);
+                let mut frame = 0;
+                ws_say(&ctx, &mut app, &mut frame, "make it editable");
+                app.on_workshop_intent(Intent::ConfirmPlan);
+                assert!(ws_until(&ctx, &mut app, &mut frame, |a| !a.workshop_run.in_turn()), "{:?}", app.workshop.view.lines);
+                let card = app.ws_card_names()[app.active].clone();
+                let line = tr(Lang::En, "The generated look is now in the sliders, in a new card, \"{card}\".");
+                assert_eq!(ws_last_text(&app), line.replace("{card}", &card));
+            }
+            stub.join();
+            assert_eq!(app.active_variant().map(|v| v.kind), Some(VariantKind::Fitted), "{door}: {}", app.status);
+            assert_eq!(app.recipe.layer_focus(), LayerFocus::Single, "{door}");
+            assert!(app.recipe.is_noop(), "{door}");
+            let said = toast_texts(&app);
+            assert!(said.iter().any(|t| t.contains("Reverse-fit done")), "{door}: premise: {said:?}");
+            assert!(!said.iter().any(|t| t.contains("base layer")), "{door}: {said:?}");
         }
     }
 
@@ -242,6 +301,50 @@
             assert_eq!(app.undo_stack.len(), depth + 1, "{what}: one undo step");
             app.undo(&ctx);
             assert_eq!(app.recipe, before, "{what}: and one undo gives the card back");
+        }
+    }
+
+    /// The model is sent the photo as it is BEFORE the card's lens blur, whichever
+    /// layer is in focus: the patch it returns lies under that blur, so a picture
+    /// sent blurred would come back blurred and be blurred again.
+    ///
+    /// MUTATION THIS CATCHES: `base_picture_recipe` leaves the lens blur in.
+    #[test]
+    fn a_fill_is_shown_the_photo_before_its_lens_blur() {
+        // Fine upright stripes: what a blur takes away first.
+        let stripes = image::RgbImage::from_fn(96, 64, |x, _| image::Rgb([if x / 2 % 2 == 0 { 200 } else { 60 }; 3]));
+        // How far apart the lightest and the darkest of a stretch across the middle are.
+        let detail = |img: &image::RgbImage| {
+            let row = (img.width() / 4..img.width() * 3 / 4).map(|x| img.get_pixel(x, img.height() / 2).0[1]);
+            row.clone().max().unwrap() - row.min().unwrap()
+        };
+        let one = EditRecipe { exposure_ev: 0.2, ..Default::default() };
+        let mut two = one.clone();
+        two.push_down();
+        two.contrast = 10.0;
+        for (what, before) in [("one layer", one), ("manual in focus", two)] {
+            let stub = ws_stub(vec![ws_picture_reply()], |_| {});
+            let (mut app, ctx, _scrub) = ws_photo_app(&format!("fill-blur-{}", what.replace(' ', "-")), Lang::En, &stub.url);
+            let photo = app.src_path.clone().unwrap();
+            stripes.save(&photo).unwrap();
+            if let Some(cfg) = app.workshop_run.cfg.as_mut() {
+                cfg.openai_api_key = Some("test-key".into());
+            }
+            app.workshop_run.segment = Some(ws_sky_cut);
+            app.recipe = EditRecipe { lens_blur: Some(drawn_blur(photo.parent().unwrap())), ..before };
+            app.commit_now();
+            let plate = image::DynamicImage::ImageRgb8(stripes.clone());
+            let shown = detail(&autoshade::render::develop_preview(&plate, &app.recipe).to_rgb8());
+            assert!(shown < 60, "{what}: premise: the card's own picture is blurred: {shown}");
+            app.start_fill_on(Some("sky"));
+            assert!(app.busy, "{what}: the fill runs: {}", app.status);
+            until_landed(&mut app, &ctx);
+            let bodies = stub.raw_bodies();
+            assert_eq!(bodies.len(), 1, "{what}: one image request: {}", app.status);
+            let sent = detail(&sent_picture(&bodies[0]));
+            stub.join();
+            assert!(sent > 100, "{what}: the model is sent the sharp picture: {sent}");
+            assert!(app.recipe.lens_blur.is_some(), "{what}: the card keeps its blur");
         }
     }
 

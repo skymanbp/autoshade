@@ -4490,7 +4490,13 @@ impl AutoShadeApp {
                     // HERE, so the store, the saved mark and the card hold one
                     // recipe and the card opens as saved. The picture is the
                     // same; the solver above only ever saw its own one layer.
-                    rep.recipe.push_down();
+                    // A fit that changed nothing has nothing to put there and
+                    // stays one layer: an empty base under an empty layer would
+                    // be a second develop to keep, and to lose, with no picture
+                    // of its own.
+                    if !rep.recipe.is_noop() {
+                        rep.recipe.push_down();
+                    }
                     let mut persisted = false;
                     if let Some(p) = &src_path {
                         // Worker thread ⇒ Wait, ONE lock across gate →
