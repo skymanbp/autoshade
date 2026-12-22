@@ -863,7 +863,7 @@ impl AutoShadeApp {
                 }
             });
             // Mirror the ↶/↷ BUTTONS exactly — `add_enabled(ready &&
-            // !stack.is_empty())` with `ready = src_path.is_some() && !busy`.
+            // self.can_undo())` with `ready = src_path.is_some() && !busy`.
             // Un-gated, Ctrl+Z during a retouch swapped the base the landing
             // result is applied over and, since every pixel undo now writes a
             // status, wiped the only liveness the bar was showing for a
@@ -873,8 +873,8 @@ impl AutoShadeApp {
             // unlock that would never come (no photo, no history). Only a
             // press that WOULD have acted earns a refusal; the rest stay the
             // silent no-ops the disabled buttons are.
-            let armed_undo = do_undo && self.src_path.is_some() && !self.undo_stack.is_empty();
-            let armed_redo = do_redo && self.src_path.is_some() && !self.redo_stack.is_empty();
+            let armed_undo = do_undo && self.src_path.is_some() && self.can_undo();
+            let armed_redo = do_redo && self.src_path.is_some() && self.can_redo();
             if self.busy {
                 if armed_undo || armed_redo {
                     let t = tr(
@@ -1234,14 +1234,14 @@ impl AutoShadeApp {
                 // The last group of Normal's left zone (no Turn group there),
                 // so it carries a divider only in the full bar.
                 group(ui, &[Item::Text(undo), Item::Text(redo)], full, |ui| {
-                    if action(ui, ready && !self.undo_stack.is_empty(), undo)
+                    if action(ui, ready && self.can_undo(), undo)
                         .on_hover_text(tr(lang, "Ctrl+Z · undo the last edit"))
                         .clicked()
                     {
                         let ctx = ui.ctx().clone();
                         self.undo(&ctx);
                     }
-                    if action(ui, ready && !self.redo_stack.is_empty(), redo)
+                    if action(ui, ready && self.can_redo(), redo)
                         .on_hover_text(tr(lang, "Ctrl+Y · redo the undone edit"))
                         .clicked()
                     {

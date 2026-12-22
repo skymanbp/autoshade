@@ -73,6 +73,17 @@ pub(crate) struct Shell {
     pub(crate) chat_panel: bool,
 }
 
+impl Shell {
+    /// Does this mode draw the shared panels, and with them the row that names
+    /// the layer they edit and switches it (`layers.rs`)? Normal and the
+    /// Workshop have a right column of their own and no such row: what is
+    /// changed there goes to the manual layer, and a step of the history that
+    /// only moved the focus is nothing the user can see.
+    pub(crate) fn draws_layer_row(&self) -> bool {
+        !(self.one_click_sidebar || self.chat_panel)
+    }
+}
+
 impl Mode {
     pub(crate) const ALL: [Mode; 4] = [Mode::Landscape, Mode::Portraits, Mode::Normal, Mode::Workshop];
 

@@ -574,6 +574,61 @@
         }
     }
 
+    /// Normal draws no layer row, so its sliders are the manual layer's. A card
+    /// left on its base cannot be turned while a job runs, and for as long its
+    /// fine-tune sliders are off: a click on the rail changes nothing. With the
+    /// manual layer in focus, or no job, the same click moves the slider. The
+    /// Workshop, the other mode without a row, starts no step while a job runs.
+    ///
+    /// MUTATION THIS CATCHES: draw the fine-tune group enabled whatever
+    /// `held_on_the_base` says, or ask it of `busy` alone.
+    #[test]
+    fn normals_sliders_never_move_the_base_layer() {
+        use autoshade::workshop::{SetValue, Step};
+        for (what, recipe, busy, moves) in [
+            ("base, a job running", two_layers_base_focus(), true, false),
+            ("manual, a job running", two_layers(), true, true),
+            ("one layer, a job running", ai_look(), true, true),
+            ("base, nothing running", two_layers_base_focus(), false, true),
+        ] {
+            let mut app = layer_app(Lang::En, VariantKind::Fitted, recipe.clone());
+            app.mode = Mode::Normal;
+            app.normal.key_present = Some(true);
+            app.busy = busy;
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            crate::theme::install_theme(&ctx, crate::theme::ThemePref::Dark);
+            let frame = |app: &mut AutoShadeApp, i: usize, events: Vec<egui::Event>| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(700.0, 4000.0))),
+                    time: Some(i as f64 / 2.0),
+                    events,
+                    ..Default::default()
+                };
+                let mut panel = egui::Rect::NOTHING;
+                let out = ctx.run(input, |ctx| {
+                    panel = egui::SidePanel::left("normal").exact_width(320.0).show(ctx, |ui| app.normal_panel(ui)).response.rect;
+                });
+                probe_items(&out.shapes, panel, None)
+            };
+            frame(&mut app, 0, Vec::new());
+            let items = frame(&mut app, 1, Vec::new());
+            let pos = slider_at(&items, tr(Lang::En, "Contrast")).1[1];
+            frame(&mut app, 2, vec![egui::Event::PointerMoved(pos), left_button(pos, true)]);
+            frame(&mut app, 3, vec![left_button(pos, false)]);
+            if moves {
+                assert_eq!(app.recipe, EditRecipe { contrast: 100.0, ..recipe }, "{what}: the slider of the layer in focus");
+            } else {
+                assert_eq!(app.recipe, recipe, "{what}: the AI's look is not moved");
+                app.mode = Mode::Workshop;
+                let step = Step::Set { values: vec![SetValue { control: "sharpening".into(), value: 33.0 }] };
+                let crate::panels::workshop_steps::Started::Now(o) = app.ws_start(&step, None) else { panic!("refused at once") };
+                assert!(!o.ok, "{what}: no step either");
+                assert_eq!(app.recipe, recipe, "{what}");
+            }
+        }
+    }
+
     /// The Workshop's `set` of Sharpening means what the slider beside it would
     /// show: over a RAW's own develop a 0 is a stated 0 (a bare one renders at
     /// 40), and in the manual layer, which develops a finished picture, it is no

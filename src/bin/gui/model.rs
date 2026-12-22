@@ -1408,6 +1408,13 @@ pub(crate) struct UndoStep {
 }
 
 impl UndoStep {
+    /// The same develop on the same pixels: a step between two such states
+    /// moved the focus from one layer to the other and nothing the canvas
+    /// shows.
+    pub(crate) fn shows_the_same(&self, other: &UndoStep) -> bool {
+        self.same_pixels(other) && self.recipe.same_develop(&other.recipe)
+    }
+
     /// Same pixel identity? (Arc pointer + origin path — cheap, exact.)
     pub(crate) fn same_pixels(&self, other: &UndoStep) -> bool {
         let base_eq = match (&self.base, &other.base) {

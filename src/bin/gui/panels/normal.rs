@@ -763,7 +763,10 @@ impl AutoShadeApp {
         let editable = !self.open_in_flight;
         ui.add_enabled_ui(editable, |ui| {
             self.normal_one_click(ui);
-            self.normal_fine_tune(ui);
+            // These write the layer in focus, "Back to the one-click result"
+            // with them.
+            let held = self.held_on_the_base();
+            ui.add_enabled_ui(!held, |ui| self.normal_fine_tune(ui));
             self.normal_noise(ui);
             self.normal_save(ui);
         });

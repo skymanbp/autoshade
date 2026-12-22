@@ -2819,18 +2819,68 @@ impl AutoShadeApp {
         self.dirty = true;
     }
 
-    pub(crate) fn undo(&mut self, ctx: &egui::Context) {
-        if let Some(prev) = self.undo_stack.pop() {
-            self.redo_stack.push(self.committed.clone());
-            self.apply_step(prev, ctx);
-        }
+    /// Go back one step; `false` when there is none to go to.
+    pub(crate) fn undo(&mut self, ctx: &egui::Context) -> bool {
+        self.walk_history(true, ctx)
     }
 
-    pub(crate) fn redo(&mut self, ctx: &egui::Context) {
-        if let Some(next) = self.redo_stack.pop() {
-            self.undo_stack.push(self.committed.clone());
-            self.apply_step(next, ctx);
+    /// Take back one undo; `false` when there is none to take back.
+    pub(crate) fn redo(&mut self, ctx: &egui::Context) -> bool {
+        self.walk_history(false, ctx)
+    }
+
+    pub(crate) fn can_undo(&self) -> bool {
+        self.entries_to_a_change(true).is_some()
+    }
+
+    pub(crate) fn can_redo(&self) -> bool {
+        self.entries_to_a_change(false).is_some()
+    }
+
+    /// How many entries one undo (`back`) or redo walks; `None` when it has
+    /// nowhere to go. One in a mode with the layer row, where a layer switch is
+    /// a step like any other. In a mode without it (`Shell::draws_layer_row`)
+    /// a switch made in another mode is nothing the user can see there, so the
+    /// entries that show what the head shows are walked through with the one
+    /// change behind them: one undo undoes one change.
+    fn entries_to_a_change(&self, back: bool) -> Option<usize> {
+        let stack = if back { &self.undo_stack } else { &self.redo_stack };
+        if self.mode.shell().draws_layer_row() {
+            return (!stack.is_empty()).then_some(1);
         }
+        stack.iter().rev().position(|s| !s.shows_the_same(&self.committed)).map(|i| i + 1)
+    }
+
+    /// How many undos (`back`) or redos there are to make in this mode, by
+    /// [`Self::entries_to_a_change`]'s rule.
+    pub(crate) fn history_steps(&self, back: bool) -> usize {
+        let stack = if back { &self.undo_stack } else { &self.redo_stack };
+        if self.mode.shell().draws_layer_row() {
+            return stack.len();
+        }
+        let (mut at, mut n) = (&self.committed, 0);
+        for s in stack.iter().rev() {
+            if !s.shows_the_same(at) {
+                n += 1;
+            }
+            at = s;
+        }
+        n
+    }
+
+    fn walk_history(&mut self, back: bool, ctx: &egui::Context) -> bool {
+        let Some(n) = self.entries_to_a_change(back) else { return false };
+        for left in (0..n).rev() {
+            let (from, to) = if back { (&mut self.undo_stack, &mut self.redo_stack) } else { (&mut self.redo_stack, &mut self.undo_stack) };
+            let Some(step) = from.pop() else { return false };
+            to.push(self.committed.clone());
+            if left > 0 {
+                self.committed = step;
+            } else {
+                self.apply_step(step, ctx);
+            }
+        }
+        true
     }
 
     /// Reset = back to this photo's fresh-open look — the toolbar's Reset:

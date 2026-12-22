@@ -584,18 +584,12 @@ impl AutoShadeApp {
                 let undo = matches!(step, Step::Undo { .. });
                 let mut walked = 0u32;
                 for _ in 0..*n {
-                    let left = if undo { self.undo_stack.len() } else { self.redo_stack.len() };
-                    if left == 0 {
+                    if !(if undo { self.undo(&ctx) } else { self.redo(&ctx) }) {
                         // A composite card goes back to the card it came from.
                         if undo && self.ws_undo_composite(&ctx) {
                             walked += 1;
                         }
                         break;
-                    }
-                    if undo {
-                        self.undo(&ctx);
-                    } else {
-                        self.redo(&ctx);
                     }
                     walked += 1;
                 }

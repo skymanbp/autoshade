@@ -718,9 +718,10 @@
     /// no undo step, no redo lost, nothing unsaved, no selection of the layer
     /// that left. The workspaces that draw the row leave the card as it is, and
     /// a running job keeps its layer until it has landed. In Normal a slider
-    /// then moves the filled area too.
+    /// then moves the filled area too, on the canvas's own frame.
     ///
-    /// MUTATION THIS CATCHES: drop the call from the frame; ask it in every
+    /// MUTATION THIS CATCHES: drop the call from the frame (the filled area
+    /// stays as it is, under the slider's change of the rest); ask it in every
     /// mode; leave `committed` as it was (an undo step nobody made); drop the
     /// `busy` question.
     #[test]
@@ -754,6 +755,125 @@
             assert_eq!((app.recipe.grain, app.recipe.layer_focus(), app.redo_stack.len()), (3.0, focus, 1), "{mode:?}: the redo is kept");
             app.redo(&ctx);
             assert_eq!(app.recipe, head, "{mode:?}");
+        }
+
+        // Normal, on a card left on its base with a patch over its upper half.
+        let (mut app, ctx, _scrub) = ws_photo_app("normal-fill", Lang::En, "http://127.0.0.1:1");
+        let patch = app.src_path.clone().unwrap().with_file_name("_patch.png");
+        image::RgbaImage::from_fn(96, 64, |_, y| image::Rgba([90, 140, 200, if y < 32 { 255 } else { 0 }])).save(&patch).unwrap();
+        let layer = autoshade::render::PixelLayer { path: patch.to_string_lossy().into_owned(), ..Default::default() };
+        app.recipe.pixel_layers = vec![layer];
+        app.recipe.push_down();
+        app.recipe.rotate_layers();
+        app.commit_now();
+        app.normal.key_present = Some(true);
+        app.choose_mode(Mode::Normal);
+        let mut frame = 0;
+        let sky = |img: &image::RgbImage| img.get_pixel(48, 10).0.map(f32::from);
+        let filled = sky(&canvas_now(&ctx, &mut app, &mut frame));
+        assert!(apart(filled, [90.0, 140.0, 200.0]) <= 2.0, "premise: the patch is on the canvas: {filled:?}");
+        app.recipe.exposure_ev = -1.0; // the Brightness slider, as the panel writes it
+        let darker = sky(&canvas_now(&ctx, &mut app, &mut frame));
+        assert!(apart(darker, filled) > 30.0, "the filled area follows the slider: {filled:?} -> {darker:?}");
+    }
+
+    /// A layer switch is an undo step where the row that switches is drawn. In a
+    /// mode without that row it is nothing the user can see, so there one undo
+    /// takes back one change, one redo brings one back, and the Workshop's own
+    /// count and its planner are told of the changes alone — and that there is
+    /// nothing to undo when only switches are left.
+    ///
+    /// MUTATIONS THIS CATCHES: `walk_history` that always walks one entry (the
+    /// Workshop reports a step back and the picture stays); one that walks past
+    /// a switch in the workspace that draws the row; the planner told the
+    /// stack's own length.
+    #[test]
+    fn an_undo_where_no_layer_row_is_drawn_takes_back_a_change() {
+        use autoshade::workshop::{keys, Step};
+        let ctx = egui::Context::default();
+        for mode in Mode::ALL {
+            let no_row = matches!(mode, Mode::Normal | Mode::Workshop);
+            let start = two_layers();
+            let edited = EditRecipe { contrast: 55.0, ..two_layers() };
+            let mut app = layer_app(Lang::En, VariantKind::Fitted, start.clone());
+            app.recipe = edited.clone();
+            app.commit_now();
+            assert!(app.switch_layer(), "{mode:?}: premise: the workspace's switch: {}", app.status);
+            app.choose_mode(mode);
+            app.keep_the_manual_layer_in_focus(); // what every frame asks
+            assert_eq!((app.history_steps(true), app.can_undo()), (if no_row { 1 } else { 2 }, true), "{mode:?}");
+            if no_row {
+                if mode == Mode::Workshop {
+                    let undo = |app: &mut AutoShadeApp, n: u32| {
+                        let crate::panels::workshop_steps::Started::Now(o) = app.ws_start(&Step::Undo { n }, None) else { panic!("at once") };
+                        o
+                    };
+                    let o = undo(&mut app, 3);
+                    assert_eq!((o.ok, o.note.key, o.note.args[0].1.as_str()), (true, keys::UNDONE, "1"), "one change was there to undo");
+                    assert_eq!(app.recipe, start);
+                    let o = undo(&mut app, 1);
+                    let said = crate::panels::workshop_steps::note_text(Lang::En, &o.note);
+                    assert!(!o.ok && said.contains(tr(Lang::En, "there is nothing to undo")), "{said}");
+                } else {
+                    assert!(app.undo(&ctx));
+                    assert!(!app.can_undo() && !app.undo(&ctx), "nothing is left to take back");
+                }
+                assert_eq!(app.recipe, start, "{mode:?}: the change is undone, not the switch");
+                assert_eq!((app.history_steps(true), app.history_steps(false)), (0, 1), "{mode:?}");
+                assert!(app.redo(&ctx), "{mode:?}");
+                assert!(app.recipe.same_develop(&edited), "{mode:?}: and it comes back");
+                assert!(!app.can_redo() && !app.redo(&ctx), "{mode:?}");
+                assert!(app.undo(&ctx) && app.recipe.same_develop(&start), "{mode:?}: the walk goes both ways");
+            } else {
+                assert!(app.undo(&ctx));
+                assert_eq!(app.recipe, edited, "{mode:?}: the switch is a step of its own");
+                assert!(app.undo(&ctx));
+                assert_eq!(app.recipe, start, "{mode:?}");
+                assert_eq!((app.can_undo(), app.history_steps(false)), (false, 2), "{mode:?}");
+            }
+        }
+    }
+
+    /// The line a restored photo opens with says what its Reset does only where
+    /// Reset does it: with one develop it returns the photo to neutral; with two
+    /// layers the toolbar's button resets the one in focus and names it, so the
+    /// line leaves it to the button. A save from before the starting look points
+    /// at the reset that stamps it, which on two layers is the base layer's.
+    ///
+    /// MUTATION THIS CATCHES: one line for both cards, in either place.
+    #[test]
+    fn an_opened_two_layer_card_does_not_promise_a_reset_to_neutral() {
+        for lang in [Lang::En, Lang::Zh] {
+            let (ready, clause) = tr(lang, "ready — restored saved edits ({kind}); Reset returns to neutral").split_once("{kind}").unwrap();
+            let (short, end) = tr(lang, "ready — restored saved edits ({kind})").split_once("{kind}").unwrap();
+            let one_note = tr(lang, "saved before this version's starting look — renders as originally tuned; Reset switches to the photo's fresh starting look");
+            let two_note = tr(lang, "saved before this version's starting look — renders as originally tuned; Reset base layer switches to the photo's fresh starting look");
+            assert!(two_note.contains(tr(lang, "Reset base layer")), "{lang:?}: named as the button is");
+            for (what, recipe) in [("one", EditRecipe { contrast: 20.0, ..Default::default() }), ("manual", two_layers()), ("base", two_layers_base_focus())] {
+                for older in [false, true] {
+                    let (seed, _scrub) = layer_photo(&format!("opened-{what}-{older}-{lang:?}"), VariantKind::Original, recipe.clone());
+                    let src = seed.src_path.clone().unwrap();
+                    std::fs::create_dir_all(autoshade::store::develop_dir(&src)).unwrap();
+                    std::fs::write(autoshade::store::recipe_target(&src), serde_json::to_vec(&recipe).unwrap()).unwrap();
+                    let ctx = egui::Context::default();
+                    let mut app = AutoShadeApp { lang, src_path: Some(src.clone()), ..Default::default() };
+                    let start = autoshade::pipeline::CanvasStart { base_curve: if older { vec![[0.0, 0.0], [0.5, 0.62], [1.0, 1.0]] } else { Vec::new() } };
+                    app.tx
+                        .send(Msg::Opened(Box::new(Ok((Arc::new(image::DynamicImage::new_rgb8(6, 4)), (start, Default::default()), Default::default(), None, None, (1280, None, None), None)))))
+                        .unwrap();
+                    app.poll_workers(&ctx);
+                    assert_eq!(app.recipe.layer_focus(), recipe.layer_focus(), "{lang:?}, {what}: premise: {}", app.status);
+                    let said = format!("{} {}", app.status, toast_texts(&app).join(" "));
+                    if older {
+                        let (has, not) = if what == "one" { (one_note, two_note) } else { (two_note, one_note) };
+                        assert!(said.contains(has) && !said.contains(not), "{lang:?}, {what}: {said}");
+                    } else if what == "one" {
+                        assert!(said.contains(ready) && said.contains(clause), "{lang:?}: {said}");
+                    } else {
+                        assert!(said.contains(short) && said.contains(end) && !said.contains(clause), "{lang:?}, {what}: {said}");
+                    }
+                }
+            }
         }
     }
 

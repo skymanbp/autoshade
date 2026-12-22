@@ -167,14 +167,23 @@ impl AutoShadeApp {
     /// step and a redo stays. Not under a running job, whose landing indexes the
     /// focused mask list (`move_layers`); the frame after it lands asks again.
     pub(crate) fn keep_the_manual_layer_in_focus(&mut self) {
-        let shell = self.mode.shell();
-        if self.busy || !(shell.one_click_sidebar || shell.chat_panel) || self.recipe.layer_focus() != LayerFocus::Base {
+        if self.busy || self.mode.shell().draws_layer_row() || self.recipe.layer_focus() != LayerFocus::Base {
             return;
         }
         self.commit_pending_names();
         open_on_the_manual_layer(&mut self.recipe);
         open_on_the_manual_layer(&mut self.committed.recipe);
         self.reset_layer_ui();
+    }
+
+    /// The one state in which a mode without a layer row holds a card on its
+    /// BASE layer: a job is running, so the card cannot be turned
+    /// ([`Self::keep_the_manual_layer_in_focus`]). The controls that write a
+    /// layer are off for as long — moved now, they would change the AI's look
+    /// and not the photographer's own. (The Workshop runs no step while a job
+    /// runs: `ws_start`.)
+    pub(crate) fn held_on_the_base(&self) -> bool {
+        self.busy && !self.mode.shell().draws_layer_row() && self.recipe.layer_focus() == LayerFocus::Base
     }
 
     /// Put the other layer of a two-layer card under the panels: one undo
