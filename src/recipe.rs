@@ -1857,16 +1857,41 @@ impl EditRecipe {
         }
     }
 
+    /// Make the layer in FOCUS neutral: every layer field of the top level at
+    /// its default, with the explicit zeros qualifying them. The other layer,
+    /// the form and every card fact stay as they are. (On a one-layer recipe
+    /// that is its only develop; the card facts still stay.)
+    pub fn clear_layer(&mut self) {
+        swap_layer_content(self, &mut EditRecipe::default());
+    }
+
+    /// This develop spelled the way `other` is: with the same layer in focus.
+    /// Borrowed, nothing cloned, unless the two are two-layer develops with
+    /// DIFFERENT layers in focus; then a rotated copy.
+    pub fn spelled_like(&self, other: &EditRecipe) -> std::borrow::Cow<'_, EditRecipe> {
+        match (self.layer_focus(), other.layer_focus()) {
+            (LayerFocus::Manual, LayerFocus::Base) | (LayerFocus::Base, LayerFocus::Manual) => {
+                let mut r = self.clone();
+                r.rotate_layers();
+                std::borrow::Cow::Owned(r)
+            }
+            _ => std::borrow::Cow::Borrowed(self),
+        }
+    }
+
     /// Is `other` the SAME DEVELOP, whichever layer each of the two has in
-    /// focus? Equality of the two spelled in Base focus: what every comparison
-    /// that decides a consequence asks (is there anything to save, is this
-    /// content already kept as a version), because which layer the user is
-    /// editing is not an edit. Two one-layer recipes are compared as they are,
-    /// nothing cloned. A two-layer develop with a neutral manual layer is NOT
-    /// the one-layer develop it shows: putting a develop underneath is a change
-    /// the user saves.
+    /// focus? What every comparison that decides a consequence asks (is there
+    /// anything to save, is this content already kept as a version), because
+    /// which layer the user is editing is not an edit. The window asks it on
+    /// every frame, so two recipes with the same layer in focus are compared as
+    /// they are, nothing cloned: a rotation is one-to-one on clamped recipes,
+    /// so two spellings of one form are equal exactly when the develops are.
+    /// Only two different spellings cost a copy ([`spelled_like`](Self::spelled_like)).
+    /// A two-layer develop with a neutral manual layer is NOT the one-layer
+    /// develop it shows: putting a develop underneath is a change the user
+    /// saves.
     pub fn same_develop(&self, other: &EditRecipe) -> bool {
-        *self.base_form() == *other.base_form()
+        *self.spelled_like(other) == *other
     }
 
     /// This develop cut off before mask `index` of the layer in FOCUS (the top
@@ -7937,6 +7962,66 @@ mod tests {
         }
         assert!(neutral.manual_is_neutral());
         assert!(!neutral.same_develop(&single) && !single.same_develop(&neutral), "a conversion is a change to save");
+    }
+
+    /// The comparison the window runs on every frame copies a recipe only when
+    /// the two have DIFFERENT layers in focus: any other pair is compared as
+    /// it is. (The window's own check counts the copies: `tests/layers.rs`.)
+    ///
+    /// MUTATION: answer `spelled_like` with `base_form` (two recipes with the
+    /// manual layer in focus are then both copied and rotated), or lend the
+    /// recipe as it is for two different spellings.
+    #[test]
+    fn only_two_different_spellings_of_a_develop_are_worth_a_copy() {
+        use std::borrow::Cow;
+        let single = card_facts_on(every_layer_field(1.0));
+        let mut manual_focus = single.clone();
+        manual_focus.push_down();
+        manual_focus.contrast = 12.0;
+        let mut base_focus = manual_focus.clone();
+        base_focus.rotate_layers();
+        let forms = [&single, &manual_focus, &base_focus];
+        for a in forms {
+            for b in forms {
+                let spelled = a.spelled_like(b);
+                let two_spellings = [a, b].iter().all(|r| r.layer_focus() != LayerFocus::Single)
+                    && a.layer_focus() != b.layer_focus();
+                assert_eq!(matches!(spelled, Cow::Owned(_)), two_spellings, "{:?} / {:?}", a.layer_focus(), b.layer_focus());
+                if two_spellings {
+                    assert_eq!(*spelled, *b, "rotated, it is the other spelling");
+                } else {
+                    assert_eq!(*spelled, *a);
+                }
+            }
+        }
+    }
+
+    /// Clearing the layer in focus makes THAT layer neutral and nothing else:
+    /// the other layer, the card facts, the card's own explicit zeros and the
+    /// form stay.
+    ///
+    /// MUTATION: clear the nested recipe instead of the top level, or drop the
+    /// card's explicit zeros with the layer's.
+    #[test]
+    fn clearing_a_layer_neutralises_the_one_in_focus_and_nothing_else() {
+        let mut manual_focus = card_facts_on(every_layer_field(1.0));
+        manual_focus.push_down();
+        let neutral = EditRecipe { explicit_zero: vec!["grain_size".into()], ..manual_focus.clone() };
+        let mut manual_focus = EditRecipe { base_layer: neutral.base_layer.clone(), ..card_facts_on(every_layer_field(2.0)) };
+        manual_focus.explicit_zero = vec!["grain_size".into(), "sharpening".into()];
+        let mut base_focus = manual_focus.clone();
+        base_focus.rotate_layers();
+
+        manual_focus.clear_layer();
+        assert_eq!(manual_focus, neutral, "Manual focus: the base and the card facts stay");
+        assert!(manual_focus.manual_is_neutral());
+
+        let manual = base_focus.manual_layer.clone();
+        base_focus.clear_layer();
+        assert_eq!(base_focus.layer_focus(), LayerFocus::Base);
+        assert_eq!(base_focus.layer_content(), EditRecipe::default(), "Base focus: the base is what goes neutral");
+        assert_eq!(base_focus.manual_layer, manual, "the manual layer stays");
+        assert_eq!(base_focus.colour_field, neutral.colour_field, "a card fact is not the layer's");
     }
 
     /// The develop cut off before one mask: the top level's list is the one
