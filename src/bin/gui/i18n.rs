@@ -3360,6 +3360,8 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         "改了：{what}。"),
     ("The base layer keeps its own {what}: the Workshop adjusts the manual layer. Change that on the base layer, in the app's Landscape or Portraits mode.",
         "底层自己的{what}不变：工坊调整的是手动层。要改它，请到风景或人像模式里调整底层。"),
+    ("On {n} photo(s) the base layer keeps its own {what}: the Workshop adjusts the manual layer. Change that on the base layer, in the app's Landscape or Portraits mode.",
+        "有 {n} 张照片，底层自己的{what}不变：工坊调整的是手动层。要改它，请到风景或人像模式里调整底层。"),
     ("The framing is changed.",
         "构图改好了。"),
     ("Denoised into a new card, \"{card}\".",

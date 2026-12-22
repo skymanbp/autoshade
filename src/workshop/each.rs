@@ -66,6 +66,11 @@ pub struct EachReport {
     /// Each failed photo's label and why, in order.
     pub failed: Vec<(String, String)>,
     pub stopped: bool,
+    /// How many of the photos done have a base layer that still applies a
+    /// control the steps set (`keys::SET_BASE_KEEPS`), and those controls, each
+    /// once, in the order first seen.
+    pub base_keeps: usize,
+    pub kept: Vec<String>,
 }
 
 /// How one photo's steps ended short.
@@ -105,8 +110,11 @@ fn reason(o: &Outcome) -> String {
 }
 
 /// One photo: its session, the steps in order, then its save — unless the
-/// steps end with one.
-fn one_photo(cfg: &Config, tools: &Tools<'_>, job: &EachJob<'_>, t: &Target) -> Result<(), Short> {
+/// steps end with one. The controls its base layer keeps to itself, as the
+/// `set`s among the steps said (`keys::SET_BASE_KEEPS`): what else a step says
+/// of one photo is not said of many.
+fn one_photo(cfg: &Config, tools: &Tools<'_>, job: &EachJob<'_>, t: &Target) -> Result<Vec<String>, Short> {
+    let mut kept = Vec::new();
     let mut s = Session::open(&t.path, Vec::new(), tools).map_err(|e| Short::Failed(crate::rationale::error_line(&e)))?;
     s.export_dir = job.export_dir.clone();
     s.modules = job.modules;
@@ -123,8 +131,11 @@ fn one_photo(cfg: &Config, tools: &Tools<'_>, job: &EachJob<'_>, t: &Target) -> 
         if !o.ok {
             return Err(Short::Failed(reason(&o)));
         }
+        for (_, controls) in o.caveats.iter().filter(|n| n.key == keys::SET_BASE_KEEPS).flat_map(|n| &n.args).filter(|(k, _)| *k == "controls") {
+            kept.extend(controls.split(", ").map(str::to_string));
+        }
     }
-    Ok(())
+    Ok(kept)
 }
 
 /// Run `job`: each photo in order, `progress(done, total)` before each and
@@ -132,7 +143,7 @@ fn one_photo(cfg: &Config, tools: &Tools<'_>, job: &EachJob<'_>, t: &Target) -> 
 /// cancel ends it.
 pub fn run_each(cfg: &Config, tools: &Tools<'_>, job: &EachJob<'_>, progress: &mut dyn FnMut(usize, usize)) -> EachReport {
     let total = job.targets.len();
-    let mut r = EachReport { over: job.over, photos: total + job.left_out, done: 0, left_out: job.left_out, failed: Vec::new(), stopped: false };
+    let mut r = EachReport { over: job.over, photos: total + job.left_out, done: 0, left_out: job.left_out, failed: Vec::new(), stopped: false, base_keeps: 0, kept: Vec::new() };
     for (k, t) in job.targets.iter().enumerate() {
         if crate::advisor::spend::cancelled() {
             r.stopped = true;
@@ -140,7 +151,15 @@ pub fn run_each(cfg: &Config, tools: &Tools<'_>, job: &EachJob<'_>, progress: &m
         }
         progress(k, total);
         match one_photo(cfg, tools, job, t) {
-            Ok(()) => r.done += 1,
+            Ok(kept) => {
+                r.done += 1;
+                r.base_keeps += usize::from(!kept.is_empty());
+                for k in kept {
+                    if !r.kept.contains(&k) {
+                        r.kept.push(k);
+                    }
+                }
+            }
             Err(Short::Stopped) => {
                 r.stopped = true;
                 break;
@@ -165,6 +184,15 @@ impl EachReport {
         note(keys::EACH_DONE, vec![("photos", n(self.photos)), ("done", n(self.done)), ("left_out", n(self.left_out)), ("failed", n(self.failed.len())), ("why", why)])
     }
 
+    /// What the program says after that line: that the base layer of some of
+    /// the photos keeps controls the steps set, when it does.
+    pub fn caveats(&self) -> Vec<Note> {
+        if self.base_keeps == 0 {
+            return Vec::new();
+        }
+        vec![note(keys::EACH_BASE_KEEPS, vec![("n", self.base_keeps.to_string()), ("what", self.kept.join(", "))])]
+    }
+
     /// The counts for the planner, under 600 bytes: the first three failures
     /// by label (bench) or place (folder) and why.
     pub fn facts(&self) -> serde_json::Value {
@@ -173,12 +201,13 @@ impl EachReport {
             Over::Bench => json!(l),
         };
         let failed: Vec<serde_json::Value> = self.failed.iter().take(3).map(|(l, w)| json!({"photo": who(l), "why": w})).collect();
-        json!({"over": self.over, "photos": self.photos, "done": self.done, "left_out": self.left_out, "failed": failed})
+        json!({"over": self.over, "photos": self.photos, "done": self.done, "left_out": self.left_out, "failed": failed, "base_keeps": self.base_keeps})
     }
 
     /// The step's outcome: done unless the run was stopped.
     pub fn outcome(&self) -> Outcome {
-        if self.stopped { Outcome { facts: self.facts(), ..Outcome::failed(self.note()) } } else { Outcome::done(self.note(), self.facts()) }
+        let o = if self.stopped { Outcome { facts: self.facts(), ..Outcome::failed(self.note()) } } else { Outcome::done(self.note(), self.facts()) };
+        o.with_caveats(self.caveats())
     }
 }
 

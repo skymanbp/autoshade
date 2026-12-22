@@ -161,7 +161,8 @@ pub mod keys {
     pub const SET: &str = "workshop.set";
     /// A `set` on a two-layer card moved the manual layer, and the base layer
     /// applies some of the same controls itself: `what` (each with the base
-    /// layer's value).
+    /// layer's value) and `controls` (their catalogue names alone, which an
+    /// `each` gathers).
     pub const SET_BASE_KEEPS: &str = "workshop.set_base_keeps";
     pub const FRAMED: &str = "workshop.framed";
     pub const DENOISED: &str = "workshop.denoised";
@@ -255,6 +256,9 @@ pub mod keys {
     pub const EACH_DONE: &str = "workshop.each_done";
     /// An `each` was stopped: `done` of `photos`.
     pub const EACH_STOPPED: &str = "workshop.each_stopped";
+    /// On `n` photos of an `each`, [`SET_BASE_KEEPS`] was said: `what`, the
+    /// controls it named, without values (they differ from photo to photo).
+    pub const EACH_BASE_KEEPS: &str = "workshop.each_base_keeps";
     /// An `each` over the folder with no folder given (the CLI's `--folder`).
     pub const EACH_NO_FOLDER: &str = "workshop.each_no_folder";
     /// A module step while the custom-modules switch is off.
@@ -370,6 +374,11 @@ pub fn english(n: &Note) -> String {
             s
         }
         keys::EACH_STOPPED => format!("Stopped after {} of {} photo(s); the finished ones keep their new develop.", a("done"), a("photos")),
+        keys::EACH_BASE_KEEPS => format!(
+            "On {} photo(s) the base layer keeps its own {}: the Workshop adjusts the manual layer. Change that on the base layer, in the app's Landscape or Portraits mode.",
+            a("n"),
+            a("what")
+        ),
         keys::EACH_NO_FOLDER => "There is no folder to work through: start the workshop with --folder to name one.".into(),
         keys::TOOLS_OFF => "Custom modules are switched off: turn them on under Modules in the Workshop, or start the workshop with --modules.".into(),
         keys::TOOL_MADE => format!("Made the module \"{}\" ({}); tried on a small copy of this photo it changed {} % of the pixels. The photo itself is unchanged.", a("title"), a("name"), a("changed")),

@@ -485,7 +485,8 @@ impl Session {
                 let what = values.iter().map(|s| format!("{} to {}", s.control, s.value)).collect::<Vec<_>>().join(", ");
                 let mut caveats = Vec::new();
                 if !kept.is_empty() {
-                    caveats.push(note(keys::SET_BASE_KEEPS, vec![("what", super::kept_words(&kept))]));
+                    let controls = kept.iter().map(|k| k.control.as_str()).collect::<Vec<_>>().join(", ");
+                    caveats.push(note(keys::SET_BASE_KEEPS, vec![("what", super::kept_words(&kept)), ("controls", controls)]));
                 }
                 Ok(Outcome::done(note(keys::SET, vec![("what", what)]), json!({"set": values.len()})).with_caveats(caveats))
             }

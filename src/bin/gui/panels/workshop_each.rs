@@ -70,6 +70,17 @@ pub(crate) fn each_note_text(lang: Lang, n: &Note) -> String {
         }
         keys::EACH_STOPPED => trf(lang, "Stopped after {done} of {photos} photo(s); the finished ones keep their new develop.", &[("done", a("done")), ("photos", a("photos"))]),
         keys::EACH_NO_FOLDER => tr(lang, "There is no folder open to work through.").into(),
+        keys::EACH_BASE_KEEPS => {
+            let sliders: Vec<String> = a("what")
+                .split(", ")
+                .map(|c| crate::panels::workshop_steps::control_label(lang, c).map_or_else(|| c.replace('_', " "), |(label, _)| label))
+                .collect();
+            trf(
+                lang,
+                "On {n} photo(s) the base layer keeps its own {what}: the Workshop adjusts the manual layer. Change that on the base layer, in the app's Landscape or Portraits mode.",
+                &[("n", a("n")), ("what", &sliders.join(", "))],
+            )
+        }
         _ => autoshade::workshop::english(n),
     }
 }

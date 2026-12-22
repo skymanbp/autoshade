@@ -242,6 +242,41 @@
         assert!(app.workshop.view.lines.iter().any(|l| matches!(l, Line::Step { state: StepState::Failed, .. })));
     }
 
+    /// A `set` run on every photo closes with how many of them have a base layer
+    /// that still applies the control, in the slider's words; a run on photos
+    /// with one develop says nothing of the kind.
+    ///
+    /// MUTATION THIS CATCHES: the caveat of the photos' own steps dropped, or
+    /// said with the catalogue's name.
+    #[test]
+    fn ws_each_says_on_how_many_photos_the_base_layer_keeps_a_control() {
+        for two in [true, false] {
+            let gate = Arc::new(WsEachGate::default());
+            let steps = serde_json::json!([{"step": "set", "values": [{"control": "noise_reduction", "value": 0}]}]);
+            let (mut app, ctx, _scrub, bench, _store, stub) = ws_each_app(&format!("base-keeps-{two}"), ws_each_reply(steps), &gate);
+            for p in bench.iter().take(if two { 2 } else { 0 }) {
+                let mut r = EditRecipe { noise_reduction: 30.0, ..EditRecipe::default() };
+                r.push_down();
+                std::fs::create_dir_all(autoshade::store::develop_dir(p)).unwrap();
+                std::fs::write(autoshade::store::recipe_target(p), serde_json::to_vec(&r).unwrap()).unwrap();
+            }
+            let mut frame = 0;
+            ws_say(&ctx, &mut app, &mut frame, "no noise reduction on the others");
+            stub.join();
+            app.on_workshop_intent(Intent::ConfirmPlan);
+            assert!(ws_until(&ctx, &mut app, &mut frame, |a| !a.workshop_run.in_turn()), "{:?}", app.workshop.view.lines);
+            let closing = ws_last_text(&app);
+            assert!(closing.contains("Done on 3 of 3 photo(s)."), "premise: {closing}");
+            let slider = crate::panels::workshop_steps::control_label(Lang::En, "noise_reduction").expect("a slider").0;
+            let line = trf(
+                Lang::En,
+                "On {n} photo(s) the base layer keeps its own {what}: the Workshop adjusts the manual layer. Change that on the base layer, in the app's Landscape or Portraits mode.",
+                &[("n", "2"), ("what", &slider)],
+            );
+            assert_eq!((closing.contains(&line), closing.contains("base layer")), (two, two), "{closing}");
+        }
+    }
+
     /// The `each` lines read in both languages, no placeholder left.
     ///
     /// MUTATION THIS CATCHES: a new line without its Chinese.
@@ -254,6 +289,7 @@
             note(keys::EACH_DONE, &[("photos", "5"), ("done", "3"), ("left_out", "1"), ("failed", "1"), ("why", "x")]),
             note(keys::EACH_STOPPED, &[("photos", "5"), ("done", "2")]),
             note(keys::EACH_NO_FOLDER, &[]),
+            note(keys::EACH_BASE_KEEPS, &[("n", "2"), ("what", "sharpening, noise_reduction")]),
         ];
         let step: autoshade::workshop::Step = serde_json::from_value(serde_json::json!({"step": "each", "over": "folder", "steps": [{"step": "look"}, {"step": "save"}]})).unwrap();
         let mut lines: Vec<(String, String)> = notes.iter().map(|n| (ws_pair_note(Lang::En, n), ws_pair_note(Lang::Zh, n))).collect();

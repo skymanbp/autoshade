@@ -308,7 +308,7 @@ pub(crate) fn note_text(lang: Lang, n: &Note) -> String {
         },
         keys::STOPPED => tr(lang, "Stopped.").into(),
         keys::CALLS_USED_UP => tr(lang, "I stopped here: this message used all the calls it may make.").into(),
-        keys::LOOKED | keys::EACH_DONE | keys::EACH_STOPPED | keys::EACH_NO_FOLDER => crate::panels::workshop_each::each_note_text(lang, n),
+        keys::LOOKED | keys::EACH_DONE | keys::EACH_STOPPED | keys::EACH_NO_FOLDER | keys::EACH_BASE_KEEPS => crate::panels::workshop_each::each_note_text(lang, n),
         keys::TOOLS_OFF | keys::TOOL_MADE | keys::TOOL_RAN | keys::TOOL_NONFINITE | keys::TOOL_DROPPED => crate::panels::workshop_modules::module_note_text(lang, n),
         _ => crate::panels::workshop_pair::pair_note_text(lang, n),
     }

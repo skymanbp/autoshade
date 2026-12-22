@@ -126,6 +126,48 @@ fn an_each_changes_the_manual_layer_of_a_photo_left_on_its_base() {
     }
 }
 
+/// A `set` run over many photos moves their manual layers, and the closing says
+/// on how many the base layer still applies a control it set, naming each
+/// control once and no value: the RAW's own Sharpening, here, on the two with
+/// two layers and not on the one with a single develop. The planner's facts
+/// carry the count. A control no base layer applies is not spoken of.
+///
+/// MUTATION THIS CATCHES: `one_photo` drops what its steps said.
+#[test]
+fn an_each_says_on_how_many_photos_the_base_layer_keeps_a_control() {
+    let (dir, pngs) = photos("base-keeps", 3);
+    // A RAW by its name (`decode::is_raw`); nothing here decodes one.
+    let files: Vec<PathBuf> = pngs.iter().map(|p| p.with_extension("ARW")).collect();
+    for (from, to) in pngs.iter().zip(&files) {
+        std::fs::rename(from, to).unwrap();
+    }
+    let _clean = Clean(dir, files.clone());
+    for (control, kept) in [("sharpening", true), ("noise_reduction", false)] {
+        for (i, p) in files.iter().enumerate() {
+            let mut r = EditRecipe { exposure_ev: 0.4, ..EditRecipe::default() };
+            if i < 2 {
+                r.push_down();
+            }
+            std::fs::create_dir_all(crate::store::develop_dir(p)).unwrap();
+            std::fs::write(crate::store::recipe_target(p), serde_json::to_vec(&r).unwrap()).unwrap();
+        }
+        let set = || Step::Set { values: vec![SetValue { control: control.into(), value: 0.0 }] };
+        let steps = [set(), set()]; // said twice of one photo, named once
+        let job = EachJob { over: Over::Bench, targets: targets(&files), left_out: 0, steps: &steps, look: &EditRecipe::default(), skin_held: &[], export_dir: None, modules: false };
+        let r = run_each(&stub_cfg("http://127.0.0.1:1"), &tools(), &job, &mut |_, _| {});
+        assert_eq!((r.done, r.failed.len()), (3, 0), "{control}: {:?}", r.failed);
+        let o = r.outcome();
+        let said: Vec<String> = o.caveats.iter().map(english).collect();
+        if kept {
+            assert_eq!(said.len(), 1, "{said:?}");
+            assert!(said[0].starts_with("On 2 photo(s) the base layer keeps its own sharpening: "), "{said:?}");
+        } else {
+            assert!(said.is_empty(), "{said:?}");
+        }
+        assert_eq!(o.facts["base_keeps"], if kept { 2 } else { 0 }, "{}", o.facts);
+    }
+}
+
 /// The edits' answer of one adjust: one global exposure change.
 fn edits_reply() -> String {
     responses(json!({

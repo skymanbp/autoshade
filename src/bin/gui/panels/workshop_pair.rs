@@ -453,8 +453,9 @@ impl AutoShadeApp {
                 // develop, and the program says how many.
                 Ok(Got::Each(r)) => {
                     self.batch_progress = None;
-                    let text = note_text(lang, &r.note());
-                    self.workshop.view.lines.push(Line::Workshop { text, refine: false });
+                    for n in std::iter::once(r.note()).chain(r.caveats()) {
+                        self.workshop.view.lines.push(Line::Workshop { text: note_text(lang, &n), refine: false });
+                    }
                 }
                 _ => {}
             }
