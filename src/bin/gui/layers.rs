@@ -250,7 +250,7 @@ impl AutoShadeApp {
             ),
             LayerFocus::Base => (
                 tr(lang, "Reset base layer"),
-                tr(lang, "Takes the base layer back to this photo's fresh-open look; the crop, the fill layers and the other whole-photo settings are cleared too, and the manual layer still applies on top (one undo brings it back)"),
+                tr(lang, "Takes the base layer back to this photo's fresh-open look; the crop, the fill layers and the other whole-photo settings are cleared too. The manual layer still applies on top, and a turn of the photo stays (one undo brings it back)"),
             ),
         }
     }

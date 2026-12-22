@@ -706,6 +706,7 @@
             assert_eq!(r.manual_layer, turned.manual_layer, "the manual layer is untouched");
             assert_eq!((r.quarter_turns, r.contrast, r.colour_field.is_none()), (1, 0.0, true), "the base is reset, in the frame it is shown in");
             assert_eq!(app.base_preview.as_ref().unwrap().width(), 32, "the plate did not turn back under the masks");
+            assert!(app.reset_words(Lang::En).1.contains("a turn of the photo stays"), "and the button's hover says so");
             let white = if temperature_k.is_some() { None } else { Some(4300.0) };
             assert_eq!(r.as_shot_k, white, "manual Temp {temperature_k:?}: the white it is measured from");
         }

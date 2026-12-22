@@ -1373,12 +1373,12 @@ impl AutoShadeApp {
                 let (verb, hint) = if painted {
                     (
                         tr(lang, "Remove / Fill"),
-                        tr(lang, "Regenerate ONLY the painted area — from your prompt, or as a removal when the prompt is empty (gpt-image API call — costs per image); the model sees this card's picture without its manual layer, and the result is a fill layer over the base layer — the card's own pixels stay as they are"),
+                        tr(lang, "Regenerate ONLY the painted area — from your prompt, or as a removal when the prompt is empty (gpt-image API call — costs per image); the model sees this card's picture without its manual layer and its lens blur, and the result is a fill layer over the base layer — the card's own pixels stay as they are"),
                     )
                 } else {
                     (
                         tr(lang, "✨ AI edit"),
-                        tr(lang, "Send this card's picture, without its manual layer, with your words and no painted area: the model decides where to change it, and only what it changed lands as a fill layer over the base layer (gpt-image API call — costs per image)"),
+                        tr(lang, "Send this card's picture, without its manual layer and its lens blur, with your words and no painted area: the model decides where to change it, and only what it changed lands as a fill layer over the base layer (gpt-image API call — costs per image)"),
                     )
                 };
                 let ready = !self.busy && (painted || !self.fill_prompt.trim().is_empty());

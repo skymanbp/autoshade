@@ -1338,12 +1338,21 @@ impl AutoShadeApp {
                                 // A legacy save renders exactly as it was
                                 // tuned — on the old dark base. Say so, and
                                 // point at the way out, or the photo just
-                                // looks broken next to fresh opens.
+                                // looks broken next to fresh opens. On two
+                                // layers the start is the base layer's, and
+                                // only its Reset stamps it again.
                                 open_note = Some(
-                                    tr(
-                                        lang,
-                                        "saved before this version's starting look — renders as originally tuned; Reset switches to the photo's fresh starting look",
-                                    )
+                                    if recipe.layer_focus() == autoshade::recipe::LayerFocus::Single {
+                                        tr(
+                                            lang,
+                                            "saved before this version's starting look — renders as originally tuned; Reset switches to the photo's fresh starting look",
+                                        )
+                                    } else {
+                                        tr(
+                                            lang,
+                                            "saved before this version's starting look — renders as originally tuned; Reset base layer switches to the photo's fresh starting look",
+                                        )
+                                    }
                                     .into(),
                                 );
                             }
@@ -1891,6 +1900,11 @@ impl AutoShadeApp {
                                 .into()
                             } else {
                                 match restored {
+                                    // Reset takes one layer of two: the button
+                                    // says which, and what that leaves.
+                                    Some(kind) if self.recipe.layer_focus() != autoshade::recipe::LayerFocus::Single => {
+                                        trf(lang, "ready — restored saved edits ({kind})", &[("kind", kind)])
+                                    }
                                     Some(kind) => trf(
                                         lang,
                                         "ready — restored saved edits ({kind}); Reset returns to neutral",
