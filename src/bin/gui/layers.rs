@@ -22,6 +22,18 @@ pub(crate) enum LayerRow {
     Switch(LayerFocus),
 }
 
+/// A develop read from an .xmp, as the card opens on it: with its MANUAL layer
+/// in focus, the one the photographer works in. The file spells two layers one
+/// way only, base in focus (`crs:` describes the base layer); that is its
+/// spelling, not a choice anyone made. A one-layer develop is left as it is,
+/// and a saved recipe.json, a version or a paste keeps the layer it was
+/// written with.
+pub(crate) fn open_on_the_manual_layer(recipe: &mut EditRecipe) {
+    if recipe.layer_focus() == LayerFocus::Base {
+        recipe.rotate_layers();
+    }
+}
+
 impl AutoShadeApp {
     /// Is the live develop a no-op? Judged once per change of the recipe and
     /// remembered: `EditRecipe::is_noop` copies the recipe, and the layer row

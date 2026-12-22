@@ -2524,6 +2524,15 @@ impl AutoShadeApp {
                 .and_then(|i| self.recipe.masks.get(i))
                 .is_some_and(|m| c < m.components.len())
         });
+        // The develop that landed has ANOTHER layer in focus than the one it
+        // replaced (a version, a paste, an import, an analysis): the bounds
+        // above are not enough, the indices name another layer's masks. The
+        // last committed step holds the outgoing one: a landing commits the
+        // canvas it replaces, and a layer never moves without a commit. (A
+        // history step is its own case: `apply_step`.)
+        if self.recipe.layer_focus() != self.committed.recipe.layer_focus() {
+            self.reset_layer_ui();
+        }
     }
 
     /// Apply a history step: recipe always; the active variant's pixels only
@@ -3229,7 +3238,8 @@ impl AutoShadeApp {
     /// sentence says why. The import is ONE undo step: the recipe is
     /// replaced wholesale and `commit_if_settled` commits it on the next
     /// frame, the way a version load or an Analyze landing is. Nothing is
-    /// written but the answered stamp; ● lights, and Ctrl+S saves it.
+    /// written but the answered stamp; ● lights, and Ctrl+S saves it. A file of
+    /// this app's that holds two layers lands with the manual one in focus.
     pub(crate) fn read_xmp_in(
         &mut self,
         ctx: &egui::Context,
@@ -3288,6 +3298,7 @@ impl AutoShadeApp {
             self.toast(ToastKind::Error, note);
         }
         self.recipe = imp.recipe;
+        crate::layers::open_on_the_manual_layer(&mut self.recipe);
         self.rationale = self.recipe.rationale.clone();
         self.decide_keep_skin_for_card();
         self.resync_recipe_display();

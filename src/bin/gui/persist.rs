@@ -442,6 +442,10 @@ pub(crate) fn resolve_saved_develop(
         }
         _ => {}
     }
+    // An .xmp an older build stored spells two layers its one way.
+    if restored.is_some_and(|kind| kind.starts_with("XMP")) {
+        crate::layers::open_on_the_manual_layer(&mut recipe);
+    }
     ResolvedSaved { recipe, restored, stamp, open_note, unresolved }
 }
 
