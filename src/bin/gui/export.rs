@@ -1015,10 +1015,11 @@ impl AutoShadeApp {
                     "a .xmp already sits beside this photo ({path}) — click again to replace it",
                     &[("path", &there)],
                 );
-                // The second click takes something away here and gives nothing:
-                // the base layer is what an .xmp describes, and it is neutral.
+                // The second click takes settings away here and gives none: the
+                // base layer is what an .xmp describes, and it is neutral. (A
+                // turn of the photo still reaches Lightroom.)
                 if autoshade::pipeline::xmp_export_is_neutral(&path, &canvas) {
-                    t.push_str(tr(lang, " · this develop has nothing for Lightroom to show, so the slider and curve adjustments already in that file are set back to neutral"));
+                    t.push_str(tr(lang, " · Lightroom gets no slider, curve or mask from this develop, so the slider and curve adjustments already in that file are set back to neutral"));
                 }
                 self.status = t.clone();
                 self.toast(ToastKind::Error, t);

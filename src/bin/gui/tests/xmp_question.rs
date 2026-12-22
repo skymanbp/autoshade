@@ -440,7 +440,7 @@
     }
 
     /// The first click on an export over an .xmp that is already there says that
-    /// a second one replaces it, and, when the base layer has nothing for
+    /// a second one replaces it, and, when the base layer has no setting for
     /// Lightroom, that the adjustments in that file go back to neutral; with a
     /// slider in the base layer it says only the first. The words change nothing
     /// else: the file is untouched until the second click, which is not refused.
@@ -462,7 +462,7 @@
                 app.recipe.contrast = 21.0;
                 app.export_xmp_beside();
                 assert!(app.xmp_beside_confirm, "{lang:?}: the second click is asked for: {}", app.status);
-                let neutral = tr(lang, " · this develop has nothing for Lightroom to show, so the slider and curve adjustments already in that file are set back to neutral");
+                let neutral = tr(lang, " · Lightroom gets no slider, curve or mask from this develop, so the slider and curve adjustments already in that file are set back to neutral");
                 assert_eq!(app.status.ends_with(neutral), neutral_base, "{lang:?}: {}", app.status);
                 assert!(toast_texts(&app).contains(&app.status), "{lang:?}: {:?}", toast_texts(&app));
                 assert_eq!(std::fs::read(&xmp).unwrap(), theirs, "{lang:?}: nothing is written yet");

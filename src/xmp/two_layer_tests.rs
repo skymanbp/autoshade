@@ -307,6 +307,9 @@ fn an_export_is_neutral_when_the_base_layer_gives_lightroom_nothing() {
         ("a fill and a colour field", filled.clone()),
         ("both under a manual layer", over(filled)),
         ("the default", EditRecipe::default()),
+        // A turn is declared for the frame, in the `tiff:` block: no setting.
+        ("only turned", EditRecipe { quarter_turns: 1, ..start.clone() }),
+        ("turned, under a manual layer", over(EditRecipe { quarter_turns: 1, ..start.clone() })),
     ] {
         assert!(export_is_neutral(&r, frame), "{what}");
     }

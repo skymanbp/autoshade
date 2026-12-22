@@ -1079,14 +1079,17 @@ fn xmp_document(r: &EditRecipe, desc: &str) -> String {
     )
 }
 
-/// Does an export of `r` have nothing for Lightroom to show? `true` when this
+/// Does an export of `r` give Lightroom no slider, curve or mask? `true` when this
 /// writer states, for the develop, exactly what it states for the photo with no
 /// adjustment on it at all (its start, calibration included): every slider and
 /// curve of the document is then at rest, and merged over a file that holds
 /// some, the export sets them back to neutral. Asked of the writer's own output,
 /// so a control it learns to write is counted with no list here. The develop is
 /// the BASE layer's, as in [`crs_description`]: neutral under a manual layer or
-/// a fill, neither of which an .xmp gives Lightroom.
+/// a fill, neither of which an .xmp gives Lightroom. How the frame is held (a
+/// quarter turn included) is declared apart, in the document's `tiff:` block, and
+/// is no part of the question: a photo that was only turned is neutral here, and
+/// its turn still reaches Lightroom.
 pub fn export_is_neutral(r: &EditRecipe, frame: Option<FrameAspect>) -> bool {
     let spelled = r.base_form();
     let start = EditRecipe {

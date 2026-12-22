@@ -4462,7 +4462,7 @@ fn write_xmp_doc(
 /// says it in its own language, with its "click again to replace it"
 /// (`export.rs`).
 const XMP_EXPORT_IS_NEUTRAL: &str =
-    "this develop has nothing for Lightroom to show, so the slider and curve adjustments already in the .xmp are set back to neutral";
+    "Lightroom gets no slider, curve or mask from this develop, so the slider and curve adjustments already in the .xmp are set back to neutral";
 
 /// Would exporting `recipe` for `raw` set the settings of an .xmp already there
 /// back to neutral ([`xmp::export_is_neutral`], in the frame the export writes)?
@@ -4535,8 +4535,8 @@ fn build_xmp_doc(
     let recipe = &bounded;
     let base_path = merge_base.as_ref().map(|(p, _)| p.clone());
     let frame = export_frame(recipe, photo);
-    // The export replaces a file that is there and gives Lightroom nothing in
-    // return: said here, before the caller's own refusal or write, in words
+    // The export replaces a file that is there and gives Lightroom no setting
+    // in return: said here, before the caller's own refusal or write, in words
     // that are true of both.
     if merge_base.is_some() && xmp::export_is_neutral(recipe, frame) {
         diag.warn(format!("{XMP_EXPORT_IS_NEUTRAL} ({})", out.display()));
@@ -5920,7 +5920,7 @@ mod guard_tests {
         let _ = std::fs::remove_dir_all(&dev);
     }
 
-    /// Exported over an .xmp that is there, a develop with nothing for Lightroom
+    /// Exported over an .xmp that is there, a develop with no setting for Lightroom
     /// (its sliders are in the manual layer, over a neutral base) sets that
     /// file's adjustments back to neutral, so the builder says so before the
     /// caller refuses or writes: once, naming the file. Into an empty place there
