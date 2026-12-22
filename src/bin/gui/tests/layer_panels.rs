@@ -574,6 +574,30 @@
         }
     }
 
+    /// The Workshop's `set` of Sharpening means what the slider beside it would
+    /// show: over a RAW's own develop a 0 is a stated 0 (a bare one renders at
+    /// 40), and in the manual layer, which develops a finished picture, it is no
+    /// value at all.
+    ///
+    /// MUTATION THIS CATCHES: write the bare number in the window's `set`, or ask
+    /// `source_is_raw` instead of `layer_source_is_raw`.
+    #[test]
+    fn a_workshop_set_of_no_sharpening_is_what_the_slider_would_write() {
+        use autoshade::workshop::{SetValue, Step};
+        let mut over = ai_look();
+        over.push_down();
+        for (what, recipe, stated) in [("one layer", ai_look(), 1), ("the manual layer", over, 0)] {
+            let mut app = layer_app(Lang::En, VariantKind::Fitted, recipe);
+            app.src_path = Some(PathBuf::from("D:/library/_layers.ARW"));
+            assert!(app.source_is_raw(), "premise");
+            let step = Step::Set { values: vec![SetValue { control: "sharpening".into(), value: 0.0 }] };
+            let crate::panels::workshop_steps::Started::Now(o) = app.ws_start(&step, None) else { panic!("a set is done at once") };
+            assert!(o.ok, "{what}");
+            assert_eq!((app.recipe.sharpening, app.recipe.explicit_zero.len()), (0.0, stated), "{what}");
+            assert_eq!(app.recipe.capture_sharpening(app.layer_source_is_raw()), 0.0, "{what}: what is rendered");
+        }
+    }
+
     /// The Workshop on a two-layer card: `set` writes the manual layer and keeps
     /// the base, whichever the card was left on; and `reset` is what its
     /// planner and its line say, the photo as it opened — BOTH layers, in one

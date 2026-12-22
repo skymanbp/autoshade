@@ -42,7 +42,7 @@ use crate::rationale::Note;
 
 #[path = "workshop/step.rs"]
 mod step;
-pub use step::{reply_schema, reply_schema_for, step_schema, step_schema_for, Area, FillTarget, Format, Over, Region, SetValue, StackWord, Start, Step, ToolValue, Weight, INNER_STEPS, MAX_HISTORY_STEPS, MODULE_STEPS, STEP_NAMES};
+pub use step::{reply_schema, reply_schema_for, step_schema, step_schema_for, with_values, Area, FillTarget, Format, Over, Region, SetValue, StackWord, Start, Step, ToolValue, Weight, INNER_STEPS, MAX_HISTORY_STEPS, MODULE_STEPS, STEP_NAMES};
 
 #[path = "workshop/transcript.rs"]
 mod transcript;

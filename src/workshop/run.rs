@@ -459,11 +459,9 @@ impl Session {
                 ))
             }
             Step::Set { values } => {
-                let mut v = serde_json::to_value(&self.card().recipe)?;
-                for s in values {
-                    v[s.control.as_str()] = json!(s.value);
-                }
-                let recipe: EditRecipe = serde_json::from_value(v).context("the controls could not be set")?;
+                let card = &self.card().recipe;
+                let raw = card.layer_focus() != crate::recipe::LayerFocus::Manual && crate::decode::is_raw(&self.source());
+                let recipe = super::with_values(card, values, raw).context("the controls could not be set")?;
                 self.remember();
                 self.cards[self.active].recipe = recipe;
                 let what = values.iter().map(|s| format!("{} to {}", s.control, s.value)).collect::<Vec<_>>().join(", ");

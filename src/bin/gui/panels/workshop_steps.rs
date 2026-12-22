@@ -392,14 +392,7 @@ impl AutoShadeApp {
                 Started::Awaiting(Await::Analyzed(epoch))
             }
             Step::Set { values } => {
-                let mut v = match serde_json::to_value(&self.recipe) {
-                    Ok(v) => v,
-                    Err(e) => return Started::Now(failed(e.to_string())),
-                };
-                for s in values {
-                    v[s.control.as_str()] = serde_json::json!(s.value);
-                }
-                let recipe: EditRecipe = match serde_json::from_value(v) {
+                let recipe = match ws::with_values(&self.recipe, values, self.layer_source_is_raw()) {
                     Ok(r) => r,
                     Err(e) => return Started::Now(failed(e.to_string())),
                 };

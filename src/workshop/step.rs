@@ -34,6 +34,30 @@ pub struct SetValue {
     pub value: f32,
 }
 
+/// `recipe` with a `set` step's controls at their values, as the panel's own
+/// sliders write them (`EditRecipe::set_resolved`): a control whose default is
+/// not 0 stores its 0 as a stated one — bare, it would read as "nothing said"
+/// and render at the default — and a value that IS the default goes back to
+/// nothing said. `raw_source`: whether the layer in focus develops a RAW, the
+/// one case in which Sharpening has a default of its own.
+pub fn with_values(recipe: &crate::recipe::EditRecipe, values: &[SetValue], raw_source: bool) -> anyhow::Result<crate::recipe::EditRecipe> {
+    let mut v = serde_json::to_value(recipe)?;
+    for s in values {
+        v[s.control.as_str()] = json!(s.value);
+    }
+    let mut r: crate::recipe::EditRecipe = serde_json::from_value(v)?;
+    for s in values {
+        let Some((name, lr)) = crate::recipe::LR_COMPANION_DEFAULTS.iter().find(|(n, _)| *n == s.control) else { continue };
+        let default = if *name == "sharpening" && !raw_source { 0.0 } else { *lr };
+        if s.value == default {
+            r.clear_resolved(name);
+        } else {
+            r.set_resolved(name, s.value);
+        }
+    }
+    Ok(r)
+}
+
 /// A box on the frame, each edge a fraction 0..1 of the displayed frame.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -329,6 +329,55 @@ fn a_turn_on_a_two_layer_card_keeps_and_exports_both_layers() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A `set` of 0 is a 0 in the picture, on every control `set` may change whose
+/// default is another number: it is stated (`explicit_zero`), as a slider
+/// dragged there states it, and a `set` to the default takes the statement
+/// back. Sharpening has a default of its own only over a RAW: over a baked photo
+/// 0 is simply no value, and 40 is one. Through the session's own step, on a
+/// photo whose name says RAW and on one whose does not, and in the manual layer
+/// of the first.
+///
+/// MUTATIONS THIS CATCHES: write the bare number (a 0 renders at Lightroom's
+/// 40); ask the file alone, not the layer, whether the source is a RAW.
+#[test]
+fn a_set_to_zero_is_a_stated_zero() {
+    use crate::recipe::LR_COMPANION_DEFAULTS;
+    let one = |control: &str, value: f32| vec![SetValue { control: control.into(), value }];
+    let fresh = EditRecipe::default();
+    for (name, default) in LR_COMPANION_DEFAULTS.into_iter().filter(|(n, _)| *n != "sharpening") {
+        let zero = with_values(&fresh, &one(name, 0.0), true).unwrap();
+        assert_eq!((zero.resolved(name), zero.explicit_zero.as_slice()), (0.0, &[name.to_string()][..]), "{name}");
+        assert_eq!(with_values(&zero, &one(name, default), true).unwrap(), fresh, "{name}: back to its default");
+        assert_eq!(with_values(&zero, &one(name, 2.0), true).unwrap().explicit_zero, Vec::<String>::new(), "{name}: another value");
+    }
+
+    let (dir, png) = fixture_png("set-zero");
+    let raw = dir.join("photo.ARW"); // is_raw goes by the name, and nothing here decodes it
+    std::fs::copy(&png, &raw).unwrap();
+    let mut over = EditRecipe { exposure_ev: 0.2, ..EditRecipe::default() };
+    over.push_down();
+    for (what, photo, card, [at_0, at_40]) in [
+        ("a RAW", &raw, EditRecipe::default(), [(0.0, 1), (0.0, 0)]),
+        ("a baked photo", &png, EditRecipe::default(), [(0.0, 0), (40.0, 0)]),
+        ("the manual layer over a RAW", &raw, over, [(0.0, 0), (40.0, 0)]),
+    ] {
+        for (value, (stored, stated)) in [(0.0, at_0), (40.0, at_40)] {
+            let steps = json!([{"step": "set", "values": [{"control": "sharpening", "value": value}]}]);
+            let (url, _, handle) = stub_endpoint(vec![(200, "application/json", reply("Done.", steps))]);
+            let mut s = Session::with(photo, Vec::new(), card.clone());
+            let t = s.turn(&stub_cfg(&url), &tools(), "no sharpening", false, &Cancel::new());
+            join_stub(handle);
+            assert_eq!(t.ran.iter().map(|(st, o)| (st.name(), o.ok)).collect::<Vec<_>>(), [("set", true)], "{what}");
+            let r = &s.card().recipe;
+            assert_eq!((r.sharpening, r.explicit_zero.len()), (stored, stated), "{what}, {value}");
+            let raw_layer = what == "a RAW";
+            assert_eq!(r.capture_sharpening(raw_layer), value, "{what}: what is rendered is what was asked for");
+            assert_eq!(r.base_layer, card.base_layer, "{what}: the base is not touched");
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The CLI's production picture of a BAKED photo — a PNG here — is made,
 /// at the advisor's edge or under it. Catches: the frame drawn with the
 /// RAW-only render, which refuses every JPEG and PNG, so the command could
