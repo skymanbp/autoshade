@@ -352,7 +352,7 @@ pub(crate) fn produce_recipe_judged(
         stripped
     });
     let refine_owned: Option<String> = stripped_base.as_ref().map(|stripped| {
-        adjust_envelope(&serde_json::to_string(stripped).unwrap_or_default(), guidance)
+        adjust_envelope(&advise::prompt_json(stripped), guidance)
     });
     let guidance = refine_owned.as_deref().or(guidance);
 
@@ -637,7 +637,7 @@ pub(crate) fn produce_recipe_judged(
             crate::advisor::AdvisorError::Io(std::io::Error::other(format!("encode the revision render JPEG: {e}")))
         })?;
         let envelope = advise::revision_envelope(
-            &serde_json::to_string(&view).unwrap_or_default(),
+            &advise::prompt_json(&view),
             user_direction,
             &render_hist,
         );

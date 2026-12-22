@@ -12,11 +12,23 @@
 use crate::advisor::Opinions;
 use crate::recipe::EditRecipe;
 
+/// A recipe as a PROMPT spells it: the layer in focus — its top level — and
+/// never the nested layer of a two-layer develop. The edit a model is asked
+/// for is that one layer's; the picture beside it is the render of both, and
+/// the answer keeps the nested layer untouched
+/// (`carry_over_unrepresentable`). A one-layer recipe reads byte for byte as
+/// it always did.
+pub(crate) fn prompt_json(r: &EditRecipe) -> String {
+    let shown = EditRecipe { base_layer: None, manual_layer: None, ..r.clone() };
+    serde_json::to_string(&shown).unwrap_or_default()
+}
+
 /// The request a revision round answers: the reviewer's note (it rides the
 /// fenced `hint`) applied to the model's own previous answer, which is shown
 /// rendered as IMAGE 1 and spelled as the CURRENT EDIT.
 ///
-/// `view_json` is the held recipe as the render used it, `request` the
+/// `view_json` is the held recipe as the render used it ([`prompt_json`]: the
+/// layer in focus), `request` the
 /// photographer's own words for this develop (their direction, or an ADJUST's
 /// request), and `render_hist` the histogram summary of IMAGE 1 — the metadata
 /// block's HISTOGRAM stays the source's, so the two read side by side.

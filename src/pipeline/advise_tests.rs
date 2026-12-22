@@ -438,3 +438,93 @@ fn the_judge_round_chooses_between_the_held_and_the_candidate_in_one_look() {
     assert_eq!(kept.shadows, 0.0, "a revision the judge did not prefer is discarded, whatever the score");
     assert!(kept.rationale.contains("the judge preferred this one"), "{}", kept.rationale);
 }
+
+/// A refine of a two-layer develop asks about the layer in focus and shows the
+/// whole picture: no request of the chain — the edit, the verifier's, the
+/// revision's — spells the other layer, the frame sent is the render of both
+/// layers (the same one whichever layer is in focus), and the layer nobody
+/// asked about comes back untouched.
+///
+/// MUTATION: serialise the whole recipe into either envelope (a request then
+/// names the nested layer), or strip the nested layer from the copy that is
+/// rendered (the two forms are shown different pictures, and the revision's
+/// frame has its colour back).
+#[test]
+fn a_refine_of_a_two_layer_develop_spells_one_layer_and_shows_both() {
+    let manual = EditRecipe { saturation: -100.0, ..Default::default() };
+    let base_focus = EditRecipe { exposure_ev: 0.4, contrast: 12.0, manual_layer: Some(Box::new(manual)), ..Default::default() };
+    let mut manual_focus = base_focus.clone();
+    manual_focus.rotate_layers();
+    let refine = |base: &EditRecipe| {
+        let (url, seen, handle) = stub_endpoint(vec![
+            (200, "application/json", propose_reply(serde_json::json!({ "shadows": 10.0, "rationale": "first" }))),
+            (200, "application/json", verdict_reply("revise", Some("more contrast"))),
+            (200, "application/json", propose_reply(serde_json::json!({ "shadows": 14.0, "rationale": "second" }))),
+            (200, "application/json", verdict_reply("accept", None)),
+        ]);
+        let (dir, png) = fixture_png("two-layer-refine");
+        let (recipe, _, _) = super::super::produce_recipe(
+            &png,
+            None,
+            &stub_cfg(&url),
+            false,
+            Some("lift the shadows"),
+            Some(base),
+            super::super::GradeRequest::default(),
+            false,
+            crate::diag::silent(),
+        )
+        .expect("the canned chain completes");
+        join_stub(handle);
+        let _ = std::fs::remove_dir_all(dir);
+        let bodies = seen.lock().unwrap().clone();
+        (recipe, bodies)
+    };
+    let mut shown = Vec::new();
+    for (form, two) in [("Manual focus", &manual_focus), ("Base focus", &base_focus)] {
+        let (recipe, bodies) = refine(two);
+        assert_eq!(bodies.len(), 4, "{form}: propose, verify, revise, verify");
+        for (i, body) in bodies.iter().enumerate() {
+            assert!(!body.contains("base_layer") && !body.contains("manual_layer"), "{form}: call {i} spells a nested layer: {body}");
+        }
+        assert_eq!((&recipe.base_layer, &recipe.manual_layer), (&two.base_layer, &two.manual_layer), "{form}: the other layer is kept as it was");
+        assert_eq!(recipe.shadows, 14.0, "{form}: the answer edits the layer in focus");
+        shown.push((propose_parts(&bodies[0]), propose_parts(&bodies[2]).0));
+    }
+    let ((first_a, text_a), _) = &shown[0];
+    let ((first_b, text_b), revision_b) = &shown[1];
+    assert_eq!(first_a, first_b, "one develop, one picture");
+    assert!(text_a.contains("\"saturation\":-100.0") && !text_a.contains("\"contrast\":12.0"), "the manual layer's numbers: {text_a}");
+    assert!(text_b.contains("\"contrast\":12.0") && !text_b.contains("\"saturation\":-100.0"), "the base layer's numbers: {text_b}");
+    for (which, url) in [("the edit's frame", first_b), ("the revision's frame", revision_b)] {
+        use base64::Engine as _;
+        let b64 = url.split_once("base64,").expect("an inline JPEG").1;
+        let jpeg = base64::engine::general_purpose::STANDARD.decode(b64).expect("base64");
+        let img = image::load_from_memory(&jpeg).expect("a JPEG").to_rgb8();
+        let grey = img.pixels().all(|p| p.0.iter().max().unwrap() - p.0.iter().min().unwrap() <= 2);
+        assert!(grey, "{which}: the manual layer's -100 saturation is in the picture");
+    }
+}
+
+/// A one-layer recipe is spelled in a prompt byte for byte as it always was.
+///
+/// MUTATION: write the prompt's recipe from its layer content (the card's
+/// lens, straighten and anchor leave the text).
+#[test]
+fn a_one_layer_recipe_is_spelled_in_a_prompt_as_it_always_was() {
+    let one = EditRecipe {
+        exposure_ev: 0.3,
+        straighten_deg: 1.5,
+        as_shot_k: Some(5200.0),
+        temperature_k: Some(4800.0),
+        lens_distortion: 12.0,
+        rationale: "why".into(),
+        masks: vec![crate::recipe::LocalAdjustment { name: "m".into(), exposure_ev: 0.5, ..Default::default() }],
+        ..Default::default()
+    };
+    assert_eq!(prompt_json(&one), serde_json::to_string(&one).unwrap());
+    let mut two = one.clone();
+    two.push_down();
+    two.rotate_layers();
+    assert_eq!(prompt_json(&two), prompt_json(&one), "the base layer in focus reads as the develop it was");
+}

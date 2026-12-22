@@ -186,6 +186,38 @@ fn the_edits_change_only_what_they_name_at_every_dose() {
     assert!(matches!(applied.groups[2].kind, GroupKind::Mask(ref n) if n == "dark sky"));
 }
 
+/// The mask cutter is handed the masks the edit added and no others: not the
+/// other layer's of a two-layer develop, whose uncut selections are not this
+/// edit's to cut or to report, and which come out of the edit as they went in.
+///
+/// MUTATION: hand the cutter the recipe with its nested layer.
+#[test]
+fn the_mask_cutter_is_not_handed_the_other_layers_masks() {
+    let uncut = LocalAdjustment {
+        name: "uncut".into(),
+        mask: MaskGeometry::select_sky(0.5, 0.2, false, "not-cut-yet.png".into()),
+        exposure_ev: 0.3,
+        ..Default::default()
+    };
+    let other = Some(Box::new(EditRecipe { saturation: -20.0, masks: vec![uncut], ..Default::default() }));
+    for two in [
+        EditRecipe { base_layer: other.clone(), ..reverse_fitted_base() },
+        EditRecipe { manual_layer: other.clone(), ..reverse_fitted_base() },
+    ] {
+        let mut applied = edit_apply::apply(&two, &reply()).unwrap();
+        let mut handed = Vec::new();
+        let warning = applied
+            .resolve_masks(|only| {
+                handed = only.all_masks().map(|m| m.name.clone()).collect();
+                None
+            })
+            .unwrap();
+        assert_eq!((handed, warning), (vec!["dark sky".to_string()], None), "the added mask alone");
+        let out = applied.dosed(&applied.per_group(&[1.0, 1.0, 1.0])).unwrap();
+        assert_eq!((&out.base_layer, &out.manual_layer), (&two.base_layer, &two.manual_layer), "the other layer is untouched");
+    }
+}
+
 /// A removed mask is gone at every dose, and the groups after it still name
 /// their own masks.
 ///

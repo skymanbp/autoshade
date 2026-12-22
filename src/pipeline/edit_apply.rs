@@ -572,8 +572,9 @@ impl Applied {
 
     /// Give the masks with a NEW selection their pixels: `cut` runs on a
     /// recipe holding only those not cut yet (the start's own masks are not
-    /// its business), and what it wrote — a raster path, a face outline —
-    /// goes back into the edited recipe. Its warning, for a selection left
+    /// its business, and neither is the other layer of a two-layer develop),
+    /// and what it wrote — a raster path, a face outline — goes back into
+    /// the edited recipe. Its warning, for a selection left
     /// without pixels.
     pub fn resolve_masks(&mut self, cut: impl FnOnce(&mut EditRecipe) -> Option<String>) -> Result<Option<String>> {
         let todo: Vec<usize> = (0..self.groups.len()).filter(|&g| self.groups[g].new_selection && !self.groups[g].resolved).collect();
@@ -583,6 +584,7 @@ impl Applied {
         }
         let mut only: EditRecipe = serde_json::from_value(self.edited.clone()).context("the edited recipe does not parse")?;
         only.masks = idx.iter().map(|&i| only.masks[i].clone()).collect();
+        (only.base_layer, only.manual_layer) = (None, None);
         let warning = cut(&mut only);
         for (k, &i) in idx.iter().enumerate() {
             if let Some(m) = only.masks.get(k) {

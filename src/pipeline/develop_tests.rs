@@ -265,6 +265,46 @@ fn an_adjust_keeps_every_control_the_edits_do_not_mention_on_a_reverse_fitted_ba
     assert!(check.contains("BEFORE the photographer's request") && check.contains(request), "{check}");
 }
 
+/// An ADJUST of a two-layer develop edits the layer in focus: no request
+/// spells the other layer, every picture sent is the render of both (the same
+/// start whichever layer is in focus), and the other layer comes back
+/// untouched.
+///
+/// MUTATION: start the session from a copy without the nested layer (the two
+/// forms are shown different pictures, and the layer is gone from the result);
+/// print the recipe's JSON in the request (a nested key is in the text).
+#[test]
+fn an_adjust_of_a_two_layer_develop_keeps_the_other_layer_and_never_spells_it() {
+    let masked = |name: &str, v: f32| crate::recipe::LocalAdjustment {
+        name: name.into(),
+        mask: MaskGeometry::Linear { zero_x: 0.5, zero_y: 0.1, full_x: 0.5, full_y: 0.9 },
+        exposure_ev: v,
+        ..Default::default()
+    };
+    let manual_focus = EditRecipe {
+        saturation: -60.0,
+        masks: vec![masked("mine", 0.3)],
+        base_layer: Some(Box::new(EditRecipe { contrast: 12.0, masks: vec![masked("theirs", -0.4)], ..Default::default() })),
+        ..Default::default()
+    };
+    let mut base_focus = manual_focus.clone();
+    base_focus.rotate_layers();
+    let mut starts = Vec::new();
+    for (form, two, own, other) in [("Manual focus", &manual_focus, "mine", "theirs"), ("Base focus", &base_focus, "theirs", "mine")] {
+        let ask = Ask { guidance: Some("brighter"), base: Some(two), ..Ask::default() };
+        let r = run(vec![exposure(0.4), checked("accept", 90, true, None)], ask);
+        for (i, body) in r.bodies.iter().enumerate() {
+            assert!(!body.contains("base_layer") && !body.contains("manual_layer"), "{form}: call {i} spells a nested layer");
+        }
+        let t = text_of(&r.bodies[0]);
+        assert!(t.contains(&format!("mask \"{own}\"")) && !t.contains(&format!("mask \"{other}\"")), "{form}: the layer in focus alone: {t}");
+        assert_eq!((&r.recipe.base_layer, &r.recipe.manual_layer), (&two.base_layer, &two.manual_layer), "{form}: the other layer is kept as it was");
+        assert!(r.recipe.exposure_ev > 0.0, "{form}: the edit is on the layer in focus");
+        starts.push(images_of(&r.bodies[0])[0].clone());
+    }
+    assert_eq!(starts[0], starts[1], "one develop, one picture");
+}
+
 /// A clause bound to an object becomes a MASK: "make the sign redder" adds an
 /// `ai` object selection under the model's point, cut locally before any
 /// render, its edits dosed toward the look stated for it, and nothing global
