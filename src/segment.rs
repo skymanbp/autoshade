@@ -1151,6 +1151,10 @@ fn ai_cache_key_from_photo_key(
 /// saved — segment one frame and render another, and cached the result under a
 /// key that recorded neither.
 ///
+/// **Both layers of a two-layer develop** (`EditRecipe::all_masks_mut`, v1.19.4):
+/// the engine draws both layers' masks, so an AI mask in either one needs its
+/// alpha. The frame and the cache are the card's, the same for both.
+///
 /// **A failure is never silent and never fatal.** A missing sidecar, a missing
 /// dependency, a declined mask (the sidecar's exit 3) or an undecodable output
 /// all leave `raster` at `None` — which the render treats as "this mask needs
@@ -1175,7 +1179,7 @@ pub fn resolve_ai_masks(
     // not pay a RAW decode.
     let mut preview: Option<Option<PathBuf>> = None;
 
-    for m in recipe.masks.iter_mut() {
+    for m in recipe.all_masks_mut() {
         let mask_name = if m.name.is_empty() { "unnamed".to_string() } else { m.name.clone() };
         // A ZONE mask arrives with its alpha already in hand and this function
         // must not touch it (`crate::recipe::MaskRole::is_zone`). The zoned
@@ -2485,6 +2489,52 @@ mod tests {
         assert_eq!(*subtype, 2);
         let line = got.describe().unwrap();
         assert!(line.contains("carried but NOT rendered"), "{line}");
+    }
+
+    /// Both layers' AI masks of a two-layer develop get their alpha, in either
+    /// spelling: each from the photo's cache when it is there (a subtype with no
+    /// backend, so nothing asks the machine for one), and each named with the
+    /// reason when it cannot be made.
+    ///
+    /// MUTATION: walk `recipe.masks` alone in `resolve_ai_masks` (the nested
+    /// layer's mask keeps no alpha and draws nothing, and nothing says so).
+    #[test]
+    fn both_layers_ai_masks_get_their_alpha_or_a_reason() {
+        let mut cfg = Config::load();
+        cfg.segment_script = "no-such-segment-script-for-this-test.py".into();
+        let dir = crate::test_dir("segment-two-layers");
+        let raw = dir.join("shot.arw");
+        let two = |subtype: u32| {
+            let mut r = ai_recipe(ai_geometry(subtype, 0.25, 0.5));
+            r.push_down();
+            r.masks = ai_recipe(ai_geometry(subtype, 0.75, 0.5)).masks;
+            r.masks[0].name = "Mask 2".into();
+            let mut rotated = r.clone();
+            rotated.rotate_layers();
+            [("Manual focus", r), ("Base focus", rotated)]
+        };
+        for (form, mut r) in two(2) {
+            let got = resolve_ai_masks(&cfg, &raw, &raw, &mut r);
+            let names: Vec<&str> = got.unresolved.iter().map(|(n, _)| n.as_str()).collect();
+            assert_eq!(names, ["Mask 1", "Mask 2"], "{form}: both masks are asked for, the base layer's first");
+        }
+        const NO_BACKEND: u32 = 9;
+        let alphas = [0.25, 0.75].map(|x| {
+            let key = frame_scoped_key(ai_cache_key_with_prompt(&raw, NO_BACKEND, x, 0.5, 0, None), &raw);
+            let at = crate::store::raster_target(&raw, &key);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            image::GrayImage::from_pixel(4, 4, image::Luma([200])).save(&at).unwrap();
+            at.to_string_lossy().into_owned()
+        });
+        for (form, mut r) in two(NO_BACKEND) {
+            let got = resolve_ai_masks(&cfg, &raw, &raw, &mut r);
+            assert_eq!((got.resolved, got.cached, got.unresolved.len()), (2, 2, 0), "{form}: {got:?}");
+            let named: Vec<&str> =
+                r.all_masks().filter_map(|m| crate::render::geometry_raster_path(&m.mask)).collect();
+            assert_eq!(named, alphas, "{form}: each mask has its own alpha");
+        }
+        let _ = std::fs::remove_dir_all(crate::store::develop_dir(&raw));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A recipe with no AI mask must not pay a RAW decode — the resolve pass is

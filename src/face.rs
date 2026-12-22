@@ -299,7 +299,8 @@ pub fn skin_seed(reference: &image::RgbImage, face: &GrayImage) -> Option<([f32;
 
 /// The pixels a skin seed is SAMPLED from: `frame` (the photo's neutral frame —
 /// a RAW's sensor develop, a baked source's own pixels) developed with
-/// `recipe`'s masks BEFORE index `before` and no geometry stage. `lens` is the
+/// `recipe`'s masks BEFORE index `before` ([`crate::recipe::EditRecipe::before_mask`]: the
+/// layer in focus is the one cut) and no geometry stage. `lens` is the
 /// composed lens profile when `frame` is already lens-corrected through it
 /// (a marked baked source whose pixels carry the correction, v1.17.0),
 /// so the masks before the skin mask are sampled in that frame
@@ -323,8 +324,7 @@ pub fn skin_seed_reference(
     source: &crate::render::SourceFrame,
     lens: Option<&crate::recipe::LensProfile>,
 ) -> image::RgbImage {
-    let mut pre = recipe.clone();
-    pre.masks.truncate(before);
+    let mut pre = recipe.before_mask(before);
     pre.straighten_deg = 0.0;
     pre.lens_distortion = 0.0;
     pre.ca_r = 0.0;
@@ -431,11 +431,14 @@ pub fn keep_skin_natural(m: &mut LocalAdjustment) -> bool {
 /// [`keep_skin_natural_in`] would move, counted without moving anything. The
 /// GUI reads it when a photo opens: a saved edit that already goes further
 /// opens with the switch off, because opening never changes a value.
+///
+/// Of both layers of a two-layer develop, like [`keep_skin_natural_in`]: the
+/// limits are about the picture, so the answer cannot turn on which layer is
+/// in focus — or switching focus would move the values the other one holds.
 pub fn skin_values_beyond(recipe: &crate::recipe::EditRecipe) -> usize {
     let fields = |m: &LocalAdjustment| [m.saturation, m.hue, m.temperature, m.texture, m.clarity, m.sharpness];
     recipe
-        .masks
-        .iter()
+        .all_masks()
         .filter(|m| guards_skin(m.role))
         .map(|m| {
             let mut held = m.clone();
@@ -445,10 +448,10 @@ pub fn skin_values_beyond(recipe: &crate::recipe::EditRecipe) -> usize {
         .sum()
 }
 
-/// [`keep_skin_natural`] over every skin-covering mask of `recipe`; `true`
-/// when anything moved.
+/// [`keep_skin_natural`] over every skin-covering mask of `recipe`, both
+/// layers' of a two-layer develop; `true` when anything moved.
 pub fn keep_skin_natural_in(recipe: &mut crate::recipe::EditRecipe) -> bool {
-    recipe.masks.iter_mut().filter(|m| guards_skin(m.role)).fold(false, |moved, m| keep_skin_natural(m) | moved)
+    recipe.all_masks_mut().filter(|m| guards_skin(m.role)).fold(false, |moved, m| keep_skin_natural(m) | moved)
 }
 
 // ── The face masks a proposal asks for ──────────────────────────────────────
@@ -581,6 +584,10 @@ fn outline_faces(
 /// `raw` is the photo the cache is keyed and homed on; `src` the pixels the
 /// render uses (a saved retouch master, when there is one) — the same split
 /// as `segment::resolve_ai_masks`.
+///
+/// Both layers of a two-layer develop are resolved, the base layer first; a
+/// skin mask's colour is taken from the picture ITS layer's mask runs on
+/// ([`resolve_layer_faces`]). The recipe comes back in the form it was given.
 pub fn resolve_face_masks(
     cfg: &crate::config::Config,
     raw: &Path,
@@ -596,23 +603,95 @@ fn resolve_face_masks_with(
     recipe: &mut crate::recipe::EditRecipe,
     detect: impl FnOnce(&Path, &Path) -> Result<FaceReport>,
 ) -> FaceMaskResolution {
+    use crate::recipe::LayerFocus;
     let mut out = FaceMaskResolution::default();
-    if !recipe.masks.iter().any(is_face_intent) {
+    if !recipe.all_masks().any(is_face_intent) {
         return out;
     }
     let turns = recipe.quarter_turns % 4;
     let (face_path, eyes_path) = cached_rasters(raw, turns);
     let readable = |p: &Path| p.exists() && crate::render::open_mask_bounded(p).is_ok();
     let from_cache = readable(&face_path) && readable(&eyes_path);
-    let (mut frame, failure) = if from_cache {
+    let (frame, failure) = if from_cache {
         (None, None)
     } else {
         match outline_faces(src, turns, &face_path, &eyes_path, detect) {
-            Ok(frame) => (Some(frame), None),
+            Ok(frame) => (Some(image::DynamicImage::ImageRgb8(frame)), None),
             Err(e) => (None, Some(format!("{e:#}"))),
         }
     };
-    let (face_s, eyes_s) = (face_path.to_string_lossy().into_owned(), eyes_path.to_string_lossy().into_owned());
+    let mut faces = Faces {
+        src,
+        turns,
+        face_s: face_path.to_string_lossy().into_owned(),
+        eyes_s: eyes_path.to_string_lossy().into_owned(),
+        face_path,
+        from_cache,
+        failure,
+        frame,
+    };
+    // The base layer first: its masks run first, and the manual layer's skin
+    // is judged on the finished base, resolved masks and all.
+    match recipe.layer_focus() {
+        LayerFocus::Single => resolve_layer_faces(recipe, &mut faces, &mut out),
+        LayerFocus::Manual => {
+            recipe.rotate_layers();
+            resolve_layer_faces(recipe, &mut faces, &mut out);
+            recipe.rotate_layers();
+            resolve_layer_faces(recipe, &mut faces, &mut out);
+        }
+        LayerFocus::Base => {
+            resolve_layer_faces(recipe, &mut faces, &mut out);
+            recipe.rotate_layers();
+            resolve_layer_faces(recipe, &mut faces, &mut out);
+            recipe.rotate_layers();
+        }
+    }
+    out
+}
+
+/// One face-finder answer for a develop, as [`resolve_layer_faces`] reads it:
+/// the two rasters, or why there are none, and the frame the skin seed is
+/// sampled in (decoded on the first need, kept for the second layer).
+struct Faces<'a> {
+    src: &'a Path,
+    turns: u8,
+    face_path: PathBuf,
+    face_s: String,
+    eyes_s: String,
+    from_cache: bool,
+    failure: Option<String>,
+    frame: Option<image::DynamicImage>,
+}
+
+impl Faces<'_> {
+    /// The raster a face intent stands on: the eyes' own, or the face.
+    fn raster(&self, m: &LocalAdjustment) -> MaskGeometry {
+        MaskGeometry::Bitmap { path: if m.role == MaskRole::Eyes { self.eyes_s.clone() } else { self.face_s.clone() } }
+    }
+
+    /// The skin colour of the face on the picture mask `at` of `pre`'s layer in
+    /// focus is judged on, and where it was taken.
+    fn skin_seed(&mut self, pre: &crate::recipe::EditRecipe, at: usize) -> Option<([f32; 3], [f32; 2])> {
+        if self.frame.is_none() {
+            self.frame = Some(image::DynamicImage::ImageRgb8(source_frame(self.src, self.turns).ok()?));
+        }
+        let face = crate::render::open_mask_bounded(&self.face_path).ok()?.to_luma8();
+        let developed = skin_seed_reference(
+            self.frame.as_ref()?,
+            pre,
+            at,
+            crate::decode::film_short_edge(self.src),
+            &crate::render::SourceFrame::of(self.src).ok()?,
+            // The sensor-frame picture the face was found on.
+            None,
+        );
+        skin_seed(&developed, &face)
+    }
+}
+
+/// [`resolve_face_masks`] for the layer in FOCUS: the top level's masks.
+fn resolve_layer_faces(recipe: &mut crate::recipe::EditRecipe, faces: &mut Faces<'_>, out: &mut FaceMaskResolution) {
     // The skin seed's reference recipe: the masks before the first skin mask
     // that needs a seed, with the face/eyes intents among them pointing at the
     // rasters they are about to get — the pixels that mask's range is judged
@@ -622,10 +701,9 @@ fn resolve_face_masks_with(
         .iter()
         .position(|m| is_face_intent(m) && m.role == MaskRole::Skin && m.range.is_none())
         .map(|at| {
-            let mut pre = recipe.clone();
-            pre.masks.truncate(at);
+            let mut pre = recipe.before_mask(at);
             for m in pre.masks.iter_mut().filter(|m| is_face_intent(m)) {
-                m.mask = MaskGeometry::Bitmap { path: if m.role == MaskRole::Eyes { eyes_s.clone() } else { face_s.clone() } };
+                m.mask = faces.raster(m);
             }
             (pre, at)
         });
@@ -635,43 +713,25 @@ fn resolve_face_masks_with(
             return true;
         }
         let name = if m.name.is_empty() { m.role.en_name().unwrap_or("unnamed").to_string() } else { m.name.clone() };
-        if let Some(why) = &failure {
+        if let Some(why) = &faces.failure {
             out.dropped.push((name, why.clone()));
             return false;
         }
         if m.role == MaskRole::Skin && m.range.is_none() {
-            let s = seed.get_or_insert_with(|| {
-                let frame = match frame.take() {
-                    Some(f) => f,
-                    None => source_frame(src, turns).ok()?,
-                };
-                let face = crate::render::open_mask_bounded(&face_path).ok()?.to_luma8();
-                let (pre, at) = seed_prefix.as_ref()?;
-                let developed = skin_seed_reference(
-                    &image::DynamicImage::ImageRgb8(frame),
-                    pre,
-                    *at,
-                    crate::decode::film_short_edge(src),
-                    &crate::render::SourceFrame::of(src).ok()?,
-                    // The sensor-frame picture the face was found on.
-                    None,
-                );
-                skin_seed(&developed, &face)
-            });
+            let s = seed.get_or_insert_with(|| seed_prefix.as_ref().and_then(|(pre, at)| faces.skin_seed(pre, *at)));
             let Some((c, at)) = *s else {
                 out.dropped.push((name, "the face holds no pixel to take the skin colour from".into()));
                 return false;
             };
             m.range = Some(RangeMask::Color { r: c[0], g: c[1], b: c[2], amount: SKIN_RANGE_AMOUNT, px: at[0], py: at[1] });
         }
-        m.mask = MaskGeometry::Bitmap { path: if m.role == MaskRole::Eyes { eyes_s.clone() } else { face_s.clone() } };
+        m.mask = faces.raster(m);
         out.resolved += 1;
-        if from_cache {
+        if faces.from_cache {
             out.cached += 1;
         }
         true
     });
-    out
 }
 
 /// Write a mask under a freshly claimed raster name beside `src`'s develop
@@ -1142,5 +1202,108 @@ mod tests {
         assert_ne!(px, raw_seed, "which the recipe moved off the undeveloped colour");
         let seeded = RangeMask::Color { r: cr, g, b, amount: SKIN_RANGE_AMOUNT, px: 0.0, py: 0.0 };
         assert!(crate::render::range_weight(&seeded, &px) > 0.99, "the developed skin keeps full weight");
+    }
+
+    /// [`intents`] in BOTH layers of a develop whose two layers each move the
+    /// colour, in Manual focus and in Base focus.
+    fn two_layer_intents() -> [(&'static str, crate::recipe::EditRecipe); 2] {
+        let mut manual_focus = crate::recipe::EditRecipe { tint: 60.0, ..intents() };
+        manual_focus.push_down();
+        (manual_focus.saturation, manual_focus.masks) = (-50.0, intents().masks);
+        let mut base_focus = manual_focus.clone();
+        base_focus.rotate_layers();
+        [("Manual focus", manual_focus), ("Base focus", base_focus)]
+    }
+
+    /// A two-layer develop's face, eyes and skin intents are outlined in both
+    /// layers from ONE face-finder run, in either spelling, and the recipe
+    /// comes back in the spelling it was given. Each layer's skin range is
+    /// seeded from the picture ITS mask runs on: the base's from the base
+    /// alone, exactly as on the one-layer develop it came from; the manual
+    /// layer's from the base's finished picture under the manual colour.
+    ///
+    /// MUTATION: resolve only the top level's masks in
+    /// `resolve_face_masks_with` (the nested layer's masks draw nothing), or
+    /// keep the manual layer in the base's seed (`EditRecipe::before_mask`).
+    #[test]
+    fn both_layers_face_masks_are_outlined_and_each_skin_seed_is_its_own_layers() {
+        let colour = |m: &LocalAdjustment| match m.range {
+            Some(RangeMask::Color { r, g, b, .. }) => [r, g, b],
+            ref other => panic!("a colour range: {other:?}"),
+        };
+        let mut answers = Vec::new();
+        for (form, mut r) in two_layer_intents() {
+            let (src, _scrub) = photo("two-layers");
+            let asked = r.clone();
+            let mut runs = 0;
+            let res = resolve_face_masks_with(&src, &src, &mut r, |_, _| {
+                runs += 1;
+                Ok(FaceReport { faces: parse_faces(&stub()).unwrap().faces[..1].to_vec(), ..parse_faces(&stub()).unwrap() })
+            });
+            assert_eq!((runs, res.resolved, res.dropped.len()), (1, 6, 0), "{form}: {res:?}");
+            assert_eq!(r.layer_focus(), asked.layer_focus(), "{form}: the spelling is the caller's");
+            assert!(r.all_masks().all(|m| !is_face_intent(m)), "{form}: every intent has its raster");
+
+            let mut single = asked.base_only().into_owned();
+            resolve_face_masks_with(&src, &src, &mut single, |_, _| panic!("the cache answers"));
+            let masks: Vec<LocalAdjustment> = r.all_masks().cloned().collect();
+            assert_eq!(masks[..4], single.masks[..], "{form}: the base layer's are the one-layer develop's");
+
+            let mut manual_focus = r.clone();
+            if manual_focus.layer_focus() == crate::recipe::LayerFocus::Base {
+                manual_focus.rotate_layers();
+            }
+            let shown = skin_seed_reference(
+                &image::open(&src).unwrap(),
+                &manual_focus,
+                3,
+                crate::decode::film_short_edge(&src),
+                &crate::render::SourceFrame::Baked(None, None),
+                None,
+            );
+            let p = shown.get_pixel(80, 100).0.map(|v| v as f32 / 255.0);
+            assert_eq!(colour(&masks[7]), p, "{form}: the manual skin is seeded from what its mask runs on");
+            assert_ne!(colour(&masks[7]), colour(&masks[3]), "{form}: premise: the two layers show two skins");
+            answers.push((colour(&masks[3]), colour(&masks[7])));
+        }
+        assert_eq!(answers[0], answers[1], "one develop, one answer");
+    }
+
+    /// With no face in the photo both layers' intents are taken out and named.
+    ///
+    /// MUTATION: resolve only the top level's masks in
+    /// `resolve_face_masks_with`.
+    #[test]
+    fn a_photo_with_no_face_leaves_no_intent_in_either_layer() {
+        for (form, mut r) in two_layer_intents() {
+            let (src, _scrub) = photo("two-layers-none");
+            let res = resolve_face_masks_with(&src, &src, &mut r, |_, _| {
+                Ok(FaceReport { faces: Vec::new(), ..parse_faces(&stub()).unwrap() })
+            });
+            assert_eq!((res.resolved, res.dropped.len()), (0, 6), "{form}: {res:?}");
+            assert_eq!(r.all_masks().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["Mine", "Mine"], "{form}");
+        }
+    }
+
+    /// "Keep skin natural" is about the picture, so it holds the skin masks of
+    /// both layers, and counts them, whichever layer is in focus.
+    ///
+    /// MUTATION: walk `recipe.masks` alone in `skin_values_beyond` or in
+    /// `keep_skin_natural_in` (switching focus then moves the other layer's
+    /// values).
+    #[test]
+    fn keep_skin_natural_holds_both_layers_whichever_is_in_focus() {
+        let skin = || LocalAdjustment { role: MaskRole::Skin, saturation: 60.0, ..Default::default() };
+        let mut r = crate::recipe::EditRecipe { masks: vec![skin()], ..Default::default() };
+        r.push_down();
+        r.masks = vec![skin()];
+        for form in ["Manual focus", "Base focus"] {
+            assert_eq!(skin_values_beyond(&r), 2, "{form}");
+            let mut held = r.clone();
+            assert!(keep_skin_natural_in(&mut held), "{form}");
+            assert_eq!(skin_values_beyond(&held), 0, "{form}");
+            assert!(held.all_masks().all(|m| m.saturation == SKIN_SATURATION_MAX), "{form}");
+            r.rotate_layers();
+        }
     }
 }
