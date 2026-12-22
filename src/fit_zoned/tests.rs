@@ -2848,6 +2848,52 @@ fn a_region_that_costs_the_frame_is_refused_by_the_boundary_gate() {
     assert!(second.recipe.masks.len() < first.recipe.masks.len(), "the refused region leaves no mask");
 }
 
+/// A region nothing was attached for releases its raster at the end of the
+/// sweep, unless the develop names the file in EITHER of its layers. One region
+/// attaches (so the sweep has a result to keep), the other covers nothing.
+///
+/// MUTATION THIS CATCHES: ask the top level's masks alone in the sweep's last
+/// loop (a base layer's mask loses its file).
+#[test]
+fn a_region_sweep_leaves_the_raster_of_a_nested_layer() {
+    let (src, tgt, mask) = zoned_pair();
+    let nothing = GrayImage::new(mask.width(), mask.height());
+    for named in [false, true] {
+        let dir = std::env::temp_dir().join(format!("autoshade-region-nested-{named}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let region = |class_id: u16, cut: &GrayImage| {
+            let raster = crate::store::OwnedRaster::scratch(dir.join(format!("region-{class_id}.png")));
+            cut.save(raster.path()).unwrap();
+            let region = semantic::SemanticRegion {
+                class_id,
+                label: "sky".to_string(),
+                mean_confidence: 0.9,
+                source: cut.clone(),
+                target: cut.clone(),
+                source_share: 0.25,
+                target_share: 0.25,
+            };
+            (region, raster)
+        };
+        let (regions, rasters): (Vec<_>, Vec<_>) = [region(10, &mask), region(11, &nothing)].into_iter().unzip();
+        let mut report = neutral_report(&src, &tgt);
+        if named {
+            let path = rasters[1].path().to_string_lossy().into_owned();
+            report.recipe.masks = vec![crate::recipe::LocalAdjustment { mask: MaskGeometry::Bitmap { path }, ..Default::default() }];
+            report.recipe.push_down();
+        }
+        let (s_img, t_img) = fit::analysis_pair(&src, &tgt);
+        report.err_after = fit::look_err_with_evidence(&fit::pixels_of(&s_img), &fit::pixels_of(&t_img), &report.evidence);
+        let divergences = [0, 1].map(|_| ZoneDivergence { divergence: divergence(0.05), share: 0.25 });
+        attach_semantic_regions(&src, &tgt, &mut report, &regions, &rasters, &divergences);
+        assert_eq!(report.recipe.masks.len(), 1, "premise: the first region alone attached: {}", report.recipe.rationale);
+        assert!(rasters[0].path().exists(), "the attached region keeps its file");
+        assert_eq!(rasters[1].path().exists(), named, "a base layer's mask names it: {named}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// Step 9 / R1 (acceptance A4, ARM A): the gate charges the CORRECTION,
 /// not the scene. A +0.060 bow the scene already has under the feather
 /// used to read +0.064 absolute; even the k=0 render kept +0.060 of it,

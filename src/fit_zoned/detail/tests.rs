@@ -312,6 +312,35 @@ fn the_detail_stage_restores_a_released_raster_only_when_it_ships() {
     raster.remove();
 }
 
+/// A raster the stage put back for a zone it then refused is taken away again,
+/// unless the develop names it — in EITHER of its layers: a card's base layer
+/// keeps the masks of the fit it came from under a manual layer, and their files
+/// are the develop's as much as the top level's.
+///
+/// MUTATION THIS CATCHES: ask the top level's masks alone in `release` (the
+/// base layer's mask loses its file).
+#[test]
+fn the_detail_stage_leaves_the_raster_of_a_nested_layer() {
+    let (w, h) = (384u32, 256u32);
+    let src = textured(w, h, 1.0, 1.0, None);
+    let r_cla = crate::render::clarity_radius(w as usize, h as usize);
+    let tgt = image_of(&unsharpened(&src, r_cla, 4.0), w, h); // past what the slider reaches
+    for named in [false, true] {
+        let (zone, raster) = whole_frame_zone(&format!("detail-nested-{named}"), w, h);
+        std::fs::remove_file(raster.path()).unwrap();
+        let mut report = super::super::tests::neutral_report(&src, &tgt);
+        if named {
+            report.recipe.masks = vec![LocalAdjustment { mask: zone.mask.clone(), ..Default::default() }];
+            report.recipe.push_down();
+        }
+        attach_zone_detail(&src, &tgt, &mut report, &[zone]);
+        assert!(has_note(&report, crate::rationale::keys::DETAIL_REFUSED_REACH), "premise: refused after the raster was put back: {}", report.recipe.rationale);
+        assert!(report.recipe.masks.is_empty(), "premise: nothing on the top level names it");
+        assert_eq!(raster.path().exists(), named, "a base layer's mask names it: {named}");
+        raster.remove();
+    }
+}
+
 /// The constants the module doc derives, pinned where they are read.
 #[test]
 fn the_detail_constants_are_the_calibrated_ones() {

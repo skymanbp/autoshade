@@ -252,11 +252,21 @@
     }
 
     /// The two-layer rows, and the lens ticks a RAW's own card draws, fit the
-    /// column at its narrowest, in both languages (the shared fixture's open
-    /// card is an AI image, which draws the one-verb row and no ticks).
+    /// column at its narrowest, in both languages; so does the one-verb row,
+    /// which the shared fixture's open card (an AI image with a colour field)
+    /// draws.
+    ///
+    /// MUTATION THIS CATCHES: draw the line under the switch without wrapping
+    /// (`layer_row_body`), or leave the one-layer row out of `layer_row`.
     #[test]
     fn the_layer_rows_and_the_lens_ticks_fit_the_column() {
         for lang in [Lang::En, Lang::Zh] {
+            let mut one = app_with_every_button(lang);
+            let verb = tr(lang, "Edit on top of this look");
+            let (shapes, _) = opened_column(&mut one, crate::theme::CONTROLS_W_MIN);
+            assert!(drawn_texts(&shapes).iter().any(|t| t == verb), "{lang:?}: premise: {verb:?} was drawn");
+            let past = past_the_column(&mut one, crate::theme::CONTROLS_W_MIN);
+            assert!(past.is_empty(), "{lang:?}, one layer: {past:?}");
             for base_focus in [false, true] {
                 let mut app = app_with_every_button(lang);
                 app.active = 0;
@@ -539,7 +549,7 @@
     /// frame); ask `is_noop` in `layer_row` without remembering the answer;
     /// ask it before the card's kind in `fork_edited_card`.
     #[test]
-    fn a_frame_copies_no_recipe_to_ask_whether_the_card_is_saved() {
+    fn the_unsaved_check_and_the_layer_row_copy_no_recipe() {
         let manual_focus = marked();
         let mut base_focus = manual_focus.clone();
         base_focus.rotate_layers();

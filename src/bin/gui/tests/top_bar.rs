@@ -28,10 +28,27 @@
             .rect
     }
 
+    /// [`app_with_every_button`] on a card with one layer, and with two and
+    /// either of them in focus: the toolbar's Reset has a label for each, and a
+    /// two-layer card's is the longest thing in its group.
+    fn bar_apps(lang: Lang) -> [(&'static str, AutoShadeApp); 3] {
+        ["one layer", "the manual layer", "the base layer"].map(|what| {
+            let mut app = app_with_every_button(lang);
+            if what != "one layer" {
+                app.recipe.push_down();
+            }
+            if what == "the base layer" {
+                app.recipe.rotate_layers();
+            }
+            (what, app)
+        })
+    }
+
     /// On a wide window the right zone (view switch, save + export, the two
     /// squares) ends at the row's right limit — just left of the window
     /// buttons — in both languages and all three toolbars (full, Normal's and
-    /// the Workshop's), and nothing of the bar reaches the window-button strip.
+    /// the Workshop's), and nothing of the bar reaches the window-button strip —
+    /// with either layer's Reset too.
     ///
     /// MUTATION THIS CATCHES: the flexible gap before the right zone removed
     /// (the zone then follows the left one and ends hundreds of px short);
@@ -42,10 +59,14 @@
         let width = 1400.0;
         let limit = width - crate::window_chrome::controls_width() - SPACE_LG;
         for lang in [Lang::En, Lang::Zh] {
-            for mode in [Mode::Landscape, Mode::Normal, Mode::Workshop] {
-                let mut app = app_with_every_button(lang);
+            for (mode, (what, mut app)) in [Mode::Landscape, Mode::Normal, Mode::Workshop].into_iter().flat_map(|m| bar_apps(lang).map(|a| (m, a))) {
                 app.mode = mode;
                 let drawn = bar_frame(&mut app, width, Vec::new());
+                if mode == Mode::Landscape {
+                    drawn_rect(&drawn, app.reset_words(lang).0);
+                }
+                let mode_name = mode.name(lang);
+                let mode = format!("{mode:?}, {what}");
                 let last = drawn.iter().map(|d| d.rect.right()).fold(f32::MIN, f32::max);
                 assert!(
                     (limit - last).abs() <= SPACE_LG + 1.0,
@@ -59,7 +80,7 @@
                     );
                 }
                 // The left zone still starts at the left: the chip first.
-                let chip = drawn_rect(&drawn, mode.name(lang));
+                let chip = drawn_rect(&drawn, mode_name);
                 assert!(chip.left() < 60.0, "{lang:?} {mode:?}: the mode chip leads the bar at {chip:?}");
             }
         }
@@ -68,15 +89,19 @@
     /// At the narrowest window the app allows (980 px), in both languages,
     /// the bar wraps only between its groups — no group is split across two
     /// lines — and nothing reaches the window buttons, now with the right
-    /// zone present.
+    /// zone present, and with the longer Reset of a two-layer card.
+    ///
+    /// MUTATION THIS CATCHES: the first group's measured width taken from the
+    /// word "Reset" alone (the group then splits, or runs under what follows).
     #[test]
     fn the_top_bar_wraps_between_groups_at_the_narrowest_window() {
         let width = 980.0;
-        for lang in [Lang::En, Lang::Zh] {
-            let mut app = app_with_every_button(lang);
+        for (lang, (what, mut app)) in [Lang::En, Lang::Zh].into_iter().flat_map(|l| bar_apps(l).map(|a| (l, a))) {
             let drawn = bar_frame(&mut app, width, Vec::new());
+            let reset = app.reset_words(lang).0;
+            assert_eq!(reset == tr(lang, "Reset"), what == "one layer", "premise: {reset:?}");
             let pairs = [
-                (tr(lang, "Open photo…"), tr(lang, "Reset")),
+                (tr(lang, "Open photo…"), reset),
                 (tr(lang, "↶ Undo"), tr(lang, "↷ Redo")),
                 (tr(lang, "⭯ Turn left"), tr(lang, "⭮ Turn right")),
                 (tr(lang, "◫ Compare"), tr(lang, "⬛ Single")),
@@ -85,12 +110,12 @@
             ];
             for (a, b) in pairs {
                 let (ra, rb) = (drawn_rect(&drawn, a), drawn_rect(&drawn, b));
-                assert_eq!(ra.top(), rb.top(), "{lang:?}: {a:?} and {b:?} split across lines");
+                assert_eq!(ra.top(), rb.top(), "{lang:?}, {what}: {a:?} and {b:?} split across lines");
             }
             for d in &drawn {
                 assert!(
                     d.rect.right() <= width - crate::window_chrome::controls_width() + 0.5,
-                    "{lang:?}: {:?} ends under the window buttons",
+                    "{lang:?}, {what}: {:?} ends under the window buttons",
                     d.label
                 );
             }
