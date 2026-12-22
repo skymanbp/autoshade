@@ -1795,19 +1795,7 @@ impl AutoShadeApp {
                                 // The strip's own W20 disclosure, beside the
                                 // active card's above: a card past the caps
                                 // is one click from being the canvas.
-                                if !strip_dropped.is_empty() {
-                                    let t = trf(
-                                        lang,
-                                        "recipe limits discarded {n} mask(s), {m} component(s), {c} curve point(s) and {s} string byte(s) from the saved variant cards — the saved file exceeds the app's caps",
-                                        &[
-                                            ("n", &strip_dropped.dropped_masks.to_string()),
-                                            ("m", &strip_dropped.dropped_components.to_string()),
-                                            ("c", &strip_dropped.truncated_curve_points.to_string()),
-                                            ("s", &strip_dropped.truncated_string_bytes.to_string()),
-                                        ],
-                                    );
-                                    self.toast(ToastKind::Error, t);
-                                }
+                                self.clamp_toasts(lang, true, &strip_dropped);
                             }
                             // The base-negative invariant, restored at the
                             // same door and on the same terms (2026-11-18):

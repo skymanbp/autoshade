@@ -11,7 +11,7 @@
 //! undo, a card switch or an install brings its layer along by itself.
 
 use super::*;
-use autoshade::recipe::LayerFocus;
+use autoshade::recipe::{ClampSummary, LayerFocus};
 
 /// What the layer row offers on the open card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,6 +163,34 @@ impl AutoShadeApp {
                 tr(lang, "Reset base layer"),
                 tr(lang, "Takes the base layer back to this photo's fresh-open look; the manual layer still applies on top (one undo brings it back)"),
             ),
+        }
+    }
+
+    /// What the recipe's limits cut from a saved develop, one toast per kind
+    /// of loss: the counts of masks, parts, curve points and text — of the
+    /// restored develop, or (`cards`) of the saved variant cards — and, apart
+    /// from them, a develop layer too many. A loss that was a layer alone must
+    /// not read as "0 mask(s), 0 component(s)…".
+    pub(crate) fn clamp_toasts(&mut self, lang: Lang, cards: bool, cut: &ClampSummary) {
+        if !(ClampSummary { dropped_layers: 0, ..*cut }).is_empty() {
+            let [n, m, c, s] =
+                [cut.dropped_masks, cut.dropped_components, cut.truncated_curve_points, cut.truncated_string_bytes]
+                    .map(|k| k.to_string());
+            let counts: [(&str, &str); 4] = [("n", &n), ("m", &m), ("c", &c), ("s", &s)];
+            let t = if cards {
+                trf(lang, "recipe limits discarded {n} mask(s), {m} component(s), {c} curve point(s) and {s} string byte(s) from the saved variant cards — the saved file exceeds the app's caps", &counts)
+            } else {
+                trf(lang, "recipe limits discarded {n} mask(s), {m} component(s), {c} curve point(s) and {s} string byte(s) on restore — the saved file exceeds the app's caps", &counts)
+            };
+            self.toast(ToastKind::Error, t);
+        }
+        if cut.dropped_layers > 0 {
+            let t = trf(
+                lang,
+                "{n} extra develop layer(s) in the saved file were dropped — a develop holds one base layer and one manual layer",
+                &[("n", &cut.dropped_layers.to_string())],
+            );
+            self.toast(ToastKind::Error, t);
         }
     }
 }

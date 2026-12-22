@@ -2194,18 +2194,8 @@ impl AutoShadeApp {
                 if !dropped.is_empty() {
                     // Same W20 disclosure as the open restore: a snapshot
                     // past the caps loads minus edits, never silently —
-                    // and all four loss kinds, like the open toast.
-                    let t = trf(
-                        lang,
-                        "recipe limits discarded {n} mask(s), {m} component(s), {c} curve point(s) and {s} string byte(s) on restore — the saved file exceeds the app's caps",
-                        &[
-                            ("n", &dropped.dropped_masks.to_string()),
-                            ("m", &dropped.dropped_components.to_string()),
-                            ("c", &dropped.truncated_curve_points.to_string()),
-                            ("s", &dropped.truncated_string_bytes.to_string()),
-                        ],
-                    );
-                    self.toast(ToastKind::Error, t);
+                    // and every loss kind, like the open toast.
+                    self.clamp_toasts(lang, false, &dropped);
                 }
                 // A Generated variant's pixels already carry the camera look
                 // AND the lens corrections — a source-based snapshot's
@@ -3353,19 +3343,7 @@ impl AutoShadeApp {
             );
             self.toast(ToastKind::Error, t);
         }
-        if !clamp.is_empty() {
-            let t = trf(
-                lang,
-                "recipe limits discarded {n} mask(s), {m} component(s), {c} curve point(s) and {s} string byte(s) on restore — the saved file exceeds the app's caps",
-                &[
-                    ("n", &clamp.dropped_masks.to_string()),
-                    ("m", &clamp.dropped_components.to_string()),
-                    ("c", &clamp.truncated_curve_points.to_string()),
-                    ("s", &clamp.truncated_string_bytes.to_string()),
-                ],
-            );
-            self.toast(ToastKind::Error, t);
-        }
+        self.clamp_toasts(lang, false, clamp);
     }
 
     /// The quit-confirm layer (in-app egui window). Lists what quitting would

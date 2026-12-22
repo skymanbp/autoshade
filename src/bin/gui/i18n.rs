@@ -1541,6 +1541,8 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         "恢复时因配方上限丢弃了 {n} 个蒙版、{m} 个组合项、{c} 个曲线点、{s} 个字符字节 — 存档文件超出应用上限"),
     ("recipe limits discarded {n} mask(s), {m} component(s), {c} curve point(s) and {s} string byte(s) from the saved variant cards — the saved file exceeds the app's caps",
         "因配方上限从已存的变体丢弃了 {n} 个蒙版、{m} 个组合项、{c} 个曲线点、{s} 个字符字节 — 存档文件超出应用上限"),
+    ("{n} extra develop layer(s) in the saved file were dropped — a develop holds one base layer and one manual layer",
+        "存档文件里多出的 {n} 个显影层已丢弃——一份显影只有一个底层和一个手动层"),
     ("not saved — a develop-store write failed: {err}",
         "未保存 — 显影库写入失败：{err}"),
     ("this photo's variant list (variants.json in its develop store) cannot be read — background variants stay hidden and saving refuses until that file is repaired or deleted (the store's location is in Settings)",
