@@ -246,6 +246,9 @@ pub(crate) fn read_saved_develop_locked(src: &std::path::Path) -> RestoredDevelo
             clamp_dropped.absorb(imported_clamp);
             clamp_dropped.absorb(r.clamp());
             mask_import = autoshade::xmp::import_losses_for_photo(&text, src);
+            // The masks the `crs:` settings describe, the base layer's: the
+            // reader leaves a two-layer develop in Base focus. The CLI's note
+            // and `pipeline::import_xmp_onto` say the same number.
             imported_masks = r.masks.len();
             carried_globals = autoshade::xmp::unmodelled_global_crs(&text);
             fallback = Some((r, kind));
@@ -709,9 +712,14 @@ pub(crate) fn resolve_ai_masks_locally(
     autoshade::pipeline::resolve_develop_masks(&autoshade::config::Config::load(), photo, pixels, recipe)
 }
 
-/// Every geometry of `r` — each mask's own and its components'.
+// A two-layer card (v1.19.4) has masks in both layers, the engine draws both,
+// and the resolve step fills or takes out masks in both. So everything here
+// counts and copies in the card's one order (`EditRecipe::mask_lists`), and
+// a copy of the card with the other layer in focus gets the same masks.
+
+/// Every geometry of `r`, both layers' — each mask's own and its components'.
 fn geometries(r: &EditRecipe) -> impl Iterator<Item = &autoshade::recipe::MaskGeometry> {
-    r.masks.iter().flat_map(|m| std::iter::once(&m.mask).chain(m.components.iter().map(|c| &c.geometry)))
+    r.all_masks().flat_map(|m| std::iter::once(&m.mask).chain(m.components.iter().map(|c| &c.geometry)))
 }
 
 /// How many AI masks of `r` have no alpha yet.
@@ -724,26 +732,30 @@ pub(crate) fn unresolved_ai_masks(r: &EditRecipe) -> usize {
 /// How many masks of `r` the resolve step has work for: AI masks without an
 /// alpha and face intents without a raster.
 pub(crate) fn unresolved_develop_masks(r: &EditRecipe) -> usize {
-    unresolved_ai_masks(r) + r.masks.iter().filter(|m| autoshade::face::is_face_intent(m)).count()
+    unresolved_ai_masks(r) + r.all_masks().filter(|m| autoshade::face::is_face_intent(m)).count()
 }
 
 /// What the resolve step made of each face intent of `before`, in recipe
 /// order: the mask it became (`Some`), or `None` when it was taken out.
-/// `after` is `before` resolved — `face::resolve_face_masks` keeps every
-/// other mask, in order, and only re-points or drops the intents.
+/// `after` is `before` resolved, in the same form — `face::resolve_face_masks`
+/// keeps every other mask, in order, and only re-points or drops the intents.
+/// Layer by layer: an intent dropped at the end of the base layer must not take
+/// the manual layer's first mask for its answer.
 pub(crate) fn face_outcomes(before: &EditRecipe, after: &EditRecipe) -> FaceOutcomes {
-    let mut rest = after.masks.iter().peekable();
     let mut out = Vec::new();
-    for m in &before.masks {
-        if !autoshade::face::is_face_intent(m) {
-            rest.next();
-            continue;
+    for (was, is) in before.mask_lists().into_iter().zip(after.mask_lists()) {
+        let mut rest = is.iter().peekable();
+        for m in was {
+            if !autoshade::face::is_face_intent(m) {
+                rest.next();
+                continue;
+            }
+            let became = rest.peek().is_some_and(|a| {
+                !autoshade::face::is_face_intent(a)
+                    && autoshade::recipe::LocalAdjustment { mask: m.mask.clone(), range: m.range, ..(*a).clone() } == *m
+            });
+            out.push(if became { rest.next().cloned() } else { None });
         }
-        let became = rest.peek().is_some_and(|a| {
-            !autoshade::face::is_face_intent(a)
-                && autoshade::recipe::LocalAdjustment { mask: m.mask.clone(), range: m.range, ..(*a).clone() } == *m
-        });
-        out.push(if became { rest.next().cloned() } else { None });
     }
     out
 }
@@ -754,25 +766,23 @@ pub(crate) fn face_outcomes(before: &EditRecipe, after: &EditRecipe) -> FaceOutc
 /// many intents (an edit made while the face finder ran leaves it alone).
 /// Returns how many were filled.
 pub(crate) fn fill_face_intents(dst: &mut EditRecipe, outcomes: &[Option<autoshade::recipe::LocalAdjustment>]) -> usize {
-    let at: Vec<usize> =
-        dst.masks.iter().enumerate().filter(|(_, m)| autoshade::face::is_face_intent(m)).map(|(i, _)| i).collect();
-    if at.len() != outcomes.len() {
+    if dst.all_masks().filter(|m| autoshade::face::is_face_intent(m)).count() != outcomes.len() {
         return 0;
     }
-    let mut n = 0;
-    for (&i, o) in at.iter().zip(outcomes).rev() {
-        match o {
-            Some(r) => {
-                dst.masks[i].mask = r.mask.clone();
-                if dst.masks[i].range.is_none() {
-                    dst.masks[i].range = r.range;
-                }
-                n += 1;
+    let (mut n, mut outcomes) = (0, outcomes.iter());
+    for list in dst.mask_lists_mut().into_iter().flatten() {
+        list.retain_mut(|m| {
+            if !autoshade::face::is_face_intent(m) {
+                return true;
             }
-            None => {
-                dst.masks.remove(i);
+            let Some(Some(r)) = outcomes.next() else { return false };
+            m.mask = r.mask.clone();
+            if m.range.is_none() {
+                m.range = r.range;
             }
-        }
+            n += 1;
+            true
+        });
     }
     n
 }
@@ -799,7 +809,7 @@ pub(crate) fn fill_ai_rasters(dst: &mut EditRecipe, from: &EditRecipe) -> usize 
         })
         .collect();
     let mut n = 0;
-    for m in &mut dst.masks {
+    for m in dst.all_masks_mut() {
         for g in std::iter::once(&mut m.mask).chain(m.components.iter_mut().map(|c| &mut c.geometry)) {
             if !matches!(g, MaskGeometry::AiMask { raster: None, .. }) {
                 continue;
