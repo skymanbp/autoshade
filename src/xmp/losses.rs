@@ -636,8 +636,12 @@ pub fn describe_import_losses(imported: usize, losses: &[MaskImportLoss]) -> Opt
 /// question asked without a photo: a rotated radial counts as a rotation loss
 /// here, and the writer that IS given the frame does not lose it. The two
 /// cannot disagree about a document, because this one produces none.
+///
+/// Of a two-layer develop, the BASE layer's masks: the ones the writer
+/// projects. The manual layer's go with the layer
+/// ([`global_export_losses`]' `manual_layer`).
 pub fn mask_export_losses(r: &EditRecipe) -> Vec<MaskLoss> {
-    masks_xml(r, None).1
+    masks_xml(&r.base_form(), None).1
 }
 
 /// One English sentence naming what the sidecar left behind, or `None` when
@@ -692,8 +696,16 @@ pub fn describe_mask_losses(losses: &[MaskLoss]) -> Option<String> {
 /// One member is not a tier's: a profile strength off 100 on a rendering
 /// component with no Adobe profile on this machine to name. Lightroom renders
 /// such a strength at 100 ([`EditRecipe::lightroom_named_lens_profile`]).
+///
+/// And one member's "active" is not a comparison with the default: a manual
+/// layer is a loss when it changes the picture
+/// ([`EditRecipe::manual_is_neutral`]), not when the develop merely has one.
+/// Both spellings of a two-layer develop answer alike: the sidecar describes
+/// the base layer whichever is in focus.
 pub fn global_export_losses(r: &EditRecipe) -> Vec<&'static str> {
     use crate::advisor::catalogue::{Tier, RECIPE_CONTROLS};
+    let spelled = r.base_form();
+    let r = spelled.as_ref();
     let (Ok(live), Ok(neutral)) =
         (serde_json::to_value(r), serde_json::to_value(EditRecipe::default()))
     else {
@@ -703,6 +715,7 @@ pub fn global_export_losses(r: &EditRecipe) -> Vec<&'static str> {
         .iter()
         .filter(|c| c.tier == Some(Tier::RenderedNotExported))
         .filter(|c| live.get(c.name) != neutral.get(c.name))
+        .filter(|c| c.name != "manual_layer" || !r.manual_is_neutral())
         .map(|c| c.name)
         .collect();
     let p = &r.lens_profile;
@@ -756,6 +769,7 @@ pub fn describe_global_losses(globals: &[&str]) -> Option<String> {
             "pixel_layers" => "fill layers",
             "lens_blur" => "lens blur",
             "retouch" => "spot removal",
+            "manual_layer" => "the manual layer (the adjustments made over the finished picture)",
             "lens_profile_vignetting_scale" => "profile vignetting amount (no Adobe lens profile here to name)",
             "lens_profile_distortion_scale" => "profile distortion amount (no Adobe lens profile here to name)",
             other => other,

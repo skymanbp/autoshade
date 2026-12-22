@@ -99,8 +99,13 @@ pub(super) fn prefix_for(tag: Option<&str>) -> String {
 /// path would be both useless elsewhere and a leak of this machine's layout,
 /// while a bare name is exactly the store's own convention
 /// (`store::relativize_mask_paths`) and what [`place_rasters`] resolves again.
+///
+/// A two-layer develop is carried in Base focus, both layers whole: its top
+/// level is then the layer the `crs:` settings beside it describe, which is
+/// what [`reconcile`] compares it with, and which layer was in focus when the
+/// file was written is not in the file.
 pub(super) fn portable(r: &EditRecipe) -> EditRecipe {
-    let mut p = r.clone();
+    let mut p = r.base_form().into_owned();
     for path in p.raster_paths_mut() {
         *path = bare_name(path);
     }
@@ -212,7 +217,8 @@ pub fn written_lens_profile(xmp: &str) -> Option<crate::recipe::LensProfile> {
 /// re-derive — [`crate::recipe::LocalAdjustment::turnable_raster_paths_mut`]
 /// is that set, the bitmap tiles and the zone alphas, and NOT an AI mask's
 /// cached re-derivation — each once, as `{Name, Crc32, Data}` in the compact
-/// struct form. A raster that cannot be read, or that would push the document
+/// struct form. Both layers' masks are walked, the base layer's first
+/// ([`EditRecipe::all_masks`]), under the one budget. A raster that cannot be read, or that would push the document
 /// past [`RASTER_BUDGET`], is left out and named in the losses as
 /// [`MaskLossReason::RasterNotEmbedded`]: the recipe still references it by
 /// name, so a store that has the file keeps rendering, and a store that does
@@ -233,7 +239,7 @@ pub(super) fn rasters_element(
     let mut items = String::new();
     let mut used = 0usize;
     let develop = photo.map(crate::store::develop_dir);
-    for (i, m) in r.masks.iter().enumerate() {
+    for (i, m) in r.all_masks().enumerate() {
         let mask_name = super::written_name(i, m);
         let mut walk = m.clone();
         for path in walk.turnable_raster_paths_mut() {
@@ -455,8 +461,16 @@ fn decode(xmp: &str, prefix: &str, packed: &str) -> Result<Payload, String> {
             want.map_or_else(|| "nothing".to_string(), |w| format!("{w:08x}"))
         ));
     }
-    let recipe: EditRecipe =
+    let mut recipe: EditRecipe =
         serde_json::from_slice(&json).map_err(|e| format!("the recipe JSON: {e}"))?;
+    // This writer always spells a two-layer develop in Base focus
+    // ([`portable`]); a payload from another hand may not, and its top level
+    // would then be compared with `crs:` settings that describe the other
+    // layer. (One that names both nested layers loses `manual_layer` here, as
+    // `EditRecipe::clamp` would drop it.)
+    if recipe.layer_focus() == crate::recipe::LayerFocus::Manual {
+        recipe.rotate_layers();
+    }
     let (rasters, mut notes) = read_rasters(xmp, prefix);
     let written = match read_written(xmp, prefix) {
         Ok(written) => written,

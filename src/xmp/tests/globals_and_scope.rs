@@ -123,8 +123,10 @@ fn the_export_names_the_globals_the_sidecar_cannot_carry() {
     // for it, and on that path every removal is gone. The tier names the
     // worse half, which is what a disclosure is for. 2026-10-01 adds
     // `pixel_layers`, declared right after it: a generative fill's layer,
-    // which no sidecar has an element for on either path.
-    vec!["upright_transform", "base_curve", "lens_profile", "retouch", "pixel_layers", "lens_blur", "colour_field"],
+    // which no sidecar has an element for on either path. v1.19.4 adds
+    // `manual_layer`, last in the registry: the layer that develops the base
+    // layer's finished picture, where Lightroom has one develop.
+    vec!["upright_transform", "base_curve", "lens_profile", "retouch", "pixel_layers", "lens_blur", "colour_field", "manual_layer"],
     );
 }
 

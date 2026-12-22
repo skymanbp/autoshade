@@ -4317,7 +4317,8 @@ pub fn import_xmp_onto(
 ) -> XmpImport {
     let diag = crate::diag::Diag::about(sink, raw);
     let (mut recipe, clamp) = xmp::xmp_to_recipe_clamped_with_diag(text, &diag);
-    let imported_masks = recipe.masks.len();
+    // Both layers': an AutoShade .xmp can bring back a two-layer develop.
+    let imported_masks = recipe.all_masks().count();
     if !recipe.is_noop() {
         start.stamp_import(&mut recipe);
         recipe.lens_profile = fresh_lens_profile_for_sidecar(raw, Some(text));
@@ -10303,6 +10304,64 @@ mod develop_surface_tests {
         let neutral = xmp::recipe_to_xmp(&EditRecipe::default());
         let imp = import_xmp(&raw, &neutral, crate::diag::silent());
         assert!(imp.recipe.is_noop(), "nothing to import comes back as a no-op");
+        let _ = std::fs::remove_dir_all(&dev);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The export and import doors over a two-layer develop, in either form:
+    /// the file is the same, the surfaces name the manual layer it cannot
+    /// carry for Lightroom, and importing it brings back both layers, counts
+    /// both layers' masks and places both layers' rasters.
+    ///
+    /// MUTATION: count `recipe.masks` in `import_xmp_onto` (one mask is
+    /// reported), or drop `base_form` from the writer (two files).
+    #[test]
+    fn a_two_layer_develop_leaves_and_comes_back_through_the_xmp_in_either_form() {
+        use crate::recipe::{LayerFocus, LocalAdjustment, MaskGeometry};
+        let (dir, raw) = scratch_photo("two-layer");
+        let dev = crate::store::develop_dir(&raw);
+        let to = raw.with_extension("xmp");
+        let mask = |name: &str, bytes: &[u8]| {
+            let at = dir.join(name);
+            std::fs::write(&at, bytes).unwrap();
+            LocalAdjustment {
+                mask: MaskGeometry::Bitmap { path: at.to_string_lossy().into_owned() },
+                exposure_ev: 0.5,
+                ..Default::default()
+            }
+        };
+        let manual = EditRecipe { saturation: -30.0, masks: vec![mask("tile-manual.png", b"the manual tile")], ..Default::default() };
+        let base_focus = EditRecipe {
+            exposure_ev: 0.3,
+            masks: vec![mask("tile-base.png", b"the base tile")],
+            manual_layer: Some(Box::new(manual)),
+            ..Default::default()
+        };
+        let mut manual_focus = base_focus.clone();
+        manual_focus.rotate_layers();
+        let mut files = Vec::new();
+        for (form, r) in [("Manual focus", &manual_focus), ("Base focus", &base_focus)] {
+            let collector = crate::diag::Collector::new();
+            let (bytes, _, losses) = xmp_export_bytes(&raw, r, &to, &collector).unwrap();
+            let said = xmp_loss_lines(r, &losses);
+            assert!(said.iter().any(|t| t.contains("the manual layer")), "{form}: {said:?}");
+            assert!(collector.take().iter().any(|l| l.text.contains("the manual layer")), "{form}: the CLI's channel says it too");
+
+            let _ = std::fs::remove_dir_all(&dev);
+            let imp = import_xmp(&raw, std::str::from_utf8(&bytes).unwrap(), crate::diag::silent());
+            assert_eq!((imp.imported_masks, imp.recipe.layer_focus()), (2, LayerFocus::Base), "{form}");
+            let manual_saturation = imp.recipe.manual_layer.as_ref().map(|m| m.saturation);
+            assert_eq!((imp.recipe.exposure_ev, manual_saturation), (0.3, Some(-30.0)), "{form}: both layers");
+            let mut brought = imp.recipe;
+            let placed: Vec<Vec<u8>> =
+                brought.raster_paths_mut().into_iter().map(|p| std::fs::read(p.as_str()).unwrap_or_default()).collect();
+            assert_eq!(placed.len(), 2, "{form}");
+            for tile in [b"the base tile".as_slice(), b"the manual tile"] {
+                assert!(placed.iter().any(|b| b == tile), "{form}: both layers' rasters, beside the develop");
+            }
+            files.push(bytes);
+        }
+        assert_eq!(files[0], files[1], "one develop, one file");
         let _ = std::fs::remove_dir_all(&dev);
         let _ = std::fs::remove_dir_all(&dir);
     }

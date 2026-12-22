@@ -376,6 +376,11 @@ pub fn merge_recipe_into_xmp_in_frame_for_photo(
     if xmlns_conflict(existing).is_some() {
         return None;
     }
+    // The base layer at the top level, whichever layer is in focus
+    // (`crs_description` states the rule): every key and mask below is the
+    // base layer's, and the payload carries both layers.
+    let spelled = r.base_form();
+    let r = spelled.as_ref();
     let mut notes: Vec<String> = Vec::new();
     let photo_frame = frame;
     let Some(desc_start) = find_crs_description(existing) else {

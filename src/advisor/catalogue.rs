@@ -1816,9 +1816,11 @@ pub const RECIPE_CONTROLS: [Control; 119] = [
         // say about a nested recipe would be an answer, and a required field
         // would come back empty and delete a layer on every Refine — so a
         // refine carries it (`pipeline::carry_over_unrepresentable`). No
-        // `crs:` key of its own. Tier `None`: `xmp::global_export_losses`
-        // counts a `RenderedNotExported` row as lost whenever its key is
-        // present, and a nested layer that changes no pixel is not a loss.
+        // `crs:` key of its own. Tier `None`: the sidecar DOES carry this
+        // layer. The `.xmp` writer spells every two-layer develop in Base
+        // focus (`EditRecipe::base_form`), where the base layer is the top
+        // level and its settings are the `crs:` block, so this key never
+        // reaches it.
         name: "base_layer",
         shape: Shape::EngineCarrier,
         range: None,
@@ -1829,14 +1831,22 @@ pub const RECIPE_CONTROLS: [Control; 119] = [
         purpose: "the base layer of a two-layer develop, when the top level is the manual layer",
     },
     Control {
-        // v1.19.4: `base_layer`'s other spelling, on the same grounds.
+        // v1.19.4: `base_layer`'s other spelling, on the same grounds — and
+        // the layer no sidecar can carry: it develops the base layer's
+        // finished picture, and Lightroom has one develop. So it is
+        // `RenderedNotExported` and the export names it, but only when it
+        // changes the picture (`EditRecipe::manual_is_neutral`): a develop
+        // put under a manual layer nobody has touched yet loses nothing, and
+        // `xmp::global_export_losses` reads this row that way. The
+        // photographer made it, so it is no `STAMPED_CALIBRATION`: it speaks
+        // out loud.
         name: "manual_layer",
         shape: Shape::EngineCarrier,
         range: None,
         neutral: "absent = one layer",
         engine_only: true,
         crs: CrsKey::None,
-        tier: None,
+        tier: Some(Tier::RenderedNotExported),
         purpose: "the manual layer of a two-layer develop, when the top level is the base layer",
     },
 ];

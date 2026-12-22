@@ -1561,3 +1561,6 @@ fn an_older_builds_store_xmp_with_settings_only_is_carried_over_by_the_store_ste
         assert!(moved_by_the_store_step && era == crate::recipe::MASK_RADIAL_ERA, "{what}");
     }
 }
+
+#[path = "two_layer_tests.rs"]
+mod two_layers;

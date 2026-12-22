@@ -1090,12 +1090,19 @@ fn xmp_document(r: &EditRecipe, desc: &str) -> String {
 /// document that leaves this app carries it; the ONE exception is the bare
 /// projection the payload reader falls back to comparing a document against
 /// ([`bare_document`]). `photo` anchors the payload's relative raster paths.
+///
+/// A two-layer develop is written in Base focus whichever layer the caller has
+/// in focus: the `crs:` settings describe the BASE layer (Lightroom has one
+/// develop, and nothing it renders is a second one over the first), the
+/// payload carries both, and which layer is being edited never changes a byte.
 fn crs_description(
     r: &EditRecipe,
     frame: Option<FrameAspect>,
     photo: Option<&std::path::Path>,
     embed: bool,
 ) -> (String, Vec<MaskLoss>) {
+    let spelled = r.base_form();
+    let r = spelled.as_ref();
     // The payload's subject is the recipe AS THE APP HOLDS IT — display frame,
     // the very value `recipe.json` gets — not the source-frame projection
     // below, which exists for Lightroom's coordinates alone.
