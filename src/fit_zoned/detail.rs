@@ -476,7 +476,7 @@ pub(super) fn attach_zone_detail(
         };
         let release = |report: &FitReport| {
             if let Some(path) = restored.as_deref()
-                && !report.recipe.masks.iter().any(|m| render::geometry_raster_path(&m.mask) == Some(path))
+                && !report.recipe.all_masks().any(|m| render::geometry_raster_path(&m.mask) == Some(path))
             {
                 let _ = std::fs::remove_file(path);
             }

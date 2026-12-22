@@ -323,7 +323,7 @@ pub(super) fn attach_semantic_regions(
     // it into the recipe survive the run.
     for raster in rasters {
         let path = raster.path().to_string_lossy();
-        if !report.recipe.masks.iter().any(|m| render::geometry_raster_path(&m.mask) == Some(path.as_ref())) {
+        if !report.recipe.all_masks().any(|m| render::geometry_raster_path(&m.mask) == Some(path.as_ref())) {
             raster.remove();
         }
     }

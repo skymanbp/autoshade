@@ -7185,6 +7185,15 @@ fn release_unselected_rasters_keeps_exactly_what_the_kept_recipe_references() {
         "a zone's own alpha is a reference like any other — the anchor must survive"
     );
     assert!(!std::path::Path::new(&loser).exists(), "…and the loser's raster still goes");
+    // Branch 4: a raster only the kept recipe's NESTED layer names is named
+    // (v1.19.4). A fit's reports hold one layer; the rule holds for two.
+    let below = file(&dir, "mask-region-4-sky.png");
+    let candidate = report_with(&[&below]);
+    let mut kept = report_with(&[&below, &anchor.path().to_string_lossy()]);
+    kept.recipe.push_down();
+    assert!(kept.recipe.masks.is_empty(), "premise: both references are in the nested layer");
+    release_unselected_rasters(&candidate, &kept, &anchor);
+    assert!(std::path::Path::new(&below).exists() && anchor.path().exists(), "the other layer's rasters stay");
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&outside);
 }

@@ -2312,7 +2312,9 @@ pub(crate) fn migrate_recipe_geometry(
     let mut rewritten: Vec<(String, String)> = Vec::new();
     {
         let mut probe = r.clone();
-        for m in probe.masks.iter_mut() {
+        // Both layers' masks of a two-layer develop, as `orient_recipe_coords`
+        // and `shift_recipe_coords` move both in phase 2.
+        for m in probe.all_masks_mut() {
             let paths = if turn.is_some() { m.turnable_raster_paths_mut() } else { m.bitmap_paths_mut() };
             for path in paths {
                 if rewritten.iter().any(|(from, _)| from == path.as_str()) {
@@ -2338,7 +2340,7 @@ pub(crate) fn migrate_recipe_geometry(
     if shift != (0.0, 0.0) {
         moved |= crate::render::shift_recipe_coords(r, shift.0, shift.1);
     }
-    for m in r.masks.iter_mut() {
+    for m in r.all_masks_mut() {
         // A superset of both walks phase 1 staged from, so every re-written
         // file is re-pointed and nothing is pointed at a file never made.
         for path in m.bitmap_paths_mut() {
@@ -2672,11 +2674,14 @@ pub fn rotate_recipe(
     // short, phase 2 below DROPS the AI cache by design, so turning it produced
     // an orphan file and a `rasters_turned` count that over-promised. The zone
     // masks are the one AI alpha phase 2 KEEPS, so they are in this walk.
+    //
+    // Both layers' masks of a two-layer develop: the turn is a card fact, and
+    // `orient_recipe_coords` below turns both layers' geometry.
     let mut rewritten: Vec<(String, String)> = Vec::new();
     let staged = {
         let mut probe = r.clone();
         (|| -> std::io::Result<()> {
-            for m in probe.masks.iter_mut() {
+            for m in probe.all_masks_mut() {
                 for path in m.turnable_raster_paths_mut() {
                     if rewritten.iter().any(|(from, _)| from == path.as_str()) {
                         continue; // one file, several masks — turn it once
@@ -2708,7 +2713,7 @@ pub fn rotate_recipe(
     // --- Phase 2: commit. Geometry, then the raster references, then the
     // turn count.
     crate::render::orient_recipe_coords(r, o, frame);
-    for m in r.masks.iter_mut() {
+    for m in r.all_masks_mut() {
         // The SAME walk phase 1 staged from, so a path can never be re-pointed
         // at a file that phase never made.
         for path in m.turnable_raster_paths_mut() {
@@ -3498,14 +3503,19 @@ fn export_read(path: &Path, recipe: &EditRecipe, edge: u32, sink: &dyn crate::di
 /// reference, deleted (review D D-6): a fit claims a fresh raster per run,
 /// so a candidate that does not ship leaves its raster referenced by
 /// nothing. Best effort: a failure leaves an inert greyscale PNG.
+///
+/// `kept` names a raster wherever it does: in either layer of a two-layer
+/// develop, in a mask's component, as an AI mask's alpha
+/// ([`EditRecipe::raster_paths_mut`], the walk every store door shares). A fit
+/// hands this one-layer recipes; a card's develop handed here must not lose a
+/// file its other layer draws from.
 pub fn discard_rasters(dropped: &EditRecipe, kept: &EditRecipe) {
     use crate::recipe::MaskGeometry;
-    let referenced = |path: &str| {
-        kept.masks.iter().any(|m| matches!(&m.mask, MaskGeometry::Bitmap { path: p } if p == path))
-    };
+    let mut kept = kept.clone();
+    let named = kept.raster_paths_mut();
     for m in &dropped.masks {
         if let MaskGeometry::Bitmap { path } = &m.mask
-            && !referenced(path)
+            && !named.iter().any(|p| *p == path)
         {
             let _ = std::fs::remove_file(path);
         }
@@ -8727,6 +8737,158 @@ mod tests {
             "no turned copy and no fresh claim — the alpha is re-derived, not migrated"
         );
         assert_eq!(std::fs::read(&alpha).unwrap(), alpha_bytes, "and the old file is untouched");
+    }
+
+    /// Two masks with a raster of their own, one in each layer of a two-layer
+    /// develop, in Manual focus and in Base focus: a painted Bitmap in the base
+    /// layer and a reverse fit's zone alpha in the manual one, and the two the
+    /// other way round — so each kind is the nested one in some row.
+    fn two_layer_rasters(bitmap: &str, zone: &str) -> Vec<(String, EditRecipe)> {
+        use crate::recipe::{LocalAdjustment, MaskGeometry, MaskRole};
+        let painted = LocalAdjustment {
+            name: "painted".into(),
+            mask: MaskGeometry::Bitmap { path: bitmap.into() },
+            ..Default::default()
+        };
+        let zone = LocalAdjustment {
+            name: "zone".into(),
+            mask: MaskGeometry::select_sky(0.25, 0.10, false, zone.into()),
+            role: MaskRole::ZoneSky,
+            ..Default::default()
+        };
+        let mut rows = Vec::new();
+        for (what, base, manual) in [("painted base", &painted, &zone), ("painted manual", &zone, &painted)] {
+            let manual_focus = EditRecipe {
+                masks: vec![manual.clone()],
+                base_layer: Some(Box::new(EditRecipe { masks: vec![base.clone()], ..Default::default() })),
+                ..Default::default()
+            };
+            let mut base_focus = manual_focus.clone();
+            base_focus.rotate_layers();
+            rows.push((format!("{what}, Manual focus"), manual_focus));
+            rows.push((format!("{what}, Base focus"), base_focus));
+        }
+        rows
+    }
+
+    /// The raster of the card's mask named `name`, whichever layer holds it.
+    fn raster_of(r: &EditRecipe, name: &str) -> String {
+        let m = r.all_masks().find(|m| m.name == name).expect("the mask is kept");
+        crate::render::geometry_raster_path(&m.mask).expect("it names a raster").to_string()
+    }
+
+    /// The photographer's quarter turn on a two-layer develop turns BOTH
+    /// layers' rasters into fresh files and repoints both, a painted Bitmap and
+    /// a zone's own alpha, in either spelling; a file both layers draw from is
+    /// turned once; and a nested raster that cannot be turned refuses the whole
+    /// turn, leaving nothing behind. Turned at the top level only, the nested
+    /// mask's geometry would move (`orient_recipe_coords` reaches both layers)
+    /// over a raster still in the old frame.
+    ///
+    /// MUTATION: walk `r.masks` alone in either phase of `rotate_recipe`.
+    #[test]
+    fn a_quarter_turn_turns_and_repoints_both_layers_rasters() {
+        let raw = scratch_photo("two-layer-turn");
+        let dev = crate::store::develop_dir(&raw);
+        let make = |name: &str| {
+            let p = crate::store::claim_raster(&raw, name).unwrap();
+            let mut g = image::GrayImage::new(4, 2);
+            g.put_pixel(3, 0, image::Luma([255]));
+            g.save(&p).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let (painted, zone) = (make("mask-painted"), make("mask-zone"));
+        for (form, mut r) in two_layer_rasters(&painted, &zone) {
+            let out = rotate_recipe(&mut r, &raw, 1).unwrap();
+            assert_eq!((out.quarter_turns, out.rasters_turned), (1, 2), "{form}");
+            for (name, from) in [("painted", &painted), ("zone", &zone)] {
+                let to = raster_of(&r, name);
+                assert_ne!(&to, from, "{form}: {name} names its turned copy");
+                let turned = image::open(&to).unwrap().to_luma8();
+                assert_eq!((turned.dimensions(), turned.get_pixel(1, 3)[0]), ((2, 4), 255), "{form}: {name}");
+            }
+            assert!(Path::new(&painted).exists() && Path::new(&zone).exists(), "{form}: the old files stay");
+        }
+        for (form, mut shared) in two_layer_rasters(&painted, &painted) {
+            assert_eq!(rotate_recipe(&mut shared, &raw, 1).unwrap().rasters_turned, 1, "{form}: one file, turned once");
+            assert_eq!(raster_of(&shared, "painted"), raster_of(&shared, "zone"), "{form}");
+        }
+        let before = develop_listing(&dev);
+        for (form, mut broken) in two_layer_rasters(&painted, "no-such-raster-ever.png") {
+            let untouched = broken.clone();
+            assert!(rotate_recipe(&mut broken, &raw, 1).is_err(), "{form}: a raster of either layer refuses the turn");
+            assert_eq!(broken, untouched, "{form}: nothing moved");
+            assert_eq!(develop_listing(&dev), before, "{form}: nothing left behind");
+        }
+        let _ = std::fs::remove_dir_all(&dev);
+    }
+
+    /// The coordinate-frame migration likewise re-writes and repoints both
+    /// layers' rasters, under the top level's era stamp, once. (No build saved a
+    /// two-layer develop in an older frame; a file that states one is moved
+    /// whole rather than by half.)
+    ///
+    /// MUTATION: walk `r.masks` alone in either phase of
+    /// `migrate_recipe_geometry`.
+    #[test]
+    fn the_frame_migration_rewrites_and_repoints_both_layers_rasters() {
+        use crate::recipe::COORD_ERA;
+        let raw = scratch_photo("two-layer-era2");
+        let dir = crate::store::develop_dir(&raw);
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in ["mask-painted.png", "mask-zone.png"] {
+            image::GrayImage::from_fn(40, 30, |x, _| image::Luma([if x >= 20 { 255 } else { 0 }]))
+                .save(dir.join(n))
+                .unwrap();
+        }
+        let window = crate::decode::SourceWindow {
+            size: (400, 300),
+            exif: rawler::Orientation::Normal,
+            legacy_shift: (40, 30),
+        };
+        for (form, mut r) in two_layer_rasters("mask-painted.png", "mask-zone.png") {
+            r.coord_era = 1;
+            let done = migrate_recipe_geometry(&raw, &mut r, window).unwrap().expect("something moved");
+            assert_eq!(done.rasters, 2, "{form}");
+            for name in ["painted", "zone"] {
+                let to = raster_of(&r, name);
+                assert_eq!(to, format!("mask-{name}-e2-o1-40x30.png"), "{form}");
+                let moved = image::open(dir.join(&to)).unwrap().to_luma8();
+                assert_eq!((moved.get_pixel(15, 7)[0], moved.get_pixel(16, 7)[0]), (0, 255), "{form}: {name} moved");
+            }
+            assert_eq!(r.coord_era, COORD_ERA, "{form}");
+            let once = r.clone();
+            assert_eq!(migrate_recipe_geometry(&raw, &mut r, window).unwrap(), None, "{form}: once");
+            assert_eq!(r, once, "{form}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A discarded fit's rasters are deleted only when nothing the kept recipe
+    /// draws names them, in either of its layers.
+    ///
+    /// MUTATION: ask `kept.masks` alone in `discard_rasters` (the nested
+    /// layer's raster goes with the candidate).
+    #[test]
+    fn a_discarded_candidate_never_takes_a_raster_the_kept_recipes_other_layer_draws() {
+        let dir = crate::test_dir("discard-two-layers");
+        let file = |n: &str| {
+            std::fs::write(dir.join(n), b"x").unwrap();
+            dir.join(n).to_string_lossy().into_owned()
+        };
+        let (painted, zone, loose) = (file("painted.png"), file("zone.png"), file("loose.png"));
+        let bitmap = |path: &str| crate::recipe::LocalAdjustment {
+            mask: crate::recipe::MaskGeometry::Bitmap { path: path.into() },
+            ..Default::default()
+        };
+        let dropped = EditRecipe { masks: vec![bitmap(&painted), bitmap(&zone), bitmap(&loose)], ..Default::default() };
+        for (form, kept) in two_layer_rasters(&painted, &zone) {
+            let loose = file("loose.png");
+            discard_rasters(&dropped, &kept);
+            assert!(Path::new(&painted).exists() && Path::new(&zone).exists(), "{form}: both layers' rasters stay");
+            assert!(!Path::new(&loose).exists(), "{form}: the candidate's own goes");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// R27 A9 — the crop rectangle and the straighten angle under a quarter

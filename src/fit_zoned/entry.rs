@@ -847,17 +847,12 @@ pub(super) fn release_unselected_rasters(
     kept: &FitReport,
     anchor: &crate::store::OwnedRaster,
 ) {
-    let rasters = |report: &FitReport| {
-        report
-            .recipe
-            .masks
-            .iter()
-            .filter_map(|mask| render::geometry_raster_path(&mask.mask).map(str::to_string))
-            .collect::<Vec<_>>()
-    };
-    let keep = rasters(kept).into_iter().collect::<std::collections::HashSet<_>>();
+    let raster = |mask: &LocalAdjustment| render::geometry_raster_path(&mask.mask).map(str::to_string);
+    // Named by either layer (`EditRecipe::all_masks`). A fit's reports hold
+    // one layer; the rule "no recipe names this file" is asked of a recipe.
+    let keep = kept.recipe.all_masks().filter_map(raster).collect::<std::collections::HashSet<_>>();
     let parent = anchor.path().parent();
-    for path in rasters(candidate) {
+    for path in candidate.recipe.masks.iter().filter_map(raster) {
         let file = std::path::Path::new(&path);
         if !keep.contains(&path) && file.parent() == parent {
             let _ = std::fs::remove_file(file);
