@@ -89,6 +89,22 @@ impl AutoShadeApp {
         ui.add_space(SPACE_SM);
     }
 
+    /// Do the panels edit the MANUAL layer, whose input is the base layer's
+    /// finished picture and not the card's own pixels? What a control asks
+    /// when its default, or the picture it computes from, is its layer's.
+    pub(crate) fn over_the_base(&self) -> bool {
+        self.recipe.layer_focus() == LayerFocus::Manual
+    }
+
+    /// Does the layer in focus develop a RAW's pixels? A manual layer develops
+    /// a finished picture, as a baked source's develop does
+    /// (`render::develop_layers`), so its Sharpening has no default of its own:
+    /// shown as the RAW's 40 it would name a value nothing renders, and one
+    /// touch would write it over the base layer's.
+    pub(crate) fn layer_source_is_raw(&self) -> bool {
+        !self.over_the_base() && self.source_is_raw()
+    }
+
     /// Put the other layer of a two-layer card under the panels: one undo
     /// step, the same develop. Returns whether it did.
     pub(crate) fn switch_layer(&mut self) -> bool {

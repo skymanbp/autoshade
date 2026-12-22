@@ -98,7 +98,7 @@ impl AutoShadeApp {
 
     /// The Sharpening amount's slider (v1.6.0): a COMPANION whose default is
     /// Lightroom's own FOR THE KIND of source — 40 on a RAW negative, none on
-    /// a baked raster — so `raw_source` (`AutoShadeApp::source_is_raw`) picks
+    /// a baked raster — so `raw_source` (`AutoShadeApp::layer_source_is_raw`) picks
     /// the default it shows, resets to and returns to absent on. The value
     /// shown is the one the engine renders (`EditRecipe::capture_sharpening`);
     /// a drag to 0 on a RAW is a real 0, stated in the sidecar.
@@ -1504,8 +1504,10 @@ impl AutoShadeApp {
                     // engine renders — Lightroom's default while the recipe
                     // holds none — and reset to it (`companion_slider`,
                     // `sharpening_slider`).
-                    let raw_source = self.source_is_raw();
-                    // The colour noise reduction's stage (E3 of v1.18.0): over
+                    let raw_source = self.layer_source_is_raw();
+                    // The colour noise reduction is the card's, one stage for
+                    // both layers, so its rows ask about the card's source.
+                    // Its stage (E3 of v1.18.0): over
                     // pixels that carry the linear one (a RAW's base, a marked
                     // master) its only strength is the slider's; Detail and
                     // Smoothness belong to the display-frame pass and are
@@ -2153,8 +2155,15 @@ impl AutoShadeApp {
         // section's dot has to see it. `renderable()` is the engine's own
         // question, asked here for the same reason `mask_active` is — one
         // rule, so the dot and the render cannot disagree.
-        self.recipe.colour_field.as_ref().is_some_and(|f| f.renderable())
+        (self.colour_field_row() && self.recipe.colour_field.as_ref().is_some_and(|f| f.renderable()))
             || self.recipe.masks.iter().any(mask_active)
+    }
+
+    /// Does Local Masks draw the colour field's row? The field is part of the
+    /// base look and renders before the manual layer, so it is not among what
+    /// the panels edit while the manual layer is in focus.
+    pub(crate) fn colour_field_row(&self) -> bool {
+        self.recipe.colour_field.is_some() && !self.over_the_base()
     }
 
     /// One develop-panel section — body extracted verbatim from
@@ -2514,7 +2523,7 @@ impl AutoShadeApp {
             // stack position to drag. Three controls, which are the three
             // questions a user actually has about it — is it on, how much of
             // it, and get rid of it.
-            if self.recipe.colour_field.is_some() {
+            if self.colour_field_row() {
                 ui.add_space(SPACE_XS);
                 let mut remove_field = false;
                 ui.horizontal(|ui| {
