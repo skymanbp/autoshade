@@ -824,6 +824,160 @@ pub struct EditRecipe {
     pub rationale: String,
     /// AI self-reported confidence, 0.0..=1.0. Used to gate auto-apply.
     pub confidence: f32,
+
+    // --- Two-layer develop (v1.19.4) -----------------------------------------
+    /// The BASE layer of a two-layer develop, when the top-level fields are
+    /// the MANUAL layer ("Manual focus", [`LayerFocus::Manual`]).
+    ///
+    /// The owner's ruling of 2026-12-21: the photographer's own develop always
+    /// has the last word. Everything an AI made — a reverse fit's look, a
+    /// generative fill — is the base, and the user's develop is a manual layer
+    /// applied to the base's FINISHED picture. This field and
+    /// [`manual_layer`](Self::manual_layer) are two spellings of that one
+    /// develop and render the same picture: `base_layer` set means the top
+    /// level is the manual layer, `manual_layer` set means the top level is the
+    /// base. The window's panels edit top-level fields, so which of the two is
+    /// set IS the layer being edited. At most one is set, one level deep
+    /// ([`clamp`](Self::clamp)).
+    ///
+    /// A nested recipe holds LAYER CONTENT only (the `layer_classification!`
+    /// table beside this struct): every card fact — the eras, the camera
+    /// start, the lens, the geometry, the colour field, the fill layers, the
+    /// lens blur — is top-level in both spellings, so a nested recipe equal to
+    /// `EditRecipe::default()` is exactly a neutral layer.
+    ///
+    /// **Serialisation: skipped when absent**, by `colour_field`'s argument: a
+    /// one-layer recipe stays byte for byte what v1.19.3 wrote (so
+    /// `store::recipe_struct_hash` keeps matching every archived version), and
+    /// the forward break `deny_unknown_fields` makes unavoidable is confined
+    /// to the recipes that carry a second layer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_layer: Option<Box<EditRecipe>>,
+    /// The MANUAL layer, when the top-level fields are the base layer ("Base
+    /// focus", [`LayerFocus::Base`]) — [`base_layer`](Self::base_layer)'s other
+    /// spelling, and the one the engine renders from
+    /// ([`ValidatedRecipe::new`]). Skipped when absent, on the same argument.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manual_layer: Option<Box<EditRecipe>>,
+}
+
+/// Which layer of a two-layer develop a recipe's top-level fields hold — the
+/// layer the window's panels edit (see [`EditRecipe::base_layer`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayerFocus {
+    /// One develop, as every recipe up to v1.19.3: no nested layer.
+    Single,
+    /// The top level is the MANUAL layer and `base_layer` holds the base.
+    Manual,
+    /// The top level is the BASE layer and `manual_layer` holds the manual one.
+    Base,
+}
+
+/// The [`LR_COMPANION_DEFAULTS`] members whose FIELD is layer content, so
+/// their explicit-zero bit travels with their layer. The others — the colour
+/// noise reduction pair, grain and the post-crop vignette — qualify card facts
+/// and stay top-level in every form: swapping the whole list would turn a
+/// grain size stated as 0 into an absent one (rendered at 25) on a rotation.
+const LAYER_COMPANIONS: [&str; 4] = ["sharpening", "sharpen_radius", "sharpen_detail", "nr_detail"];
+
+/// The ONE classification of [`EditRecipe`]'s fields into LAYER CONTENT and
+/// CARD FACTS, and the swap built from it.
+///
+/// **A compiler tripwire, like `advisor::catalogue::global_value`.** The
+/// destructure this expands to has no rest pattern, so a new recipe field
+/// fails to compile here until it is named in one of the two lists — and that
+/// choice is the whole design of the two-layer develop. A layer field is
+/// swapped by every rotation and means something inside a nested recipe; a
+/// card fact is top-level in both forms and is reset to its default inside a
+/// nested one ([`EditRecipe::clamp`]). A card fact is anything the camera
+/// stage, the geometry tail or the finish reads, anything rendered once per
+/// card (colour noise reduction, the colour field, the fill layers, the lens
+/// blur), every stamp and the AI's provenance; layer content is a develop
+/// control the manual pass applies again to a finished picture.
+///
+/// `explicit_zero` is neither: its entries are split by [`LAYER_COMPANIONS`].
+macro_rules! layer_classification {
+    (layer: [$($l:ident),* $(,)?], card: [$($k:ident),* $(,)?] $(,)?) => {
+        /// Swap the LAYER CONTENT of `top` and `nested`: every layer field, and
+        /// the explicit zeros naming a layer companion. Card facts stay where
+        /// they are, on both sides, and so do the explicit zeros qualifying
+        /// them. Each list comes out sorted, as [`EditRecipe::clamp`] keeps it.
+        fn swap_layer_content(top: &mut EditRecipe, nested: &mut EditRecipe) {
+            let EditRecipe { $($l,)* explicit_zero, $($k: _,)* } = top;
+            $( std::mem::swap($l, &mut nested.$l); )*
+            let is_layer = |n: &String| LAYER_COMPANIONS.contains(&n.as_str());
+            let (top_layer, top_card): (Vec<String>, Vec<String>) =
+                std::mem::take(explicit_zero).into_iter().partition(is_layer);
+            let (nested_layer, nested_card): (Vec<String>, Vec<String>) =
+                std::mem::take(&mut nested.explicit_zero).into_iter().partition(is_layer);
+            *explicit_zero = top_card.into_iter().chain(nested_layer).collect();
+            explicit_zero.sort();
+            nested.explicit_zero = nested_card.into_iter().chain(top_layer).collect();
+            nested.explicit_zero.sort();
+        }
+
+        /// The layer fields by serde name, for the tests that pin this table
+        /// against the contract's list and swap by it key by key.
+        #[cfg(test)]
+        const LAYER_FIELDS: &[&str] = &[$(stringify!($l)),*];
+    };
+}
+
+layer_classification! {
+    layer: [
+        // tone
+        exposure_ev, contrast, highlights, shadows, whites, blacks,
+        // white balance, relative to the card's one as-shot anchor
+        temperature_k, tint,
+        // presence
+        vibrance, saturation, clarity, dehaze, texture,
+        // colour
+        hsl, convert_to_grayscale, gray_red, gray_orange, gray_yellow, gray_green, gray_aqua,
+        gray_blue, gray_purple, gray_magenta, point_colors, color_grade,
+        // detail
+        sharpening, noise_reduction, sharpen_radius, sharpen_detail, sharpen_mask, nr_detail,
+        nr_contrast,
+        // the Calibration panel's sliders
+        cal_shadow_tint, cal_red_hue, cal_red_sat, cal_green_hue, cal_green_sat, cal_blue_hue,
+        cal_blue_sat,
+        // curves
+        tone_curve, red_curve, green_curve, blue_curve, param_shadows, param_darks, param_lights,
+        param_highlights, param_shadow_split, param_midtone_split, param_highlight_split,
+        // the layer's own masks
+        masks,
+    ],
+    card: [
+        // the stamps
+        version, coord_era, schema_era, mask_wb_era,
+        // the as-shot anchor
+        as_shot_k, as_shot_tint,
+        // one colour-noise stage per develop (in the camera stage for a RAW)
+        color_nr, color_nr_detail, color_nr_smooth,
+        // lens: manual, profile strengths, CA, de-fringe
+        lens_vignette, lens_vignette_mid, lens_distortion, lens_profile_distortion_scale,
+        lens_profile_vignetting_scale, ca_r, ca_b, auto_lateral_ca, defringe_purple,
+        defringe_purple_lo, defringe_purple_hi, defringe_green, defringe_green_lo,
+        defringe_green_hi,
+        // the geometry tail
+        perspective_vertical, perspective_horizontal, perspective_rotate, perspective_scale,
+        perspective_aspect, perspective_x, perspective_y, perspective_upright, upright_transform,
+        crop_constrain_to_warp, straighten_deg, quarter_turns, crop,
+        // the finishing effects
+        post_crop_vignette, post_crop_vignette_mid, post_crop_vignette_feather,
+        post_crop_vignette_round, post_crop_vignette_style, post_crop_vignette_hl, grain,
+        grain_size, grain_rough,
+        // the camera start
+        camera_profile, look, base_curve, lens_profile,
+        // rendered once per card
+        retouch, pixel_layers, lens_blur, colour_field,
+        // HDR and its SDR rendition
+        hdr_edit, hdr_max_ev, sdr_blend, sdr_brightness, sdr_contrast, sdr_highlights,
+        sdr_shadows, sdr_whites, sdr_clarity,
+        // carried, never interpreted; the AI's provenance
+        passthrough, rationale, confidence,
+        // the nesting itself: one level only
+        base_layer, manual_layer,
+    ],
 }
 
 /// One smooth field of local colour and tone, on the same bilateral grid the
@@ -1391,6 +1545,8 @@ impl Default for EditRecipe {
             colour_field: None,
             rationale: String::new(),
             confidence: 0.0,
+            base_layer: None,
+            manual_layer: None,
         }
     }
 }
@@ -1517,8 +1673,22 @@ impl EditRecipe {
     /// else wrote (a `\\host\share` depth map made a render authenticate to
     /// a remote host), stored absolute, and never frozen with a version.
     /// Empty paths name no file and are skipped, as a mask's are.
+    ///
+    /// A two-layer develop's nested layer is walked too (v1.19.4), or its
+    /// rasters would be read verbatim, stored absolute and never frozen with
+    /// a version — the data loss this walk exists to prevent. The order is
+    /// the one [`all_masks`](Self::all_masks) gives, base layer first, then
+    /// the card's own rasters, so both spellings of one develop list the same
+    /// paths in the same order.
     pub fn raster_paths_mut(&mut self) -> Vec<&mut String> {
-        let mut out: Vec<&mut String> = self.masks.iter_mut().flat_map(|m| m.bitmap_paths_mut()).collect();
+        let mut out: Vec<&mut String> = Vec::new();
+        if let Some(base) = self.base_layer.as_deref_mut() {
+            out.extend(base.raster_paths_mut());
+        }
+        out.extend(self.masks.iter_mut().flat_map(|m| m.bitmap_paths_mut()));
+        if let Some(manual) = self.manual_layer.as_deref_mut() {
+            out.extend(manual.raster_paths_mut());
+        }
         if let Some(lb) = &mut self.lens_blur {
             out.extend(std::iter::once(&mut lb.depth_map).chain(lb.protect.as_mut()).filter(|p| !p.is_empty()));
         }
@@ -1594,6 +1764,134 @@ impl EditRecipe {
         self.camera_profile = String::new();
         self.look = None;
         self.lens_profile = Default::default();
+    }
+}
+
+/// The two-layer develop's operations (v1.19.4) — see
+/// [`EditRecipe::base_layer`] for the model and `layer_classification!` for
+/// which fields a layer is made of.
+impl EditRecipe {
+    /// Which form this recipe is in: one develop, or two with the manual or
+    /// the base layer at the top level. A recipe that names both nested layers
+    /// (only an unclamped one can) reads as Manual focus, the form
+    /// [`clamp`](Self::clamp) keeps.
+    pub fn layer_focus(&self) -> LayerFocus {
+        match (&self.base_layer, &self.manual_layer) {
+            (Some(_), _) => LayerFocus::Manual,
+            (None, Some(_)) => LayerFocus::Base,
+            (None, None) => LayerFocus::Single,
+        }
+    }
+
+    /// This recipe's LAYER CONTENT on an otherwise default recipe — what a
+    /// nested layer may hold. Equal to `EditRecipe::default()` exactly when
+    /// the layer is neutral.
+    pub fn layer_content(&self) -> EditRecipe {
+        self.clone().into_layer_content()
+    }
+
+    /// [`layer_content`](Self::layer_content), consuming the recipe.
+    fn into_layer_content(mut self) -> EditRecipe {
+        let mut out = EditRecipe::default();
+        swap_layer_content(&mut out, &mut self);
+        out
+    }
+
+    /// Manual focus <-> Base focus: the same develop with the other layer at
+    /// the top level. Swaps exactly the layer content between the top level
+    /// and the nested recipe and moves the nested recipe to the other field;
+    /// twice is the identity, and a one-layer recipe is left as it is. (A
+    /// recipe that names both nested layers loses `manual_layer`, as
+    /// [`clamp`](Self::clamp) would drop it.)
+    pub fn rotate_layers(&mut self) {
+        if let Some(mut base) = self.base_layer.take() {
+            swap_layer_content(self, &mut base);
+            self.manual_layer = Some(base);
+        } else if let Some(mut manual) = self.manual_layer.take() {
+            swap_layer_content(self, &mut manual);
+            self.base_layer = Some(manual);
+        }
+    }
+
+    /// One develop -> two: the develop becomes the BASE layer under a neutral
+    /// manual layer (Manual focus), so the picture stays what it was and the
+    /// next edit lands on the finished base. A two-layer recipe is left as it
+    /// is.
+    pub fn push_down(&mut self) {
+        if self.layer_focus() != LayerFocus::Single {
+            return;
+        }
+        let mut base = Box::<EditRecipe>::default();
+        swap_layer_content(self, &mut base);
+        self.base_layer = Some(base);
+    }
+
+    /// This develop spelled in Base focus (a one-layer recipe as it is): the
+    /// form whose top level is the base layer, which is what every reader of
+    /// the top level alone expects.
+    pub fn base_form(&self) -> std::borrow::Cow<'_, EditRecipe> {
+        if self.layer_focus() == LayerFocus::Manual {
+            let mut r = self.clone();
+            r.rotate_layers();
+            std::borrow::Cow::Owned(r)
+        } else {
+            std::borrow::Cow::Borrowed(self)
+        }
+    }
+
+    /// The BASE layer's picture alone: [`base_form`](Self::base_form) without
+    /// the manual layer — what a fill model is shown, and what a sidecar's
+    /// `crs:` block describes.
+    pub fn base_only(&self) -> std::borrow::Cow<'_, EditRecipe> {
+        match self.layer_focus() {
+            LayerFocus::Single => std::borrow::Cow::Borrowed(self),
+            LayerFocus::Base => std::borrow::Cow::Owned(EditRecipe { manual_layer: None, ..self.clone() }),
+            LayerFocus::Manual => {
+                let mut r = self.clone();
+                if let Some(mut base) = r.base_layer.take() {
+                    swap_layer_content(&mut r, &mut base);
+                }
+                r.manual_layer = None;
+                std::borrow::Cow::Owned(r)
+            }
+        }
+    }
+
+    /// Does the manual layer leave the base layer's picture as it is? `true`
+    /// for a one-layer recipe, which has none.
+    pub fn manual_is_neutral(&self) -> bool {
+        match self.layer_focus() {
+            LayerFocus::Single => true,
+            LayerFocus::Manual => self.layer_content() == EditRecipe::default(),
+            LayerFocus::Base => {
+                self.manual_layer.as_deref().is_some_and(|m| m.layer_content() == EditRecipe::default())
+            }
+        }
+    }
+
+    /// Every mask of the card, both layers', in ONE order whatever the form:
+    /// the base layer's first, then the manual layer's. Positions therefore
+    /// agree between two copies of one card held in different forms, which
+    /// is what every walk that indexes the card's masks relies on.
+    pub fn all_masks(&self) -> impl Iterator<Item = &LocalAdjustment> {
+        let (first, second): (&[LocalAdjustment], &[LocalAdjustment]) =
+            match (&self.base_layer, &self.manual_layer) {
+                (Some(base), _) => (base.masks.as_slice(), self.masks.as_slice()),
+                (None, Some(manual)) => (self.masks.as_slice(), manual.masks.as_slice()),
+                (None, None) => (self.masks.as_slice(), Default::default()),
+            };
+        first.iter().chain(second)
+    }
+
+    /// [`all_masks`](Self::all_masks), mutably, in the same order.
+    pub fn all_masks_mut(&mut self) -> impl Iterator<Item = &mut LocalAdjustment> {
+        let (first, second): (&mut [LocalAdjustment], &mut [LocalAdjustment]) =
+            match (&mut self.base_layer, &mut self.manual_layer) {
+                (Some(base), _) => (base.masks.as_mut_slice(), self.masks.as_mut_slice()),
+                (None, Some(manual)) => (self.masks.as_mut_slice(), manual.masks.as_mut_slice()),
+                (None, None) => (self.masks.as_mut_slice(), Default::default()),
+            };
+        first.iter_mut().chain(second.iter_mut())
     }
 }
 
@@ -3611,6 +3909,10 @@ pub struct ClampSummary {
     /// PATH is load-bearing (the raster stops resolving); the count keeps
     /// the disclosure honest even for the cosmetic strings.
     pub truncated_string_bytes: usize,
+    /// Nested develop layers dropped (v1.19.4): a recipe holds at most one,
+    /// one level deep ([`EditRecipe::base_layer`]), so a second one — or a
+    /// layer inside a layer — from a hand-edited file is discarded and said.
+    pub dropped_layers: usize,
 }
 
 impl ClampSummary {
@@ -3626,6 +3928,7 @@ impl ClampSummary {
         self.dropped_components += other.dropped_components;
         self.truncated_curve_points += other.truncated_curve_points;
         self.truncated_string_bytes += other.truncated_string_bytes;
+        self.dropped_layers += other.dropped_layers;
     }
 
     /// English stderr rendering listing only the non-zero losses — "0 mask(s)
@@ -3645,6 +3948,9 @@ impl ClampSummary {
         if self.truncated_string_bytes > 0 {
             parts.push(format!("{} string byte(s)", self.truncated_string_bytes));
         }
+        if self.dropped_layers > 0 {
+            parts.push(format!("{} nested develop layer(s)", self.dropped_layers));
+        }
         parts.join(", ")
     }
 }
@@ -3662,6 +3968,13 @@ impl ValidatedRecipe {
     pub fn new(r: &EditRecipe) -> Self {
         let mut recipe = r.clone();
         let dropped = recipe.clamp();
+        // The engine's normal form (v1.19.4): a two-layer develop is spelled
+        // in Base focus, so every stage downstream reads the top level as the
+        // base layer — exactly what it read before there were two — and finds
+        // the manual layer in `manual_layer`. A one-layer recipe is untouched.
+        if recipe.layer_focus() == LayerFocus::Manual {
+            recipe.rotate_layers();
+        }
         ValidatedRecipe { recipe, dropped }
     }
 
@@ -3683,11 +3996,20 @@ impl ValidatedRecipe {
                 crate::diag::Mark::WarningWord,
                 format!(
                     "recipe limits discarded {} mask(s) and {} mask component(s), \
-                     truncated {} curve point(s) and {} string byte(s) before rendering",
+                     truncated {} curve point(s) and {} string byte(s) before rendering{}",
                     d.dropped_masks,
                     d.dropped_components,
                     d.truncated_curve_points,
-                    d.truncated_string_bytes
+                    d.truncated_string_bytes,
+                    // Only a recipe that named a second nested layer says more.
+                    if d.dropped_layers > 0 {
+                        format!(
+                            ", and dropped {} nested develop layer(s): a recipe holds one, one level deep",
+                            d.dropped_layers
+                        )
+                    } else {
+                        String::new()
+                    }
                 ),
             );
         }
@@ -3755,12 +4077,17 @@ impl EditRecipe {
     /// file keeps what the older build wrote until the user saves, exactly
     /// as the coordinate migration leaves it, and opening it twice gives the
     /// same answer twice.
+    ///
+    /// Both layers' masks of a two-layer develop (v1.19.4), in the same call
+    /// and under the TOP-LEVEL stamp: the stamp is a card fact, and a nested
+    /// recipe's own (a JSON object with no key reads as the legacy 0) is never
+    /// read, or a nested layer would be converted again on every open.
     pub fn convert_legacy_mask_wb(&mut self) -> bool {
         if self.mask_wb_era >= MASK_WB_ERA {
             return false;
         }
         let mut moved = false;
-        for m in &mut self.masks {
+        for m in self.all_masks_mut() {
             let (temperature, tint) = crate::render::local_wb_from_legacy(m.temperature, m.tint);
             moved |= temperature != m.temperature || tint != m.tint;
             (m.temperature, m.tint) = (temperature, tint);
@@ -3769,10 +4096,11 @@ impl EditRecipe {
         moved
     }
 
-    /// Does any mask (base or component) hold a radial with a non-zero angle —
-    /// the one shape whose meaning [`MASK_RADIAL_ERA`] changed?
+    /// Does any mask (base or component, of either layer) hold a radial with
+    /// a non-zero angle — the one shape whose meaning [`MASK_RADIAL_ERA`]
+    /// changed?
     pub fn has_turned_radial(&self) -> bool {
-        self.masks.iter().any(|m| {
+        self.all_masks().any(|m| {
             std::iter::once(&m.mask)
                 .chain(m.components.iter().map(|c| &c.geometry))
                 .any(|g| matches!(g, MaskGeometry::Radial { angle, .. } if *angle != 0.0))
@@ -3791,13 +4119,14 @@ impl EditRecipe {
     /// Gated on the stamp and moving it, so it happens once, in memory, like
     /// the scale's carry-over. Callers go through
     /// `pipeline::convert_legacy_masks`, which reads the photo's frame; this
-    /// half is the photo-free arithmetic.
+    /// half is the photo-free arithmetic. Both layers' masks, under the
+    /// top-level stamp, as for the scale.
     pub fn convert_legacy_radials(&mut self, aspect: f32) -> bool {
         let mut moved = self.convert_legacy_mask_wb();
         if self.mask_wb_era >= MASK_RADIAL_ERA {
             return moved;
         }
-        for m in &mut self.masks {
+        for m in self.all_masks_mut() {
             moved |= crate::render::legacy_radial_to_pixel(&mut m.mask, aspect);
             for c in &mut m.components {
                 moved |= crate::render::legacy_radial_to_pixel(&mut c.geometry, aspect);
@@ -4550,6 +4879,27 @@ impl EditRecipe {
                 None => {}
             }
         }
+        // The two-layer develop (v1.19.4), the invariants every reader of a
+        // nested layer relies on. (1) One nested layer, never both: the base
+        // is kept, because a base made by an AI cannot be made again by hand.
+        // (2) One level only. (3) Layer content only — every card fact of a
+        // nested recipe returns to the default's value, which also disarms the
+        // serde trap of an era key absent from a nested object (it reads as
+        // LEGACY, and nothing may read it), and its explicit zeros keep only
+        // the layer companions. (4) Its values are bounded by this same pass,
+        // its own caps included: 64 masks per layer. After this, a nested
+        // recipe equal to `EditRecipe::default()` is exactly a neutral layer.
+        if self.base_layer.is_some() && self.manual_layer.take().is_some() {
+            summary.dropped_layers += 1;
+        }
+        for slot in [&mut self.base_layer, &mut self.manual_layer] {
+            if let Some(nested) = slot.as_deref_mut() {
+                summary.dropped_layers +=
+                    usize::from(nested.base_layer.is_some()) + usize::from(nested.manual_layer.is_some());
+                *nested = std::mem::take(nested).into_layer_content();
+                summary.absorb(nested.clamp());
+            }
+        }
         summary
     }
 
@@ -4818,8 +5168,18 @@ impl EditRecipe {
 
     /// Returns true if the recipe leaves the image essentially untouched —
     /// useful to detect a "the AI declined to edit" no-op result.
+    ///
+    /// A two-layer develop (v1.19.4) is untouched when both layers are: the
+    /// top-level test below with the nested fields set aside, and the nested
+    /// layer neutral — layer content only, so equality with the default
+    /// recipe is the whole question there.
     pub fn is_noop(&self) -> bool {
-        *self == EditRecipe::default()
+        let nested_neutral = [&self.base_layer, &self.manual_layer]
+            .into_iter()
+            .flatten()
+            .all(|n| n.layer_content() == EditRecipe::default());
+        nested_neutral
+            && (*self == EditRecipe::default()
             // Ignore provenance fields when judging "did it actually edit?".
             // base_curve is the photo's camera-matched BASE (stamped on open),
             // not a user edit — a fresh-open recipe must still count as no-op.
@@ -4876,8 +5236,11 @@ impl EditRecipe {
                 // block regardless — `xmp::merge_strip_keys` never strips a
                 // key the recipe in hand does not carry.
                 passthrough: std::collections::BTreeMap::new(),
+                // Judged above, on its own terms.
+                base_layer: None,
+                manual_layer: None,
                 ..self.clone()
-            } == EditRecipe::default()
+            } == EditRecipe::default())
     }
 }
 
@@ -7107,20 +7470,26 @@ mod tests {
     /// 16-lane scan L14/L15/L16: field-by-field accumulator copies silently
     /// dropped the two new counts, and the shared formatter printed
     /// "0 mask(s) and 0 component(s)" for a curve-only loss.
+    ///
+    /// Renamed from `absorb_folds_all_four_fields_…` when v1.19.4 gave the
+    /// summary a fifth count, the nested develop layers it drops; the literals
+    /// name that count, and the fold and the line now cover it too.
     #[test]
-    fn absorb_folds_all_four_fields_and_describe_names_only_real_losses() {
+    fn absorb_folds_every_field_and_describe_names_only_real_losses() {
         let mut acc = ClampSummary::default();
         acc.absorb(ClampSummary {
             dropped_masks: 1,
             dropped_components: 0,
             truncated_curve_points: 44,
             truncated_string_bytes: 0,
+            dropped_layers: 0,
         });
         acc.absorb(ClampSummary {
             dropped_masks: 0,
             dropped_components: 2,
             truncated_curve_points: 1,
             truncated_string_bytes: 7,
+            dropped_layers: 1,
         });
         assert_eq!(
             acc,
@@ -7129,11 +7498,12 @@ mod tests {
                 dropped_components: 2,
                 truncated_curve_points: 45,
                 truncated_string_bytes: 7,
+                dropped_layers: 1,
             }
         );
         assert_eq!(
             acc.describe(),
-            "1 mask(s), 2 mask component(s), 45 curve point(s), 7 string byte(s)"
+            "1 mask(s), 2 mask component(s), 45 curve point(s), 7 string byte(s), 1 nested develop layer(s)"
         );
         let curve_only = ClampSummary { truncated_curve_points: 44, ..Default::default() };
         assert_eq!(
@@ -7289,5 +7659,548 @@ mod tests {
         for role in [MaskRole::Custom, MaskRole::ZoneSky, MaskRole::ZoneLand] {
             assert!(serde_json::from_str::<OldMaskRole>(&serde_json::to_string(&role).unwrap()).is_ok());
         }
+    }
+
+    // ── The two-layer develop (v1.19.4) ──────────────────────────────────────
+
+    /// One layer's worth of develop with EVERY layer field off its default and
+    /// off the value the other seed gives it, so a rotation that misses any
+    /// one field shows up as a field that did not trade places. The B&W switch
+    /// has two values only: seed 2 sets it, seed 1 leaves it at its default.
+    fn every_layer_field(s: f32) -> EditRecipe {
+        let k = s as u8;
+        let curve = |o: u8| vec![CurvePoint { input: 0, output: o }, CurvePoint { input: 255, output: 255 }];
+        EditRecipe {
+            exposure_ev: 0.1 * s,
+            contrast: s,
+            highlights: -s,
+            shadows: 2.0 * s,
+            whites: 3.0 * s,
+            blacks: -3.0 * s,
+            temperature_k: Some(5000.0 + 100.0 * s),
+            tint: 4.0 * s,
+            vibrance: 5.0 * s,
+            saturation: -5.0 * s,
+            clarity: 6.0 * s,
+            dehaze: 7.0 * s,
+            texture: 8.0 * s,
+            hsl: Hsl { hue: [s; 8], ..Default::default() },
+            convert_to_grayscale: s > 1.5,
+            gray_red: s,
+            gray_orange: 2.0 * s,
+            gray_yellow: 3.0 * s,
+            gray_green: 4.0 * s,
+            gray_aqua: 5.0 * s,
+            gray_blue: 6.0 * s,
+            gray_purple: 7.0 * s,
+            gray_magenta: 8.0 * s,
+            point_colors: vec![PointColor { hue_shift: s, ..Default::default() }],
+            color_grade: ColorGrade { shadow_sat: 10.0 * s, ..Default::default() },
+            sharpening: 10.0 * s,
+            noise_reduction: 11.0 * s,
+            sharpen_radius: 0.5 * s,
+            sharpen_detail: 12.0 * s,
+            sharpen_mask: 13.0 * s,
+            nr_detail: 14.0 * s,
+            nr_contrast: 15.0 * s,
+            cal_shadow_tint: s,
+            cal_red_hue: 2.0 * s,
+            cal_red_sat: 3.0 * s,
+            cal_green_hue: 4.0 * s,
+            cal_green_sat: 5.0 * s,
+            cal_blue_hue: 6.0 * s,
+            cal_blue_sat: 7.0 * s,
+            tone_curve: curve(10 * k),
+            red_curve: curve(20 * k),
+            green_curve: curve(30 * k),
+            blue_curve: curve(40 * k),
+            param_shadows: s,
+            param_darks: 2.0 * s,
+            param_lights: 3.0 * s,
+            param_highlights: 4.0 * s,
+            param_shadow_split: 20.0 + s,
+            param_midtone_split: 45.0 + s,
+            param_highlight_split: 70.0 + s,
+            masks: vec![LocalAdjustment { name: format!("mask {k}"), exposure_ev: 0.1 * s, ..Default::default() }],
+            ..Default::default()
+        }
+    }
+
+    /// `r` with a card fact of every kind moved off its default: an anchor, a
+    /// card-level companion, the camera start, the geometry, the per-card
+    /// carriers and the AI's provenance.
+    fn card_facts_on(mut r: EditRecipe) -> EditRecipe {
+        r.as_shot_k = Some(5100.0);
+        r.color_nr = 30.0;
+        r.grain = 20.0;
+        r.crop = Some(Crop { left: 0.1, top: 0.1, right: 0.9, bottom: 0.9 });
+        r.quarter_turns = 1;
+        r.base_curve = vec![[0.0, 0.0], [1.0, 0.9]];
+        r.colour_field = Some(ColourField::default());
+        r.pixel_layers = vec![crate::render::PixelLayer { path: "layer.png".into(), ..Default::default() }];
+        r.lens_blur = Some(crate::render::LensBlur { depth_map: "depth.png".into(), ..Default::default() });
+        r.rationale = "a fit".into();
+        r
+    }
+
+    /// The table the rotation swaps by IS the contract's list of layer
+    /// content: fifty-one fields (plus the split of `explicit_zero`, which the
+    /// next tests pin). Pinned rather than derived, so moving a field between
+    /// the classes is an edit to this list with its reason, never a side
+    /// effect of placing a new field.
+    ///
+    /// MUTATION: move any field between the `layer:` and `card:` lists of
+    /// `layer_classification!` and the two lists here disagree by its name.
+    #[test]
+    fn the_layer_content_is_exactly_the_contracts_fifty_one_fields() {
+        let mut pinned = vec![
+            "exposure_ev", "contrast", "highlights", "shadows", "whites", "blacks",
+            "temperature_k", "tint",
+            "vibrance", "saturation", "clarity", "dehaze", "texture",
+            "hsl", "convert_to_grayscale", "gray_red", "gray_orange", "gray_yellow", "gray_green",
+            "gray_aqua", "gray_blue", "gray_purple", "gray_magenta", "point_colors", "color_grade",
+            "sharpening", "noise_reduction", "sharpen_radius", "sharpen_detail", "sharpen_mask",
+            "nr_detail", "nr_contrast",
+            "cal_shadow_tint", "cal_red_hue", "cal_red_sat", "cal_green_hue", "cal_green_sat",
+            "cal_blue_hue", "cal_blue_sat",
+            "tone_curve", "red_curve", "green_curve", "blue_curve", "param_shadows", "param_darks",
+            "param_lights", "param_highlights", "param_shadow_split", "param_midtone_split",
+            "param_highlight_split",
+            "masks",
+        ];
+        pinned.sort_unstable();
+        let mut derived = LAYER_FIELDS.to_vec();
+        derived.sort_unstable();
+        assert_eq!(derived, pinned);
+        assert_eq!(LAYER_FIELDS.len(), 51);
+    }
+
+    /// Manual focus <-> Base focus. One rotation swaps EXACTLY the layer
+    /// content — every field of `LAYER_FIELDS` trades places with the nested
+    /// layer's, read key by key off the serialised recipe, and every other key
+    /// stays on the top level as it was — and `explicit_zero` splits: the
+    /// layer companions travel, the card's stay. Two rotations are the
+    /// identity.
+    ///
+    /// MUTATION: swap `explicit_zero` whole in `swap_layer_content` (the card's
+    /// `grain_size` zero travels down); move a card fact into the `layer:`
+    /// list (its key changes on the top level); or skip one layer field's swap
+    /// (its key does not trade places, and the identity breaks).
+    #[test]
+    fn rotating_swaps_exactly_the_layer_content_and_twice_is_the_identity() {
+        let mut manual = card_facts_on(every_layer_field(1.0));
+        manual.explicit_zero = vec!["grain_size".into(), "nr_detail".into(), "sharpening".into()];
+        let mut base = every_layer_field(2.0);
+        base.explicit_zero = vec!["sharpen_radius".into()];
+        let original = EditRecipe { base_layer: Some(Box::new(base.clone())), ..manual.clone() };
+        assert_eq!(original.layer_focus(), LayerFocus::Manual);
+
+        let json = |r: &EditRecipe| serde_json::to_value(r).unwrap();
+        let (top_before, nested_before) = (json(&manual), json(&base));
+        for f in LAYER_FIELDS {
+            assert_ne!(top_before.get(*f), nested_before.get(*f), "premise: the two layers differ in {f}");
+        }
+
+        let mut rotated = original.clone();
+        rotated.rotate_layers();
+        assert_eq!(rotated.layer_focus(), LayerFocus::Base);
+        assert!(rotated.base_layer.is_none());
+        let nested = rotated.manual_layer.as_deref().expect("the nested recipe moved to the other field");
+        let (top_after, nested_after) = (json(&rotated), json(nested));
+        for f in LAYER_FIELDS {
+            assert_eq!(top_after.get(*f), nested_before.get(*f), "{f}: the base layer's value comes up");
+            assert_eq!(nested_after.get(*f), top_before.get(*f), "{f}: the manual layer's value goes down");
+        }
+        let keys: std::collections::BTreeSet<&String> =
+            top_before.as_object().unwrap().keys().chain(top_after.as_object().unwrap().keys()).collect();
+        for k in keys {
+            if LAYER_FIELDS.contains(&k.as_str()) || ["explicit_zero", "base_layer", "manual_layer"].contains(&k.as_str()) {
+                continue;
+            }
+            assert_eq!(top_after.get(k), top_before.get(k), "{k}: a card fact stays on the top level");
+        }
+        assert_eq!(rotated.explicit_zero, ["grain_size", "sharpen_radius"], "the card's zero stays, the base's comes up");
+        assert_eq!(nested.explicit_zero, ["nr_detail", "sharpening"], "the manual layer's zeros go down with it");
+        assert_eq!(rotated.layer_content(), base.layer_content());
+        assert_eq!(nested.layer_content(), manual.layer_content());
+
+        let mut twice = rotated.clone();
+        twice.rotate_layers();
+        assert_eq!(twice, original, "rotating twice is the identity");
+        let mut single = manual.clone();
+        single.rotate_layers();
+        assert_eq!(single, manual, "a one-layer recipe has nothing to rotate");
+    }
+
+    /// `LAYER_COMPANIONS` names exactly the companions whose FIELD is layer
+    /// content, so an explicit-zero bit always goes where the value it
+    /// qualifies goes.
+    ///
+    /// MUTATION: add `color_nr_detail` (a card fact) to `LAYER_COMPANIONS`, or
+    /// drop `nr_detail` from it.
+    #[test]
+    fn the_explicit_zero_split_follows_the_companion_fields_own_class() {
+        for (name, _) in LR_COMPANION_DEFAULTS {
+            let is_layer_field = LAYER_FIELDS.contains(&name);
+            assert_eq!(LAYER_COMPANIONS.contains(&name), is_layer_field, "{name}");
+            let mut r = EditRecipe::default();
+            r.set_resolved(name, 0.0);
+            assert_eq!(
+                r.layer_content().explicit_zero.contains(&name.to_string()),
+                is_layer_field,
+                "{name}: its zero bit goes where its field goes"
+            );
+        }
+    }
+
+    /// One develop -> two keeps the develop: `push_down` makes it the base
+    /// layer under a neutral manual layer, and the base layer's picture
+    /// (`base_only`) is the recipe it started as. `base_form` spells the same
+    /// develop with the base on top. A two-layer recipe is not pushed again.
+    ///
+    /// MUTATION: leave the layer content on the top level in `push_down` (the
+    /// manual layer is not neutral), or keep the manual layer in `base_only`.
+    #[test]
+    fn push_down_then_base_only_gives_back_the_one_layer_recipe() {
+        let mut single = card_facts_on(every_layer_field(1.0));
+        single.explicit_zero = vec!["grain_size".into(), "sharpening".into()];
+        assert!(matches!(single.base_only(), std::borrow::Cow::Borrowed(_)), "a one-layer recipe is its own base");
+        let mut two = single.clone();
+        two.push_down();
+        assert_eq!(two.layer_focus(), LayerFocus::Manual);
+        assert_eq!(two.layer_content(), EditRecipe::default(), "the manual layer starts neutral");
+        assert!(two.manual_is_neutral());
+        assert_eq!(two.base_layer.as_deref().map(EditRecipe::layer_content), Some(single.layer_content()));
+        assert_eq!(two.explicit_zero, ["grain_size"], "the card's zero stays on the top level");
+        assert_eq!(*two.base_only(), single, "the base layer's picture is the recipe it was");
+        assert_eq!(*two.base_form(), EditRecipe { manual_layer: Some(Box::default()), ..single.clone() });
+        let pushed = two.clone();
+        two.push_down();
+        assert_eq!(two, pushed, "a two-layer recipe is not pushed down again");
+        two.contrast = 20.0;
+        assert!(!two.manual_is_neutral(), "a manual slider makes the manual layer an edit");
+        two.rotate_layers();
+        assert!(!two.manual_is_neutral(), "…in Base focus too");
+        assert_eq!(*two.base_only(), single);
+    }
+
+    /// Every walk of the card's masks sees ONE order, base layer first, in
+    /// both forms.
+    ///
+    /// MUTATION: chain the top level's masks first in Manual focus in
+    /// `all_masks` or `all_masks_mut`.
+    #[test]
+    fn all_masks_runs_base_then_manual_in_both_forms() {
+        let named = |n: &str| LocalAdjustment { name: n.into(), ..Default::default() };
+        let mut r = EditRecipe {
+            masks: vec![named("manual 1"), named("manual 2")],
+            base_layer: Some(Box::new(EditRecipe { masks: vec![named("base 1")], ..Default::default() })),
+            ..Default::default()
+        };
+        let want = ["base 1", "manual 1", "manual 2"];
+        let names = |r: &EditRecipe| r.all_masks().map(|m| m.name.clone()).collect::<Vec<_>>();
+        let names_mut = |r: &mut EditRecipe| r.all_masks_mut().map(|m| m.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&r), want, "Manual focus");
+        assert_eq!(names_mut(&mut r), want, "Manual focus, mutably");
+        r.rotate_layers();
+        assert_eq!(names(&r), want, "Base focus");
+        assert_eq!(names_mut(&mut r), want, "Base focus, mutably");
+        let mut single = EditRecipe { masks: vec![named("only")], ..Default::default() };
+        assert_eq!(names(&single), ["only"]);
+        assert_eq!(names_mut(&mut single), ["only"]);
+    }
+
+    /// Clamp rule 1: never both nested fields. The base is kept, and the drop
+    /// is counted like every other thing the clamp discards.
+    ///
+    /// MUTATION: drop the `manual_layer.take()` line in `clamp`, or stop
+    /// counting it.
+    #[test]
+    fn clamp_keeps_the_base_layer_of_a_recipe_naming_both() {
+        let mut r = EditRecipe {
+            base_layer: Some(Box::new(EditRecipe { contrast: 10.0, ..Default::default() })),
+            manual_layer: Some(Box::new(EditRecipe { contrast: 20.0, ..Default::default() })),
+            ..Default::default()
+        };
+        let summary = r.clamp();
+        assert_eq!(r.layer_focus(), LayerFocus::Manual);
+        assert!(r.manual_layer.is_none());
+        assert_eq!(r.base_layer.as_deref().map(|b| b.contrast), Some(10.0));
+        assert_eq!(summary.dropped_layers, 1);
+        assert_eq!(summary.describe(), "1 nested develop layer(s)");
+        assert_eq!(r.clone().clamp().dropped_layers, 0, "a valid two-layer recipe loses nothing");
+    }
+
+    /// Clamp rule 2: one level only. A layer inside a layer is dropped and
+    /// counted; the layer holding it stays.
+    ///
+    /// MUTATION: skip the nested recipe's card-fact reset in `clamp` (its own
+    /// nested fields survive), or stop counting them.
+    #[test]
+    fn clamp_allows_one_level_of_nesting_only() {
+        let inner = EditRecipe { exposure_ev: 1.0, ..Default::default() };
+        let mut r = EditRecipe {
+            manual_layer: Some(Box::new(EditRecipe {
+                saturation: -100.0,
+                base_layer: Some(Box::new(inner.clone())),
+                manual_layer: Some(Box::new(inner)),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let summary = r.clamp();
+        let nested = r.manual_layer.as_deref().unwrap();
+        assert!(nested.base_layer.is_none() && nested.manual_layer.is_none());
+        assert_eq!(nested.saturation, -100.0, "the layer itself stays");
+        assert_eq!(summary.dropped_layers, 2);
+    }
+
+    /// Clamp rule 3: a nested recipe holds layer content only. Every card fact
+    /// it carries returns to the default's value — the stamps included — and
+    /// its explicit zeros keep only the layer companions, so a layer of card
+    /// facts alone is the default recipe, i.e. neutral.
+    ///
+    /// MUTATION: skip `into_layer_content` in `clamp`.
+    #[test]
+    fn clamp_resets_every_card_fact_a_nested_layer_carries() {
+        let mut nested = card_facts_on(EditRecipe { contrast: 12.0, ..Default::default() });
+        (nested.version, nested.coord_era, nested.schema_era, nested.mask_wb_era) = (1, 0, 0, 0);
+        nested.explicit_zero = vec!["grain_size".into(), "sharpening".into()];
+        let mut r = EditRecipe { base_layer: Some(Box::new(nested)), ..Default::default() };
+        r.clamp();
+        assert_eq!(
+            r.base_layer.as_deref(),
+            Some(&EditRecipe { contrast: 12.0, explicit_zero: vec!["sharpening".into()], ..Default::default() })
+        );
+        let mut facts_only =
+            EditRecipe { manual_layer: Some(Box::new(card_facts_on(EditRecipe::default()))), ..Default::default() };
+        facts_only.clamp();
+        assert_eq!(facts_only.manual_layer.as_deref(), Some(&EditRecipe::default()));
+        assert!(facts_only.manual_is_neutral() && facts_only.is_noop());
+    }
+
+    /// Clamp rules 4 and 5: a nested layer's values take the top level's bands,
+    /// and the caps are per layer — 64 masks each, the nested layer's cut
+    /// reported in the same summary.
+    ///
+    /// MUTATION: skip the recursive `nested.clamp()` in `clamp`, or overwrite
+    /// rather than absorb its summary.
+    #[test]
+    fn clamp_bounds_a_nested_layer_like_the_top_level() {
+        let mut r = EditRecipe {
+            masks: vec![LocalAdjustment::default(); 64],
+            manual_layer: Some(Box::new(EditRecipe {
+                exposure_ev: 9.0,
+                contrast: f32::NAN,
+                tint: 400.0,
+                masks: vec![LocalAdjustment::default(); 70],
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let summary = r.clamp();
+        let m = r.manual_layer.as_deref().unwrap();
+        assert_eq!((m.exposure_ev, m.contrast, m.tint), (5.0, 0.0, 150.0));
+        assert_eq!(m.masks.len(), 64, "each layer has its own cap");
+        assert_eq!(r.masks.len(), 64, "…and the top level's masks are not counted against it");
+        assert_eq!(summary.dropped_masks, 6, "the nested layer's cut is reported");
+    }
+
+    /// `is_noop` asks both layers: two neutral layers are no edit in either
+    /// form, a non-neutral layer at either level is one, and the top level's
+    /// provenance stays provenance.
+    ///
+    /// MUTATION: drop the nested half of `is_noop` (a card whose base holds
+    /// the whole develop reads untouched), or leave the nested fields in the
+    /// top-level half (every two-layer card reads edited).
+    #[test]
+    fn is_noop_judges_both_layers() {
+        assert!(EditRecipe::default().is_noop());
+        let mut neutral_two = EditRecipe::default();
+        neutral_two.push_down();
+        assert_eq!(neutral_two.layer_focus(), LayerFocus::Manual);
+        assert!(neutral_two.is_noop(), "two neutral layers, Manual focus");
+        let mut base_focus = neutral_two.clone();
+        base_focus.rotate_layers();
+        assert!(base_focus.is_noop(), "two neutral layers, Base focus");
+        let stamped = EditRecipe {
+            base_curve: vec![[0.0, 0.0], [1.0, 1.0]],
+            rationale: "why".into(),
+            ..neutral_two.clone()
+        };
+        assert!(stamped.is_noop(), "the top level's provenance is not an edit");
+        let mut edited_base = EditRecipe { saturation: -40.0, ..Default::default() };
+        edited_base.push_down();
+        assert!(!edited_base.is_noop(), "Manual focus: the base layer holds an edit");
+        edited_base.rotate_layers();
+        assert!(!edited_base.is_noop(), "Base focus: the base layer holds an edit");
+        let edited_manual = EditRecipe {
+            manual_layer: Some(Box::new(EditRecipe { saturation: -100.0, ..Default::default() })),
+            ..Default::default()
+        };
+        assert!(!edited_manual.is_noop(), "Base focus: the manual layer holds an edit");
+        let mut back = edited_manual.clone();
+        back.rotate_layers();
+        assert!(!back.is_noop(), "Manual focus: the manual layer holds an edit");
+    }
+
+    /// The raster walk every store and sidecar door shares reaches a nested
+    /// layer's mask rasters, in the same order in both forms, and writes
+    /// through to them.
+    ///
+    /// MUTATION: walk only the top level's masks in `raster_paths_mut`.
+    #[test]
+    fn raster_paths_reach_a_nested_layers_mask_rasters_in_both_forms() {
+        let bitmap = |p: &str| LocalAdjustment { mask: MaskGeometry::Bitmap { path: p.into() }, ..Default::default() };
+        let mut r = EditRecipe {
+            masks: vec![bitmap("manual.png")],
+            pixel_layers: vec![crate::render::PixelLayer { path: "layer.png".into(), ..Default::default() }],
+            base_layer: Some(Box::new(EditRecipe { masks: vec![bitmap("base.png")], ..Default::default() })),
+            ..Default::default()
+        };
+        let paths = |r: &mut EditRecipe| r.raster_paths_mut().into_iter().map(|p| p.clone()).collect::<Vec<_>>();
+        let want = ["base.png", "manual.png", "layer.png"];
+        assert_eq!(paths(&mut r), want, "Manual focus");
+        r.rotate_layers();
+        assert_eq!(paths(&mut r), want, "Base focus: the same paths in the same order");
+        for p in r.raster_paths_mut() {
+            p.insert_str(0, "store/");
+        }
+        let nested = r.manual_layer.as_deref().unwrap();
+        assert!(
+            matches!(&nested.masks[0].mask, MaskGeometry::Bitmap { path } if path == "store/manual.png"),
+            "the walk writes through to the nested layer: {:?}",
+            nested.masks[0].mask
+        );
+    }
+
+    /// The legacy mask conversions reach the nested layer's masks in the same
+    /// call, under the top-level stamp, and only once.
+    ///
+    /// MUTATION: walk only `self.masks` in `convert_legacy_mask_wb`,
+    /// `has_turned_radial` or `convert_legacy_radials`.
+    #[test]
+    fn the_legacy_mask_conversions_reach_the_nested_layer_once() {
+        let near = |got: f32, want: f32| (got - want).abs() < 1e-4;
+        let wb = || LocalAdjustment { temperature: 48.0, tint: -20.0, ..Default::default() };
+        let mut r = EditRecipe {
+            mask_wb_era: 0,
+            masks: vec![wb()],
+            base_layer: Some(Box::new(EditRecipe { masks: vec![wb()], ..Default::default() })),
+            ..Default::default()
+        };
+        assert!(r.convert_legacy_mask_wb());
+        assert_eq!(r.all_masks().count(), 2);
+        for m in r.all_masks() {
+            assert!(near(m.temperature, 25.6) && near(m.tint, -10.0), "{m:?}");
+        }
+        let once = r.clone();
+        assert!(!r.convert_legacy_mask_wb());
+        assert_eq!(r, once, "the stamp moved with both layers' numbers: once");
+
+        let turned = LocalAdjustment {
+            mask: MaskGeometry::Radial {
+                top: 0.2,
+                left: 0.1,
+                bottom: 0.6,
+                right: 0.5,
+                feather: 50.0,
+                roundness: 0.0,
+                flipped: false,
+                angle: 30.0,
+                midpoint: radial_midpoint_centre(),
+                mask_version: lightroom_mask_version(),
+            },
+            ..Default::default()
+        };
+        let mut r = EditRecipe {
+            mask_wb_era: MASK_WB_ERA,
+            manual_layer: Some(Box::new(EditRecipe { masks: vec![turned.clone()], ..Default::default() })),
+            ..Default::default()
+        };
+        assert!(r.has_turned_radial(), "the nested layer's turned radial is seen");
+        let mut want = turned.mask.clone();
+        assert!(crate::render::legacy_radial_to_pixel(&mut want, 1.5), "premise: the radial does move");
+        assert!(r.convert_legacy_radials(1.5));
+        assert_eq!(r.manual_layer.as_deref().unwrap().masks[0].mask, want);
+        assert!(!r.convert_legacy_radials(1.5), "once");
+        assert_eq!(r.manual_layer.as_deref().unwrap().masks[0].mask, want);
+    }
+
+    /// The serde trap rule 3 closes: a nested JSON object with no era keys
+    /// reads with the LEGACY eras, and nothing may read them. The top-level
+    /// stamp governs both layers' masks — a current one converts nothing, a
+    /// legacy one converts the nested masks — and the clamp resets the nested
+    /// stamps to the default's.
+    ///
+    /// MUTATION: gate `convert_legacy_mask_wb` on the nested recipe's own
+    /// `mask_wb_era`, or leave a nested recipe's card facts alone in `clamp`.
+    #[test]
+    fn a_nested_layer_without_era_keys_is_governed_by_the_top_levels_eras() {
+        let json = format!(
+            r#"{{"mask_wb_era":{MASK_RADIAL_ERA},"manual_layer":{{"masks":[{{"temperature":48.0,"tint":-20.0}}]}}}}"#
+        );
+        let mut r: EditRecipe = serde_json::from_str(&json).unwrap();
+        let nested = r.manual_layer.as_deref().unwrap();
+        assert_eq!((nested.coord_era, nested.schema_era, nested.mask_wb_era), (0, 0, 0), "premise: the trap is real");
+        assert!(!r.convert_legacy_mask_wb(), "the top level states this build's scale");
+        assert!(!r.convert_legacy_radials(1.5));
+        let m = &r.manual_layer.as_deref().unwrap().masks[0];
+        assert_eq!((m.temperature, m.tint), (48.0, -20.0), "the nested numbers are this build's");
+        r.clamp();
+        let (nested, d) = (r.manual_layer.as_deref().unwrap(), EditRecipe::default());
+        assert_eq!(
+            (nested.version, nested.coord_era, nested.schema_era, nested.mask_wb_era),
+            (d.version, d.coord_era, d.schema_era, d.mask_wb_era)
+        );
+        let mut legacy: EditRecipe = serde_json::from_str(
+            r#"{"version":3,"coord_era":2,"schema_era":2,"manual_layer":{"mask_wb_era":2,"masks":[{"temperature":48.0,"tint":-20.0}]}}"#,
+        )
+        .unwrap();
+        assert!(legacy.convert_legacy_mask_wb(), "a legacy top level converts the nested masks, whatever they claim");
+        let m = &legacy.manual_layer.as_deref().unwrap().masks[0];
+        assert!((m.temperature - 25.6).abs() < 1e-4 && (m.tint + 10.0).abs() < 1e-4, "{m:?}");
+    }
+
+    /// A one-layer recipe serialises exactly as before — no key for either
+    /// nested field, so every saved recipe, the default fixture and
+    /// `store::recipe_struct_hash` are unchanged — and a two-layer recipe
+    /// round-trips through serde in both forms.
+    ///
+    /// MUTATION: drop `skip_serializing_if` from either field (every recipe
+    /// gains a `null` key, and every older build refuses every recipe).
+    #[test]
+    fn a_one_layer_recipe_serialises_as_before_and_a_two_layer_one_round_trips() {
+        let single = card_facts_on(every_layer_field(1.0));
+        let text = serde_json::to_string(&single).unwrap();
+        assert!(!text.contains("base_layer") && !text.contains("manual_layer"), "{text}");
+        let mut manual_focus = single.clone();
+        manual_focus.push_down();
+        manual_focus.contrast = 15.0;
+        let mut base_focus = manual_focus.clone();
+        base_focus.rotate_layers();
+        for (form, r) in [("Manual focus", &manual_focus), ("Base focus", &base_focus)] {
+            let text = serde_json::to_string(r).unwrap();
+            let back: EditRecipe = serde_json::from_str(&text).unwrap();
+            assert_eq!(&back, r, "{form}");
+        }
+    }
+
+    /// The engine's one entry sanitiser spells every develop in Base focus, so
+    /// the stages downstream read the top level as the base layer, exactly as
+    /// they read a one-layer recipe.
+    ///
+    /// MUTATION: drop the rotation from `ValidatedRecipe::new`.
+    #[test]
+    fn the_engine_entry_spells_every_develop_in_base_focus() {
+        let mut manual_focus = EditRecipe { saturation: -30.0, ..Default::default() };
+        manual_focus.push_down();
+        manual_focus.exposure_ev = 0.5;
+        let v = ValidatedRecipe::new(&manual_focus);
+        assert_eq!(v.layer_focus(), LayerFocus::Base);
+        assert_eq!(v.saturation, -30.0, "the top level is the base layer");
+        assert_eq!(v.manual_layer.as_deref().map(|m| m.exposure_ev), Some(0.5));
+        let single = EditRecipe { saturation: -30.0, ..Default::default() };
+        assert_eq!(*ValidatedRecipe::new(&single), single, "a one-layer recipe is as it was");
     }
 }

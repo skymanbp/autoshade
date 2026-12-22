@@ -381,7 +381,7 @@ fn trim_num(v: f32) -> String {
 /// Every field of [`EditRecipe`], in DECLARATION order — which is also the
 /// order the strict schema's `required` array takes, so the generated schema
 /// is byte-identical to the hand-written mirror it replaced.
-pub const RECIPE_CONTROLS: [Control; 117] = [
+pub const RECIPE_CONTROLS: [Control; 119] = [
     Control {
         name: "version",
         shape: Shape::Integer,
@@ -1808,6 +1808,37 @@ pub const RECIPE_CONTROLS: [Control; 117] = [
         tier: None,
         purpose: "your own confidence in this develop, 0..1",
     },
+    Control {
+        // v1.19.4. The two spellings of a two-layer develop's nested layer
+        // (`EditRecipe::base_layer`): a whole develop's layer content, made
+        // on THIS card by the photographer or a fit. `EngineCarrier`/
+        // `engine_only` for `colour_field`'s reason — nothing a model could
+        // say about a nested recipe would be an answer, and a required field
+        // would come back empty and delete a layer on every Refine — so a
+        // refine carries it (`pipeline::carry_over_unrepresentable`). No
+        // `crs:` key of its own. Tier `None`: `xmp::global_export_losses`
+        // counts a `RenderedNotExported` row as lost whenever its key is
+        // present, and a nested layer that changes no pixel is not a loss.
+        name: "base_layer",
+        shape: Shape::EngineCarrier,
+        range: None,
+        neutral: "absent = one layer",
+        engine_only: true,
+        crs: CrsKey::None,
+        tier: None,
+        purpose: "the base layer of a two-layer develop, when the top level is the manual layer",
+    },
+    Control {
+        // v1.19.4: `base_layer`'s other spelling, on the same grounds.
+        name: "manual_layer",
+        shape: Shape::EngineCarrier,
+        range: None,
+        neutral: "absent = one layer",
+        engine_only: true,
+        crs: CrsKey::None,
+        tier: None,
+        purpose: "the manual layer of a two-layer develop, when the top level is the base layer",
+    },
 ];
 
 /// Every field of [`LocalAdjustment`], in DECLARATION order — the nested
@@ -3074,6 +3105,9 @@ pub enum GlobalValue<'a> {
     /// The creative profile's baked half (v1.5.0 F7), or `None` for a
     /// photograph developed through no creative profile at all.
     Look(Option<&'a crate::recipe::CreativeLook>),
+    /// A two-layer develop's nested layer (v1.19.4), or `None` for a
+    /// one-layer recipe. Equality is the whole nested recipe.
+    Layer(Option<&'a EditRecipe>),
 }
 
 impl GlobalValue<'_> {
@@ -3223,6 +3257,8 @@ pub fn global_value<'a>(r: &'a EditRecipe, name: &str) -> Option<GlobalValue<'a>
         sdr_clarity,
         rationale,
         confidence,
+        base_layer,
+        manual_layer,
     } = r;
     Some(match name {
         "version" => GlobalValue::Int(*version),
@@ -3341,6 +3377,8 @@ pub fn global_value<'a>(r: &'a EditRecipe, name: &str) -> Option<GlobalValue<'a>
         "sdr_clarity" => GlobalValue::Num(*sdr_clarity),
         "rationale" => GlobalValue::Text(rationale),
         "confidence" => GlobalValue::Num(*confidence),
+        "base_layer" => GlobalValue::Layer(base_layer.as_deref()),
+        "manual_layer" => GlobalValue::Layer(manual_layer.as_deref()),
         _ => return None,
     })
 }
@@ -3829,6 +3867,11 @@ mod tests {
             sdr_shadows: 1.0,
             sdr_whites: 1.0,
             sdr_clarity: 1.0,
+            // …and so do v1.19.4's nested develop layers, on `colour_field`'s
+            // argument. Both are set only so both keys show: a real recipe
+            // holds one (`EditRecipe::clamp`).
+            base_layer: Some(Box::default()),
+            manual_layer: Some(Box::default()),
             ..EditRecipe::default()
         };
         let recipe = serde_keys(&serde_json::to_value(probe).unwrap());
@@ -4386,6 +4429,9 @@ mod tests {
                 "as_shot_tint",
                 "auto_lateral_ca",
                 "base_curve",
+                // v1.19.4, the sixth kind again: a nested develop layer made on
+                // THIS card. A model asked to state one could only delete it.
+                "base_layer",
                 "ca_b",
                 "ca_r",
                 // v1.5.0 put the Calibration panel, the B&W treatment and the
@@ -4439,6 +4485,8 @@ mod tests {
                 // the same reason `camera_profile` is — Adobe's own block, not
                 // a number to ask a model for.
                 "look",
+                // v1.19.4: `base_layer`'s other spelling.
+                "manual_layer",
                 // 2026-11-19: `mask_wb_era` joins for `schema_era`'s reason —
                 // a declaration about the file a recipe came from (which
                 // scale its masks' Temp and Tint were saved in). The model
