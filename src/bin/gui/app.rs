@@ -171,6 +171,10 @@ pub(crate) struct AutoShadeApp {
     /// "unsaved" — the quit dialog then re-armed forever.
     pub(crate) saved_strip: Option<autoshade::store::VariantsRecord>,
     pub(crate) nav_stash: HashMap<PathBuf, StashEntry>,
+    /// The live develop last asked "is this a no-op?", and the answer
+    /// (`layers.rs` `live_develop_is_noop`): the layer row asks on every
+    /// frame, and answering copies the recipe.
+    pub(crate) layer_noop: Option<(EditRecipe, bool)>,
     /// Master decodes in flight, keyed (photo, origin): repeat clicks into a
     /// still-decoding cold card must coalesce, not stack a fresh full-res
     /// decode thread per click.
@@ -1186,7 +1190,8 @@ impl AutoShadeApp {
                 // Workshop's reduced one (it has no sidebar to hold them).
                 let delivery = full || self.mode.shell().toolbar_delivery;
                 let mode_name = self.mode.name(lang);
-                let (open_photo, reset) = (tr(lang, "Open photo…"), tr(lang, "Reset"));
+                let open_photo = tr(lang, "Open photo…");
+                let (reset, reset_hover) = self.reset_words(lang);
                 let (undo, redo) = (tr(lang, "↶ Undo"), tr(lang, "↷ Redo"));
                 let (turn_left, turn_right) = (tr(lang, "⭯ Turn left"), tr(lang, "⭮ Turn right"));
                 let (compare, single) = (tr(lang, "◫ Compare"), tr(lang, "⬛ Single"));
@@ -1215,7 +1220,7 @@ impl AutoShadeApp {
                         self.open_path(path);
                     }
                     if full && action(ui, ready, reset)
-                        .on_hover_text(tr(lang, "Back to this photo's fresh-open look: sliders neutral on the camera's own default colour and tone, like the in-camera JPEG (one undo brings it back)"))
+                        .on_hover_text(reset_hover)
                         .clicked()
                     {
                         self.reset_develop();
@@ -1920,6 +1925,7 @@ impl Default for AutoShadeApp {
             pixels_on_disk: None,
             saved_strip: None,
             nav_stash: HashMap::new(),
+            layer_noop: None,
             master_loads: std::collections::HashSet::new(),
             master_cache: Vec::new(),
             open_unresolved: false,

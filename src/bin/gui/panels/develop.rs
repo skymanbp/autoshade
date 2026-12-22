@@ -404,6 +404,13 @@ impl AutoShadeApp {
         let mut changed = false;
         ui.add_space(SPACE_LG);
         panel_heading(ui, tr(lang, "Develop"), false, |_| {});
+        // Which layer everything below edits (`layers.rs`), behind the same
+        // mid-open gate as the sections: it moves the open photo's recipe.
+        // Laid only where there is a row, so an ordinary photo's column is
+        // exactly what it was.
+        if let Some(row) = self.layer_row() {
+            ui.add_enabled_ui(!self.open_in_flight, |ui| self.layer_row_ui(ui, row));
+        }
         // OUTSIDE the editable gate below, deliberately (#4 review point): the
         // histogram is a READOUT. Its only interaction is the pair of clipping
         // triangles, whose click reaches `toggle_clipping` — that writes

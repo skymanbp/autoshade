@@ -55,6 +55,7 @@ mod budget;
 mod canvas;
 mod draft;
 mod export;
+mod layers;
 mod masks;
 mod mode;
 mod panels;

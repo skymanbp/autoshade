@@ -2542,6 +2542,9 @@ impl AutoShadeApp {
     /// to the shared source neutral.
     pub(crate) fn apply_step(&mut self, step: UndoStep, ctx: &egui::Context) {
         let pixels_differ = !step.same_pixels(&self.committed);
+        // A step across a layer switch or a conversion puts another layer
+        // under the panels (v1.19.4).
+        let layer_moved = step.recipe.layer_focus() != self.recipe.layer_focus();
         let keep_skin = step.keep_skin;
         self.committed = step.clone();
         self.recipe = step.recipe;
@@ -2613,6 +2616,9 @@ impl AutoShadeApp {
         }
         self.dirty = true;
         self.resync_recipe_display();
+        if layer_moved {
+            self.reset_layer_ui();
+        }
         // The skin switch comes back as the step had it; a step past the
         // skin limits is then put back as it was (Portraits).
         self.restore_skin_switch(keep_skin);
@@ -2830,7 +2836,18 @@ impl AutoShadeApp {
     /// Reset = back to this photo's fresh-open look — the toolbar's Reset
     /// (and the Workshop's `reset` step): sliders neutral on the photo's
     /// camera-matched base, the box cleared. One undo brings it back.
+    ///
+    /// On a two-layer card it resets the layer in FOCUS and the button says
+    /// which (`reset_words`, v1.19.4): the manual layer goes neutral with the
+    /// base and the card's own facts untouched, or the base layer takes the
+    /// fresh-open look below and the manual layer stays over it.
     pub(crate) fn reset_develop(&mut self) {
+        if self.recipe.layer_focus() == autoshade::recipe::LayerFocus::Manual {
+            self.recipe.clear_layer();
+            self.reset_layer_ui();
+            self.dirty = true;
+            return;
+        }
         // Reset = the fresh-open look: sliders neutral on this
         // photo's camera-matched base. RE-STAMP the open knots
         // rather than keeping the canvas curve — a legacy save
@@ -2865,6 +2882,8 @@ impl AutoShadeApp {
         };
         let start: autoshade::pipeline::CanvasStart = start;
         start.stamp(&mut fresh);
+        // Base focus: the manual layer is not what is being reset.
+        fresh.manual_layer = self.recipe.manual_layer.take();
         self.recipe = fresh;
         self.region = None;
         self.dirty = true;

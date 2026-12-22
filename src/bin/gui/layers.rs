@@ -1,0 +1,168 @@
+//! The two layers of a card's develop (v1.19.4): the row that names the layer
+//! the panels edit, the switch between them, and what a move from one layer to
+//! the other resets.
+//!
+//! What an AI made — a reverse fit's look, a generative fill — is a card's BASE
+//! layer, and the photographer's own develop is a MANUAL layer over the base's
+//! finished picture, so the sliders always have the last word (owner's ruling
+//! 2026-12-21; `EditRecipe::base_layer`). The panels edit the recipe's
+//! top-level fields, so the recipe's own form IS the layer being edited
+//! (`EditRecipe::layer_focus`): the window keeps no second record of it, and an
+//! undo, a card switch or an install brings its layer along by itself.
+
+use super::*;
+use autoshade::recipe::LayerFocus;
+
+/// What the layer row offers on the open card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LayerRow {
+    /// One develop, made by an AI: put it underneath and go on over it.
+    EditOnTop,
+    /// Two layers: the switch, with the layer now in focus.
+    Switch(LayerFocus),
+}
+
+impl AutoShadeApp {
+    /// Is the live develop a no-op? Judged once per change of the recipe and
+    /// remembered: `EditRecipe::is_noop` copies the recipe, and the layer row
+    /// asks on every frame.
+    fn live_develop_is_noop(&mut self) -> bool {
+        match &self.layer_noop {
+            Some((of, noop)) if *of == self.recipe => *noop,
+            _ => {
+                let noop = self.recipe.is_noop();
+                self.layer_noop = Some((self.recipe.clone(), noop));
+                noop
+            }
+        }
+    }
+
+    /// The layer row of the open card, or `None` where it would say nothing: a
+    /// card with one develop that no AI made — an ordinary photo gains no
+    /// control — or whose develop is empty. AI-made is a reverse-fit card, or
+    /// any card that carries a colour field or a fill layer (which no empty
+    /// develop does).
+    pub(crate) fn layer_row(&mut self) -> Option<LayerRow> {
+        match self.recipe.layer_focus() {
+            LayerFocus::Single => {
+                let carries = self.recipe.colour_field.is_some() || !self.recipe.pixel_layers.is_empty();
+                let fitted = self.active_variant().is_some_and(|v| v.kind == VariantKind::Fitted);
+                (carries || (fitted && !self.live_develop_is_noop())).then_some(LayerRow::EditOnTop)
+            }
+            focus => Some(LayerRow::Switch(focus)),
+        }
+    }
+
+    /// The row itself, first under the develop column's title: the two layers
+    /// as one row of two cells, the one being edited chosen, and one line that
+    /// says what the sliders act on — or the one verb that makes two of one.
+    pub(crate) fn layer_row_ui(&mut self, ui: &mut egui::Ui, row: LayerRow) {
+        let lang = self.lang;
+        match row {
+            LayerRow::EditOnTop => {
+                let hover = tr(lang, "Moves the current develop into a base layer and starts an empty manual layer over it. The picture does not change.");
+                if action_row(ui, true, tr(lang, "Edit on top of this look")).on_hover_text(hover).clicked() {
+                    self.edit_on_top();
+                }
+            }
+            LayerRow::Switch(focus) => {
+                let mut other = false;
+                ui.horizontal(|ui| {
+                    let cell = columns(ui, 2);
+                    for (layer, name) in [(LayerFocus::Manual, tr(lang, "Manual layer")), (LayerFocus::Base, tr(lang, "Base layer"))] {
+                        other |= toggle_in(ui, cell, focus == layer, name).clicked() && focus != layer;
+                    }
+                });
+                steady_note(
+                    ui,
+                    if focus == LayerFocus::Manual {
+                        tr(lang, "Adjustments here apply to the finished picture, over the base layer.")
+                    } else {
+                        tr(lang, "You are adjusting the base layer (what the AI made). The manual layer still applies on top.")
+                    },
+                );
+                if other {
+                    self.switch_layer();
+                }
+            }
+        }
+        ui.add_space(SPACE_SM);
+    }
+
+    /// Put the other layer of a two-layer card under the panels: one undo
+    /// step, the same develop. Returns whether it did.
+    pub(crate) fn switch_layer(&mut self) -> bool {
+        self.recipe.layer_focus() != LayerFocus::Single && self.move_layers(EditRecipe::rotate_layers)
+    }
+
+    /// 「Edit on top of this look」: the card's develop becomes its base layer
+    /// under an empty manual one. One undo step, and a change to save.
+    pub(crate) fn edit_on_top(&mut self) -> bool {
+        self.recipe.layer_focus() == LayerFocus::Single && self.move_layers(EditRecipe::push_down)
+    }
+
+    /// One move between the layers, as its own undo step — or refused, out
+    /// loud, while a job runs: a segmentation, a mask refine and a people
+    /// search each hold `busy` until they land, and each lands in the top
+    /// level's mask list, which is about to be another layer's.
+    ///
+    /// The picture does not change, so the frame on the canvas stays right and
+    /// no develop is asked for here. A develop in flight carries the recipe as
+    /// it was spelled before: its landing asks for one more
+    /// (`finish_redevelop_at`), and that one is of the live recipe.
+    fn move_layers(&mut self, step: impl FnOnce(&mut EditRecipe)) -> bool {
+        if self.busy {
+            let t = tr(self.lang, "Wait for the running job to finish before switching layers.");
+            self.status = t.into();
+            self.toast(ToastKind::Error, t);
+            return false;
+        }
+        // A name still in its box belongs to the layer it was typed on, and an
+        // edit still settling is a step of its own.
+        self.commit_pending_names();
+        self.commit_now();
+        step(&mut self.recipe);
+        self.reset_layer_ui();
+        self.commit_now();
+        true
+    }
+
+    /// The panels now edit ANOTHER layer: whatever names a mask, a part of one
+    /// or a curve point by its place in the layer that left them goes. (What
+    /// belongs to the card — the view, the retouch area, the AI's rationale —
+    /// stays.) `resync_recipe_display`'s twin for a recipe that is still the
+    /// same develop.
+    pub(crate) fn reset_layer_ui(&mut self) {
+        if self.end_mask_brush() {
+            let t = tr(self.lang, "the mask-brush session ended with the layer it was working on — its unbaked strokes were discarded");
+            self.toast(ToastKind::Error, t);
+        }
+        self.disarm_tools();
+        self.mask_name_buf = None;
+        self.curve_drag = None;
+        self.sel_mask = None;
+        self.sel_component = None;
+        self.hover_mask = None;
+        self.overlay_ref = None;
+        self.overlay_stale = true;
+    }
+
+    /// The toolbar's Reset names what it resets — the layer in focus on a
+    /// two-layer card — as (label, hover text).
+    pub(crate) fn reset_words(&self, lang: Lang) -> (&'static str, &'static str) {
+        match self.recipe.layer_focus() {
+            LayerFocus::Single => (
+                tr(lang, "Reset"),
+                tr(lang, "Back to this photo's fresh-open look: sliders neutral on the camera's own default colour and tone, like the in-camera JPEG (one undo brings it back)"),
+            ),
+            LayerFocus::Manual => (
+                tr(lang, "Reset manual layer"),
+                tr(lang, "Takes every adjustment off the manual layer; the base layer stays as it is (one undo brings it back)"),
+            ),
+            LayerFocus::Base => (
+                tr(lang, "Reset base layer"),
+                tr(lang, "Takes the base layer back to this photo's fresh-open look; the manual layer still applies on top (one undo brings it back)"),
+            ),
+        }
+    }
+}
