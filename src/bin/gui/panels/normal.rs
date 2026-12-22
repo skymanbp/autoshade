@@ -873,11 +873,16 @@ impl AutoShadeApp {
             changed = true;
         }
         changed |= Self::slider(ui, lang, tr(lang, "Vividness"), &mut r.saturation, -100.0, 100.0, 0.0);
+        // The one-click look landed as the card's one develop. Under a manual
+        // layer (v1.19.4) it is the base, and its four values put on the
+        // sliders over it would give the look twice.
         let back = self
             .normal
             .result
             .as_ref()
-            .filter(|(p, f)| self.src_path.as_ref() == Some(p) && *f != FineTune::of(&self.recipe))
+            .filter(|(p, f)| {
+                self.src_path.as_ref() == Some(p) && !self.over_the_base() && *f != FineTune::of(&self.recipe)
+            })
             .map(|(_, f)| *f);
         if action_row(ui, back.is_some(), tr(lang, "Back to the one-click result")).clicked()
             && let Some(f) = back

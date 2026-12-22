@@ -297,7 +297,14 @@ pub fn english(n: &Note) -> String {
         keys::UNDONE => format!("Went back {} step(s).", a("n")),
         keys::REDONE => format!("Went forward {} step(s).", a("n")),
         keys::CARD => format!("Now on \"{}\".", a("card")),
-        keys::RESET => "Back to the photograph as it opened.".into(),
+        // Which layer of a two-layer card the window reset; without the
+        // argument, the whole develop.
+        keys::RESET => match a("layer") {
+            "manual" => "Every adjustment is off the manual layer; the base layer is unchanged.",
+            "base" => "The base layer is back to the photograph as it opened; the manual layer is unchanged.",
+            _ => "Back to the photograph as it opened.",
+        }
+        .into(),
         keys::WAITING => format!("Waiting for you to confirm: {}.", a("steps")),
         keys::FAILED => format!("That did not work: {}.", a("why")),
         keys::REFUSED => format!("That cannot be done as asked: {}.", a("why")),

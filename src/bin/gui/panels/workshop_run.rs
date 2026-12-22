@@ -468,7 +468,7 @@ impl AutoShadeApp {
             }
             let adjust_base = turn.adjust_base.take();
             let line = self.workshop.view.lines.len();
-            self.ws_line(Line::Step { text: step_words(lang, &step), state: StepState::Running });
+            self.ws_line(Line::Step { text: self.ws_step_words(&step), state: StepState::Running });
             let base = adjust_base.clone().unwrap_or_else(|| self.recipe.clone());
             self.commit_now();
             match refused.map_or_else(|| self.ws_start(&step, adjust_base), Started::Now) {

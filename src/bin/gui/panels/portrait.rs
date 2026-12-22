@@ -22,6 +22,13 @@
 //! panels drew and the workers landed). A write that goes to DISK in the
 //! same step — an AI landing's save, a paste onto other photos — meets them
 //! where it is written (`skin_held` / `skin_held_for`), before the file.
+//!
+//! On a two-layer card (v1.19.4) the sliders write the layer in focus, like
+//! every panel's. What is about the PHOTO reads both layers: the limits (the
+//! switch, its count and `face::keep_skin_natural_in` are about the picture,
+//! which shows both), where the face and the person are (the heal, the blur and
+//! its focus), and whether the people were found — a group whose masks are in
+//! the other layer says that, not "find them first".
 
 use crate::*;
 use autoshade::recipe::{LocalAdjustment, MaskGeometry, MaskRole};
@@ -210,7 +217,7 @@ pub(crate) fn panel_skin_seed(
     }
 }
 
-/// The first mask with `role`.
+/// The first mask with `role` of the layer in focus.
 pub(crate) fn role_mask(r: &mut EditRecipe, role: MaskRole) -> Option<&mut LocalAdjustment> {
     r.masks.iter_mut().find(|m| m.role == role)
 }
@@ -223,9 +230,10 @@ pub(crate) fn skin_target(r: &mut EditRecipe) -> Option<&mut LocalAdjustment> {
 }
 
 /// The subject matte a "keep the person sharp" blur protects with: the
-/// background mask's own raster (the subject, before its inversion).
+/// background mask's own raster (the subject, before its inversion), in
+/// either layer: the blur is the card's.
 pub(crate) fn subject_raster(r: &EditRecipe) -> Option<String> {
-    r.masks.iter().filter(|m| m.role == MaskRole::Background).find_map(|m| match &m.mask {
+    r.all_masks().filter(|m| m.role == MaskRole::Background).find_map(|m| match &m.mask {
         MaskGeometry::Bitmap { path } if !path.is_empty() => Some(path.clone()),
         MaskGeometry::AiMask { raster: Some(path), .. } => Some(path.clone()),
         _ => None,
@@ -233,10 +241,10 @@ pub(crate) fn subject_raster(r: &EditRecipe) -> Option<String> {
 }
 
 /// The raster of the first face mask — what 🤖 Remove blemishes holds the
-/// heal to — or `None` when there is no face mask with one.
+/// heal to — or `None` when neither layer has a face mask with one (the heal
+/// is of the card's own pixels, under both).
 pub(crate) fn face_raster(r: &EditRecipe) -> Option<PathBuf> {
-    r.masks
-        .iter()
+    r.all_masks()
         .filter(|m| m.role == MaskRole::Face)
         .find_map(|m| autoshade::render::geometry_raster_path(&m.mask).filter(|p| !p.is_empty()).map(PathBuf::from))
 }
@@ -406,7 +414,8 @@ impl AutoShadeApp {
             return;
         }
         let (req, guidance) = self.one_click_request(crate::panels::normal::OneClick::Preset("portrait"));
-        let kept: Vec<LocalAdjustment> = self.recipe.masks.iter().filter(|m| PORTRAIT_ROLES.contains(&m.role)).cloned().collect();
+        // The look replaces both layers, so both layers' people come back.
+        let kept: Vec<LocalAdjustment> = self.recipe.all_masks().filter(|m| PORTRAIT_ROLES.contains(&m.role)).cloned().collect();
         let blur = self.recipe.lens_blur.clone();
         self.busy = true;
         self.portrait.line = PortraitLine::Looking;
@@ -585,7 +594,7 @@ impl AutoShadeApp {
         if !std::mem::take(&mut self.portrait.blur_from_panel) {
             return;
         }
-        let centre = self.recipe.masks.iter().find(|m| m.role == MaskRole::Skin).and_then(|m| match m.range {
+        let centre = self.recipe.all_masks().find(|m| m.role == MaskRole::Skin).and_then(|m| match m.range {
             Some(autoshade::recipe::RangeMask::Color { px, py, .. }) => Some([px, py]),
             _ => None,
         });
@@ -631,10 +640,24 @@ impl AutoShadeApp {
         }
     }
 
+    /// What to do when the layer in focus has no mask of `roles`: they are in
+    /// the card's other layer, or the people have not been found.
+    fn portrait_find_first(&self, lang: Lang, roles: &[MaskRole]) -> &'static str {
+        if self.recipe.all_masks().any(|m| roles.contains(&m.role)) {
+            tr(lang, "The people were found in the other layer: switch layers to adjust them there, or find them again here.")
+        } else {
+            tr(lang, "Find the people and faces first (the first group).")
+        }
+    }
+
     /// Why the skin and eyes groups are greyed, or `None` when they work.
     pub(crate) fn portrait_face_gate(&self, lang: Lang) -> Option<&'static str> {
-        if self.recipe.masks.iter().any(|m| matches!(m.role, MaskRole::Face | MaskRole::Skin)) {
+        const FACES: [MaskRole; 2] = [MaskRole::Face, MaskRole::Skin];
+        if self.recipe.masks.iter().any(|m| FACES.contains(&m.role)) {
             return None;
+        }
+        if self.recipe.all_masks().any(|m| FACES.contains(&m.role)) {
+            return Some(self.portrait_find_first(lang, &FACES));
         }
         let searched = self.portrait.found.as_ref().is_some_and(|(p, n)| self.src_path.as_ref() == Some(p) && *n == 0);
         Some(if searched { tr(lang, "No face found in this photo") } else { tr(lang, "Find the people and faces first (the first group).") })
@@ -767,7 +790,7 @@ impl AutoShadeApp {
         let lang = self.lang;
         Self::portrait_group(ui, tr(lang, "Eyes"));
         let gate = self.portrait_face_gate(lang).or_else(|| {
-            (!self.recipe.masks.iter().any(|m| m.role == MaskRole::Eyes)).then(|| tr(lang, "Find the people and faces first (the first group)."))
+            (!self.recipe.masks.iter().any(|m| m.role == MaskRole::Eyes)).then(|| self.portrait_find_first(lang, &[MaskRole::Eyes]))
         });
         let mut changed = false;
         ui.add_enabled_ui(gate.is_none(), |ui| {
@@ -830,7 +853,7 @@ impl AutoShadeApp {
             }
         });
         if !has_bg {
-            steady_note(ui, tr(lang, "Find the people and faces first (the first group)."));
+            steady_note(ui, self.portrait_find_first(lang, &[MaskRole::Background]));
         }
         changed
     }
