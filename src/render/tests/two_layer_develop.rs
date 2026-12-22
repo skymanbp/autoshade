@@ -92,12 +92,20 @@ fn two_float(picture: &DynamicImage) -> Vec<[f32; 3]> {
 /// `r` through [`develop_layers`] on `picture`'s float frame, validated and
 /// with its rasters loaded as the exports load them.
 fn two_layers_float(picture: &DynamicImage, r: &EditRecipe, raw_source: bool) -> Vec<u32> {
-    let validated = crate::recipe::ValidatedRecipe::new(r);
-    let rasters = load_mask_raster_snapshot(&validated, &crate::diag::pixels()).expect("the rasters load");
-    let (w, h) = (picture.width() as usize, picture.height() as usize);
-    let mut data = two_float(picture);
-    develop_layers(&mut data, w, h, &validated, &rasters, MaskFrame::AsRendered, FilmScale::NATIVE, raw_source, false);
-    data.iter().flatten().map(|v| v.to_bits()).collect()
+    two_layers_as_handed(two_float(picture), picture.width(), &crate::recipe::ValidatedRecipe::new(r), raw_source)
+        .iter()
+        .flatten()
+        .map(|v| v.to_bits())
+        .collect()
+}
+
+/// [`develop_layers`] on the float frame `data`, `w` wide, with `r` exactly as
+/// it is spelled: through no `ValidatedRecipe`.
+fn two_layers_as_handed(mut data: Vec<[f32; 3]>, w: u32, r: &EditRecipe, raw_source: bool) -> Vec<[f32; 3]> {
+    let rasters = load_mask_raster_snapshot(r, &crate::diag::pixels()).expect("the rasters load");
+    let (w, h) = (w as usize, data.len() / w as usize);
+    develop_layers(&mut data, w, h, r, &rasters, MaskFrame::AsRendered, FilmScale::NATIVE, raw_source, false);
+    data
 }
 
 /// The RAW export's develop after its camera stage (`source::finish_develop`),
@@ -152,13 +160,50 @@ fn a_neutral_manual_layer_leaves_every_picture_of_its_base_to_the_bit() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The same on a FLOAT picture holding light above white, which the preview
+/// reads as it is where it reads any other picture at 8 bits
+/// (`develop::with_preview_frame`): a neutral manual layer leaves every
+/// highlight the base left, above white included. The preview's 8-bit answer
+/// is compared, and the float frame `develop_layers` leaves before it is
+/// packed, where a cut at white would show.
+///
+/// MUTATION: the base's finished picture clamped to 0..1 before the manual
+/// pass in `develop_layers`.
+#[test]
+fn a_neutral_manual_layer_keeps_the_light_above_white() {
+    let (w, h) = (48u32, 32u32);
+    let light = image::Rgb32FImage::from_fn(w, h, |x, y| {
+        let (t, s) = (x as f32 / (w - 1) as f32, y as f32 / (h - 1) as f32);
+        Rgb([0.1 + 2.4 * t, 0.2 + 1.5 * s, 1.8 - 1.6 * t * s])
+    });
+    let float: Vec<[f32; 3]> = light.pixels().map(|p| p.0).collect();
+    let picture = DynamicImage::ImageRgb32F(light);
+    let bits = |data: &[[f32; 3]]| data.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>();
+    // A mask alone: the tone and saturation stages end at white themselves, and
+    // outside the mask's ramp nothing of the base cuts the light.
+    let gains = EditRecipe { masks: vec![two_gains_mask()], ..Default::default() };
+    for (what, base) in [("as shot", EditRecipe::default()), ("a base with a mask", gains)] {
+        let alone = develop_preview(&picture, &base);
+        let want = two_layers_as_handed(float.clone(), w, &base, false);
+        assert!(want.iter().flatten().any(|v| *v > 1.0), "premise, {what}: light above white leaves the base pass");
+        for (form, two) in ["Manual focus", "Base focus"].iter().zip(two_spellings(&base)) {
+            assert_eq!(develop_preview(&picture, &two).as_bytes(), alone.as_bytes(), "{what}, {form}: the preview");
+            let got = two_layers_as_handed(float.clone(), w, &two, false);
+            assert!(bits(&got) == bits(&want), "{what}, {form}: the float frame");
+        }
+    }
+}
+
 /// Manual focus and Base focus are two spellings of one develop: through the
 /// public entries (which validate), a manual layer with tone, presence and a
-/// mask of its own renders the same picture in both, and not the base's.
+/// mask of its own renders the same picture in both, and not the base's. And
+/// `develop_layers` reads either spelling itself: handed a Manual-focus recipe
+/// nothing has validated, it leaves the frame it leaves in Base focus.
 ///
 /// MUTATION: `develop_layers` reading the recipe it is handed without
-/// `base_form` and `ValidatedRecipe::new` leaving Manual focus as it is (the
-/// manual layer then develops first, under the base).
+/// `base_form` (the last assertion: it finds no manual layer, and the base
+/// alone is drawn); the public entries are covered twice, by it and by
+/// `ValidatedRecipe::new`.
 #[test]
 fn both_spellings_of_a_two_layer_develop_render_one_picture() {
     let dir = crate::test_dir("two-layer-spellings");
@@ -181,6 +226,8 @@ fn both_spellings_of_a_two_layer_develop_render_one_picture() {
     assert_ne!(preview.as_bytes(), develop_preview(&picture, &base).as_bytes(), "premise: the manual layer moves the picture");
     assert_eq!(develop_preview(&picture, &base_focus).as_bytes(), preview.as_bytes(), "the preview");
     assert!(two_baked_export(&picture, &base_focus) == two_baked_export(&picture, &manual_focus), "the baked export");
+    let as_handed = |r: &EditRecipe| two_layers_as_handed(two_float(&picture), picture.width(), r, false);
+    assert!(as_handed(&manual_focus) == as_handed(&base_focus), "develop_layers, on a recipe nothing validated");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
