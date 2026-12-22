@@ -461,7 +461,7 @@
             (include_str!("../persist.rs"), "pub(crate) fn start_ai_mask_resolve("),
         ] {
             let body = &file[file.find(head).unwrap_or_else(|| panic!("{head} moved"))..];
-            let before_the_worker = &body[..body.find("self.spawn_worker(").expect("it runs on a worker")];
+            let before_the_worker = &body[..body.find("self.spawn_worker").expect("it runs on a worker")];
             assert!(before_the_worker.contains("self.busy = true;"), "{head} does not hold the app busy");
         }
 
