@@ -279,7 +279,10 @@ impl AutoShadeApp {
     }
 
     /// The pixel reference a Range Mask is judged against: this recipe cut
-    /// down to the masks BEFORE mask `i`, with every geometry field stripped.
+    /// down to the masks BEFORE mask `i` of the layer in focus
+    /// (`EditRecipe::before_mask`: a manual mask keeps the whole base layer
+    /// under it, a base mask is judged without the manual layer), with every
+    /// geometry field stripped.
     ///
     /// The PREFIX, not masks-cleared: the engine evaluates a range on the
     /// pixel as it stands when THIS mask runs — masks stack sequentially, so
@@ -296,8 +299,7 @@ impl AutoShadeApp {
     /// cache on every click under a non-zero Red/cyan or Blue/yellow, paying
     /// a full preview develop on the UI thread for a 5×5 read.
     pub(crate) fn range_reference_recipe(&self, i: usize) -> EditRecipe {
-        let mut pre = self.recipe.clone();
-        pre.masks.truncate(i);
+        let mut pre = self.recipe.before_mask(i);
         pre.straighten_deg = 0.0;
         pre.lens_distortion = 0.0;
         pre.ca_r = 0.0;
@@ -1147,12 +1149,36 @@ impl AutoShadeApp {
         Some(view_norm_to_orig(nx, ny, (bw, bh), deg, &dist))
     }
 
+    /// The picture the layer in focus takes its white balance on: the canvas's
+    /// base, or — for a manual layer, which develops the base layer's FINISHED
+    /// picture — that picture, developed as the canvas develops it (one
+    /// preview-sized develop per click, like the Point Color eyedropper's).
+    /// Without the lens blur, which runs after the manual layer.
+    pub(crate) fn white_balance_input(&mut self) -> Option<Arc<image::DynamicImage>> {
+        let base = self.base_preview.clone()?;
+        if !self.over_the_base() {
+            return Some(base);
+        }
+        let reference = EditRecipe { lens_blur: None, ..self.recipe.base_only().into_owned() };
+        let film = self.film_short_edge();
+        let source = self.source_frame().ok()?;
+        let composed = autoshade::render::geometry_profile(&self.recipe);
+        Some(Arc::new(autoshade::render::develop_preview_framed(
+            &base,
+            &reference,
+            &autoshade::diag::pixels(),
+            self.sampled_frame(&composed),
+            film,
+            &source,
+        )))
+    }
+
     pub(crate) fn handle_wb_pick(&mut self, ui: &egui::Ui, resp: &egui::Response, xf: ViewXform) {
         let Some(orig) = self.clicked_orig_norm(ui, resp, xf) else { return };
         let (nx, ny) = self.orig_to_base_norm(orig);
         let px = {
-            let Some(base) = &self.base_preview else { return };
-            let Some(px) = sample_5x5_mean(base, nx, ny) else { return };
+            let Some(input) = self.white_balance_input() else { return };
+            let Some(px) = sample_5x5_mean(&input, nx, ny) else { return };
             px
         };
         let (k, tint) = autoshade::render::solve_wb_for(px, &self.recipe);
