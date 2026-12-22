@@ -694,6 +694,9 @@
         develops_at_film(canvas, "pub(crate) fn refresh_mask_overlay(", "self.film_short_edge()", framed);
         develops_at_film(canvas, "pub(crate) fn handle_range_pick(", "self.film_short_edge()", framed);
         develops_at_film(canvas, "pub(crate) fn handle_point_color_pick(", "self.film_short_edge()", framed);
+        // The white-balance eyedropper of a manual layer (v1.19.4): the base
+        // layer's finished picture, as the canvas develops it.
+        develops_at_film(canvas, "pub(crate) fn white_balance_input(", "self.film_short_edge()", framed);
         let fill = include_str!("../panels/retouch.rs");
         develops_at_film(fill, "fn developed_card_pixels(", "autoshade::decode::film_short_edge(path)", framed);
         let workers = include_str!("../workers.rs");

@@ -43,3 +43,4 @@
     include!("tests/workshop_refs.rs");
     include!("tests/mask_parts.rs");
     include!("tests/layers.rs");
+    include!("tests/layer_panels.rs");
