@@ -453,7 +453,7 @@
     fn the_controls_column_keeps_every_row_in_place_at_any_width() {
         use crate::i18n::Lang;
         type Fixture = (&'static str, fn(Lang) -> AutoShadeApp);
-        let fixtures: [Fixture; 5] = [
+        let fixtures: [Fixture; 6] = [
             ("the full workspace, nothing analysed", app_with_every_button),
             ("the full workspace, a few lines of analysis", |lang| {
                 let mut app = app_with_every_button(lang);
@@ -471,6 +471,15 @@
                 app
             }),
             ("Normal", |lang| app_in(Mode::Normal, lang)),
+            // v1.19.4: the layer switch and its line, on the photo's own card,
+            // which is also the one that draws the lens profile's ticks.
+            ("a two-layer card, its base layer in focus", |lang| {
+                let mut app = app_with_every_button(lang);
+                app.active = 0;
+                app.recipe.push_down();
+                app.recipe.rotate_layers();
+                app
+            }),
         ];
         let narrowest = crate::theme::CONTROLS_W_MIN;
         for lang in [Lang::Zh, Lang::En] {

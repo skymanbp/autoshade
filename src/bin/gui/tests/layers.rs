@@ -1,0 +1,815 @@
+// One part of the GUI's tests (src/bin/gui/tests.rs includes it): the two
+// layers of a card's develop (layers.rs, v1.19.4) — the row, the switch, the
+// conversion, the unsaved mark across spellings, Reset, the lens ticks of an
+// AI-pixel card and the clamp's fifth line.
+
+    use autoshade::recipe::LayerFocus;
+    use crate::layers::LayerRow;
+
+    /// This test program's allocator: the system's, counting on each thread
+    /// the allocations of at least [`BIG_ALLOC`] bytes — how the tests see a
+    /// recipe being COPIED ([`recipe_copies`]) rather than argue that it is not.
+    struct CountingAlloc;
+
+    const BIG_ALLOC: usize = 200_000;
+
+    thread_local! {
+        static BIG_ALLOCS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn note_alloc(size: usize) {
+        if size >= BIG_ALLOC {
+            // A thread that is ending has no counter left, and nobody reads it.
+            let _ = BIG_ALLOCS.try_with(|n| n.set(n.get() + 1));
+        }
+    }
+
+    // SAFETY: every call is handed to the system allocator unchanged; the
+    // counter neither allocates nor touches the memory.
+    unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
+        unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+            note_alloc(layout.size());
+            unsafe { std::alloc::System.alloc(layout) }
+        }
+        unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
+            note_alloc(layout.size());
+            unsafe { std::alloc::System.alloc_zeroed(layout) }
+        }
+        unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
+            note_alloc(new_size);
+            unsafe { std::alloc::System.realloc(ptr, layout, new_size) }
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+            unsafe { std::alloc::System.dealloc(ptr, layout) }
+        }
+    }
+
+    #[global_allocator]
+    static COUNTING_ALLOC: CountingAlloc = CountingAlloc;
+
+    fn named_radial(name: &str, exposure_ev: f32) -> autoshade::recipe::LocalAdjustment {
+        autoshade::recipe::LocalAdjustment {
+            mask: part_radial(0.1, 0.1, 0.7, 0.8, 0.5, 0.0),
+            components: vec![autoshade::recipe::MaskComponent {
+                geometry: part_radial(0.4, 0.4, 0.9, 0.8, 0.9, 0.0),
+                mode: autoshade::recipe::MaskCombine::Add,
+                inverted: false,
+            }],
+            name: name.into(),
+            exposure_ev,
+            ..Default::default()
+        }
+    }
+
+    /// What a reverse fit leaves on a card: sliders, a mask that recolours, a
+    /// colour field, and card facts beside them.
+    fn ai_look() -> EditRecipe {
+        EditRecipe {
+            exposure_ev: 0.3,
+            contrast: 20.0,
+            saturation: 15.0,
+            grain: 10.0,
+            crop: Some(autoshade::recipe::Crop { left: 0.1, top: 0.0, right: 0.9, bottom: 1.0 }),
+            masks: vec![
+                autoshade::recipe::LocalAdjustment { color_gains: Some([1.2, 0.95, 0.7]), ..named_radial("Sky", 0.4) },
+                named_radial("Land", -0.2),
+            ],
+            colour_field: Some(autoshade::recipe::ColourField {
+                x: 1,
+                y: 1,
+                b: 1,
+                owners: Vec::new(),
+                grid: vec![[0.2, 0.1, 0.0, -0.1, 0.0]],
+                amount: 1.0,
+                enabled: true,
+            }),
+            rationale: "a fitted look".into(),
+            ..Default::default()
+        }
+    }
+
+    /// [`ai_look`] with a manual layer of its own over it, manual in focus.
+    fn two_layers() -> EditRecipe {
+        let point = |input, output| CurvePoint { input, output };
+        let mut r = ai_look();
+        r.push_down();
+        r.saturation = -40.0;
+        r.tone_curve = vec![point(0, 0), point(128, 150), point(255, 255)];
+        r.masks = vec![named_radial("Mine 1", 0.5), named_radial("Mine 2", 0.25)];
+        r
+    }
+
+    /// The same develop with the base layer in focus.
+    fn two_layers_base_focus() -> EditRecipe {
+        let mut r = two_layers();
+        r.rotate_layers();
+        r
+    }
+
+    /// A photo whose strip is a ▣ card and, active, a card of `kind` with
+    /// `recipe` — everything saved, the undo history fresh.
+    fn layer_app(lang: Lang, kind: VariantKind, recipe: EditRecipe) -> AutoShadeApp {
+        let card = |kind, id: &str, recipe: &EditRecipe| Variant {
+            kind,
+            id: id.into(),
+            name: None,
+            recipe: recipe.clone(),
+            base: None,
+            origin: None,
+            thumb: None,
+        };
+        let base = Arc::new(image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(48, 32, |x, y| {
+            image::Rgb([(x * 5) as u8, (y * 7) as u8, 120])
+        })));
+        let mut app = AutoShadeApp {
+            lang,
+            src_path: Some(PathBuf::from("D:/library/_layers.png")),
+            source_preview: Some(base.clone()),
+            base_preview: Some(base),
+            variants: vec![card(VariantKind::Original, ORIGINAL_VARIANT_ID, &EditRecipe::default()), card(kind, "card-ai", &recipe)],
+            active: 1,
+            saved_recipe: recipe.clone(),
+            recipe,
+            ..Default::default()
+        };
+        app.saved_strip = app.current_strip_record();
+        app.reset_history();
+        app
+    }
+
+    /// One frame of the develop column alone (`develop_panel`) in a 320-point
+    /// column, with `events`: what it drew.
+    fn develop_events(
+        ctx: &egui::Context,
+        app: &mut AutoShadeApp,
+        frame: &mut usize,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, String, egui::Rect)> {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(700.0, 16_000.0))),
+            time: Some(*frame as f64 / 2.0),
+            events,
+            ..Default::default()
+        };
+        *frame += 1;
+        let mut panel = egui::Rect::NOTHING;
+        let out = ctx.run(input, |ctx| {
+            panel = egui::SidePanel::left("layers").exact_width(320.0).show(ctx, |ui| app.develop_panel(ui)).response.rect;
+        });
+        probe_items(&out.shapes, panel, None)
+    }
+
+    /// Click the text `label` of the develop column: press, then release.
+    fn click_develop(ctx: &egui::Context, app: &mut AutoShadeApp, frame: &mut usize, label: &str) {
+        let items = develop_events(ctx, app, frame, Vec::new());
+        let at = items.iter().find(|(_, t, _)| t == label).unwrap_or_else(|| panic!("{label:?} is not drawn")).2.center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [vec![egui::Event::PointerMoved(at), button(true)], vec![button(false)]] {
+            develop_events(ctx, app, frame, events);
+        }
+    }
+
+    /// Every question that decides whether the card counts as unsaved, and
+    /// answers that it does.
+    fn says_unsaved(app: &AutoShadeApp) -> Vec<&'static str> {
+        [
+            ("the status bar's mark", app.unsaved_marker_dirty()),
+            ("the close guard", app.quit_guard_open_dirty()),
+            ("the navigation stash", app.nav_stash_gate_dirty()),
+            ("Save all", app.pending_save_gate_dirty()),
+        ]
+        .into_iter()
+        .filter_map(|(what, dirty)| dirty.then_some(what))
+        .collect()
+    }
+
+    const NOTHING: Vec<&str> = Vec::new();
+
+    fn toast_texts(app: &AutoShadeApp) -> Vec<String> {
+        app.toasts.iter().map(|t| t.text.clone()).collect()
+    }
+
+    /// The row stands on the cards it is about and on no other, in both
+    /// languages: the switch and its one line on a two-layer card, whichever
+    /// layer is in focus; the one verb on a card whose single develop an AI
+    /// made (a reverse-fit card, or any card with a colour field or a fill
+    /// layer); nothing on an ordinary photo, edited or not, on a reverse-fit
+    /// card reset to nothing, on the pristine ✨ card or on a ✎ card whose
+    /// sliders are the photographer's own.
+    ///
+    /// MUTATION THIS CATCHES: drop the no-op question from the reverse-fit arm
+    /// of `layer_row` (the reset card offers the verb); drop the colour field
+    /// or the fill layer from it; draw the row on every one-layer card.
+    #[test]
+    fn the_layer_row_stands_on_the_cards_it_is_about_and_on_no_other() {
+        let sliders = EditRecipe { exposure_ev: 0.4, ..Default::default() };
+        let field = EditRecipe { colour_field: ai_look().colour_field, ..Default::default() };
+        let layer = autoshade::render::PixelLayer { path: "fill.png".into(), ..Default::default() };
+        let filled = EditRecipe { pixel_layers: vec![layer], ..Default::default() };
+        let (nothing, over_all) = (|_: Lang| vec![], |lang| {
+            vec![tr(lang, "Manual layer"), tr(lang, "Base layer"), tr(lang, "Adjustments here apply to the finished picture, over the base layer.")]
+        });
+        let under_all = |lang| {
+            vec![tr(lang, "Manual layer"), tr(lang, "Base layer"), tr(lang, "You are adjusting the base layer (what the AI made). The manual layer still applies on top.")]
+        };
+        let verb = |lang| vec![tr(lang, "Edit on top of this look")];
+        type Drawn = fn(Lang) -> Vec<&'static str>;
+        let cases: Vec<(&str, VariantKind, EditRecipe, Drawn)> = vec![
+            ("two layers, the manual one in focus", VariantKind::Fitted, two_layers(), over_all),
+            ("two layers, the base in focus", VariantKind::Fitted, two_layers_base_focus(), under_all),
+            ("two layers on the negative's own card", VariantKind::Original, two_layers(), over_all),
+            ("a reverse fit saved with one layer", VariantKind::Fitted, sliders.clone(), verb),
+            ("a colour field on the negative", VariantKind::Original, field, verb),
+            ("a fill layer on the negative", VariantKind::Original, filled.clone(), verb),
+            ("a fill layer on an edited AI image", VariantKind::Edited, filled, verb),
+            ("an ordinary photo", VariantKind::Original, EditRecipe::default(), nothing),
+            ("an ordinary edited photo", VariantKind::Original, sliders.clone(), nothing),
+            ("a reverse fit reset to nothing", VariantKind::Fitted, EditRecipe::default(), nothing),
+            ("the pristine AI image", VariantKind::Generated, EditRecipe::default(), nothing),
+            ("an AI image under the user's own sliders", VariantKind::Edited, sliders.clone(), nothing),
+            ("a denoised negative", VariantKind::Denoised, sliders, nothing),
+        ];
+        for lang in [Lang::En, Lang::Zh] {
+            for (what, kind, recipe, drawn) in &cases {
+                let mut app = layer_app(lang, *kind, recipe.clone());
+                let (ctx, mut frame) = (egui::Context::default(), 0);
+                crate::theme::install_fonts(&ctx);
+                let items = develop_events(&ctx, &mut app, &mut frame, Vec::new());
+                let has = |text: &str| items.iter().any(|(_, t, _)| t == text);
+                assert!(has(tr(lang, "Develop")), "premise: the column was drawn: {items:?}");
+                let drawn = drawn(lang);
+                for text in [over_all(lang), under_all(lang), verb(lang)].concat() {
+                    assert_eq!(has(text), drawn.contains(&text), "{lang:?}, {what}: {text:?}: {items:?}");
+                }
+                assert_eq!(app.recipe, *recipe, "{what}: drawing it changes nothing");
+            }
+        }
+    }
+
+    /// The two-layer rows, and the lens ticks a RAW's own card draws, fit the
+    /// column at its narrowest, in both languages (the shared fixture's open
+    /// card is an AI image, which draws the one-verb row and no ticks).
+    #[test]
+    fn the_layer_rows_and_the_lens_ticks_fit_the_column() {
+        for lang in [Lang::En, Lang::Zh] {
+            for base_focus in [false, true] {
+                let mut app = app_with_every_button(lang);
+                app.active = 0;
+                app.recipe.push_down();
+                if base_focus {
+                    app.recipe.rotate_layers();
+                }
+                let past = past_the_column(&mut app, crate::theme::CONTROLS_W_MIN);
+                assert!(past.is_empty(), "{lang:?}, base in focus {base_focus}: {past:?}");
+                let (shapes, _) = opened_column(&mut app, crate::theme::CONTROLS_W_MIN);
+                let texts = drawn_texts(&shapes);
+                for text in [tr(lang, "Base layer"), tr(lang, "Chromatic aberration")] {
+                    assert!(texts.iter().any(|t| t == text), "premise: {text:?} was drawn");
+                }
+            }
+        }
+    }
+
+    /// The switch, clicked on screen: it puts the other layer under the
+    /// panels, as ONE undo step that undo and redo walk both ways; nothing
+    /// counts as unsaved and no develop is asked for, because it is the same
+    /// develop; and whatever named a mask, a part, a curve point or a tool by
+    /// its place in the layer that left is gone — after the click, and after
+    /// the undo and the redo that cross it. A click on the layer already in
+    /// focus does nothing.
+    ///
+    /// MUTATION THIS CATCHES: leave `reset_layer_ui` out of `move_layers` or of
+    /// `apply_step`; drop either `commit_now` from `move_layers` (no step, or
+    /// one step with the edit before it); compare spellings in `dirty_vs`.
+    #[test]
+    fn the_switch_is_one_undo_step_and_no_unsaved_work() {
+        let mut app = layer_app(Lang::En, VariantKind::Fitted, two_layers());
+        let (ctx, mut frame) = (egui::Context::default(), 0);
+        crate::theme::install_fonts(&ctx);
+        // Everything that holds a place in the layer's own lists.
+        let hold = |app: &mut AutoShadeApp| {
+            app.sel_mask = Some(1);
+            app.sel_component = Some(0);
+            app.curve_drag = Some((CurveTarget::Mask(1), 0));
+            app.range_picking = Some(1);
+            app.placing_mask = Some((MaskKind::Radial, PlaceTarget::Redraw(1, None)));
+            app.overlay_ref = Some((EditRecipe::default(), image::DynamicImage::new_rgb8(1, 1)));
+            app.overlay_stale = false;
+        };
+        let held = |app: &AutoShadeApp| -> Vec<&str> {
+            [
+                ("the selected mask", app.sel_mask.is_some()),
+                ("the selected part", app.sel_component.is_some()),
+                ("the mask name being typed", app.mask_name_buf.is_some()),
+                ("the curve point being dragged", app.curve_drag.is_some()),
+                ("the colour sampler", app.range_picking.is_some()),
+                ("the armed redraw", app.placing_mask.is_some()),
+                ("the overlay's reference", app.overlay_ref.is_some()),
+                ("the overlay not asked again", !app.overlay_stale),
+            ]
+            .into_iter()
+            .filter_map(|(what, on)| on.then_some(what))
+            .collect()
+        };
+        assert_eq!(says_unsaved(&app), NOTHING, "premise: the card is saved");
+        click_develop(&ctx, &mut app, &mut frame, tr(Lang::En, "Manual layer"));
+        assert_eq!((app.recipe.clone(), app.undo_stack.len()), (two_layers(), 0), "the layer in focus is already in focus");
+
+        hold(&mut app);
+        app.dirty = false;
+        click_develop(&ctx, &mut app, &mut frame, tr(Lang::En, "Base layer"));
+        assert_eq!(app.recipe, two_layers_base_focus(), "the base layer is under the panels");
+        assert_eq!(held(&app), NOTHING, "nothing points into the layer that left");
+        assert_eq!(app.undo_stack.len(), 1, "one step");
+        assert_eq!(says_unsaved(&app), NOTHING, "which layer is in focus is not an edit");
+        assert_eq!(app.open_dirty_variants(), 0);
+        assert!(!app.dirty, "the same picture: no develop is asked for");
+        app.commit_now();
+        assert_eq!(app.undo_stack.len(), 1, "and the next frame adds none");
+
+        for (redo, back) in [(false, two_layers()), (true, two_layers_base_focus())] {
+            hold(&mut app);
+            if redo {
+                app.redo(&ctx);
+            } else {
+                app.undo(&ctx);
+            }
+            assert_eq!(app.recipe, back, "redo {redo}: the step across the switch");
+            assert_eq!(held(&app), NOTHING, "redo {redo}: nothing points into the layer that left");
+        }
+        assert_eq!((app.undo_stack.len(), app.redo_stack.len()), (1, 0));
+
+        // A name still in its box, and an edit not settled yet, belong to the
+        // layer they were made on and are a step of their own.
+        app.undo(&ctx);
+        app.recipe.contrast = 9.0;
+        app.mask_name_buf = Some((1, "Mine 2".into(), "Hills".into()));
+        assert!(app.switch_layer());
+        assert_eq!(held(&app), NOTHING);
+        let manual = app.recipe.manual_layer.as_deref().expect("Base focus");
+        assert_eq!((manual.contrast, manual.masks[1].name.as_str()), (9.0, "Hills"));
+        assert_eq!(app.undo_stack.len(), 2, "the edit, then the switch");
+        app.undo(&ctx);
+        let r = &app.recipe;
+        assert_eq!((r.layer_focus(), r.contrast, r.masks[1].name.as_str()), (LayerFocus::Manual, 9.0, "Hills"));
+        assert_eq!(says_unsaved(&app).len(), 4, "the edit itself is unsaved work");
+    }
+
+    /// A one-layer card has nothing to switch, and a two-layer one nothing to
+    /// put underneath again.
+    ///
+    /// MUTATION THIS CATCHES: drop the focus question from either verb (an
+    /// empty undo step, a selection lost for nothing).
+    #[test]
+    fn a_layer_move_that_does_not_apply_does_nothing() {
+        let mut single = layer_app(Lang::En, VariantKind::Fitted, ai_look());
+        single.sel_mask = Some(1);
+        assert!(!single.switch_layer());
+        assert_eq!((single.recipe.clone(), single.undo_stack.len(), single.sel_mask), (ai_look(), 0, Some(1)));
+        let mut two = layer_app(Lang::En, VariantKind::Fitted, two_layers());
+        two.sel_mask = Some(1);
+        assert!(!two.edit_on_top());
+        assert_eq!((two.recipe.clone(), two.undo_stack.len(), two.sel_mask), (two_layers(), 0, Some(1)));
+    }
+
+    /// Holds [`slow_alpha_runner`] in its job until the test lets it land.
+    static LAYER_JOB_MAY_LAND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    fn slow_alpha_runner(
+        _photo: &std::path::Path,
+        _pixels: &std::path::Path,
+        r: &mut EditRecipe,
+    ) -> autoshade::pipeline::DevelopMasks {
+        while !LAYER_JOB_MAY_LAND.load(std::sync::atomic::Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for m in &mut r.masks {
+            if let MaskGeometry::AiMask { raster, .. } = &mut m.mask {
+                *raster = Some("cut.png".into());
+            }
+        }
+        autoshade::pipeline::DevelopMasks {
+            ai: autoshade::segment::AiMaskResolution { resolved: 1, ..Default::default() },
+            faces: Default::default(),
+        }
+    }
+
+    /// Neither move between the layers happens while a job runs: a real mask
+    /// job in flight lands in the top level's mask list, and that must still
+    /// be the layer it was started on. The refusal changes nothing and says
+    /// why on the status line; when the job has landed, the switch works.
+    ///
+    /// MUTATION THIS CATCHES: drop the `busy` gate from `move_layers`.
+    #[test]
+    fn the_layers_stay_put_while_a_mask_job_is_in_flight() {
+        for lang in [Lang::En, Lang::Zh] {
+            LAYER_JOB_MAY_LAND.store(false, std::sync::atomic::Ordering::Release);
+            let mut recipe = two_layers();
+            recipe.masks[0] = lightroom_sky();
+            let mut app = layer_app(lang, VariantKind::Fitted, recipe.clone());
+            app.ai_mask_stub = Some(slow_alpha_runner);
+            let (ctx, mut frame) = (egui::Context::default(), 0);
+            crate::theme::install_fonts(&ctx);
+            app.start_ai_mask_resolve(lang);
+            assert!(app.busy, "premise: the job is in flight");
+            app.sel_mask = Some(1);
+            let refusal = tr(lang, "Wait for the running job to finish before switching layers.");
+            click_develop(&ctx, &mut app, &mut frame, tr(lang, "Base layer"));
+            assert_eq!(app.status, refusal);
+            assert!(app.toasts.iter().any(|t| t.text == refusal && t.kind == ToastKind::Error));
+            assert_eq!((app.recipe.clone(), app.sel_mask, app.undo_stack.len()), (recipe, Some(1), 0), "nothing moved");
+
+            LAYER_JOB_MAY_LAND.store(true, std::sync::atomic::Ordering::Release);
+            let start = Instant::now();
+            while app.busy {
+                assert!(start.elapsed() < Duration::from_secs(60), "the job never landed");
+                std::thread::sleep(Duration::from_millis(5));
+                app.poll_workers(&ctx);
+            }
+            assert!(
+                matches!(&app.recipe.masks[0].mask, MaskGeometry::AiMask { raster: Some(r), .. } if r == "cut.png"),
+                "it landed in the layer it was started on: {:?}",
+                app.recipe.masks[0].mask
+            );
+            assert!(app.switch_layer(), "{lang:?}: and now the layers move: {}", app.status);
+        }
+        // The conversion waits the same way.
+        let mut app = layer_app(Lang::En, VariantKind::Fitted, ai_look());
+        app.busy = true;
+        assert!(!app.edit_on_top());
+        assert_eq!((app.recipe.clone(), app.undo_stack.len()), (ai_look(), 0));
+        assert_eq!(app.status, tr(Lang::En, "Wait for the running job to finish before switching layers."));
+    }
+
+    /// A brush session on a mask of the layer that leaves ends with it, and its
+    /// unbaked strokes are said to be gone.
+    ///
+    /// MUTATION THIS CATCHES: leave the session armed in `reset_layer_ui` (its
+    /// Apply would bake into the other layer's mask), or end it in silence.
+    #[test]
+    fn a_layer_switch_ends_the_brush_session_and_says_so() {
+        let mut app = layer_app(Lang::En, VariantKind::Fitted, two_layers());
+        app.start_mask_brush(None);
+        assert!(app.mask_brush.is_some(), "premise: a session is armed: {}", app.status);
+        assert!(app.switch_layer());
+        assert!(app.mask_brush.is_none() && app.mask_brush_gray.is_none() && !app.paint_mode);
+        let said = tr(Lang::En, "the mask-brush session ended with the layer it was working on — its unbaked strokes were discarded");
+        assert_eq!(toast_texts(&app), [said]);
+    }
+
+    /// 「Edit on top of this look」, clicked on screen: the picture is the one
+    /// it was, to the byte, over a RAW's base and a baked one's, and so is the
+    /// switch's; the panels show an empty manual layer; the card now differs
+    /// from its save; and one undo takes it back.
+    ///
+    /// MUTATION THIS CATCHES: rotate instead of pushing down (nothing
+    /// happens); keep the manual layer out of the unsaved question
+    /// (`base_only` on both sides of `dirty_vs`).
+    #[test]
+    fn editing_on_top_keeps_the_picture_and_zeroes_the_sliders() {
+        let mut app = layer_app(Lang::En, VariantKind::Fitted, ai_look());
+        let (ctx, mut frame) = (egui::Context::default(), 0);
+        crate::theme::install_fonts(&ctx);
+        let base = app.base_preview.clone().unwrap();
+        let picture = |r: &EditRecipe| {
+            [autoshade::render::SourceFrame::Raw { linear_stage: true }, autoshade::render::SourceFrame::Baked(None, None)]
+                .map(|source| build_preview(base.clone(), r.clone(), false, None, source).rgb)
+        };
+        let before = picture(&app.recipe);
+        assert!(before[0] != picture(&EditRecipe::default())[0], "premise: the look shows");
+        click_develop(&ctx, &mut app, &mut frame, tr(Lang::En, "Edit on top of this look"));
+        assert_eq!(app.recipe.layer_focus(), LayerFocus::Manual);
+        assert_eq!(app.recipe.layer_content(), EditRecipe::default(), "every slider is at rest, and no mask is listed");
+        assert_eq!(app.recipe.base_only().into_owned(), ai_look(), "the look is the base layer");
+        assert!(picture(&app.recipe) == before, "the picture did not move");
+        assert_eq!(app.undo_stack.len(), 1);
+        assert_eq!(says_unsaved(&app).len(), 4, "a develop put underneath is a change to save: {:?}", says_unsaved(&app));
+
+        app.recipe.saturation = -100.0;
+        let edited = picture(&app.recipe);
+        assert!(edited != before, "premise: a manual slider shows");
+        app.commit_now();
+        assert!(app.switch_layer());
+        assert!(picture(&app.recipe) == edited, "the switch does not move the picture");
+        for _ in 0..3 {
+            app.undo(&ctx);
+        }
+        assert_eq!((app.recipe.clone(), app.undo_stack.len()), (ai_look(), 0), "one undo each");
+        assert_eq!(says_unsaved(&app), NOTHING);
+    }
+
+    /// How many texts of [`BIG_ALLOC`] bytes a [`marked`] recipe carries: one
+    /// among the card's facts and one in each layer.
+    const RECIPE_MARKS: usize = 3;
+
+    /// [`two_layers`], heavy enough that copying the card's facts or either
+    /// layer is an allocation the counter sees.
+    fn marked() -> EditRecipe {
+        let mut r = two_layers();
+        let heavy = || "x".repeat(BIG_ALLOC);
+        r.rationale = heavy();
+        r.masks[0].name = heavy();
+        r.base_layer.as_mut().unwrap().masks[0].name = heavy();
+        r
+    }
+
+    /// What `f` answers, and how many [`marked`] recipes it copied to answer.
+    fn recipe_copies<T>(f: impl FnOnce() -> T) -> (T, usize) {
+        let before = BIG_ALLOCS.get();
+        let out = f();
+        let big = BIG_ALLOCS.get() - before;
+        assert_eq!(big % RECIPE_MARKS, 0, "part of a recipe was copied: {big} of its {RECIPE_MARKS} marks");
+        (out, big / RECIPE_MARKS)
+    }
+
+    /// The unsaved check and the layer row run on every frame, so neither may
+    /// copy the card's recipe — masks, brush strokes and colour field with it —
+    /// while nothing has changed. COUNTED, not argued: a clean card compared
+    /// in the form it was saved in costs no copy, in either focus; only a card
+    /// seen in the other focus than its save costs one, and a changed card
+    /// never more than the two it cost before there were layers.
+    ///
+    /// MUTATION THIS CATCHES: write `same_develop` or `dirty_vs` with
+    /// `base_form` (a card with its manual layer in focus is copied on every
+    /// frame); ask `is_noop` in `layer_row` without remembering the answer;
+    /// ask it before the card's kind in `fork_edited_card`.
+    #[test]
+    fn a_frame_copies_no_recipe_to_ask_whether_the_card_is_saved() {
+        let manual_focus = marked();
+        let mut base_focus = manual_focus.clone();
+        base_focus.rotate_layers();
+        assert_eq!(recipe_copies(|| manual_focus.clone()).1, 1, "premise: the counter sees a copy");
+        for (what, saved) in [("manual", &manual_focus), ("base", &base_focus)] {
+            let same = saved.clone();
+            assert_eq!(recipe_copies(|| same.same_develop(saved)), (true, 0), "{what}: one form, compared as it is");
+            assert_eq!(recipe_copies(|| dirty_vs(&same, saved)), (false, 0), "{what}");
+            let mut app = layer_app(Lang::En, VariantKind::Fitted, saved.clone());
+            assert_eq!(recipe_copies(|| app.unsaved_marker_dirty()), (false, 0), "{what}: the status bar's question");
+            assert_eq!(recipe_copies(|| app.open_dirty_variants()), (0, 0), "{what}: the strip's");
+            let switch = Some(LayerRow::Switch(saved.layer_focus()));
+            assert_eq!(recipe_copies(|| app.layer_row()), (switch, 0), "{what}: the row's");
+            assert_eq!(recipe_copies(|| app.fork_edited_card()), (false, 0), "{what}: the ✨ rule's");
+        }
+        assert_eq!(recipe_copies(|| manual_focus.same_develop(&base_focus)), (true, 1), "two spellings: one is rotated");
+        assert_eq!(recipe_copies(|| dirty_vs(&manual_focus, &base_focus)), (false, 1));
+        let moved = EditRecipe { contrast: 5.0, ..manual_focus.clone() };
+        assert_eq!(recipe_copies(|| dirty_vs(&moved, &manual_focus)), (true, 2), "as a one-layer card always cost");
+        assert_eq!(recipe_copies(|| dirty_vs(&moved, &base_focus)), (true, 2), "and no more across the spellings");
+
+        // A one-layer reverse fit: the row must know that it is not empty.
+        let mut single = manual_focus.base_only().into_owned();
+        single.colour_field = None;
+        single.masks[1].name = "x".repeat(BIG_ALLOC);
+        let mut app = layer_app(Lang::En, VariantKind::Fitted, single);
+        assert_eq!(app.layer_row(), Some(LayerRow::EditOnTop));
+        assert_eq!(recipe_copies(|| app.layer_row()), (Some(LayerRow::EditOnTop), 0), "asked again: remembered");
+        app.recipe = EditRecipe::default();
+        assert_eq!(app.layer_row(), None, "and asked anew when the develop changes");
+    }
+
+    /// The calibration a comparison leaves out is left out across spellings
+    /// too, and Normal's 「saved」 mark is about the look, not about which of
+    /// its layers is in focus.
+    ///
+    /// MUTATION THIS CATCHES: compare the camera curve in `dirty_vs`; `*look !=
+    /// self.recipe` in `normal_look_mark`.
+    #[test]
+    fn a_layer_in_focus_changes_no_saved_mark() {
+        use crate::panels::normal::LookMark;
+        let mut other = two_layers_base_focus();
+        other.version = 1;
+        other.base_curve = vec![[0.0, 0.0], [1.0, 0.8]];
+        assert!(!dirty_vs(&other, &two_layers()), "a calibration difference is no edit in either spelling");
+        other.manual_layer.as_mut().unwrap().contrast = 3.0;
+        assert!(dirty_vs(&other, &two_layers()), "a manual slider is, whichever layer is in focus");
+
+        let mut app = layer_app(Lang::En, VariantKind::Fitted, two_layers());
+        let card = app.active_source_path();
+        app.normal.look_mark = Some((app.src_path.clone().unwrap(), card, two_layers(), true));
+        assert_eq!(app.normal_look_mark(), Some(LookMark::Saved), "premise");
+        assert!(app.switch_layer());
+        assert_eq!(app.normal_look_mark(), Some(LookMark::Saved), "the same look");
+        app.recipe.contrast += 5.0;
+        assert_eq!(app.normal_look_mark(), Some(LookMark::Unsaved));
+    }
+
+    /// Reset, clicked in the toolbar, resets the layer in FOCUS, and its name
+    /// says which. Manual focus: the manual layer goes neutral; the base, the
+    /// card's own facts and the AI's rationale stay. Base focus: the base takes
+    /// this photo's fresh-open look, as Reset always gave a card, and the
+    /// manual layer stays over it. One undo brings either back. A one-layer
+    /// card's Reset is the button it always was.
+    ///
+    /// MUTATION THIS CATCHES: drop the Manual arm of `reset_develop` (the AI's
+    /// look goes with the sliders); drop the manual layer from the fresh
+    /// recipe; name the other layer in `reset_words`.
+    #[test]
+    fn reset_resets_the_layer_in_focus_and_says_which() {
+        let names = ["Reset manual layer", "Reset base layer", "Reset"];
+        for lang in [Lang::En, Lang::Zh] {
+            for (label, before) in names.into_iter().zip([two_layers(), two_layers_base_focus(), ai_look()]) {
+                let mut app = layer_app(lang, VariantKind::Fitted, before.clone());
+                app.photo_as_shot = Some((5100.0, 4.0));
+                app.photo_start.base_curve = vec![[0.0, 0.0], [1.0, 0.9]];
+                app.sel_mask = Some(1);
+                app.dirty = false;
+                let drawn = bar_frame(&mut app, 1400.0, Vec::new());
+                for name in names {
+                    let there = drawn.iter().any(|d| d.label == tr(lang, name));
+                    assert_eq!(there, name == label, "{lang:?}: the button is {label:?}, not {name:?}");
+                }
+                // Press and release on one context, over the drawn button.
+                let at = drawn_rect(&drawn, tr(lang, label)).center();
+                let button = |pressed| egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                let ctx = egui::Context::default();
+                crate::theme::install_theme(&ctx, crate::theme::ThemePref::Dark);
+                let frames = [vec![], vec![egui::Event::PointerMoved(at), button(true)], vec![button(false)]];
+                for (frame, events) in frames.into_iter().enumerate() {
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0))),
+                        time: Some(frame as f64 / 10.0),
+                        events,
+                        ..Default::default()
+                    };
+                    let _ = ctx.run(input, |ctx| app.upd_top_bar(ctx));
+                }
+                let mut fresh = EditRecipe { as_shot_k: Some(5100.0), as_shot_tint: Some(4.0), ..Default::default() };
+                app.photo_start.clone().stamp(&mut fresh);
+                assert!(!fresh.base_curve.is_empty(), "premise: this photo opens with a start of its own");
+                let want = match label {
+                    "Reset manual layer" => {
+                        let mut r = ai_look();
+                        r.push_down();
+                        r
+                    }
+                    "Reset base layer" => EditRecipe { manual_layer: before.manual_layer.clone(), ..fresh },
+                    _ => fresh,
+                };
+                assert_eq!(app.recipe, want, "{lang:?}: {label}");
+                assert_eq!(app.sel_mask, None, "{label}: the selection went with its masks");
+                assert!(app.dirty, "{label}: the canvas follows");
+                app.commit_now();
+                app.undo(&ctx);
+                assert_eq!(app.recipe, before, "{lang:?}: {label}: one undo brings it back");
+            }
+        }
+    }
+
+    /// No lens-profile tick over an AI image's pixels, where the choice would
+    /// be dropped by everything the card becomes: the place says why instead.
+    /// A card on the photo's own pixels draws the ticks as before.
+    ///
+    /// MUTATION THIS CATCHES: drop the AI-pixel arm from `dev_lens`, or key it
+    /// on the pristine ✨ card alone (the ✎ card draws them).
+    #[test]
+    fn an_ai_image_draws_no_lens_profile_ticks() {
+        let kinds = [
+            (VariantKind::Original, false),
+            (VariantKind::Fitted, false),
+            (VariantKind::Denoised, false),
+            (VariantKind::Generated, true),
+            (VariantKind::Edited, true),
+        ];
+        for lang in [Lang::En, Lang::Zh] {
+            let why = tr(lang, "This card's pixels are an AI image — the camera's lens corrections are not applied to it");
+            for (kind, on_ai_pixels) in kinds {
+                for has_profile in [true, false] {
+                    let mut app = layer_app(lang, kind, EditRecipe::default());
+                    if has_profile {
+                        app.photo_lens = autoshade::recipe::LensProfile {
+                            vignette: vec![1.0],
+                            distortion: vec![1.0],
+                            ca_r: vec![1.0],
+                            ca_b: vec![1.0],
+                            ..Default::default()
+                        };
+                    }
+                    let texts = tall_frame(&mut app, |a, ui| a.develop_panel(ui));
+                    let has = |text: &str| texts.iter().any(|t| t == text);
+                    let what = format!("{lang:?} {}, profile {has_profile}", kind.store_str());
+                    assert!(has(tr(lang, "Lens vignetting")), "premise: {what}: the Lens section was drawn");
+                    for tick in [tr(lang, "Profile corrections (from camera metadata)"), tr(lang, "Chromatic aberration")] {
+                        assert_eq!(has(tick), has_profile && !on_ai_pixels, "{what}: {tick:?}");
+                    }
+                    assert_eq!(has(why), has_profile && on_ai_pixels, "{what}: the reason");
+                }
+            }
+        }
+    }
+
+    /// The clamp's fifth loss, a develop layer too many, has a line of its own
+    /// at each of the three doors that say what the limits cut — the open, a
+    /// version and the saved variant cards — and the four counts are said only
+    /// when one of them is not zero.
+    ///
+    /// MUTATION THIS CATCHES: print the four-count line for any clamp that is
+    /// not empty ("0 mask(s), 0 component(s)…" for a layer), or drop the fifth
+    /// line at one door.
+    #[test]
+    fn a_dropped_develop_layer_is_said_in_a_line_of_its_own() {
+        let layers = |lang, n: usize| {
+            trf(
+                lang,
+                "{n} extra develop layer(s) in the saved file were dropped — a develop holds one base layer and one manual layer",
+                &[("n", &n.to_string())],
+            )
+        };
+        for lang in [Lang::En, Lang::Zh] {
+            let args = [("n", "3"), ("m", "0"), ("c", "0"), ("s", "0")];
+            let restored = trf(lang, "recipe limits discarded {n} mask(s), {m} component(s), {c} curve point(s) and {s} string byte(s) on restore — the saved file exceeds the app's caps", &args);
+            let cards = trf(lang, "recipe limits discarded {n} mask(s), {m} component(s), {c} curve point(s) and {s} string byte(s) from the saved variant cards — the saved file exceeds the app's caps", &args);
+            for (of_cards, counts) in [(false, restored), (true, cards)] {
+                for (dropped_masks, dropped_layers, want) in [
+                    (0, 0, vec![]),
+                    (3, 0, vec![counts.clone()]),
+                    (0, 2, vec![layers(lang, 2)]),
+                    (3, 1, vec![counts.clone(), layers(lang, 1)]),
+                ] {
+                    let mut app = AutoShadeApp { lang, ..Default::default() };
+                    let cut = autoshade::recipe::ClampSummary { dropped_masks, dropped_layers, ..Default::default() };
+                    app.clamp_toasts(lang, of_cards, &cut);
+                    assert_eq!(toast_texts(&app), want, "{lang:?}, the cards {of_cards}");
+                }
+            }
+        }
+        // The three doors, each on a file that names both nested layers.
+        let said_once = |app: &AutoShadeApp, door: &str| {
+            let texts = toast_texts(app);
+            assert_eq!(texts.iter().filter(|t| **t == layers(Lang::En, 1)).count(), 1, "{door}: {texts:?} {}", app.status);
+            assert!(!texts.iter().any(|t| t.contains("0 mask(s)")), "{door}: {texts:?}");
+        };
+        let both = EditRecipe { manual_layer: Some(Box::default()), ..two_layers() };
+        let both_json = serde_json::to_string(&both).unwrap();
+        let mut strip = autoshade::store::VariantsRecord {
+            extra: Default::default(),
+            v: 1,
+            active_kind: "fitted".into(),
+            active_pos: 1,
+            active_id: Some("card-b".into()),
+            active_name: None,
+            others: vec![entry("original", ORIGINAL_VARIANT_ID, EditRecipe { contrast: 4.0, ..Default::default() }, None)],
+        };
+        let (mut app, src, _scrub) = photo_with_strip_record("layers-clamp", strip.clone());
+        let recipe_json = autoshade::store::recipe_target(&src);
+        std::fs::write(&recipe_json, &both_json).unwrap();
+        let ctx = egui::Context::default();
+        land_cold_open(&mut app, &ctx, &src);
+        said_once(&app, "the open");
+        assert!(app.recipe.base_layer.is_some(), "the base an AI made is the one kept");
+
+        app.toasts.clear();
+        std::fs::write(autoshade::store::version_target(&src, 1), &both_json).unwrap();
+        app.load_version(1);
+        said_once(&app, "a version");
+
+        strip.others[0].recipe = both;
+        std::fs::write(&recipe_json, serde_json::to_string(&EditRecipe::default()).unwrap()).unwrap();
+        std::fs::write(autoshade::store::variants_path(&src), serde_json::to_string(&strip).unwrap()).unwrap();
+        let mut app = AutoShadeApp { src_path: Some(src.clone()), ..Default::default() };
+        land_cold_open(&mut app, &ctx, &src);
+        said_once(&app, "the saved cards");
+    }
+
+    /// What is WRITTEN keeps the form it is given: Ctrl+S with the base layer in
+    /// focus writes the develop so spelled, and the card then reads as saved in
+    /// either focus — as does a card in the background, whose strip record was
+    /// saved in the other one.
+    ///
+    /// MUTATION THIS CATCHES: compare spellings in `dirty_vs`; rotate the recipe
+    /// on its way to disk.
+    #[test]
+    fn a_save_keeps_the_layer_in_focus_and_reads_as_saved_in_either() {
+        let (mut app, src, _, _scrub) = saved_strip_fixture("layers-save", "", None);
+        let ctx = egui::Context::default();
+        land_cold_open(&mut app, &ctx, &src);
+        app.recipe = two_layers();
+        assert_eq!(says_unsaved(&app).len(), 4, "premise: an edit to save");
+        assert!(app.switch_layer());
+        app.save_xmp();
+        assert_eq!(app.status, tr(Lang::En, "develop saved"));
+        let disk = std::fs::read_to_string(autoshade::store::recipe_target(&src)).unwrap();
+        let disk: EditRecipe = serde_json::from_str(&disk).unwrap();
+        assert_eq!(disk.layer_focus(), LayerFocus::Base, "written as it stood");
+        assert!(disk.same_develop(&app.recipe));
+        for focus in [LayerFocus::Base, LayerFocus::Manual] {
+            assert_eq!(app.recipe.layer_focus(), focus);
+            assert_eq!(says_unsaved(&app), NOTHING, "{focus:?}: saved");
+            assert!(app.switch_layer());
+        }
+        // The same question for a card in the background: the strip's own.
+        let mut strip = layer_app(Lang::En, VariantKind::Fitted, two_layers());
+        assert!(strip.switch_layer());
+        strip.switch_variant(0, &ctx);
+        assert_eq!(strip.variants[1].recipe.layer_focus(), LayerFocus::Base, "the strip keeps the form it was given");
+        assert_eq!((strip.open_dirty_variants(), says_unsaved(&strip)), (0, NOTHING));
+    }
