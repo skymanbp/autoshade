@@ -295,6 +295,40 @@ fn a_turn_runs_the_direct_steps_and_holds_the_confirm_ones() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A turn on a two-layer card: `set` moves the layer in focus and keeps the
+/// other, the planner is never told of a nested layer, and the exported file
+/// is the picture of both (the manual layer's Saturation -100 over the base:
+/// grey).
+///
+/// MUTATION: rebuild the card from the top level's controls in `set` (the
+/// manual layer is gone and the export has its colour back), or print the
+/// recipe's JSON in the planner's request.
+#[test]
+fn a_turn_on_a_two_layer_card_keeps_and_exports_both_layers() {
+    let steps = json!([
+        {"step": "set", "values": [{"control": "sharpening", "value": 25}]},
+        {"step": "export", "format": "png", "long_edge": null, "quality": null}
+    ]);
+    let (url, seen, handle) = stub_endpoint(vec![(200, "application/json", reply("Sharper, and a copy.", steps))]);
+    let (dir, png) = fixture_png("two-layer");
+    let manual = Some(Box::new(EditRecipe { saturation: -100.0, ..EditRecipe::default() }));
+    let card = EditRecipe { exposure_ev: 0.2, manual_layer: manual.clone(), ..EditRecipe::default() };
+    let mut s = Session::with(&png, Vec::new(), card);
+    let t = s.turn(&stub_cfg(&url), &tools(), "sharpen it, then export", false, &Cancel::new());
+    join_stub(handle);
+    assert_eq!(t.ran.iter().map(|(st, o)| (st.name(), o.ok)).collect::<Vec<_>>(), [("set", true), ("export", true)]);
+    let r = &s.card().recipe;
+    assert_eq!((r.exposure_ev, r.sharpening, &r.manual_layer), (0.2, 25.0, &manual), "the layer in focus moved, the other stands");
+    for body in seen.lock().unwrap().iter() {
+        assert!(!body.contains("base_layer") && !body.contains("manual_layer"), "the planner's request spells a nested layer: {body}");
+    }
+    let out = std::path::PathBuf::from(t.ran[1].1.facts["path"].as_str().expect("the export's path"));
+    let img = image::open(&out).expect("the export is a picture").to_rgb8();
+    assert!(img.pixels().all(|p| p.0[0] == p.0[1] && p.0[1] == p.0[2]), "the manual layer is in the file");
+    let _ = std::fs::remove_file(out);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The CLI's production picture of a BAKED photo — a PNG here — is made,
 /// at the advisor's edge or under it. Catches: the frame drawn with the
 /// RAW-only render, which refuses every JPEG and PNG, so the command could
