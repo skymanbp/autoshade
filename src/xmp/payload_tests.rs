@@ -1190,6 +1190,45 @@ fn an_older_sidecars_plain_mask_imports_to_the_picture_it_had() {
     assert_eq!(xmp_to_recipe(&explicit), back, "an explicit 0 reads like the absent key");
 }
 
+/// A payload holding a second develop layer states ONE scale and one radial
+/// convention for the card, at its top level, and both layers' masks are
+/// restated by it in the same import, once. (No build wrote a two-layer
+/// payload on an older scale; a file that says it holds one is read whole
+/// rather than by half.)
+///
+/// MUTATION: restate the top level's masks alone in `restore`, or read the
+/// nested recipe's own stamp (current here, and never the card's).
+#[test]
+fn an_older_payloads_nested_masks_are_carried_over_once_with_the_top_levels() {
+    let ring = MaskGeometry::Radial {
+        top: 0.2,
+        left: 0.1,
+        bottom: 0.6,
+        right: 0.5,
+        feather: 50.0,
+        roundness: 0.0,
+        flipped: false,
+        angle: 30.0,
+        midpoint: 0.5,
+        mask_version: 2,
+    };
+    let turned = crate::recipe::LocalAdjustment { mask: ring, ..older_mask("ring", 30.0, 10.0, None) };
+    let nested = EditRecipe { masks: vec![older_mask("nested", 48.0, -20.0, None), turned.clone()], ..Default::default() };
+    let p = EditRecipe { manual_layer: Some(Box::new(nested)), ..older_recipe(vec![older_mask("sky", 48.0, -20.0, None)]) };
+    let doc = lightroom_like(&p, &p);
+    let found = payload::find(&doc).expect("a payload").expect("decodes");
+    assert!(found.recipe.manual_layer.is_some() && found.recipe.mask_wb_era == 0, "premise: two layers, no scale named");
+    let crs = xmp_to_recipe(&bare_document(&p, None));
+    let back = payload::restore(crs, found, FrameAspect::from_size(300.0, 200.0), None, None, false, None);
+    assert_eq!(back.mask_wb_era, crate::recipe::MASK_RADIAL_ERA);
+    let mut want = p.clone();
+    assert!(want.convert_legacy_radials(1.5), "premise: the masks do move");
+    let masks = |r: &EditRecipe| r.manual_layer.as_ref().expect("the nested layer comes back").masks.clone();
+    assert_ne!(masks(&want)[1].mask, turned.mask, "premise: the turned radial is one of them");
+    assert_eq!(masks(&back), masks(&want));
+    assert_eq!(back.masks, want.masks);
+}
+
 /// The same mask with one number moved in Lightroom: Lightroom's number
 /// stands as it states it, and the one beside it — still that build's — is
 /// carried over.

@@ -736,7 +736,8 @@ pub(crate) fn restore(
         && let Some(f) = frame
     {
         let aspect = f.displayed().aspect() as f32;
-        for m in &mut payload.recipe.masks {
+        // Both layers' masks, under the top-level stamp.
+        for m in payload.recipe.all_masks_mut() {
             crate::render::legacy_radial_to_pixel(&mut m.mask, aspect);
             for c in &mut m.components {
                 crate::render::legacy_radial_to_pixel(&mut c.geometry, aspect);
@@ -762,6 +763,16 @@ pub(crate) fn restore(
     // (`render::mask_wb_gains`), so it ends on the three numbers that build
     // wrote and the gains are recognised as untouched.
     let older_mask_wb = payload.recipe.mask_wb_era < crate::recipe::MASK_WB_ERA;
+    // The nested layer of a two-layer develop has no `crs:` half to be paired
+    // with leaf by leaf below, so its masks are carried over here, whole and
+    // once, on the scale the TOP level states (a nested recipe's own stamp is
+    // never read).
+    if older_mask_wb {
+        for layer in [&mut payload.recipe.base_layer, &mut payload.recipe.manual_layer].into_iter().flatten() {
+            layer.mask_wb_era = 0;
+            layer.convert_legacy_mask_wb();
+        }
+    }
     // How far the written document below can be trusted for the three
     // numbers of a mask that carries colour gains, in an older build's
     // payload (2026-11-20; `GainsThree` has the three cases and

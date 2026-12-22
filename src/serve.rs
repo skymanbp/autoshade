@@ -3820,6 +3820,16 @@ mod tests {
             .base
             .expect("a refine base");
         assert_eq!(wb(&base), (48.0, -20.0, MASK_RADIAL_ERA), "…and a refine starts from it");
+        // A two-layer body (v1.19.4) is one card with one scale, the top
+        // level's: a nested layer names none of its own (absent, it reads as
+        // the legacy 0) and is never asked.
+        let both = |era: String| {
+            let r = save(format!(r#"{{{era}{mask},"base_layer":{{{mask}}}}}"#));
+            r.all_masks().map(|m| m.temperature).collect::<Vec<_>>()
+        };
+        assert_eq!(both(String::new()), [48.0, 48.0], "silent: neither layer moves");
+        assert_eq!(both(format!(r#""mask_wb_era":{MASK_RADIAL_ERA},"#)), [48.0, 48.0], "stated current: nor here");
+        assert_eq!(both(r#""mask_wb_era":0,"#.into()), [carried.masks[0].temperature; 2], "stated older: both, once");
         // Assembled so this test cannot match itself.
         assert!(
             !INDEX_HTML.contains(concat!("mask_wb", "_era")),
