@@ -1001,3 +1001,70 @@ fn probe_brush(strokes: &[(f32, f32, f32, f32, &str)]) -> MaskGeometry {
             .collect(),
     }
 }
+
+/// A quarter turn and the era-2 translation move a two-layer develop's
+/// nested masks exactly as they move the same masks at the top level, in
+/// both forms, and the two frame predicates see a nested mask (v1.19.4): the
+/// turn and the frame are card facts, and both layers' masks are stored in
+/// the frame they produce.
+///
+/// MUTATION: walk `r.masks` instead of `r.all_masks_mut()` in
+/// `orient_recipe_coords` or `shift_recipe_coords`, or `r.masks` instead of
+/// `r.all_masks()` in `recipe_has_frame_coords` or `recipe_has_brush_strokes`.
+#[test]
+fn the_frame_walkers_move_and_see_a_nested_layers_masks() {
+    use crate::recipe::LocalAdjustment;
+    let radial = LocalAdjustment {
+        mask: MaskGeometry::Radial {
+            top: 0.1,
+            left: 0.2,
+            bottom: 0.6,
+            right: 0.7,
+            feather: 0.5,
+            roundness: 0.0,
+            flipped: false,
+            angle: 15.0,
+            midpoint: 50.0,
+            mask_version: 2,
+        },
+        ..Default::default()
+    };
+    let brush = LocalAdjustment {
+        mask: probe_brush(&[(1.0, 0.05, 1.0, 1.0, "r 0.050000\nd 0.500000 0.500000\nf 1.000000\nd 0.600000 0.400000")]),
+        ..Default::default()
+    };
+    // The same two masks at the top level of a one-layer recipe: the answer
+    // a nested mask must reach.
+    let single = || EditRecipe { masks: vec![radial.clone(), brush.clone()], ..Default::default() };
+    let manual_focus = || EditRecipe {
+        base_layer: Some(Box::new(EditRecipe { masks: vec![radial.clone(), brush.clone()], ..Default::default() })),
+        ..Default::default()
+    };
+    let base_focus = || EditRecipe {
+        manual_layer: Some(Box::new(EditRecipe { masks: vec![radial.clone(), brush.clone()], ..Default::default() })),
+        ..Default::default()
+    };
+    let nested_masks = |r: &EditRecipe| -> Vec<LocalAdjustment> {
+        r.base_layer.as_deref().or(r.manual_layer.as_deref()).expect("two layers").masks.clone()
+    };
+
+    let mut want = single();
+    assert!(orient_recipe_coords(&mut want, Orientation::Rotate90, probe_frame()));
+    assert_ne!(want.masks, single().masks, "premise: the turn moves both masks");
+    let mut shifted = single();
+    assert!(shift_recipe_coords(&mut shifted, 0.01, -0.02));
+    assert_ne!(shifted.masks, single().masks, "premise: the shift moves both masks");
+
+    for (form, two) in [("Manual focus", manual_focus()), ("Base focus", base_focus())] {
+        assert!(two.masks.is_empty(), "{form}: premise: the masks are all in the nested layer");
+        assert!(recipe_has_frame_coords(&two), "{form}: a nested mask is a coordinate the migration moves");
+        assert!(recipe_has_brush_strokes(&two), "{form}: a nested brush needs the photo's frame");
+        let mut turned = two.clone();
+        assert!(orient_recipe_coords(&mut turned, Orientation::Rotate90, probe_frame()));
+        assert_eq!(nested_masks(&turned), want.masks, "{form}: the nested masks turn like the top level's");
+        let mut moved = two.clone();
+        assert!(shift_recipe_coords(&mut moved, 0.01, -0.02));
+        assert_eq!(nested_masks(&moved), shifted.masks, "{form}: the nested masks move like the top level's");
+    }
+    assert!(!recipe_has_frame_coords(&EditRecipe::default()), "premise: an empty recipe has none");
+}

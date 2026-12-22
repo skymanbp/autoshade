@@ -588,7 +588,10 @@ pub fn orient_recipe_coords(
             }
         }
     };
-    for m in r.masks.iter_mut() {
+    // Both layers' masks of a two-layer develop (v1.19.4): the turn is a card
+    // fact, and a nested layer's masks are stored in the frame it produces
+    // exactly as the top level's are.
+    for m in r.all_masks_mut() {
         // A component of a zone mask belongs to that zone: the role is the
         // ADJUSTMENT's, so it answers for every geometry the adjustment holds.
         let owned_alpha = m.role.is_zone();
@@ -749,7 +752,8 @@ pub fn shift_recipe_coords(r: &mut EditRecipe, du: f32, dv: f32) -> bool {
             shift_brush_strokes(gesture, du, dv);
         }
     };
-    for m in r.masks.iter_mut() {
+    // Both layers' masks (v1.19.4), for `orient_recipe_coords`' reason.
+    for m in r.all_masks_mut() {
         shift(&mut m.mask);
         for c in m.components.iter_mut() {
             shift(&mut c.geometry);
@@ -858,7 +862,8 @@ pub fn recipe_has_frame_coords(r: &EditRecipe) -> bool {
     r.crop.is_some()
         || !r.retouch.is_empty()
         || r.colour_field.as_ref().is_some_and(|f| f.renderable())
-        || r.masks.iter().any(|m| {
+        // Either layer's masks (v1.19.4): the migration moves both.
+        || r.all_masks().any(|m| {
             // Bitmap is the ONE geometry that does not move (its pixels are a
             // file). Brush left this exclusion in R29 C1: its dab stream is
             // rewritten numerically now, so counting it here is the true
@@ -888,7 +893,7 @@ pub fn recipe_has_brush_strokes(r: &EditRecipe) -> bool {
         MaskGeometry::AiMask { gesture, .. } => !gesture.is_empty(),
         _ => false,
     };
-    r.masks
-        .iter()
+    // Either layer's masks (v1.19.4): the turn rewrites both layers' dabs.
+    r.all_masks()
         .any(|m| brushed(&m.mask) || m.components.iter().any(|c| brushed(&c.geometry)))
 }
