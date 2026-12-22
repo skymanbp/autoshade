@@ -1204,14 +1204,14 @@ impl AutoShadeApp {
         if self.recipe.pixel_layers.is_empty() {
             return;
         }
-        sub_caption(ui, tr(lang, "Layers on this card"));
+        sub_caption(ui, tr(lang, "Fill layers on this card"));
         let mut remove = None;
         let mut changed = false;
         for i in 0..self.recipe.pixel_layers.len() {
             ui.horizontal(|ui| {
                 let layer = &mut self.recipe.pixel_layers[i];
                 if glyph_toggle(ui, layer.enabled, "👁")
-                    .on_hover_text(tr(lang, "Show or hide this layer — a hidden layer is kept and saved with the card"))
+                    .on_hover_text(tr(lang, "Show or hide this fill layer — a hidden one is kept and saved with the card"))
                     .clicked()
                 {
                     layer.enabled = !layer.enabled;
@@ -1220,7 +1220,7 @@ impl AutoShadeApp {
                 ui.label(trf(lang, "Fill layer {n}", &[("n", &(i + 1).to_string())]))
                     .on_hover_text(layer.path.as_str());
                 if glyph(ui, true, "✕")
-                    .on_hover_text(tr(lang, "Remove this layer from the card (Ctrl+Z brings it back)"))
+                    .on_hover_text(tr(lang, "Remove this fill layer from the card (Ctrl+Z brings it back)"))
                     .clicked()
                 {
                     remove = Some(i);
@@ -1229,11 +1229,11 @@ impl AutoShadeApp {
             changed |= Self::slider_pct_hinted(
                 ui,
                 lang,
-                tr(lang, "Layer opacity"),
+                tr(lang, "Fill opacity"),
                 &mut self.recipe.pixel_layers[i].opacity,
                 1.0,
                 1.0,
-                tr(lang, "How strongly this layer covers the develop under it; 100% is the fill as it was made."),
+                tr(lang, "How strongly this fill layer covers the develop under it; 100% is the fill as it was made."),
             );
         }
         if let Some(i) = remove {
@@ -1295,7 +1295,7 @@ impl AutoShadeApp {
                 );
                 ui.add_enabled_ui(!self.busy, |ui| {
                     if action_row(ui, true, tr(lang, "✨ Regenerate those areas"))
-                        .on_hover_text(tr(lang, "Paint the synthesised areas into Generative Fill's painted area and run the generative model over exactly them — an empty prompt removes, and the result lands as a layer over this card (gpt-image API call — costs per image)"))
+                        .on_hover_text(tr(lang, "Paint the synthesised areas into Generative Fill's painted area and run the generative model over exactly them — an empty prompt removes, and the result lands as a fill layer over this card (gpt-image API call — costs per image)"))
                         .clicked()
                     {
                         // Paint first, and only spawn if something landed —
@@ -1371,19 +1371,19 @@ impl AutoShadeApp {
                 let (verb, hint) = if painted {
                     (
                         tr(lang, "Remove / Fill"),
-                        tr(lang, "Regenerate ONLY the painted area — from your prompt, or as a removal when the prompt is empty (gpt-image API call — costs per image); the model sees this card's look, and the result is a layer over this card's develop — the card's own pixels stay as they are"),
+                        tr(lang, "Regenerate ONLY the painted area — from your prompt, or as a removal when the prompt is empty (gpt-image API call — costs per image); the model sees this card's picture without its manual layer, and the result is a fill layer over the base layer — the card's own pixels stay as they are"),
                     )
                 } else {
                     (
                         tr(lang, "✨ AI edit"),
-                        tr(lang, "Send this card's picture with your words and no painted area: the model decides where to change it, and only what it changed lands as a layer over this card (gpt-image API call — costs per image)"),
+                        tr(lang, "Send this card's picture, without its manual layer, with your words and no painted area: the model decides where to change it, and only what it changed lands as a fill layer over the base layer (gpt-image API call — costs per image)"),
                     )
                 };
                 let ready = !self.busy && (painted || !self.fill_prompt.trim().is_empty());
                 if primary_row(ui, ready, verb).on_hover_text(hint).clicked() {
                     self.start_fill();
                 }
-                explainer(ui, lang, tr(lang, "Write what to change and press ✨ AI edit — the model finds where. Or paint an area first: an empty prompt then removes it, words fill it. Either way the result is a layer over this card (its own pixels never change), levelled to the colours around it. Later slider changes on the manual layer reach it too; after a large change to the base layer, run it again. Needs an image API (OPENAI_API_KEY, or the OAuth image bridge in Settings)."));
+                explainer(ui, lang, tr(lang, "Write what to change and press ✨ AI edit — the model finds where. Or paint an area first: an empty prompt then removes it, words fill it. Either way the result is a fill layer over this card (its own pixels never change), levelled to the colours around it. Later slider changes on the manual layer reach it too; after a large change to the base layer, run it again. Needs an image API (OPENAI_API_KEY, or the OAuth image bridge in Settings)."));
                 self.layer_rows(ui);
             });
 

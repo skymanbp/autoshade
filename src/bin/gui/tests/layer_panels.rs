@@ -412,12 +412,14 @@
     ///
     /// MUTATION THIS CATCHES: read only the top level in `face_raster`,
     /// `subject_raster` or `after_portrait_depth`; drop the other-layer answer
-    /// from `portrait_face_gate` or from the background group.
+    /// from `portrait_face_gate` or from the background group, or name the
+    /// layer in focus in it.
     #[test]
     fn the_portraits_panel_knows_the_people_found_in_the_other_layer() {
         use crate::panels::portrait::{face_raster, set_soften, skin_target, subject_raster};
         for lang in [Lang::En, Lang::Zh] {
-            let elsewhere = tr(lang, "The people were found in the other layer: switch layers to adjust them there, or find them again here.");
+            let elsewhere = tr(lang, "The people were found on the base layer: switch to it to adjust them, or find them again here.");
+            let over_it = tr(lang, "The people were found on the manual layer: switch to it to adjust them, or find them again here.");
             let first = tr(lang, "Find the people and faces first (the first group).");
             let mut app = portrait_app(lang, true);
             app.active = 0;
@@ -434,9 +436,14 @@
             app.after_portrait_depth();
             assert_eq!(app.recipe.lens_blur.as_ref().unwrap().focus, [0.4, 0.3], "and the face to focus on");
 
-            // The other layer's masks, by a switch: the groups work there.
+            // The other layer's masks, by a switch: the groups work there. (And
+            // people found on the manual layer are said to be on that one.)
             assert!(app.switch_layer());
             assert_eq!(app.portrait_face_gate(lang), None);
+            let kept = app.recipe.clone();
+            app.recipe.manual_layer.as_mut().unwrap().masks = std::mem::take(&mut app.recipe.masks);
+            assert_eq!(app.portrait_face_gate(lang), Some(over_it), "{lang:?}");
+            app.recipe = kept;
 
             // Masks of its own: each layer's sliders write that layer's.
             assert!(app.switch_layer());

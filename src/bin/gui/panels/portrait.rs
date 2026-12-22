@@ -641,10 +641,14 @@ impl AutoShadeApp {
     }
 
     /// What to do when the layer in focus has no mask of `roles`: they are in
-    /// the card's other layer, or the people have not been found.
+    /// the card's other layer, named, or the people have not been found.
     fn portrait_find_first(&self, lang: Lang, roles: &[MaskRole]) -> &'static str {
         if self.recipe.all_masks().any(|m| roles.contains(&m.role)) {
-            tr(lang, "The people were found in the other layer: switch layers to adjust them there, or find them again here.")
+            if self.over_the_base() {
+                tr(lang, "The people were found on the base layer: switch to it to adjust them, or find them again here.")
+            } else {
+                tr(lang, "The people were found on the manual layer: switch to it to adjust them, or find them again here.")
+            }
         } else {
             tr(lang, "Find the people and faces first (the first group).")
         }

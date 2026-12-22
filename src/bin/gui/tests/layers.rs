@@ -215,7 +215,7 @@
             vec![tr(lang, "Manual layer"), tr(lang, "Base layer"), tr(lang, "Adjustments here apply to the finished picture, over the base layer.")]
         });
         let under_all = |lang| {
-            vec![tr(lang, "Manual layer"), tr(lang, "Base layer"), tr(lang, "You are adjusting the base layer (what the AI made). The manual layer still applies on top.")]
+            vec![tr(lang, "Manual layer"), tr(lang, "Base layer"), tr(lang, "You are adjusting the base layer. The manual layer still applies on top.")]
         };
         let verb = |lang| vec![tr(lang, "Edit on top of this look")];
         type Drawn = fn(Lang) -> Vec<&'static str>;
@@ -418,7 +418,7 @@
             app.start_ai_mask_resolve(lang);
             assert!(app.busy, "premise: the job is in flight");
             app.sel_mask = Some(1);
-            let refusal = tr(lang, "Wait for the running job to finish before switching layers.");
+            let refusal = tr(lang, "Wait for the running job to finish before switching between the manual layer and the base layer.");
             click_develop(&ctx, &mut app, &mut frame, tr(lang, "Base layer"));
             assert_eq!(app.status, refusal);
             assert!(app.toasts.iter().any(|t| t.text == refusal && t.kind == ToastKind::Error));
@@ -443,7 +443,7 @@
         app.busy = true;
         assert!(!app.edit_on_top());
         assert_eq!((app.recipe.clone(), app.undo_stack.len()), (ai_look(), 0));
-        assert_eq!(app.status, tr(Lang::En, "Wait for the running job to finish before switching layers."));
+        assert_eq!(app.status, tr(Lang::En, "Wait for the running job to finish first."), "there is no second layer to name yet");
     }
 
     /// A brush session on a mask of the layer that leaves ends with it, and its
@@ -458,7 +458,7 @@
         assert!(app.mask_brush.is_some(), "premise: a session is armed: {}", app.status);
         assert!(app.switch_layer());
         assert!(app.mask_brush.is_none() && app.mask_brush_gray.is_none() && !app.paint_mode);
-        let said = tr(Lang::En, "the mask-brush session ended with the layer it was working on — its unbaked strokes were discarded");
+        let said = tr(Lang::En, "the mask-brush session ended — its unbaked strokes were discarded");
         assert_eq!(toast_texts(&app), [said]);
     }
 

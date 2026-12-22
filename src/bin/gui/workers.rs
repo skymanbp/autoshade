@@ -2662,12 +2662,12 @@ impl AutoShadeApp {
         match n {
             RetouchNote::Filled(p) => trf(
                 lang,
-                "filled → {path} (a layer over this card's develop — Ctrl+Z takes it off; the card's own pixels are untouched)",
+                "filled → {path} (a fill layer over the base layer — Ctrl+Z takes it off; the card's own pixels are untouched)",
                 &[("path", &p.display().to_string())],
             ),
             RetouchNote::FoundFilled { out, coverage } => trf(
                 lang,
-                "changed {pct}% of the picture → {path} (a layer over this card's develop — Ctrl+Z takes it off; the card's own pixels are untouched)",
+                "changed {pct}% of the picture → {path} (a fill layer over the base layer — Ctrl+Z takes it off; the card's own pixels are untouched)",
                 &[("pct", &format!("{:.0}", coverage * 100.0)), ("path", &out.display().to_string())],
             ),
             RetouchNote::Adjusted { out, region, divergence } => {
@@ -2824,7 +2824,7 @@ impl AutoShadeApp {
                     self.gen_cancel = None;
                     match done {
                     Ok((img, note, saved, kind)) => {
-                        let msg = Self::render_retouch_note(lang, &note);
+                        let mut msg = Self::render_retouch_note(lang, &note);
                         // The tool this result consumed starts clean; the
                         // other tools' areas are theirs to keep (2026-09-27).
                         if let Some(owner) = note.consumed_area() {
@@ -2867,8 +2867,13 @@ impl AutoShadeApp {
                                 // so the next slider moves the filled area
                                 // with the rest. On two layers the patch is a
                                 // card fact and needs no move.
+                                // Said when there were adjustments to move:
+                                // every slider the user set has just gone to 0.
                                 if self.recipe.layer_focus() == autoshade::recipe::LayerFocus::Single {
                                     self.recipe.push_down();
+                                    if self.recipe.base_layer.as_deref().is_some_and(|b| *b != EditRecipe::default()) {
+                                        msg.push_str(tr(lang, " · your earlier adjustments are in the base layer too, and the sliders over it start at 0"));
+                                    }
                                     self.reset_layer_ui();
                                 }
                                 // Absolute, so the saved recipe finds it from

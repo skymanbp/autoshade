@@ -236,7 +236,7 @@ pub(crate) fn step_words(lang: Lang, step: &Step) -> String {
         Step::Fill { prompt: Some(p), .. } if !p.trim().is_empty() => trf(lang, "Have the image model redraw an area: “{words}”", &[("words", p)]),
         Step::Fill { .. } => tr(lang, "Have the image model remove what is in the box").into(),
         Step::Reimagine { prompt, .. } => trf(lang, "Generate a new version of the whole photo: “{words}”", &[("words", prompt)]),
-        Step::Fit {} => tr(lang, "Turn the generated look into sliders, in a new version card").into(),
+        Step::Fit {} => tr(lang, "Turn the generated look into an editable base layer, in a new version card").into(),
         Step::Export { .. } => tr(lang, "Export a copy").into(),
         Step::Save {} => tr(lang, "Save the develop").into(),
         Step::Undo { n } => trf(lang, "Undo {n} step(s)", &[("n", &n.to_string())]),

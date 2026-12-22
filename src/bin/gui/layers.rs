@@ -97,7 +97,7 @@ impl AutoShadeApp {
                     if focus == LayerFocus::Manual {
                         tr(lang, "Adjustments here apply to the finished picture, over the base layer.")
                     } else {
-                        tr(lang, "You are adjusting the base layer (what the AI made). The manual layer still applies on top.")
+                        tr(lang, "You are adjusting the base layer. The manual layer still applies on top.")
                     },
                 );
                 if other {
@@ -126,17 +126,19 @@ impl AutoShadeApp {
     /// Put the other layer of a two-layer card under the panels: one undo
     /// step, the same develop. Returns whether it did.
     pub(crate) fn switch_layer(&mut self) -> bool {
-        self.recipe.layer_focus() != LayerFocus::Single && self.move_layers(EditRecipe::rotate_layers)
+        let wait = tr(self.lang, "Wait for the running job to finish before switching between the manual layer and the base layer.");
+        self.recipe.layer_focus() != LayerFocus::Single && self.move_layers(wait, EditRecipe::rotate_layers)
     }
 
     /// 「Edit on top of this look」: the card's develop becomes its base layer
     /// under an empty manual one. One undo step, and a change to save.
     pub(crate) fn edit_on_top(&mut self) -> bool {
-        self.recipe.layer_focus() == LayerFocus::Single && self.move_layers(EditRecipe::push_down)
+        let wait = tr(self.lang, "Wait for the running job to finish first.");
+        self.recipe.layer_focus() == LayerFocus::Single && self.move_layers(wait, EditRecipe::push_down)
     }
 
     /// One move between the layers, as its own undo step — or refused, out
-    /// loud, while a job runs: a segmentation, a mask refine and a people
+    /// loud (`wait`), while a job runs: a segmentation, a mask refine and a people
     /// search each hold `busy` until they land, and each lands in the top
     /// level's mask list, which is about to be another layer's.
     ///
@@ -144,11 +146,10 @@ impl AutoShadeApp {
     /// no develop is asked for here. A develop in flight carries the recipe as
     /// it was spelled before: its landing asks for one more
     /// (`finish_redevelop_at`), and that one is of the live recipe.
-    fn move_layers(&mut self, step: impl FnOnce(&mut EditRecipe)) -> bool {
+    fn move_layers(&mut self, wait: &str, step: impl FnOnce(&mut EditRecipe)) -> bool {
         if self.busy {
-            let t = tr(self.lang, "Wait for the running job to finish before switching layers.");
-            self.status = t.into();
-            self.toast(ToastKind::Error, t);
+            self.status = wait.into();
+            self.toast(ToastKind::Error, wait);
             return false;
         }
         // A name still in its box belongs to the layer it was typed on, and an
@@ -168,7 +169,7 @@ impl AutoShadeApp {
     /// same develop.
     pub(crate) fn reset_layer_ui(&mut self) {
         if self.end_mask_brush() {
-            let t = tr(self.lang, "the mask-brush session ended with the layer it was working on — its unbaked strokes were discarded");
+            let t = tr(self.lang, "the mask-brush session ended — its unbaked strokes were discarded");
             self.toast(ToastKind::Error, t);
         }
         self.disarm_tools();
@@ -191,11 +192,11 @@ impl AutoShadeApp {
             ),
             LayerFocus::Manual => (
                 tr(lang, "Reset manual layer"),
-                tr(lang, "Takes every adjustment off the manual layer; the base layer stays as it is (one undo brings it back)"),
+                tr(lang, "Takes every adjustment off the manual layer; the base layer stays as it is, and so do the crop, the grain and the other whole-photo settings (one undo brings it back)"),
             ),
             LayerFocus::Base => (
                 tr(lang, "Reset base layer"),
-                tr(lang, "Takes the base layer back to this photo's fresh-open look; the manual layer still applies on top (one undo brings it back)"),
+                tr(lang, "Takes the base layer back to this photo's fresh-open look; the crop, the fill layers and the other whole-photo settings are cleared too, and the manual layer still applies on top (one undo brings it back)"),
             ),
         }
     }

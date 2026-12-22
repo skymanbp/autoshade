@@ -190,7 +190,8 @@
     /// MUTATIONS THIS CATCHES: hand the worker `self.recipe.clone()` (the model
     /// is sent the grey picture); drop the landing's `push_down`; commit
     /// between it and the patch (two undo steps); leave the mask selection on
-    /// the layer that went underneath.
+    /// the layer that went underneath; say nothing about the sliders that
+    /// moved under the patch, or say it on a card that had two layers.
     #[test]
     fn a_fill_is_shown_the_base_layer_and_lands_in_it() {
         for (what, before) in ["one layer", "manual in focus", "base in focus"].into_iter().zip(colours_under_grey()) {
@@ -233,6 +234,8 @@
             assert_eq!(app.recipe.manual_is_neutral(), single, "{what}: a new manual layer is empty, an old one is kept");
             assert_eq!(app.sel_mask, (!single).then_some(0), "{what}: the selection stays only where its layer does");
             assert!(app.unsaved_marker_dirty(), "{what}: a fill is work to save");
+            let moved = tr(Lang::En, " · your earlier adjustments are in the base layer too, and the sliders over it start at 0");
+            assert_eq!(app.status.contains(moved), single, "{what}: sliders that went to 0 are said to have moved: {}", app.status);
             // The photo's lower edge is far outside the patch and its feather.
             let edge = |img: &image::RgbImage| image::imageops::crop_imm(img, 0, 60, 96, 4).to_image();
             assert_eq!(edge(&picture(&app.recipe)), edge(&whole), "{what}: the picture outside the patch does not move");
