@@ -6,7 +6,7 @@
 //! A layer is one RGBA file covering the whole frame in the develop's own
 //! (pre-geometry) coordinates: its colour is the generated pixels as the card
 //! looked when they were made, its alpha the feathered painted area
-//! (`generative::FillJob::layer`). It is composited LAST in the develop chain
+//! (`generative::FillJob::layer`). It is composited LAST in its layer's develop
 //! (`apply_develop_with_rasters`, after the SDR rendition), because what the
 //! model was shown was that finished picture, and the geometry stage that
 //! follows carries it with the rest of the photograph. The recipe holds only
@@ -14,9 +14,12 @@
 //! switching a layer off or deleting it gives the photograph back.
 //!
 //! The trade the user chose, stated where it lives: the layer is the LOOK of
-//! the moment it was made. Sliders moved afterwards change the photograph
-//! under it and not the layer itself, so a large later edit shows a seam —
-//! regenerate the layer then.
+//! the moment it was made. Sliders of the SAME develop moved afterwards change
+//! the photograph under it and not the layer itself, so a large later edit
+//! there shows a seam — regenerate the layer then. Since v1.19.4 that is the
+//! base layer only: the desktop puts a fill in a card's base
+//! ([`crate::recipe::EditRecipe::base_layer`]), and the manual layer over it
+//! develops the finished picture, the patch with the rest.
 
 use super::*;
 
