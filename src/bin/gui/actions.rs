@@ -3389,7 +3389,8 @@ impl AutoShadeApp {
 
     /// The quit-confirm layer (in-app egui window). Lists what quitting would
     /// lose; 「Save all & quit」 writes each pending develop exactly like
-    /// Ctrl+S (explicit user save → no backup gate), 「Discard & quit」 makes
+    /// Ctrl+S (explicit user save → no backup gate, except over a develop that
+    /// could not be read: `keep_unread_develop`), 「Discard & quit」 makes
     /// the state clean so the close guard lets the next close through.
     pub(crate) fn confirm_quit_layer(&mut self, ctx: &egui::Context) {
         let lang = self.lang;
@@ -3559,6 +3560,14 @@ impl AutoShadeApp {
                     p,
                     autoshade::store::DevelopLockMode::NoWait,
                     || {
+                // Ctrl+S's rule for a develop nobody read: a version first,
+                // whether the save below replaces it or clears it.
+                let unread = (self.open_unresolved && self.src_path.as_deref() == Some(p.as_path()))
+                    || matches!(read_saved_develop_locked(p).saved, SavedDevelop::Unreadable { .. });
+                if unread && let Err(e) = keep_unread_develop(p, r) {
+                    failed = Some(format!("{}: {e}", autoshade::pipeline::stem(p)));
+                    return Ok(());
+                }
                 // Neutral + no pixel identity + trivial strip = Ctrl+S's
                 // "clear my edits": WRITING neutral files here pinned the
                 // existence-keyed ● badge that a direct Ctrl+S removes. A

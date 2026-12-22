@@ -293,6 +293,43 @@
         }
     }
 
+    /// A stored card on AI pixels that still states the camera's calibration
+    /// opens without it — its raster has the lens correction and the white in it
+    /// already — and the open leaves nothing to save. A card on the photo's own
+    /// pixels keeps it.
+    ///
+    /// MUTATIONS THIS CATCHES: hold the record as read (the vignette is corrected
+    /// twice); clean the strip alone and not the copy it is compared with (every
+    /// open of such a photo says unsaved).
+    #[test]
+    fn a_stored_card_on_ai_pixels_opens_without_the_cameras_calibration() {
+        let shot = EditRecipe {
+            contrast: 9.0,
+            as_shot_k: Some(4300.0),
+            lens_profile: autoshade::recipe::LensProfile { vignette: vec![1.0, 1.2, 1.5], vignette_on: true, ..Default::default() },
+            ..Default::default()
+        };
+        let (mut app, src, _scrub) = photo_with_strip_record(
+            "ai-calibration",
+            autoshade::store::VariantsRecord {
+                extra: Default::default(),
+                v: 1,
+                active_kind: "original".into(),
+                active_pos: 0,
+                active_id: Some(ORIGINAL_VARIANT_ID.into()),
+                active_name: None,
+                others: vec![entry("edited", "card-ai", shot.clone(), None), entry("fitted", "card-fit", shot.clone(), None)],
+            },
+        );
+        let ctx = egui::Context::default();
+        land_cold_open(&mut app, &ctx, &src);
+        let card = |id: &str| app.variants.iter().find(|v| v.id == id).unwrap_or_else(|| panic!("{id} is gone")).recipe.clone();
+        assert_eq!(card("card-ai"), EditRecipe { contrast: 9.0, ..Default::default() }, "the AI card's own edit alone");
+        let fit = card("card-fit");
+        assert_eq!((fit.as_shot_k, fit.lens_profile), (shot.as_shot_k, shot.lens_profile), "the photo's own card keeps its own");
+        assert!(!app.unsaved_marker_dirty(), "an open leaves nothing to save: {}", app.status);
+    }
+
     fn repaired_toasts(app: &AutoShadeApp) -> usize {
         app.toasts.iter().filter(|t| t.text.contains("variant list was repaired")).count()
     }

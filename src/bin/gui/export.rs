@@ -1117,9 +1117,20 @@ impl AutoShadeApp {
             match autoshade::store::with_develop_lock(
                 &path,
                 autoshade::store::DevelopLockMode::NoWait,
-                || autoshade::store::clear_develop(&path),
+                || {
+                    // An empty canvas over a develop that could not be read is
+                    // not "clear my edits": the user never saw them. Kept as a
+                    // version first, as the save below keeps it.
+                    if self.open_unresolved {
+                        keep_unread_develop(&path, &self.recipe)?;
+                    }
+                    autoshade::store::clear_develop(&path)
+                },
             ) {
                 Ok(o) => {
+                    if std::mem::take(&mut self.open_unresolved) {
+                        self.refresh_versions();
+                    }
                     self.edited_badge.clear();
                     // The CANVAS is the baseline, not default(): Reset leaves
                     // the stamped lens profile (and knots) on the canvas, and
@@ -1229,11 +1240,7 @@ impl AutoShadeApp {
             // develop — snapshot whatever is on disk before overwriting it
             // (v<N> copy). Refusing on a failed snapshot beats destroying a
             // save nobody ever looked at.
-            if let Err(e) = autoshade::store::backup_saved_develop(&path, Some(&self.recipe)) {
-                return Err(std::io::Error::other(format!(
-                    "the unread develop could not be backed up ({e}) — nothing was overwritten"
-                )));
-            }
+            keep_unread_develop(&path, &self.recipe)?;
         }
         // ONE single-generation commit (L03): recipe.json, the pixels.json
         // link and the strip record stage together and publish past ONE

@@ -620,6 +620,32 @@ pub(crate) fn reconcile_snapshot_calibration(
     stamped
 }
 
+/// Keep the saved develop NOBODY READ — damaged, written by a newer version, or
+/// held by another process when the photo opened — as a version (its bytes as
+/// they stand), before `incoming` replaces it or an empty develop clears it.
+/// The user's save says what should be on disk from now on, not that a develop
+/// they were never shown may go: a failure here is the save's own.
+pub(crate) fn keep_unread_develop(photo: &std::path::Path, incoming: &EditRecipe) -> std::io::Result<()> {
+    autoshade::store::backup_saved_develop(photo, Some(incoming)).map(|_| ()).map_err(|e| {
+        std::io::Error::other(format!("the unread develop could not be backed up ({e}) — nothing was overwritten"))
+    })
+}
+
+/// A strip record as this build holds its cards: one on AI pixels without the
+/// camera's calibration, which its raster already has in it
+/// ([`reconcile_snapshot_calibration`], the versions' own rule). A record that
+/// states it there (an older build's, a hand-edited file) would render the lens
+/// correction and the white twice. Asked where the record is READ, so the strip
+/// and the copy it is compared with agree and an open leaves nothing to save.
+pub(crate) fn strip_ai_cards(mut rec: autoshade::store::VariantsRecord) -> autoshade::store::VariantsRecord {
+    for e in &mut rec.others {
+        if VariantKind::from_store_str(&e.kind).is_some_and(VariantKind::on_ai_pixels) {
+            let _ = reconcile_snapshot_calibration(&mut e.recipe, true, Default::default);
+        }
+    }
+    rec
+}
+
 /// Rebuild the background-variant strip from the persisted record: kind
 /// strings parse (an unknown kind drops that variant LOUDLY), identities and
 /// names come back with their cards (R24-2 — an id-less legacy entry is

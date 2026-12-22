@@ -771,6 +771,80 @@
         assert!(err.starts_with("read "), "the recipe loop's own phrasing: {err}");
     }
 
+    /// A saved develop this version cannot read — here one with a setting from a
+    /// newer version — is kept as a version, byte for byte, before a save takes
+    /// its place: an ordinary one, and the save of an EMPTY canvas, which clears
+    /// what is stored. That photo opens empty, so Ctrl+S on it is exactly the
+    /// clearing one. The same through "Save all & quit", for the open photo and
+    /// for one left behind with unsaved work.
+    ///
+    /// MUTATIONS THIS CATCHES: take `keep_unread_develop` out of `save_xmp`'s
+    /// clearing branch, or out of Save all (each loses the only copy).
+    #[test]
+    fn an_unread_develop_is_kept_as_a_version_before_a_save_clears_or_replaces_it() {
+        let newer = r#"{"contrast": 21.0, "a_setting_from_a_newer_version": 1}"#;
+        for door in ["ctrl_s", "save_all", "save_all_elsewhere"] {
+            for moved in [false, true] {
+                let what = format!("{door}, moved {moved}");
+                let dir = std::env::temp_dir().join(format!("autoshade-gui-unread-{door}-{moved}-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                let src = dir.join("_unread.png");
+                let dev = autoshade::store::develop_dir(&src);
+                let _ = std::fs::remove_dir_all(&dev);
+                std::fs::create_dir_all(&dev).unwrap();
+                let _scrub = Scrub(vec![dir, dev.clone()]);
+                let stored = autoshade::store::recipe_target(&src);
+                std::fs::write(&stored, newer).unwrap();
+                let ctx = egui::Context::default();
+                let mut app = AutoShadeApp { src_path: Some(src.clone()), ..Default::default() };
+                land_cold_open(&mut app, &ctx, &src);
+                assert!(app.open_unresolved && app.recipe.is_noop(), "{what}: premise: unread, and opened empty: {}", app.status);
+                if moved {
+                    app.recipe.exposure_ev = 0.5;
+                }
+                if door == "ctrl_s" {
+                    app.save_xmp();
+                    assert!(!app.open_unresolved, "{what}: {}", app.status);
+                } else {
+                    // What leaving the photo with unsaved work keeps of it; an
+                    // empty one too, as one emptied again after an edit is.
+                    let left = StashEntry {
+                        id: ORIGINAL_VARIANT_ID.into(),
+                        name: None,
+                        recipe: app.recipe.clone(),
+                        base: None,
+                        origin: None,
+                        kind: VariantKind::Original,
+                        others: Vec::new(),
+                        active_pos: 0,
+                    };
+                    if door == "save_all_elsewhere" {
+                        app = AutoShadeApp::default();
+                        app.nav_stash.insert(src.clone(), left);
+                    } else {
+                        app.saved_recipe.contrast = 5.0; // the open canvas counts as unsaved
+                    }
+                    let enter = egui::Event::Key {
+                        key: egui::Key::Enter,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    };
+                    app.confirm_quit = true;
+                    let _ = ctx.run(egui::RawInput { events: vec![enter], ..Default::default() }, |ctx| app.confirm_quit_layer(ctx));
+                }
+                assert_eq!(std::fs::read_to_string(dev.join("v1.recipe.json")).unwrap_or_default(), newer, "{what}: kept as it stood: {}", app.status);
+                assert_eq!(stored.exists(), moved, "{what}: …and the save did what it says: {}", app.status);
+                if moved {
+                    let now = std::fs::read_to_string(&stored).unwrap();
+                    assert!(now.contains("exposure_ev") && !now.contains("newer_version"), "{what}: {now}");
+                }
+            }
+        }
+    }
+
     /// A strip entry's recipe is untrusted input like the active card's —
     /// `read_saved_develop_locked` clamps recipe.json on the way in, but
     /// `strip_from_record` copied variants.json recipes verbatim, and a card

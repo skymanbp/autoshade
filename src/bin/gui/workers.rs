@@ -1519,7 +1519,7 @@ impl AutoShadeApp {
                                 .as_deref()
                                 .map(autoshade::store::read_variants_checked)
                             {
-                                Some(autoshade::store::VariantsRead::Strip(rec)) => Some(rec),
+                                Some(autoshade::store::VariantsRead::Strip(rec)) => Some(strip_ai_cards(rec)),
                                 Some(autoshade::store::VariantsRead::Unresolved) => {
                                     // The store's save floor refuses to touch
                                     // an unresolved strip — say so at OPEN,
