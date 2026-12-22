@@ -503,3 +503,20 @@ fn the_manual_pass_reads_the_cards_white_and_mask_scale() {
     }
     assert_ne!(pictures[0].as_bytes(), pictures[1].as_bytes(), "premise: the two scales draw two pictures");
 }
+
+/// The white balance compared with a sidecar's is the base layer's, in either
+/// form: the sidecar's `crs:Temperature` describes that layer.
+///
+/// MUTATION: read the recipe's own top level in `WbLaw::absolute_point_of`.
+#[test]
+fn the_white_balance_compared_with_a_sidecar_is_the_base_layers() {
+    let base = EditRecipe { as_shot_k: Some(5200.0), as_shot_tint: Some(8.0), temperature_k: Some(4300.0), tint: 5.0, ..Default::default() };
+    let mut two = base.clone();
+    two.push_down();
+    (two.temperature_k, two.tint) = (Some(7000.0), -20.0);
+    let want = WbLaw::absolute_point_of(&base);
+    assert_eq!(want, (4300.0, 13.0), "premise: a one-layer recipe's own");
+    assert_eq!(WbLaw::absolute_point_of(&two), want, "Manual focus");
+    two.rotate_layers();
+    assert_eq!(WbLaw::absolute_point_of(&two), want, "Base focus");
+}

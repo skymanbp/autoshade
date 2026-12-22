@@ -373,8 +373,12 @@ impl WbLaw {
     /// The (Temperature, Tint) `r` renders at on the ABSOLUTE scale a
     /// sidecar's `crs:Temperature` / `crs:Tint` carry: the recipe's Tint is a
     /// delta from the as-shot green, so the photo's as-shot tint is added
-    /// back. Comparing a recipe against a sidecar must go through this.
+    /// back. Comparing a recipe against a sidecar must go through this — so of
+    /// a two-layer develop it is the BASE layer's white balance, the one a
+    /// sidecar states, whichever layer is in focus.
     pub(crate) fn absolute_point_of(r: &EditRecipe) -> (f32, f32) {
+        let spelled = r.base_form();
+        let r = spelled.as_ref();
         let (k, t) = WbLaw::of(r).point_of(r);
         (k, r.as_shot_tint.unwrap_or(0.0) + t)
     }

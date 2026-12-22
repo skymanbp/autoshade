@@ -9538,6 +9538,41 @@ mod tests {
         );
     }
 
+    /// A card's calibration is the same whichever form its develop is in, and
+    /// neither layer's edits nor a nested layer rides into the solve's base: a
+    /// fit solves a one-layer develop of the photo.
+    ///
+    /// MUTATION: build `calibration_recipe` over the saved recipe instead of
+    /// over a default one.
+    #[test]
+    fn a_two_layer_develops_calibration_is_its_cards_and_carries_no_layer() {
+        let one = EditRecipe {
+            exposure_ev: 0.7,
+            saturation: 12.0,
+            temperature_k: Some(4300.0),
+            masks: vec![crate::recipe::LocalAdjustment { name: "m".into(), exposure_ev: 0.5, ..Default::default() }],
+            base_curve: vec![[0.0, 0.0], [0.4, 0.5], [1.0, 1.0]],
+            lens_profile: crate::recipe::LensProfile { vignette: vec![1.0, 1.05], vignette_on: true, ..Default::default() },
+            as_shot_k: Some(5476.0),
+            as_shot_tint: Some(15.2),
+            camera_profile: "Camera Standard".into(),
+            ..Default::default()
+        };
+        let mut manual_focus = one.clone();
+        manual_focus.push_down();
+        manual_focus.exposure_ev = -0.4;
+        let mut base_focus = manual_focus.clone();
+        base_focus.rotate_layers();
+        let want = calibration_recipe(PhotoCalibration::of_saved(one));
+        assert_eq!((want.camera_profile.as_str(), want.as_shot_k), ("Camera Standard", Some(5476.0)), "premise: a calibration is carried");
+        assert_eq!(want.layer_content(), EditRecipe::default(), "no edit of the develop is in it");
+        for (form, r) in [("Manual focus", manual_focus), ("Base focus", base_focus)] {
+            let got = calibration_recipe(PhotoCalibration::of_saved(r));
+            assert_eq!(got.layer_focus(), crate::recipe::LayerFocus::Single, "{form}");
+            assert_eq!(got, want, "{form}");
+        }
+    }
+
     /// R16 pin: the COMPOSED fit (`fit_recipe_from`) starts from the
     /// calibration base and must hand it back untouched — its solve stages
     /// own tone/saturation/curves only. On a target that IS a develop of
