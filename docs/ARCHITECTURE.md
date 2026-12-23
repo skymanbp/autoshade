@@ -1,6 +1,9 @@
 # AutoShade — Architecture
 
-> Status: **implemented** (v1.19.3 — the desktop reverse fit solves toward any card of the strip,
+> Status: **implemented** (v1.19.4 — a card's develop can hold two layers, a base layer for what
+> an AI made (a reverse fit's look, a generative fill) and a manual layer applied to the base
+> layer's finished picture, each adjustable in the window;
+> v1.19.3 — the desktop reverse fit solves toward any card of the strip,
 > each rendered as it exports, or toward a picked reference file;
 > v1.19.2 — a second export to the destination folder takes the next free
 > -2, -3 instead of replacing the first, a mask's shapes are one list of editable parts, and a
@@ -288,9 +291,9 @@
 > `scripts/roundtrip_gate.py` is an optional developer instrument (Photoshop
 > with Camera Raw, driven through `scripts/acr_render.ps1`), not part of the
 > release battery.
-> 2334 library + 36 CLI + 468 GUI + 2+2+1 contract tests are enumerated in the GUI
-> build; the library result is 2310 pass + 24 `#[ignore]`d forensic probes and
-> the GUI result is 452 pass + sixteen ignored (an explicit scratch-recipe export
+> 2407 library + 36 CLI + 519 GUI + 2+2+1 contract tests are enumerated in the GUI
+> build; the library result is 2383 pass + 24 `#[ignore]`d forensic probes and
+> the GUI result is 503 pass + sixteen ignored (an explicit scratch-recipe export
 > probe, a table of a selected mask's row widths and the offline panel, window, mode-workspace, Settings, controls-width, library, Versions-section, .xmp-question, selected-mask, Updates-row, Workshop, two-photo, modules-fold and mask-parts screenshots) in the ordinary battery. One of the
 > ignored library names was not a probe: the production reverse fit end to end on a small
 > synthetic stated-look pair, ignored for its duration (most of an hour) and run by name for a
@@ -326,7 +329,14 @@
 > edit read as the edit, a maskless edit sending no mask and layering only
 > what changed, and the ignored tuning bench on real answers) and two GUI names
 > (no side-panel text runs under the scrollbar, and the ignored offline panel
-> screenshots). For v1.19.2, by name against the v1.19.1 battery: library
+> screenshots). For v1.19.4, by name against the v1.19.3 battery: library +74 / −1 — added by
+> module: recipe:: +20, render:: +12, pipeline:: +11, xmp:: +9, store:: +8, workshop:: +5,
+> face:: +3, fit_zoned:: +2, library:: +1, paste:: +1, segment:: +1, serve:: +1; the CLI list is
+> v1.19.3's; GUI +51 / −0 (the layer row and its switch, where a fit, a fill, a mask job and an
+> AI adjustment land, what a save keeps of a develop it could not read, the Workshop on a
+> two-layer card, and the .xmp export of one); one recipe test was renamed
+> (absorb_folds_all_four_fields… is now absorb_folds_every_field…).
+> For v1.19.2, by name against the v1.19.1 battery: library
 > +9 / −0 — added by module: render:: +8, pipeline:: +1; the CLI list is v1.19.1's; GUI +8 / −0 (a second export, the
 > side panel's drag, the mask overlay, a mask's parts and the turned radial on the canvas). For v1.19.1, by name against the v1.19.0 battery: library
 > +15 / −0 — added by module: workshop:: +6, generative:: +5, pipeline:: +3, advisor:: +1; the CLI list is v1.19.0's; GUI +5 / −0 (four on the Workshop's
@@ -2845,7 +2855,7 @@ strip's `#[serde(flatten)]` capture-all above): it is a LIST the two builds
 share, so tolerating and carrying unknown members is the correct behaviour
 there, while a recipe is a complete statement and a partial reading of one is
 never safe.
-The two-layer develop of v1.19.4 (next) follows the recipe's rule: a recipe
+The two-layer develop of v1.19.4 follows the recipe's rule: a recipe
 that holds two layers is refused by v1.19.3 and older, by the name of the key,
 and one that holds one layer is written without either key, byte for byte as
 before.

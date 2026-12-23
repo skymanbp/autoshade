@@ -92,4 +92,52 @@ layer, and `apply` draws either kind.
 
 ## Gates
 
-待填: the release step replaces this line with this release's own runs.
+This release changes the library (a develop's second layer, the renderer
+that draws it, and every module that reads, writes, pastes, exports or
+adjusts a develop) and the desktop window. The whole suite, long tests
+included, ran on the project's online runners on `0a17208`, the last commit
+that changes the program (run 51256720129, 28 jobs, each platform's library
+tests cut in eight shards). On Linux: library **2380 passed / 0 failed / 23
+ignored**, CLI **36 / 0**, contract 1 + 2 + 2, doc-tests 0, GUI **502 / 0 /
+16**. On macOS: library 2378 / 0 / 23, CLI 36 / 0, GUI 502 / 0 / 16. The
+debug-assertion library trip: 2380 / 0 / 23.
+
+On Windows, on the maintainer's machine, on `0a17208` and by name: the library
+modules this release changed **1419 / 0 / 9**, among them the five library
+tests that exist on Windows only; the same list again with the calibration
+photos read, and the reverse fit's tests gated on them, 1424 / 0 / 9 — six
+Workshop tests first failed for want of free memory (each needs about 1.8 GB;
+0.6 to 1.4 GB was free) and passed when run again alone on the same build;
+the command line 36 / 0, and 36 / 0 with the photos; the contract programs
+1 + 2 + 2; every test of the desktop window **503 / 0 / 16**. By name against
+v1.19.3, the names as the Windows test programs list them: library 2334 →
+2407 (+74 / −1; one test renamed), CLI 36 → 36, GUI 468 → 519 (+51 / −0).
+`audit_i18n` 0, the font check (926 of 927 code points embedded; the one left
+is a Greek letter egui carries) and `check_doc_drift` (0 findings); clippy 0
+warnings on both feature sets, test code included; the Python suite under
+`scripts/` 63 tests, all passing (`python/` is unchanged since v1.19.3 and its
+suite was not run); `check_docs.py` 28 / 0 / 2 PASS / FAIL / SKIP — the
+skipped rows are the test-count claims, which it checks only against a local
+battery's transcript. No test makes a paid model call.
+
+Pictures. Sixty one-layer develops (plain, reverse-fitted and filled cards,
+each with slider moves) were rendered by a build of v1.19.3 and by a build of
+`0a17208` on the same machine: the same file, bit for bit, all sixty. A
+two-layer card whose manual layer is untouched gives the same file as its
+one-layer card, on a reverse-fitted card and on a filled one, and the two
+stored forms of a two-layer card give the same file for each of eight slider
+moves: twelve pairs, twelve the same.
+
+The reverse fit. The reference pair was fitted at strengths 0.85, 0.65 and
+1.0 by a build of v1.19.3 and by a build of `0a17208` on the same machine:
+the recipe, every mask and the render are the same bytes at all three.
+
+The rules this release adds were broken on purpose in a clean copy of
+`0a17208`: 23 rounds, 140 edits in all, each round aimed at the tests that
+guard its rules, 100 tests between them (46 of the library, 54 of the window).
+All 100 passed on the unbroken code; in every round the tests aimed at turned
+red, and each round's edits were put back before the next.
+
+Not run, and why: what v1.19.3 or an earlier version makes of a two-layer
+card was read from its code, not run. The real window was not opened by the
+tests and was not driven by hand.
