@@ -781,6 +781,9 @@ pub(super) fn without_tone_shape(base: &EditRecipe, recipe: &EditRecipe) -> Edit
 /// once at the base.
 pub(super) struct SolveCtx<'a> {
     pub(super) s_img: &'a DynamicImage,
+    pub(super) objective: super::look::Objective<'a>,
+    #[cfg(feature = "gpu-match")]
+    pub(super) gpu_match: Option<render::gpu_match::GpuMatch>,
     pub(super) sp: &'a [[f32; 3]],
     pub(super) tp: &'a [[f32; 3]],
     pub(super) evidence: &'a EvidenceModel,
@@ -945,6 +948,7 @@ impl<'a> SolveCtx<'a> {
         let t_chroma = weighted_mean_chroma(tp, &rw_target).unwrap_or_else(|| mean_chroma(tp));
         let mut ctx = SolveCtx {
             s_img,
+            objective: super::look::Objective::new(tp, evidence),
             sp,
             tp,
             evidence,
@@ -974,6 +978,8 @@ impl<'a> SolveCtx<'a> {
             side_by_side: joint::side_by_side(),
             read_ahead: joint::read_ahead(),
             candidates_ahead: joint::candidates_ahead(),
+            #[cfg(feature = "gpu-match")]
+            gpu_match: render::gpu_match::GpuMatch::for_fit(s_img),
         };
         ctx.tone_deliverable = {
             let tone_map = |x: f32| ctx.tone_map(x);
@@ -1008,6 +1014,7 @@ impl<'a> SolveCtx<'a> {
         let n = sp.len().min(tp.len());
         SolveCtx {
             s_img,
+            objective: super::look::Objective::new(tp, evidence),
             sp,
             tp,
             evidence,
@@ -1037,6 +1044,8 @@ impl<'a> SolveCtx<'a> {
             side_by_side: joint::side_by_side(),
             read_ahead: joint::read_ahead(),
             candidates_ahead: joint::candidates_ahead(),
+            #[cfg(feature = "gpu-match")]
+            gpu_match: render::gpu_match::GpuMatch::for_fit(s_img),
         }
     }
 

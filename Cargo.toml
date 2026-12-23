@@ -35,6 +35,8 @@ required-features = ["gui"]
 # `eframe/persistence` remembers window geometry + our own prefs (last folder,
 # view mode, export options) across launches — table stakes for a real app.
 gui = ["dep:eframe", "dep:egui", "dep:rfd", "dep:ab_glyph", "eframe/persistence"]
+# Experimental GPU previews for the reverse-fit solver.
+gpu-match = ["dep:pollster", "dep:wgpu"]
 
 # Tests compile optimised. The library battery is image arithmetic on real
 # 2048-px frames, and unoptimised it spent 4014 s (2026-09-11, 16 threads; the
@@ -106,6 +108,8 @@ serde_json = "1.0.150"
 thiserror = "2.0.18"
 tiny_http = "0.12.0"
 ureq = { version = "2", features = ["json"] }
+pollster = { version = "0.4", optional = true }
+wgpu = { version = "22.1", default-features = false, features = ["dx12", "metal", "wgsl"], optional = true }
 
 # --- native GUI (optional; enabled by the `gui` feature) -------------------
 eframe = { version = "0.29", optional = true }

@@ -9827,6 +9827,11 @@ comments are the source of these one-liners.
 | `tiny_http` 0.12.0 | the local web server behind `serve` (§4.9) |
 | `ureq` 2 (`json`) | the blocking HTTP client for every AI endpoint, including the SSE streaming arm, and for the update check's one request (§4.13) |
 
+With `--features gpu-match` and `AUTOSHADE_FIT_GPU=1`, `pollster` waits for
+`wgpu` setup. The experimental fit shader combines white balance, tone and
+RGB curves, HSL, grading and saturation in one pass. Each solve reuses its
+buffers. The CPU scores previews, checks rounding and renders unsupported recipes.
+
 **Native GUI**, behind the `gui` feature so a plain `cargo build` / `cargo test`
 never pulls in winit and the GL stack: `eframe` + `egui` **0.29** (the desktop
 app, with `eframe/persistence` remembering window geometry and our own prefs),

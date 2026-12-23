@@ -698,7 +698,7 @@ impl Cells {
         // The population asks are read whenever a cell may need them: where
         // pixels do not pair, or where the pairing's reliability leaves a
         // cell's paired weight short of the majority.
-        let pop = if self.any_unpaired || self.reliability < 1.0 { Some(self.population_asks(&cb, axes)) } else { None };
+        let pop = std::sync::OnceLock::new();
         let pw = |i: usize| if self.paired[i] { self.w[i] * (1.0 - self.reliability) } else { self.w[i] };
         let (bcol, tcol) = (cb.columns(), self.target.columns());
         let per_cell: Vec<Vec<AxisAsk>> = self
@@ -725,7 +725,8 @@ impl Cells {
                                 .filter(|&&i| self.paired[i as usize])
                                 .map(|&i| (tcol[slot][i as usize] - bcol[slot][i as usize], self.w[i as usize]))
                                 .collect()
-                        } else if let Some(pop) = &pop {
+                        } else if self.any_unpaired || self.reliability < 1.0 {
+                            let pop = pop.get_or_init(|| self.population_asks(&cb, axes));
                             members
                                 .iter()
                                 .map(|&i| i as usize)

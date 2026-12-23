@@ -53,6 +53,8 @@ mod camera;
 mod canvas;
 mod colour;
 mod develop;
+#[cfg(feature = "gpu-match")]
+pub(crate) mod gpu_match;
 mod export;
 mod geometry;
 mod layers;

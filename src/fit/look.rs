@@ -110,11 +110,7 @@ pub(crate) fn look_err_with_evidence(
     // a render whose ground IS the target both 1.0, so the tie went to
     // absence (R11: estimation weights only drive). Identifiability stays
     // with the estimation.
-    let mass = |w: &[f32]| w.iter().map(|v| v.max(0.0) as f64).sum::<f64>();
-    if mass(&evidence.source_presence_weights) <= 0.0 || mass(&evidence.target_presence_weights) <= 0.0 {
-        return 1.0;
-    }
-    look_terms(a, b, evidence).total()
+    Objective::new(&b[..a.len().min(b.len())], evidence).score(a)
 }
 
 /// The terms of [`look_err_with_evidence`] (J*), each in its own unit.
@@ -143,12 +139,17 @@ impl LookTerms {
 /// [`look_err_with_evidence`]'s terms, read once.
 pub(crate) fn look_terms(a: &[[f32; 3]], b: &[[f32; 3]], evidence: &EvidenceModel) -> LookTerms {
     let n = a.len().min(b.len());
-    let target = TargetLook::prepared(b, n, evidence);
+    let target = Objective::new(&b[..n], evidence).prepared();
+    read_terms(&a[..n], evidence, &target)
+}
+
+fn read_terms(a: &[[f32; 3]], evidence: &EvidenceModel, target: &TargetLook) -> LookTerms {
+    let n = a.len();
     let weight = |i: usize| evidence.source_presence_weights.get(i).copied().unwrap_or(0.0).max(0.0);
     let pairs = |i: usize| evidence.paired.get(i).copied().unwrap_or(false);
     let share = target.share;
     let reliability = target.reliability;
-    let la = lab_of(&a[..n]);
+    let la = lab_of(a);
     let paired = if target.paired_mass > 0.0 {
         let mut sum = 0.0f64;
         for i in (0..n).filter(|&i| pairs(i)) {
@@ -165,9 +166,9 @@ pub(crate) fn look_terms(a: &[[f32; 3]], b: &[[f32; 3]], evidence: &EvidenceMode
         0.0
     };
     let dist = if share < 1.0 {
-        let sw = dist_weights(&evidence.source_presence_weights, n, evidence, reliability);
-        let tonal = cdf_gap(&weighted_cdf(&la, &sw, |p| p[0] / 100.0), &target.cdf_l);
-        let (ta, tb) = (target.opponent_cdf_gap(&la, &sw, 1), target.opponent_cdf_gap(&la, &sw, 2));
+        let sw = &target.source_weights;
+        let tonal = cdf_gap(&weighted_cdf(&la, sw, |p| p[0] / 100.0), &target.cdf_l);
+        let (ta, tb) = (target.opponent_cdf_gap(&la, sw, 1), target.opponent_cdf_gap(&la, sw, 2));
         (tonal * tonal + ta * ta + tb * tb).sqrt()
     } else {
         0.0
@@ -263,10 +264,11 @@ struct TargetLook {
     share: f32,
     paired_mass: f64,
     reliability: f32,
-    /// Lab of the target as it is; its distribution weights (a paired pixel
-    /// at `w·(1 − r)`, an unpaired one at `w`) and its L*/100 CDF over them
+    /// Lab of the target, both sides' distribution weights (a paired pixel
+    /// at `w·(1 − r)`, an unpaired one at `w`) and the target's L*/100 CDF
     /// (empty while everything pairs at r = 1).
     lab: Vec<[f32; 3]>,
+    source_weights: Vec<f32>,
     unpaired: Vec<f32>,
     cdf_l: Vec<f32>,
     /// Per Lab channel, the target's extremes over its distribution-weighted
@@ -290,9 +292,17 @@ thread_local! {
 /// reading of the same frame alternate, and nothing else does.
 const TARGET_LOOK_SLOTS: usize = 2;
 
-impl TargetLook {
-    fn prepared(b: &[[f32; 3]], n: usize, evidence: &EvidenceModel) -> Rc<Self> {
-        let words = b[..n]
+/// A solve keeps the same target and evidence for every candidate. Fingerprint
+/// them once, retaining the borrows for exactly as long as the key is used.
+pub(super) struct Objective<'a> {
+    target: &'a [[f32; 3]],
+    evidence: &'a EvidenceModel,
+    key: (usize, u64),
+}
+
+impl<'a> Objective<'a> {
+    pub(super) fn new(target: &'a [[f32; 3]], evidence: &'a EvidenceModel) -> Self {
+        let words = target
             .iter()
             .flatten()
             .map(|v| v.to_bits())
@@ -301,11 +311,26 @@ impl TargetLook {
             .chain(evidence.target_presence_weights.iter().map(|v| v.to_bits()))
             .chain(evidence.paired.iter().map(|&p| p as u32))
             .chain([evidence.width, evidence.height]);
-        let key = (n, structure::fingerprint(words));
+        Self { target, evidence, key: (target.len(), structure::fingerprint(words)) }
+    }
+
+    pub(super) fn score(&self, pixels: &[[f32; 3]]) -> f32 {
+        let present = |weights: &[f32]| weights.iter().any(|&w| w > 0.0);
+        if !present(&self.evidence.source_presence_weights) || !present(&self.evidence.target_presence_weights) {
+            return 1.0;
+        }
+        if pixels.len() < self.target.len() {
+            return look_terms(pixels, self.target, self.evidence).total();
+        }
+        read_terms(&pixels[..self.target.len()], self.evidence, &self.prepared()).total()
+    }
+
+    fn prepared(&self) -> Rc<TargetLook> {
+        let key = self.key;
         if let Some(hit) = TARGET_LOOKS.with(|slots| slots.borrow().iter().find(|t| t.key == key).cloned()) {
             return hit;
         }
-        let built = Rc::new(Self::build(b, n, evidence, key));
+        let built = Rc::new(TargetLook::build(self.target, self.evidence, key));
         TARGET_LOOKS.with(|slots| {
             let mut slots = slots.borrow_mut();
             slots.insert(0, built.clone());
@@ -313,8 +338,11 @@ impl TargetLook {
         });
         built
     }
+}
 
-    fn build(b: &[[f32; 3]], n: usize, evidence: &EvidenceModel, key: (usize, u64)) -> Self {
+impl TargetLook {
+    fn build(b: &[[f32; 3]], evidence: &EvidenceModel, key: (usize, u64)) -> Self {
+        let n = b.len();
         let weight = |i: usize| evidence.source_presence_weights.get(i).copied().unwrap_or(0.0).max(0.0);
         let pairs = |i: usize| evidence.paired.get(i).copied().unwrap_or(false);
         let (mut mass, mut paired_mass) = (0.0f64, 0.0f64);
@@ -324,10 +352,11 @@ impl TargetLook {
                 paired_mass += weight(i) as f64;
             }
         }
-        let lab = lab_of(&b[..n]);
+        let lab = lab_of(b);
         let reliability = pairing_reliability(&evidence.source_pixels, &lab, n, &weight, &pairs);
         let share = if mass > 0.0 { (paired_mass / mass) as f32 * reliability } else { 0.0 };
-        let (unpaired, cdf_l, extremes) = if share < 1.0 {
+        let (source_weights, unpaired, cdf_l, extremes) = if share < 1.0 {
+            let source_weights = dist_weights(&evidence.source_presence_weights, n, evidence, reliability);
             let unpaired = dist_weights(&evidence.target_presence_weights, n, evidence, reliability);
             let cdf_l = weighted_cdf(&lab, &unpaired, |p| p[0] / 100.0);
             let mut extremes = [(f32::INFINITY, f32::NEG_INFINITY); 3];
@@ -339,9 +368,9 @@ impl TargetLook {
                     }
                 }
             }
-            (unpaired, cdf_l, extremes)
+            (source_weights, unpaired, cdf_l, extremes)
         } else {
-            (Vec::new(), Vec::new(), [(f32::INFINITY, f32::NEG_INFINITY); 3])
+            (Vec::new(), Vec::new(), Vec::new(), [(f32::INFINITY, f32::NEG_INFINITY); 3])
         };
         TargetLook {
             key,
@@ -349,6 +378,7 @@ impl TargetLook {
             paired_mass,
             reliability,
             lab,
+            source_weights,
             unpaired,
             cdf_l,
             extremes,
@@ -430,7 +460,7 @@ impl LumaBands {
         if self.band[..n].iter().all(Option::is_none) {
             return Vec::new();
         }
-        let target = TargetLook::prepared(b, n, evidence);
+        let target = Objective::new(&b[..n], evidence).prepared();
         let la = lab_of(&a[..n]);
         let lb = &target.lab;
         let (mut sum, mut mass) = (vec![0.0f64; LUMA_BANDS], vec![0.0f64; LUMA_BANDS]);
