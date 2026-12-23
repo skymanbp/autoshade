@@ -55,6 +55,8 @@ mod colour;
 mod develop;
 #[cfg(feature = "gpu-match")]
 pub(crate) mod gpu_match;
+#[cfg(feature = "gpu-match")]
+pub use gpu_match::with_fit_gpu;
 mod export;
 mod geometry;
 mod layers;

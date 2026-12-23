@@ -54,6 +54,10 @@ impl AutoShadeApp {
         {
             app.restore_prefs(prefs);
         }
+        // Existing CPU/GPU launchers choose the initial setting only.
+        if let Some(value) = autoshade::config::live_env_os("AUTOSHADE_FIT_GPU") {
+            app.fit_gpu = value == "1";
+        }
         // The quit guard's two process-wide hooks (see `quit.rs`): the repaint
         // handle a vetoed quit wakes the UI with, and — on macOS — the
         // delegate method that does the vetoing. Both need a live event loop,
@@ -81,6 +85,7 @@ impl AutoShadeApp {
         // The step, or — from a file written before the stepped control —
         // the step its separate switches stand for (`Prefs::fit_level`).
         app.fit_level = prefs.fit_level();
+        app.fit_gpu = prefs.fit_gpu;
         app.send_style_ref_image = prefs.send_style_ref_image;
         app.deep_think = prefs.deep_think;
         app.style_embed = prefs.style_embed;
@@ -4180,6 +4185,7 @@ impl AutoShadeApp {
         // and the persisted pixel link all read this ONE capture, so the three
         // cannot disagree.
         let negative = self.fit_negative();
+        let fit_gpu = self.fit_gpu;
         // The ONE source of the five values: the fold's strength step.
         let fit = self.fit_level.settings();
         let fit_strength = self.fit_strength();
@@ -4377,7 +4383,7 @@ impl AutoShadeApp {
                             &autoshade::config::Config::load(),
                             "sky",
                         );
-                        autoshade::pipeline::run_fit(&autoshade::pipeline::FitRun {
+                        let run = autoshade::pipeline::FitRun {
                             plate: &base,
                             target: &fitted_target,
                             base: &fit_base,
@@ -4389,7 +4395,8 @@ impl AutoShadeApp {
                             }),
                             reread: reread_source,
                             sink: autoshade::diag::silent(),
-                        })
+                        };
+                        autoshade::render::with_fit_gpu(fit_gpu, || autoshade::pipeline::run_fit(&run))
                     };
                     // The FIRST solve's claim is deliberately not swept: this
                     // report is the one that ships unless a candidate beats it,

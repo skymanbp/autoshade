@@ -533,6 +533,11 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     ("Forget this reference and go back to the card chosen under To:",
         "清除这张参考图，改回「目标」里选的变体"),
     ("Reverse-fit recipe", "反推配方"),
+    ("Render device", "渲染设备"),
+    ("CPU", "CPU"),
+    ("GPU", "GPU"),
+    ("Use the GPU for supported reverse-fit previews. Fall back to CPU automatically.",
+        "使用 GPU 加速反推预览。显卡不可用或不支持当前调整时，自动回退到 CPU。"),
     // The explainer is shared with the fit prompt (v1.17.0), so the fold's
     // own tail — the dial ABOVE the button — is a pair of its own.
     ("Statistical fit: reverse the freshly generated look into editable develop params (local, no API cost). The result is the base layer of a new card, and your own sliders over it start at 0; hit Export to render the full-resolution result.",

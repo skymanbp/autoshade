@@ -34,7 +34,7 @@ required-features = ["gui"]
 [features]
 # `eframe/persistence` remembers window geometry + our own prefs (last folder,
 # view mode, export options) across launches — table stakes for a real app.
-gui = ["dep:eframe", "dep:egui", "dep:rfd", "dep:ab_glyph", "eframe/persistence"]
+gui = ["dep:eframe", "dep:egui", "dep:rfd", "dep:ab_glyph", "eframe/persistence", "gpu-match"]
 # Experimental GPU previews for the reverse-fit solver.
 gpu-match = ["dep:pollster", "dep:wgpu"]
 

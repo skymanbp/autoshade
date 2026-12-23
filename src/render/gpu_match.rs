@@ -12,6 +12,23 @@ use crate::recipe::{EditRecipe, ValidatedRecipe};
 const NO_LUT: u32 = u32::MAX;
 const MAX_PIXELS: usize = (crate::fit::ANALYZE_EDGE * crate::fit::ANALYZE_EDGE) as usize;
 
+thread_local! {
+    static FIT_GPU: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Select the preview device for solves started on this worker. The solve
+/// captures it before dispatching parallel renders. Other callers keep the CLI default.
+pub fn with_fit_gpu<T>(enabled: bool, run: impl FnOnce() -> T) -> T {
+    struct Restore(Option<bool>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FIT_GPU.set(self.0);
+        }
+    }
+    let _restore = Restore(FIT_GPU.replace(Some(enabled)));
+    run()
+}
+
 // Nine scalar words in the storage layout of preview.wgsl's Recipe.
 type Parameters = [u32; 9];
 
@@ -25,7 +42,10 @@ pub(crate) struct GpuMatch {
 
 impl GpuMatch {
     pub(crate) fn for_fit(source: &DynamicImage) -> Option<Self> {
-        if crate::config::live_env_os("AUTOSHADE_FIT_GPU").as_deref() != Some("1".as_ref()) {
+        let enabled = FIT_GPU.get().unwrap_or_else(|| {
+            crate::config::live_env_os("AUTOSHADE_FIT_GPU").is_some_and(|v| v == "1")
+        });
+        if !enabled {
             return None;
         }
         Self::new(source).inspect_err(|err| eprintln!("fit GPU: {err:#}; using CPU")).ok()

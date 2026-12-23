@@ -1244,6 +1244,15 @@ impl AutoShadeApp {
             // persisted preference, not a fit-time verb (review R20-N1), and
             // `start_fit` reads it once when it runs.
             self.fit_level_control(ui);
+            ui.add_enabled_ui(!self.busy, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(tr(lang, "Render device"));
+                    ui.radio_value(&mut self.fit_gpu, false, tr(lang, "CPU"));
+                    ui.radio_value(&mut self.fit_gpu, true, tr(lang, "GPU")).on_hover_text(tr(lang,
+                        "Use the GPU for supported reverse-fit previews. Fall back to CPU automatically.",
+                    ));
+                });
+            });
             // The verb row: two cells today, with room for a third verb in a
             // later version (a wrapped row takes it on the next line).
             ui.horizontal_wrapped(|ui| {

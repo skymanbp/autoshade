@@ -88,6 +88,7 @@ pub(crate) struct AutoShadeApp {
     /// stands for the honesty budget, the local areas, their region count and
     /// the paid review: every reader takes them from `fit_level.settings()`.
     pub(crate) fit_level: autoshade::fit::FitLevel,
+    pub(crate) fit_gpu: bool,
     /// R23-2, feedback #6: also SHOW the vision model the nearest past photo,
     /// not only its numbers. Persisted, and OFF by default — it puts a second
     /// image on every call of a paid analysis (the checkbox says so).
@@ -1861,6 +1862,7 @@ impl Default for AutoShadeApp {
             // Standard: the historical default fit, no paid review — mirror
             // what Prefs::default derives to.
             fit_level: autoshade::fit::FitLevel::default(),
+            fit_gpu: false,
             // OFF: an extra image on a paid call is the user's opt-in, never a
             // default (the same rule the reverse-fit's reviewed step follows).
             send_style_ref_image: false,
@@ -2450,6 +2452,7 @@ impl eframe::App for AutoShadeApp {
                 style_strength: self.style_strength,
                 grade_strength: self.grade_strength,
                 fit_level: self.fit_level.step(),
+                fit_gpu: self.fit_gpu,
                 fit_strength: fit.strength,
                 send_style_ref_image: self.send_style_ref_image,
                 deep_think: self.deep_think,
