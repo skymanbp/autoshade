@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# rel1190/release-1190 (copied from rel1185/tools/leg.sh; the lane folder and the tree of the sidecar scripts changed - the workshop branch before its merge - and nothing else): one zoned reverse fit per spec with a given program, then the recipe rendered at the size the
-# validation round of v1.18.0 read (legs/V17 in the rel1180 lane), so the two can be compared byte for byte.
-# From rel1180/tools/leg.sh, with these differences: the sidecar scripts come from the main tree (the code the
-# release shipped), the fit is not nice'd and is timed, an existing leg is never overwritten, no paid key is in
-# the environment, and the graphics card is not used. Run it through rel1180/tools/pinned.sh (logical
-# processors 8..15). Add AUTOSHADE_FIT_SERIAL=1 in front for the one-after-the-other order.
+# v1.19.4: one zoned reverse fit per spec with a given program ($EXE), then the recipe it wrote rendered by the same
+# program at 1000 px (p42: 1536), into legs/<RUN>/<pair>-<start>-<strength>, so two programs' legs can be compared byte
+# for byte (tools/same_leg.py). ref_legs_1194.sh runs it, through tools/pinned.sh beside this file (logical processors
+# 8..15) and at nice 10; this script sets neither itself.
+# The sidecar scripts come from the main tree, D:/Projects/autoshade/python. Each fit has a data folder of its own and
+# is timed; an existing leg is never overwritten, and a fit under 8000 MB of commit room is refused; no paid key is in
+# the environment and the graphics card is not used. Add AUTOSHADE_FIT_SERIAL=1 in front for the one-after-the-other
+# order.
 # usage: EXE=<cli> RUN=<name> leg.sh spec...   spec = pair:start[:strength]
 #        (p36..p41|ref):raw, p42:raw|master; strength 65/85/100 (default 85)
 set -u
-LANE=/d/Projects/.worktrees/autoshade/rel1190/release-1190
+LANE=/d/Projects/.worktrees/autoshade/rel1194/release-1194
 TREE=/d/Projects/autoshade
 FIX=/d/Projects/autoshade/fixtures/fit-calibration
 MASTER="$LOCALAPPDATA/AutoShade/masters/$(ls "$LOCALAPPDATA/AutoShade/masters" | grep '\.denoise\.png$' | head -n 1)"

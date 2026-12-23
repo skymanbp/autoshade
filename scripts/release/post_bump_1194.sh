@@ -1,38 +1,43 @@
 #!/usr/bin/env bash
-# v1.19.2, after bump_1193.py --write and the release commit (from rel1185/release-1185/post_bump_1185.sh).
-# No local three-lane battery is run (the suite runs on the online runners). This reads what the bump can change
-# and nothing else (user rule 2026-10-13: run what was touched):
-#  - no "1.18.5" survives where a release-identity string lives; the mentions that remain are history, listed;
+# v1.19.4 (from post_bump_1193.sh), after bump_1194.py --write and the release commit. No local three-lane battery is
+# run (the suite runs on the online runners). This reads what the bump can change and nothing else (user rule
+# 2026-10-13: run what was touched):
+#  - no "1.19.3" survives where a release-identity string lives; the mentions that remain are history, listed;
 #  - no 待填 survives in the live docs the release touches;
 #  - Cargo.toml and Cargo.lock agree (cargo metadata --offline rewrites nothing);
 #  - the release notes carry one Gates section;
 #  - check_docs (no transcript: its test-count rows SKIP), check_doc_drift, audit_i18n, the font check; the
 #    Python suite under scripts/;
-#  - the version string's readers, built in the Workshop lane (D:/Projects/.worktrees/autoshade/workshop/wire, its
-#    target from wire-lane/env.sh), which must stand on the release commit first, clean but for its own untracked
-#    src/pair/dump.rs - the script refuses otherwise: the command-line program's own tests (clap's --version) and the
-#    three contract programs; by module the library's `xmp::` and `eval::` (the sidecar's payload names its writer by
-#    this version; the eval record carries it) and `update::` (the request names this version, and a tag is compared
-#    with it); every test of the desktop window (About shows the version, the update row compares with it).
-#    grep `CARGO_PKG_VERSION` on 9aa8686: src/eval.rs, src/update.rs, src/xmp/payload.rs, the window's About page,
-#    and clap's own --version - nothing in workshop::, custom::, formula:: or pair:: reads it, so they are not run here.
-# The library's changed modules and clippy on both feature sets were run on the last code commit (local_1193.sh);
-# the bump changes no Rust source.
+#  - the version string's readers: the command-line program's own tests (clap's --version) and the three contract
+#    programs; by module the library's `xmp::` and `eval::` (the sidecar's payload names its writer by this version;
+#    the eval record carries it) and `update::` (the request names this version, and a tag is compared with it);
+#    every test of the desktop window (About shows the version, the update row compares with it).
+#    grep `CARGO_PKG_VERSION` on branch layers at dd1746f: src/eval.rs, src/update.rs, src/xmp/payload.rs, the
+#    window's About page, and clap's own --version.
+# What it needs this time: the clean copy rel1194/mut that mutate_1194.sh made and restored after its last round,
+# moved to the release commit first
+#   git -C /d/Projects/.worktrees/autoshade/rel1194/mut checkout --detach <release commit>
+# and its target folder rel1194/mut-target, so only this package is compiled again. The script refuses if the copy
+# is on another commit or not clean. If the mutation rounds were not run, there is no copy: make it as mutate_1194.sh
+# does (a detached worktree at that same path); everything is then compiled from nothing.
+# The library's changed modules, the calibration-photo tests and clippy on both feature sets were run on the code
+# commit (local_1194.sh); the bump changes no Rust source.
 # No shared cargo lock (the owner's rule of 2026-11-30: AutoShade runs in parallel, heads-up messages only); pinned
-# to logical processors 8-15, -j 2, nice 10, no paid key. The two folders of real Lightroom material are gone (their
-# nine tests left in 9aa8686) and are not named. No calibration folder and no weights folder are offered. A build is
-# not started under 8000 MB of commit room.
-# usage: post_bump_1193.sh      -> release-1193/postbump/*.log
+# to logical processors 8-15, -j 2, nice 10, no paid key. No calibration folder and no weights folder are offered. A
+# build is not started under 8000 MB of commit room; never beside another build or a reference fit.
+# usage: post_bump_1194.sh      -> release-1194/postbump/*.log
 set -u
-L=/d/Projects/.worktrees/autoshade/rel1193
-LANE=/d/Projects/.worktrees/autoshade/rel1193/mut
-PIN=$L/release-1193/tools/pinned.sh
+L=/d/Projects/.worktrees/autoshade/rel1194
+LANE=/d/Projects/.worktrees/autoshade/rel1194/mut
+PIN=$L/release-1194/tools/pinned.sh
 REPO=/d/Projects/autoshade
-OLD=1.19.2; NEW=1.19.3
-B=$L/release-1193/postbump
-mkdir -p "$B"
+OLD=1.19.3; NEW=1.19.4
+B=$L/release-1194/postbump
+mkdir -p "$B/data"
+export AUTOSHADE_DATA_DIR='D:\Projects\.worktrees\autoshade\rel1194\release-1194\postbump\data'
 cd "$REPO" || exit 9
 echo "postbump start $(date +%T) tree $(git rev-parse --short HEAD), $(git status --short | wc -l) dirty"
+[ -d "$LANE" ] || { echo "postbump STOPPED: there is no clean copy at $LANE"; exit 4; }
 if [ "$(git rev-parse HEAD)" != "$(git -C $LANE rev-parse HEAD)" ]; then
   echo "postbump STOPPED: the lane is on $(git -C $LANE rev-parse --short HEAD), the release commit is $(git rev-parse --short HEAD) - move the lane first"; exit 4
 fi
@@ -44,7 +49,7 @@ echo "== ?v= keys on the site: $(git grep -o "?v=$OLD" -- site | wc -l) are $OLD
 LIVE="docs/RELEASE_NOTES_v$NEW.md docs/ROADMAP.md README.md docs/ARCHITECTURE.md docs/TECH_STACK.md docs/USER_MANUAL.md docs/MODULES.md docs/DEEP_DIVE.md site"
 echo "== 待填 left in the live docs: $(git grep -c '待填' -- $LIVE | awk -F: '{s+=$2} END {print s+0}')"
 git grep -n '待填' -- $LIVE | cut -c1-150
-echo "== Cargo.toml / Cargo.lock"; grep -m1 '^version' Cargo.toml; grep -A1 '^name = "autoshade"$' Cargo.lock | grep version
+echo "== Cargo.toml / Cargo.lock"; grep -m1 '^version' Cargo.toml; grep -A1 '^name = "autoshade"' Cargo.lock | grep version
 before=$(sha256sum Cargo.lock | cut -c1-16); cargo metadata --offline --format-version 1 > /dev/null 2>&1
 echo "cargo metadata rc=$? lock unchanged: $([ "$before" = "$(sha256sum Cargo.lock | cut -c1-16)" ] && echo yes || echo NO)"
 echo "== release notes: Gates sections: $(grep -c '^## Gates' "docs/RELEASE_NOTES_v$NEW.md")"
@@ -59,12 +64,10 @@ CUDA_VISIBLE_DEVICES= python -W error::RuntimeWarning -m unittest discover -s sc
 room=$(powershell.exe -NoProfile -Command "\$p=Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory; [int]((\$p.CommitLimit-\$p.CommittedBytes)/1MB)" | tr -d '\r')
 echo "== commit room before the builds: $room MB"
 if [ "${room:-0}" -lt 8000 ]; then echo "postbump STOPPED: commit room under 8000 MB, no build started"; exit 3; fi
-export CARGO_TARGET_DIR='D:\Projects\.worktrees\autoshade\rel1193\mut-target'
+export CARGO_TARGET_DIR='D:\Projects\.worktrees\autoshade\rel1194\mut-target'
 cd "$LANE" || exit 9
-export AUTOSHADE_DATA_DIR='D:\Projects\.worktrees\autoshade\rel1193\release-1193\postbump\data'
 export CUDA_VISIBLE_DEVICES=-1 RAYON_NUM_THREADS=8
 unset AUTOSHADE_FIT_CALIBRATION_DIR AUTOSHADE_WEIGHTS_DIR AUTOSHADE_LR_PACK AUTOSHADE_LR_PAYLOAD_FIXTURES
-mkdir -p "$B/data"
 RUN="env -u OPENAI_API_KEY -u AUTOSHADE_ANALYSIS_API_KEY -u ANTHROPIC_API_KEY -u VENICE_API_KEY nice -n 10 bash $PIN"
 $RUN cargo test --offline -j 2 --bin autoshade -- tests:: --test-threads 4 > "$B/cli.log" 2>&1; echo "cli rc=$?" >> "$B/cli.log"
 # the three contract programs by name (the repro pair's four tests start `a_` or `the_`; pair_cli_json's one is
