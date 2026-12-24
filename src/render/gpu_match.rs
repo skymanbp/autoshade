@@ -29,13 +29,14 @@ pub fn with_fit_gpu<T>(enabled: bool, run: impl FnOnce() -> T) -> T {
     run()
 }
 
-// Nine scalar words in the storage layout of preview.wgsl's Recipe.
-type Parameters = [u32; 9];
+// Scalar words in the storage layout of preview.wgsl's Recipe.
+type Parameters = [u32; 11];
 
 pub(crate) struct GpuMatch {
     worker: &'static device::Worker,
     buffers: OnceLock<anyhow::Result<device::Buffers>>,
     pixels: Vec<[f32; 3]>,
+    width: u32,
     requested: AtomicUsize,
     rendered: AtomicUsize,
 }
@@ -68,6 +69,7 @@ impl GpuMatch {
             worker,
             buffers: OnceLock::new(),
             pixels,
+            width: source.width(),
             requested: AtomicUsize::new(0),
             rendered: AtomicUsize::new(0),
         })
@@ -80,7 +82,7 @@ impl GpuMatch {
             return None;
         }
         let mut luts = Vec::with_capacity(super::LUT_N);
-        let params = parameters(recipe, &mut luts);
+        let params = parameters(recipe, self.width, &mut luts);
         let rendered = self.worker.run(|| {
             let buffers = self.buffers.get_or_init(|| self.worker.prepare(&self.pixels));
             self.worker.render(buffers.as_ref().map_err(|err| anyhow::anyhow!("{err}"))?, &params, &luts)
@@ -89,7 +91,7 @@ impl GpuMatch {
         self.rendered.fetch_add(1, Relaxed);
         Some(pixels.iter().enumerate().map(|(pos, packed)| {
             let [r, g, b, flag] = packed.to_le_bytes();
-            let rgb = if flag == 0 { [r, g, b] } else { boundary_pixel(self.pixels[pos], recipe, params, &luts) };
+            let rgb = if flag == 0 { [r, g, b] } else { boundary_pixel(&self.pixels, pos, recipe, params, &luts) };
             rgb.map(|v| v as f32 / 255.0)
         }).collect())
     }
@@ -97,11 +99,23 @@ impl GpuMatch {
 
 // GPU fused arithmetic can cross an RGB8 half-step. Use the renderer's own
 // operations and the very same LUTs for the pixels the shader flagged.
-fn boundary_pixel(mut pixel: [f32; 3], recipe: &EditRecipe, params: Parameters, luts: &[f32]) -> [u8; 3] {
+fn boundary_pixel(source: &[[f32; 3]], pos: usize, recipe: &EditRecipe, params: Parameters, luts: &[f32]) -> [u8; 3] {
+    let mut pixel = source[pos];
     if params[4] != NO_LUT {
         let wb = &luts[params[4] as usize..];
         for (channel, lut) in pixel.iter_mut().zip(wb.chunks_exact(super::LUT_N)) {
             *channel = super::sample_lut(lut, *channel);
+        }
+    }
+    if params[9] != NO_LUT {
+        let w = params[10] as usize;
+        let (cx, cy) = ((w - 1) as f32 * 0.5, (source.len() / w - 1) as f32 * 0.5);
+        let (dx, dy) = ((pos % w) as f32 - cx, (pos / w) as f32 - cy);
+        let radius = (dx * dx + dy * dy).sqrt() / (cx * cx + cy * cy).sqrt().max(1.0);
+        let gain = super::sample_lut(&luts[params[9] as usize..][..super::LUT_N], radius);
+        if (gain - 1.0).abs() >= 1e-6 {
+            let (dec, enc) = super::transfer_luts();
+            pixel = pixel.map(|c| super::sample_lut(enc, super::sample_lut(dec, c) * gain));
         }
     }
     if params[0] != NO_LUT {
@@ -138,7 +152,7 @@ impl Drop for GpuMatch {
 /// Compare all unimplemented controls against the CPU model's neutral recipe.
 /// New controls fall back automatically whenever they depart from their default.
 fn eligible(recipe: &EditRecipe) -> bool {
-    if *ValidatedRecipe::new(recipe) != *recipe {
+    if recipe.renders_grayscale() || *ValidatedRecipe::new(recipe) != *recipe {
         return false;
     }
     let neutral = EditRecipe::default();
@@ -150,7 +164,12 @@ fn eligible(recipe: &EditRecipe) -> bool {
     other.whites = 0.0;
     other.blacks = 0.0;
     other.tone_curve.clear();
-    other.base_curve.clear();
+    // The source already carries camera colour and geometry. The tone and
+    // vignette LUTs below still read the original recipe, including its profile.
+    other.strip_baked_start();
+    other.lens_profile_vignetting_scale = neutral.lens_profile_vignetting_scale;
+    other.lens_vignette = neutral.lens_vignette;
+    other.lens_vignette_mid = neutral.lens_vignette_mid;
     other.red_curve.clear();
     other.green_curve.clear();
     other.blue_curve.clear();
@@ -160,16 +179,16 @@ fn eligible(recipe: &EditRecipe) -> bool {
     other.tint = 0.0;
     other.hsl = Default::default();
     other.color_grade = Default::default();
-    // Anchors alone, lens provenance, and fit diagnostics do not alter pixels.
+    // Schema version, anchors and fit diagnostics do not alter pixels.
+    other.version = neutral.version;
     other.as_shot_k = None;
     other.as_shot_tint = None;
-    other.lens_profile.mask_warp_src = neutral.lens_profile.mask_warp_src;
     other.rationale.clear();
     other.confidence = 0.0;
     other == neutral
 }
 
-fn parameters(recipe: &EditRecipe, luts: &mut Vec<f32>) -> Parameters {
+fn parameters(recipe: &EditRecipe, width: u32, luts: &mut Vec<f32>) -> Parameters {
     let mut append = |values: Vec<f32>| {
         let offset = luts.len() as u32;
         luts.extend(values);
@@ -207,7 +226,16 @@ fn parameters(recipe: &EditRecipe, luts: &mut Vec<f32>) -> Parameters {
         ]);
         offset
     };
-    [tone, red, green, blue, wb, mixer, grade, (recipe.saturation / 100.0).to_bits(), (recipe.vibrance / 100.0).to_bits()]
+    let vignette = if let Some(gains) = super::develop::vignette_gain_lut(recipe) {
+        let offset = luts.len() as u32;
+        let (dec, enc) = super::transfer_luts();
+        luts.extend(gains);
+        luts.extend_from_slice(dec);
+        luts.extend_from_slice(enc);
+        offset
+    } else { NO_LUT };
+    [tone, red, green, blue, wb, mixer, grade,
+        (recipe.saturation / 100.0).to_bits(), (recipe.vibrance / 100.0).to_bits(), vignette, width]
 }
 
 #[cfg(test)]

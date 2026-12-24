@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use anyhow::{Context, Result, bail, ensure};
 
 const WORKGROUP_SIZE: u32 = 64;
-// Tone, white balance, three channel curves, eight HSL bands and four wheels.
-const MAX_LUT_VALUES: usize = 4 * super::super::LUT_N + 3 * 256 + 8 * 4 + 14;
+// Tone, white balance, vignette with both transfer curves, RGB curves, HSL and grading.
+const MAX_LUT_VALUES: usize = 7 * super::super::LUT_N + 3 * 256 + 8 * 4 + 14;
 
 pub(super) struct Buffers {
     params: wgpu::Buffer,

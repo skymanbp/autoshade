@@ -5,6 +5,7 @@ struct Recipe {
     tone: u32, red: u32, green: u32, blue: u32,
     wb: u32, mixer: u32, grade: u32,
     saturation: f32, vibrance: f32,
+    vignette: u32, width: u32,
 }
 
 // Three consecutive f32s per pixel, as in Rust's [f32; 3]. A storage array of
@@ -89,9 +90,25 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             sample_curve(recipe.wb + 8192u, 4095u, pixel.b),
         );
     }
+    if recipe.vignette != ABSENT {
+        // As in develop::radial_gain, apply the gain in linear light after WB.
+        let size = vec2<u32>(recipe.width, arrayLength(&output_pixels) / recipe.width);
+        let center = vec2<f32>(size - vec2<u32>(1u)) * 0.5;
+        let xy = vec2<u32>(id.x % recipe.width, id.x / recipe.width);
+        let radius = length(vec2<f32>(xy) - center) / max(length(center), 1.0);
+        let gain = sample_curve(recipe.vignette, 4095u, radius);
+        let change = abs(gain - 1.0);
+        boundary = abs(change - 1e-6) < 5e-7;
+        if change >= 1e-6 {
+            for (var i = 0u; i < 3u; i++) {
+                let linear = sample_curve(recipe.vignette + 4096u, 4095u, pixel[i]);
+                pixel[i] = sample_curve(recipe.vignette + 8192u, 4095u, linear * gain);
+            }
+        }
+    }
     if recipe.tone != ABSENT {
         let previous = luma(pixel);
-        boundary = abs(previous - 0.0001) <= 1e-8;
+        boundary = boundary || abs(previous - 0.0001) <= 1e-8;
         let next = sample_curve(recipe.tone, 4095u, previous);
         if previous > 0.0001 {
             pixel = clamp(pixel * (next / previous), vec3<f32>(0.0), vec3<f32>(1.0));
