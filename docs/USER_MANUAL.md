@@ -1184,6 +1184,14 @@ Look the photo starts from.
 **Adjust generated image** is GUI-only: the browser and CLI retain region
 retouch and have no whole-image adjust entry.
 
+**Render device** in the Reverse-fit fold chooses what draws the fit's small
+previews: **CPU**, the default, or **GPU**, which hands them to the graphics
+card and can be faster. The result is the same either way. Where the card
+is missing or a develop uses something it cannot draw, the processor draws
+instead. The choice is remembered. It covers the fold's own fit; a Workshop
+step and `match` use the processor unless `AUTOSHADE_FIT_GPU=1` is set (Windows
+and macOS; the Linux command line has no graphics-card fit).
+
 Reverse-fit uses its own **Reverse-fit strength** control in the Reverse-fit
 fold. It has five steps; each keeps everything the step before turns on, and
 the line under it says what the selected step does:

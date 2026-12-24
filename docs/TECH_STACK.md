@@ -2240,6 +2240,8 @@ than the pre-call state; model weights remain outside the repository.
   pinned version before it compiles. Edition 2024 is the floor the manifest
   states.
 - Desktop UI: `eframe`/`egui 0.29` (**dependency pin**).
+- Reverse-fit previews on the graphics card: `wgpu 22.1`, in the desktop build
+  (the `gpu-match` feature), off until chosen.
 - HTTP implementation: `tiny_http`; embedded HTML/CSS/JS via `include_str!`
   (**designed self-contained UI**).
 - Web capability: 32 random bytes, URL-safe base64 without padding
@@ -2265,7 +2267,7 @@ than the pre-call state; model weights remain outside the repository.
   This excludes the Python/model process. Batch rendering does not request
   AI denoise, so its ordinary 1800 MB planning constant is unchanged.
 - The current battery is **2407 library (2383 pass + 24 `#[ignore]`d forensic
-  probes) / 36 CLI / 519 GUI / 2+2+1 contract** tests — the v1.19.4 battery; v1.6.0
+  probes) / 36 CLI / 519 GUI / 2+2+1 contract** tests — the v1.19.5 battery; v1.6.0
   shipped with 1683 library and 215 GUI, and the names added and retired since
   (the style index's retired with it in v1.9.0) are listed in ARCHITECTURE. Environment-gated
   Lightroom-payload, brush-table, and RAW-zoo suites are additional and are not

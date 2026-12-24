@@ -1,6 +1,9 @@
 # AutoShade — Architecture
 
-> Status: **implemented** (v1.19.4 — a card's develop can hold two layers, a base layer for what
+> Status: **implemented** (v1.19.5 — the desktop reverse fit can draw its previews on the
+> graphics card, lens vignette included, with the processor as the default and the fallback and
+> the same result either way;
+> v1.19.4 — a card's develop can hold two layers, a base layer for what
 > an AI made (a reverse fit's look, a generative fill) and a manual layer applied to the base
 > layer's finished picture, each adjustable in the window;
 > v1.19.3 — the desktop reverse fit solves toward any card of the strip,
@@ -9827,8 +9830,10 @@ comments are the source of these one-liners.
 | `tiny_http` 0.12.0 | the local web server behind `serve` (§4.9) |
 | `ureq` 2 (`json`) | the blocking HTTP client for every AI endpoint, including the SSE streaming arm, and for the update check's one request (§4.13) |
 
-With `--features gpu-match` and `AUTOSHADE_FIT_GPU=1`, `pollster` waits for
-`wgpu` setup. The experimental fit shader combines white balance, tone and
+The `gpu-match` feature, part of `gui`, adds the reverse fit's previews on the
+graphics card. The desktop's **Render device** choice turns it on for the
+fold's fit; everywhere else `AUTOSHADE_FIT_GPU=1` does. `pollster` waits for
+`wgpu` setup. The fit shader combines white balance, the lens vignette, tone and
 RGB curves, HSL, grading and saturation in one pass. Each solve reuses its
 buffers. The CPU scores previews, checks rounding and renders unsupported recipes.
 
