@@ -856,7 +856,11 @@ impl<'c, 'a> Joint<'c, 'a> {
     fn render(&self, r: &EditRecipe) -> Vec<[f32; 3]> {
         self.renders.set(self.renders.get() + 1);
         let started = std::time::Instant::now();
-        let px = pixels_of(&render::develop_preview(self.ctx.s_img, r));
+        let cpu = || pixels_of(&render::develop_preview(self.ctx.s_img, r));
+        #[cfg(feature = "gpu-match")]
+        let px = self.ctx.gpu_match.as_ref().and_then(|gpu| gpu.render(r)).unwrap_or_else(cpu);
+        #[cfg(not(feature = "gpu-match"))]
+        let px = cpu();
         let (sr, sj, sg) = self.spent.get();
         self.spent.set((sr + started.elapsed().as_secs_f32(), sj, sg));
         px
@@ -1239,7 +1243,7 @@ impl<'c, 'a> Joint<'c, 'a> {
             None => {
                 let px = self.render(&p.recipe);
                 let started = std::time::Instant::now();
-                let j = look_err_with_evidence(&px, self.ctx.tp, self.ctx.evidence);
+                let j = self.ctx.objective.score(&px);
                 let (sr, sj, sg) = self.spent.get();
                 self.spent.set((sr, sj + started.elapsed().as_secs_f32(), sg));
                 (px, j)

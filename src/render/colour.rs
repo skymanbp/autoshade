@@ -26,7 +26,11 @@ pub(super) fn apply_hsl(data: &mut [[f32; 3]], hsl: &crate::recipe::Hsl) {
     if hsl.is_neutral() {
         return;
     }
-    data.par_iter_mut().for_each(|px| {
+    data.par_iter_mut().for_each(hsl_adjustment(hsl));
+}
+
+pub(super) fn hsl_adjustment(hsl: &crate::recipe::Hsl) -> impl Fn(&mut [f32; 3]) + '_ {
+    move |px| {
         let (h, s, l) = rgb_to_hsl(px[0], px[1], px[2]);
         // Fade the WHOLE HSL effect out on low-CHROMA pixels. Gate on chroma
         // (max−min), NOT HSL saturation: HSL `s` is ill-conditioned near white and
@@ -49,7 +53,7 @@ pub(super) fn apply_hsl(data: &mut [[f32; 3]], hsl: &crate::recipe::Hsl) {
         let new_l = (l * (1.0 + 0.5 * lum_adj / 100.0)).clamp(0.0, 1.0);
         let (r, g, b) = hsl_to_rgb(new_h, new_s, new_l);
         *px = [r, g, b];
-    });
+    }
 }
 
 /// The hue rotation, in degrees, of a band amount of 100 on a pixel the
@@ -162,13 +166,17 @@ pub(super) fn apply_color_grade(data: &mut [[f32; 3]], cg: &crate::recipe::Color
     if cg.is_neutral() {
         return;
     }
-    data.par_iter_mut().for_each(|px| {
+    data.par_iter_mut().for_each(grade_adjustment(cg));
+}
+
+pub(super) fn grade_adjustment(cg: &crate::recipe::ColorGrade) -> impl Fn(&mut [f32; 3]) + '_ {
+    move |px| {
         let [w_sh, w_mid, w_hi] = color_grade_regions(cg, luma601(px));
         apply_wheel(px, cg.shadow_hue, cg.shadow_sat, cg.shadow_lum, w_sh);
         apply_wheel(px, cg.midtone_hue, cg.midtone_sat, cg.midtone_lum, w_mid);
         apply_wheel(px, cg.highlight_hue, cg.highlight_sat, cg.highlight_lum, w_hi);
         apply_wheel(px, cg.global_hue, cg.global_sat, cg.global_lum, 1.0); // global: all tones
-    });
+    }
 }
 
 /// The shadow / midtone / highlight weights the grade gives a pixel of luma
