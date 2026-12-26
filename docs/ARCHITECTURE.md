@@ -1,6 +1,9 @@
 # AutoShade — Architecture
 
-> Status: **implemented** (v1.19.5 — the desktop reverse fit can draw its previews on the
+> Status: **implemented** (v1.19.6 — a card draws and exports every fill layer it holds, each
+> charged to the raster budget as the tiles its painted area covers and not as a whole frame, and
+> a whole-image adjust of a generated card tells the model to change nothing its words do not name;
+> v1.19.5 — the desktop reverse fit can draw its previews on the
 > graphics card, lens vignette included, with the processor as the default and the fallback and
 > the same result either way;
 > v1.19.4 — a card's develop can hold two layers, a base layer for what
@@ -294,8 +297,8 @@
 > `scripts/roundtrip_gate.py` is an optional developer instrument (Photoshop
 > with Camera Raw, driven through `scripts/acr_render.ps1`), not part of the
 > release battery.
-> 2407 library + 36 CLI + 519 GUI + 2+2+1 contract tests are enumerated in the GUI
-> build; the library result is 2383 pass + 24 `#[ignore]`d forensic probes and
+> 2409 library + 36 CLI + 519 GUI + 2+2+1 contract tests are enumerated in the GUI
+> build; the library result is 2385 pass + 24 `#[ignore]`d forensic probes and
 > the GUI result is 503 pass + sixteen ignored (an explicit scratch-recipe export
 > probe, a table of a selected mask's row widths and the offline panel, window, mode-workspace, Settings, controls-width, library, Versions-section, .xmp-question, selected-mask, Updates-row, Workshop, two-photo, modules-fold and mask-parts screenshots) in the ordinary battery. One of the
 > ignored library names was not a probe: the production reverse fit end to end on a small
@@ -4559,8 +4562,8 @@ raster at its film edge with `MaskFrame::AsRendered`; both verbs call
 the same helper, an adjust with the whole live recipe and a fill with its base
 layer. A painted mask takes `generative::retouch_onto` with `FillJob`
 (blank = `fill_prompt`'s removal instruction); no mask takes the new
-`generative::adjust_onto` with `AdjustJob { prompt, quality, out }`, which refuses
-blank words before decoding or calling the model. Both preflight output first.
+`generative::adjust_onto` with `AdjustJob { prompt, quality, out }`, which refuses blank words before decoding or calling the model
+and sends the rest under `instruction_prompt`'s keep-the-rest clause, the maskless fill's (v1.19.6). Both preflight output first.
 Their private `edit_onto` core shares the sized input pairs, optional mask,
 size ladder through `call_images_edit`, decode, cancellation and durable write.
 Local base production and output run under `full_res_slot`; the model call does
