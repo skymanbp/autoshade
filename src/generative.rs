@@ -528,10 +528,10 @@ pub struct AutoFillReport {
     pub coverage: f32,
 }
 
-/// The wire prompt of an [`AutoFillJob`]: the user's instruction under a
-/// clause that keeps the rest of the photograph as it is, because everything
-/// the model changes beyond the instruction is read back as part of the edit.
-fn auto_fill_prompt(user: &str) -> String {
+/// The wire prompt of an edit with no painted area ([`AutoFillJob`], [`AdjustJob`]): the instruction under a
+/// clause that keeps the rest of the photograph as it is. What the model changes beyond it a fill reads back as the
+/// edit and an adjust KEEPS (its words rode bare until v1.19.6: "remove the clouds" took the card's light too).
+fn instruction_prompt(user: &str) -> String {
     format!(
         "Edit this photograph exactly as instructed and change nothing else: keep the framing, \
          geometry, light, colours, grain and every detail the instruction does not concern \
@@ -556,7 +556,7 @@ pub fn auto_fill_onto(
     if job.prompt.trim().is_empty() {
         return Err(anyhow!("an edit without a painted area needs words saying what to change"));
     }
-    let prompt = auto_fill_prompt(job.prompt);
+    let prompt = instruction_prompt(job.prompt);
     let outcome = edit_onto(cfg, base, base_note, &ImageEditJob {
         keep: Keep::Found, prompt: &prompt, quality: job.quality, out: job.out, layer: true,
     })?;
@@ -593,12 +593,12 @@ pub fn adjust_onto(
     job: &AdjustJob<'_>,
 ) -> Result<AdjustReport> {
     pipeline::preflight_out(job.out, source)?;
-    let prompt = job.prompt.trim();
-    if prompt.is_empty() {
+    if job.prompt.trim().is_empty() {
         return Err(anyhow!("a whole-image adjust needs a non-blank prompt"));
     }
+    let prompt = instruction_prompt(job.prompt);
     let outcome = edit_onto(cfg, base, base_note, &ImageEditJob {
-        keep: Keep::Whole, prompt, quality: job.quality, out: job.out, layer: false,
+        keep: Keep::Whole, prompt: &prompt, quality: job.quality, out: job.out, layer: false,
     })?;
     Ok(AdjustReport { divergence: outcome.divergence.context("whole-image adjust has no divergence reading")? })
 }
@@ -3572,7 +3572,7 @@ mod tests {
         let bodies = seen.lock().unwrap();
         assert_eq!(bodies.len(), 1, "one adjust buys one generation");
         assert!(!bodies[0].contains("name=\"mask\""), "a whole-image adjust must send no mask part");
-        assert!(bodies[0].contains("make the sky bluer"), "the adjust's prompt reached the wire");
+        assert!(bodies[0].contains("change nothing else") && bodies[0].contains("Instruction: make the sky bluer"), "the adjust's words ride under the keep-the-rest clause");
         assert!(bodies[0].contains("\r\nmedium\r\n"), "the adjust's own quality reached the wire");
         let got = image::open(&out).unwrap();
         assert_eq!(got.dimensions(), (192, 128), "the master is the caller's base dimensions");
