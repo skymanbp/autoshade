@@ -4508,8 +4508,8 @@ empty manual layer), and `render/layers.rs` composites the drawing fill layers
 after the SDR rendition (`develop_from_masks`), at
 stored (pre-geometry) coordinates; of the develop stages only the manual pass
 and the lens blur follow, so the photographer's later sliders reach the patch. The layer files load through the mask
-raster snapshot under the same aggregate budget — strict (an export bails on
-an unreadable one), best-effort in the preview. The catalogue row is
+raster snapshot under the same aggregate budget — strict (an export bails on an unreadable one), best-effort in the preview — each
+held as the 256 px tiles with anything in them (`layers::LayerRaster`) and charged for those alone. The catalogue row is
 `EngineCarrier` / `RenderedNotExported`, so the advisor never states it and
 the export-beside loss line names it; `paste_payload` drops it from a foreign
 paste and `can_rotate` is off while any card holds one. Until then the fill landed as a

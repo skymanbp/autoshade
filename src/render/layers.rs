@@ -20,6 +20,13 @@
 //! base layer only: the desktop puts a fill in a card's base
 //! ([`crate::recipe::EditRecipe::base_layer`]), and the manual layer over it
 //! develops the finished picture, the patch with the rest.
+//!
+//! A layer's FILE covers the whole frame, but what it holds is the painted
+//! area and nothing else, so a decoded layer is kept as the tiles that have
+//! anything in them ([`LayerRaster`]) and is charged to the raster budget for
+//! those alone. Held whole, one fill on a 60 MP master is 241 MB of the
+//! budget's 256 MB: the second fill on a card was then never drawn, and its
+//! export refused (user report 2026-12-26).
 
 use super::*;
 
@@ -57,6 +64,65 @@ pub(super) struct RasterKind {
 }
 
 const LAYER: RasterKind = RasterKind { what: "pixel layer", unloaded: "the layer is not drawn" };
+
+/// The edge of a [`LayerRaster`] tile, as a shift: 256 px.
+const TILE_SHIFT: usize = 8;
+const TILE: usize = 1 << TILE_SHIFT;
+
+/// A decoded layer, held as the tiles that have anything in them (see the
+/// module docs). A tile is left out only when every byte of it is zero, and a
+/// texel of a tile left out reads as four zeros, so every texel reads exactly
+/// as the file has it — colour under a zero alpha included, which the
+/// bilinear read of [`composite`] mixes in.
+#[derive(Debug)]
+pub(super) struct LayerRaster {
+    w: usize,
+    h: usize,
+    tiles_x: usize,
+    /// Row-major, each kept tile `TILE`×`TILE` RGBA (zero past the frame's edge).
+    tiles: Vec<Option<Box<[u8]>>>,
+}
+
+impl LayerRaster {
+    pub(super) fn from_image(img: &image::RgbaImage) -> Self {
+        let (w, h) = (img.width() as usize, img.height() as usize);
+        let (tiles_x, tiles_y) = (w.div_ceil(TILE), h.div_ceil(TILE));
+        let raw = img.as_raw();
+        let tiles = (0..tiles_x * tiles_y)
+            .into_par_iter()
+            .map(|t| {
+                let (x0, y0) = ((t % tiles_x) << TILE_SHIFT, (t / tiles_x) << TILE_SHIFT);
+                let (tw, th) = (TILE.min(w - x0), TILE.min(h - y0));
+                let row = |r: usize| &raw[((y0 + r) * w + x0) * 4..][..tw * 4];
+                if (0..th).all(|r| row(r).iter().all(|b| *b == 0)) {
+                    return None;
+                }
+                let mut tile = vec![0u8; TILE * TILE * 4].into_boxed_slice();
+                for r in 0..th {
+                    tile[r * TILE * 4..][..tw * 4].copy_from_slice(row(r));
+                }
+                Some(tile)
+            })
+            .collect();
+        LayerRaster { w, h, tiles_x, tiles }
+    }
+
+    /// The RGBA texel at (`x`, `y`) of the layer's own frame.
+    fn texel(&self, x: usize, y: usize) -> [u8; 4] {
+        match &self.tiles[(y >> TILE_SHIFT) * self.tiles_x + (x >> TILE_SHIFT)] {
+            Some(tile) => {
+                let i = ((y & (TILE - 1)) * TILE + (x & (TILE - 1))) * 4;
+                [tile[i], tile[i + 1], tile[i + 2], tile[i + 3]]
+            }
+            None => [0; 4],
+        }
+    }
+
+    /// What holding this layer costs: its kept tiles.
+    pub(super) fn bytes(&self) -> usize {
+        self.tiles.iter().flatten().count() * TILE * TILE * 4
+    }
+}
 
 /// One slot of a [`decode_cached`] cache: the path, the file's (mtime, length)
 /// when it was decoded, and the decode (or `None` for a cached failure).
@@ -105,20 +171,24 @@ pub(super) fn decode_cached<T>(
     decoded
 }
 
-fn load_layer_image(path: &str, diag: &crate::diag::Diag<'_>) -> Option<std::sync::Arc<image::RgbaImage>> {
-    static DECODED: std::sync::OnceLock<std::sync::Mutex<Vec<DecodeSlot<image::RgbaImage>>>> =
+fn load_layer_image(path: &str, diag: &crate::diag::Diag<'_>) -> Option<std::sync::Arc<LayerRaster>> {
+    static DECODED: std::sync::OnceLock<std::sync::Mutex<Vec<DecodeSlot<LayerRaster>>>> =
         std::sync::OnceLock::new();
-    // A card holds a handful of layers; eight entries bound the cache at a
-    // few full-resolution frames.
-    decode_cached(DECODED.get_or_init(Default::default), 8, path, &LAYER, |img| img.to_rgba8(), diag)
+    // A card holds a handful of layers; eight entries of painted tiles.
+    let sparse = |img: image::DynamicImage| LayerRaster::from_image(&img.into_rgba8());
+    decode_cached(DECODED.get_or_init(Default::default), 8, path, &LAYER, sparse, diag)
 }
 
-/// Load one whole-frame raster, charging its header-projected footprint
-/// (`bytes_per_px`) to the SAME aggregate budget the mask rasters are charged
-/// to (`held` carries what they already hold). `strict` (an export) refuses an
-/// unreadable or over-budget file outright — a file that silently left out
-/// what the canvas showed would be the wrong file; the preview skips it with
-/// one line on `diag` and gets `None`.
+/// Load one whole-frame raster, charging its footprint to the SAME aggregate
+/// budget the mask rasters are charged to (`held` carries what they already
+/// hold): its header-projected one (`bytes_per_px`) before the decode, and
+/// what the decode kept after it. The two are the same number for a raster
+/// held whole (the lens blur's two); a pixel layer keeps its painted tiles
+/// only, states no projection (0), and is charged on what it kept — its
+/// decode is bounded on its own, file by file ([`open_mask_bounded`]).
+/// `strict` (an export) refuses an unreadable or over-budget file outright —
+/// a file that silently left out what the canvas showed would be the wrong
+/// file; the preview skips it with one line on `diag` and gets `None`.
 #[allow(clippy::too_many_arguments)] // the budget's three, the policy's two, and the decode
 pub(super) fn load_budgeted<T>(
     path: &str,
@@ -135,11 +205,17 @@ pub(super) fn load_budgeted<T>(
         .ok()
         .and_then(|r| r.into_dimensions().ok())
         .map_or(0, |(w, h)| (w as usize).saturating_mul(h as usize).saturating_mul(bytes_per_px));
-    if held.saturating_add(projected) > budget_bytes {
+    let over = |incoming: usize| -> Result<bool> {
+        if held.saturating_add(incoming) <= budget_bytes {
+            return Ok(false);
+        }
         if strict {
             bail!("{what} '{path}' exceeds the {budget_bytes}-byte raster budget — no pixels were rendered");
         }
         diag.warn(format!("{what} '{path}' skipped: the raster set exceeds the {budget_bytes}-byte budget"));
+        Ok(true)
+    };
+    if over(projected)? {
         return Ok(None);
     }
     let Some((img, bytes)) = decode() else {
@@ -148,6 +224,9 @@ pub(super) fn load_budgeted<T>(
         }
         return Ok(None);
     };
+    if over(bytes)? {
+        return Ok(None);
+    }
     *held = held.saturating_add(bytes);
     Ok(Some(img))
 }
@@ -163,7 +242,7 @@ pub(super) fn load_layers(
     held: &mut usize,
     strict: bool,
     diag: &crate::diag::Diag<'_>,
-    out: &mut std::collections::HashMap<String, (std::sync::Arc<image::RgbaImage>, bool)>,
+    out: &mut std::collections::HashMap<String, (std::sync::Arc<LayerRaster>, bool)>,
 ) -> Result<()> {
     for layer in recipe.pixel_layers.iter().filter(|l| l.draws()) {
         let path = layer.path.as_str();
@@ -182,10 +261,10 @@ pub(super) fn load_layers(
             }
         };
         let decode = || load_layer_image(path, diag).map(|img| {
-            let bytes = img.as_raw().len();
+            let bytes = img.bytes();
             (img, bytes)
         });
-        if let Some(img) = load_budgeted(path, &LAYER, 4, budget_bytes, held, strict, diag, decode)? {
+        if let Some(img) = load_budgeted(path, &LAYER, 0, budget_bytes, held, strict, diag, decode)? {
             out.insert(path.to_owned(), (img, corrected));
         }
     }
@@ -220,16 +299,16 @@ pub(super) fn composite(
     data: &mut [[f32; 3]],
     w: usize,
     h: usize,
-    layer: &image::RgbaImage,
+    layer: &LayerRaster,
     opacity: f32,
     map: LayerMap<'_>,
 ) {
-    let (lw, lh) = (layer.width() as usize, layer.height() as usize);
+    let (lw, lh) = (layer.w, layer.h);
     if lw == 0 || lh == 0 || w == 0 || h == 0 {
         return;
     }
     let texel = |x: usize, y: usize| -> [f32; 4] {
-        let p = layer.get_pixel(x as u32, y as u32).0;
+        let p = layer.texel(x, y);
         [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0, p[3] as f32 / 255.0]
     };
     let same = lw == w && lh == h;

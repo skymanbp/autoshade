@@ -213,7 +213,7 @@ pub(super) struct MaskRasterSnapshot {
     images: std::collections::HashMap<String, std::sync::Arc<MaskBitmap>>,
     /// The recipe's drawing pixel layers (`layers.rs`), under the same budget,
     /// each with whether it is lens-corrected (its file's marker, v1.17.0).
-    layers: std::collections::HashMap<String, (std::sync::Arc<image::RgbaImage>, bool)>,
+    layers: std::collections::HashMap<String, (std::sync::Arc<super::layers::LayerRaster>, bool)>,
     /// The lens blur's depth map (`lens_blur.rs`), under the same budget.
     depth: Option<std::sync::Arc<super::lens_blur::DepthImage>>,
     /// The lens blur's protect mask (`LensBlur::protect`), under the same budget.
@@ -253,7 +253,7 @@ impl MaskRasterSnapshot {
     }
 
     /// A drawing layer's pixels, and whether they are lens-corrected.
-    pub(super) fn layer(&self, path: &str) -> Option<(&image::RgbaImage, bool)> {
+    pub(super) fn layer(&self, path: &str) -> Option<(&super::layers::LayerRaster, bool)> {
         self.layers.get(path).map(|(img, corrected)| (img.as_ref(), *corrected))
     }
 
