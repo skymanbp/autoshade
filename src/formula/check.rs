@@ -57,6 +57,8 @@ pub(super) enum Func {
     Oklab,
     FromOklab,
     Blur,
+    Streak,
+    Rays,
     Curve,
     Noise,
     Mean,
@@ -91,6 +93,8 @@ impl Func {
             "oklab" => Oklab,
             "from_oklab" => FromOklab,
             "blur" => Blur,
+            "streak" => Streak,
+            "rays" => Rays,
             "curve" => Curve,
             "noise" => Noise,
             "mean" => Mean,
@@ -370,6 +374,15 @@ impl Resolver<'_> {
                 self.constant("the radius of blur".into(), &args[1])?;
                 t0
             }
+            Streak | Rays => {
+                let k = if f == Streak { 3 } else { 4 };
+                self.arity(name, &k.to_string(), n == k, n)?;
+                self.want(format!("what {name} drags"), "a plane or an image", t0, pixels(t0))?;
+                for a in &args[1..] {
+                    self.constant(format!("the numbers of {name}"), a)?;
+                }
+                t0
+            }
             Curve => {
                 let points = n.saturating_sub(1) / 2;
                 let ok = n % 2 == 1 && (CURVE_POINTS_MIN..=CURVE_POINTS_MAX).contains(&points);
@@ -420,6 +433,27 @@ pub(super) fn bind(stmts: &[CStmt], p: &[f64]) -> Result<(), Refusal> {
                             return out("the radius of blur", r, "(0, 500] thousandths of the long edge");
                         }
                     }
+                    Func::Streak => {
+                        let (degrees, length) = (num(&args[1], p), num(&args[2], p));
+                        if !degrees.is_finite() {
+                            return Err(refusal(Some(line), Why::NotFinite { what: "the degrees of streak".into(), value: f64::from(degrees) }));
+                        }
+                        if !(length > 0.0 && f64::from(length) <= RADIUS_MAX) {
+                            return out("the length of streak", length, "(0, 500] thousandths of the long edge");
+                        }
+                    }
+                    Func::Rays => {
+                        for (k, what) in [(1, "the across of rays"), (2, "the down of rays")] {
+                            let v = num(&args[k], p);
+                            if !(-2.0..=3.0).contains(&v) {
+                                return out(what, v, "-2..3");
+                            }
+                        }
+                        let reach = num(&args[3], p);
+                        if !(0.01..=0.98).contains(&reach) {
+                            return out("the reach of rays", reach, "0.01..0.98");
+                        }
+                    }
                     Func::Percentile => {
                         let v = num(&args[1], p);
                         if !(0.0..=100.0).contains(&v) {
@@ -457,6 +491,13 @@ fn cost(n: &Node) -> (usize, usize) {
         Node::Call(_, args, _) => args,
     };
     match n {
+        // As the blur; a streak also holds its one way beside the other.
+        Node::Call(Func::Streak | Func::Rays, ..) => {
+            let (pk, owned) = cost(&args[0]);
+            let ch = args[0].ty().planes();
+            let scratch = if matches!(n, Node::Call(Func::Streak, ..)) { 2 } else { 1 };
+            (pk.max(owned + ch + scratch), ch)
+        }
         Node::Call(Func::Blur, ..) => {
             let (pk, owned) = cost(&args[0]);
             let ch = args[0].ty().planes();

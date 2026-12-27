@@ -147,6 +147,8 @@ arguments.
 | `oklab` | image → image of L, a, b | To the Oklab colour space. |
 | `from_oklab` | image of L, a, b → image | Back from Oklab. |
 | `blur` | v, radius (thousandths of the long edge, up to 500, numbers and parameters only) | A soft blur of a plane or an image; the radius is the same share of the photo at any size. |
+| `streak` | v, degrees, length (thousandths of the long edge, up to 500, numbers and parameters only) | Light dragged both ways along a line, fading with distance: 0 degrees is across, 90 is up and down. |
+| `rays` | v, across, down, reach (a point in fractions of the frame, −2 to 3; reach 0.01 to 0.98; numbers and parameters only) | Light dragged away from the point, as beams from a lamp there; a dark thing in the way throws a shadow along the beam. `reach` is the share of the way to the point each pixel gathers from. |
 | `curve` | v, x0, y0, x1, y1, … (2 to 16 points, x rising, flat outside them; numbers and parameters only) | A curve through the points, straight between them. |
 | `noise` | seed (a whole number written in the script) → plane of unit normal values | The same noise every run for the same seed. |
 | `mean` | v → number | The average over the whole frame (all three channels of an image). |
@@ -163,6 +165,9 @@ functions above, never with a plane or an image.
 | The longest script | 2000 bytes |
 | The most statements | 64 |
 | The blur radius | above 0, at most 500 thousandths of the long edge |
+| The length of a streak | above 0, at most 500 thousandths of the long edge |
+| The point of rays | −2 to 3, across and down |
+| The reach of rays | 0.01 to 0.98 |
 | The points of a curve | 2 to 16 |
 | The p of percentile | 0 to 100 |
 | The seed of noise | a whole number from 0 to 4294967295, written as a number |

@@ -52,6 +52,12 @@ fn the_check_refuses_each_bad_script_with_its_own_reason() {
         ("out = blur(src, mean(r))", "line 1: the radius of blur must be written with numbers and parameters only"),
         ("out = blur(src, 0)", "line 1: the radius of blur is 0, outside (0, 500] thousandths of the long edge"),
         ("out = blur(src, 600 * k)", "line 1: the radius of blur is 600, outside (0, 500] thousandths of the long edge"),
+        ("out = streak(src, 0, 501)", "line 1: the length of streak is 501, outside (0, 500] thousandths of the long edge"),
+        ("out = streak(src, 1 / 0, 5)", "line 1: the degrees of streak is inf, not a finite number"),
+        ("out = streak(1, 0, 5) + src", "line 1: what streak drags must be a plane or an image, not a number"),
+        ("out = rays(src, 4, 0, 0.5)", "line 1: the across of rays is 4, outside -2..3"),
+        ("out = rays(src, 0, 0, 1)", "line 1: the reach of rays is 1, outside 0.01..0.98"),
+        ("out = rays(src, x, 0, 0.5)", "line 1: the numbers of rays must be written with numbers and parameters only"),
         ("out = curve(src, 0, 0, 0, 1)", "line 1: a point of curve is 0, not above the x before it"),
         ("out = curve(src, 0, 0, 1 / 0, 1)", "line 1: a point of curve is inf, not a finite number"),
         ("out = curve(src, 0, 0)", "line 1: curve takes a value and 2 to 16 points (5 to 33 arguments, an odd number), not 3"),
@@ -197,6 +203,8 @@ fn the_planes_held_stay_within_the_estimate() {
         "l = luma(src)\nm = smoothstep(0.2, 0.8, blur(l, 30))\nout = src * (1 + 0.2 * m)",
         "o = oklab(src)\nout = from_oklab(rgb(red(o), green(o) * 1.2, blue(o) * 1.2))",
         "a1 = r\na2 = a1 * 2\na3 = a2 * 2\na4 = a3 * 2\na5 = a4 * 2\nout = rgb(a5, g, a2 * 0)",
+        "out = streak(src, 45, 100) + rays(src, 0.5, 0, 0.9)",
+        "out = src + rays(luma(src), 0.5, 0, 0.9) + streak(r, 0, 50)",
         "p = percentile(src, 99)\nout = clamp(src / p, 0, 1) + 0.01 * noise(3)",
     ] {
         let c = check(script, &[]).unwrap();
@@ -252,4 +260,31 @@ fn a_blur_means_the_same_at_full_and_half_size() {
     let twice = dist(&go("out = blur(src, 120)", &half, w / 2, h / 2));
     println!("mean |full halved − half| at the same radius {same:.5}, at twice the radius {twice:.5}");
     assert!(same < twice, "{same} vs {twice}");
+}
+
+/// Light is dragged where the words say: a streak runs along its angle and
+/// not across it; rays run away from their point only, and a dark bar in the
+/// way leaves a shadow behind it; a flat plane stays flat. Catches: an angle
+/// turned the wrong way, rays drawn towards the point, a weight that does not
+/// sum to 1.
+#[test]
+fn light_is_dragged_along_its_path_and_a_dark_thing_shades_it() {
+    let (w, h) = (101usize, 101usize);
+    let dot: Vec<f32> = (0..w * h).map(|i| if (i % w).abs_diff(50) <= 1 && (i / w).abs_diff(50) <= 1 { 1.0 } else { 0.0 }).collect();
+    let at = |p: &[f32], x: usize, y: usize| p[y * w + x];
+    let s = super::smear::streak(&dot, w, h, 0.0, 30.0);
+    assert!(at(&s, 65, 50) > 0.0 && at(&s, 35, 50) > 0.0 && at(&s, 50, 65) == 0.0, "across");
+    assert!((at(&s, 65, 50) - at(&s, 35, 50)).abs() < 1e-4, "both ways alike");
+    let s = super::smear::streak(&dot, w, h, 45.0, 40.0);
+    assert!(at(&s, 60, 40) > 0.0 && at(&s, 60, 60) == 0.0, "45 degrees goes up to the right");
+    let r = super::smear::rays(&dot, w, h, 0.5, 0.0, 0.9);
+    assert!(at(&r, 50, 80) > 0.0 && at(&r, 50, 30) == 0.0, "away from the point");
+    // A lit band at the top, a dark bar under its middle.
+    let lit: Vec<f32> = (0..w * h).map(|i| if i / w < 40 && !(i / w >= 20 && (i % w).abs_diff(50) < 8) { 1.0 } else { 0.0 }).collect();
+    let r = super::smear::rays(&lit, w, h, 0.5, -0.5, 0.9);
+    assert!(at(&r, 50, 70) < 0.8 * at(&r, 80, 70), "shade behind the bar: {} vs {}", at(&r, 50, 70), at(&r, 80, 70));
+    let flat = vec![0.3f32; w * h];
+    for p in [super::smear::streak(&flat, w, h, 20.0, 30.0), super::smear::rays(&flat, w, h, 0.2, -1.0, 0.98)] {
+        assert!(p.iter().all(|v| (v - 0.3).abs() < 1e-4), "flat stays flat");
+    }
 }

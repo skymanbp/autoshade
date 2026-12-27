@@ -29,6 +29,9 @@ pub use check::{check, Checked, ParamSpec};
 mod eval;
 pub use eval::{apply, Applied};
 
+#[path = "formula/smear.rs"]
+mod smear;
+
 /// The longest script, bytes (the workshop step's own bound on the model's
 /// words).
 pub const SCRIPT_MAX_BYTES: usize = 2_000;
@@ -48,7 +51,7 @@ pub const GIVEN: [&str; 7] = ["src", "r", "g", "b", "x", "y", "area"];
 
 /// Every function and its arguments in words, for the planner and the
 /// manual: the language is exactly this list.
-pub const FUNCTIONS: [(&str, &str); 28] = [
+pub const FUNCTIONS: [(&str, &str); 30] = [
     ("abs", "v"),
     ("sqrt", "v"),
     ("exp", "v"),
@@ -73,6 +76,8 @@ pub const FUNCTIONS: [(&str, &str); 28] = [
     ("oklab", "image → image of L, a, b"),
     ("from_oklab", "image of L, a, b → image"),
     ("blur", "v, radius (thousandths of the long edge, up to 500, numbers and parameters only)"),
+    ("streak", "v, degrees, length (thousandths of the long edge, up to 500, numbers and parameters only)"),
+    ("rays", "v, across, down, reach (a point in fractions of the frame, −2 to 3; reach 0.01 to 0.98; numbers and parameters only)"),
     ("curve", "v, x0, y0, x1, y1, … (2 to 16 points, x rising, flat outside them; numbers and parameters only)"),
     ("noise", "seed (a whole number written in the script) → plane of unit normal values"),
     ("mean", "v → number"),

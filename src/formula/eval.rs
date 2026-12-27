@@ -240,6 +240,28 @@ impl Run<'_> {
                     Val::Num(k) => Val::Num(*k),
                 }
             }
+            Func::Streak | Func::Rays => {
+                let v = self.eval(&args[0]);
+                let k: Vec<f32> = args[1..].iter().map(|a| num(a, self.params)).collect();
+                let long = self.w.max(self.h) as f32;
+                let one = |p: &[f32]| {
+                    // The smear's own planes, its output among them.
+                    let held = if f == Func::Streak { 3 } else { 2 };
+                    self.meter.add(held);
+                    let out = if f == Func::Streak {
+                        super::smear::streak(p, self.w, self.h, k[0], k[1] / 1000.0 * long)
+                    } else {
+                        super::smear::rays(p, self.w, self.h, k[0], k[1], k[2])
+                    };
+                    self.meter.sub(held);
+                    self.buf(out)
+                };
+                match &v {
+                    Val::Plane(p) => Val::Plane(one(&p.v)),
+                    Val::Image(im) => Val::Image([one(&im[0].v), one(&im[1].v), one(&im[2].v)]),
+                    Val::Num(k) => Val::Num(*k),
+                }
+            }
             Func::Curve => {
                 let v = self.eval(&args[0]);
                 let pts: Vec<(f32, f32)> = args[1..].chunks(2).map(|c| (num(&c[0], self.params), num(&c[1], self.params))).collect();
