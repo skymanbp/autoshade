@@ -819,6 +819,13 @@ pub struct EditRecipe {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub colour_field: Option<ColourField>,
 
+    /// The Workshop modules on this photo, in the order they run
+    /// ([`crate::custom::applied`]): a card fact, drawn over the finished
+    /// develop on the whole straightened frame. Skipped when empty, and
+    /// [`SCHEMA_ERA`] stays as it is, for the colour field's reasons.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub modules: Vec<crate::custom::applied::Applied>,
+
     // --- Provenance (the AI explains itself) --------------------------------
     /// One or two sentences: why these adjustments, for the user to sanity-check.
     pub rationale: String,
@@ -969,7 +976,7 @@ layer_classification! {
         // the camera start
         camera_profile, look, base_curve, lens_profile,
         // rendered once per card
-        retouch, pixel_layers, lens_blur, colour_field,
+        retouch, pixel_layers, lens_blur, colour_field, modules,
         // HDR and its SDR rendition
         hdr_edit, hdr_max_ev, sdr_blend, sdr_brightness, sdr_contrast, sdr_highlights,
         sdr_shadows, sdr_whites, sdr_clarity,
@@ -1551,6 +1558,7 @@ impl Default for EditRecipe {
             pixel_layers: Vec::new(),
             lens_blur: None,
             colour_field: None,
+            modules: Vec::new(),
             rationale: String::new(),
             confidence: 0.0,
             base_layer: None,
@@ -4828,6 +4836,7 @@ impl EditRecipe {
         // same clamp-passes-NaN rule the sliders above guard. Both drop the
         // field whole, the crop's policy for a geometry with no sensible
         // neutral; the amount is the slider it is.
+        crate::custom::applied::clamp(&mut self.modules);
         if let Some(f) = &mut self.colour_field {
             f.amount = c(f.amount, 0.0, 1.0);
             if !f.grid_fits_shape()

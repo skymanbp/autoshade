@@ -1,0 +1,200 @@
+//! A module as a CONTROL of the develop: the recipe carries the module itself
+//! beside the slider values ([`Applied`]), so a photo keeps its picture when
+//! the module's file is changed or deleted, and opens the same on another
+//! computer. Rendered once per card, on the straightened whole frame before
+//! the crop ([`render`]), so the preview and the export agree.
+
+use image::DynamicImage;
+use serde::{Deserialize, Serialize};
+
+use super::Module;
+
+/// The most modules one photo carries.
+pub const APPLIED_MAX: usize = 8;
+
+/// One module on a photo.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Applied {
+    pub module: Module,
+    /// The sliders, in the order of the module's parameters.
+    pub values: Vec<f64>,
+    /// Off keeps the sliders and renders nothing.
+    pub on: bool,
+}
+
+impl Applied {
+    /// `module` at its own defaults, on.
+    pub fn new(module: Module) -> Applied {
+        let values = module.params.iter().map(|p| p.default).collect();
+        Applied { module, values, on: true }
+    }
+}
+
+/// The recipe's own clamp for its modules: at most [`APPLIED_MAX`], one of a
+/// name, each passing the module check, every slider inside its range (a
+/// missing or non-finite one at its default).
+pub fn clamp(list: &mut Vec<Applied>) {
+    let mut seen: Vec<String> = Vec::new();
+    list.retain(|a| {
+        let keep = a.module.check().is_ok() && !seen.contains(&a.module.name);
+        seen.push(a.module.name.clone());
+        keep
+    });
+    list.truncate(APPLIED_MAX);
+    for a in list {
+        a.values.resize(a.module.params.len(), f64::NAN);
+        for (v, p) in a.values.iter_mut().zip(&a.module.params) {
+            *v = if v.is_finite() { v.clamp(p.lo, p.hi) } else { p.default };
+        }
+    }
+}
+
+/// Why the modules of `list` cannot run on `px` pixels in the memory free
+/// now, `None` when they can. A render that returns a file asks first: a
+/// picture without an effect the photo carries is not the photo.
+pub fn memory_refusal(list: &[Applied], px: u64) -> Option<String> {
+    list.iter().filter(|a| a.on).find_map(|a| super::memory_refusal(&a.module, &a.module.check().ok()?, px))
+}
+
+/// Run every module that is on over `img`, in order. A module whose values
+/// the check refuses changes nothing.
+pub fn render(img: DynamicImage, list: &[Applied]) -> DynamicImage {
+    let ready: Vec<_> = list.iter().filter(|a| a.on).filter_map(|a| Some((a, a.module.check().ok()?))).collect();
+    if ready.is_empty() || img.width() == 0 || img.height() == 0 {
+        return img;
+    }
+    let deep = !matches!(img, DynamicImage::ImageRgb8(_));
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let mut px: Vec<[f32; 3]> = if deep {
+        img.into_rgb16().pixels().map(|p| p.0.map(|v| f32::from(v) / 65535.0)).collect()
+    } else {
+        img.into_rgb8().pixels().map(|p| p.0.map(|v| f32::from(v) / 255.0)).collect()
+    };
+    let area = vec![1.0f32; w * h];
+    for (a, checked) in ready {
+        if let Ok(done) = crate::formula::apply(&checked, &px, w, h, &area, &a.values) {
+            px = done.px;
+        }
+    }
+    if deep {
+        DynamicImage::ImageRgb16(image::ImageBuffer::from_fn(w as u32, h as u32, |x, y| image::Rgb(px[y as usize * w + x as usize].map(crate::render::to_u16))))
+    } else {
+        DynamicImage::ImageRgb8(image::ImageBuffer::from_fn(w as u32, h as u32, |x, y| image::Rgb(px[y as usize * w + x as usize].map(crate::render::to_u8))))
+    }
+}
+
+thread_local! {
+    /// The modules of the photo this thread analyses ([`with_photo_modules`]).
+    static ON_THE_PHOTO: std::cell::RefCell<Vec<Applied>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The modules an analysis from the photo's initial develop keeps: those the
+/// photographer has on the photo now ([`with_photo_modules`]), none otherwise.
+pub fn photo_modules() -> Vec<Applied> {
+    ON_THE_PHOTO.with_borrow(Clone::clone)
+}
+
+/// Run `f` as the analysis of a photo that carries `list`: an analysis starts
+/// over from the photo, and which plug-ins are switched on is the
+/// photographer's choice, not part of the look it replaces. This thread only,
+/// restored on the way out (`library::with_library`'s own shape).
+pub fn with_photo_modules<R>(list: Vec<Applied>, f: impl FnOnce() -> R) -> R {
+    struct Restore(Vec<Applied>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ON_THE_PHOTO.set(std::mem::take(&mut self.0));
+        }
+    }
+    let _restore = Restore(ON_THE_PHOTO.replace(list));
+    f()
+}
+
+/// The wire name of parameter `p` of a module: `module.<module>.<parameter>`.
+/// A module's name holds no dot and a parameter's neither, so it splits back.
+fn control_name(a: &Applied, p: usize) -> String {
+    format!("module.{}.{}", a.module.name, a.module.params[p].name)
+}
+
+/// The sliders an AI edit may set: those of the modules switched ON on the
+/// photo, by wire name. None on, none offered.
+pub fn control_names(list: &[Applied]) -> Vec<String> {
+    list.iter().filter(|a| a.on).flat_map(|a| (0..a.module.params.len()).map(|p| control_name(a, p))).collect()
+}
+
+/// Where `control` stands in `list`: the module's index and the slider's.
+pub fn locate(list: &[Applied], control: &str) -> Option<(usize, usize)> {
+    list.iter().enumerate().filter(|(_, a)| a.on).find_map(|(i, a)| (0..a.module.params.len()).find(|&p| control_name(a, p) == control).map(|p| (i, p)))
+}
+
+/// The request's paragraph on the modules switched on; `None` without any,
+/// so a photo that uses none asks what it always asked. The titles and
+/// descriptions are the photographer's words, bounded and fenced as such.
+pub fn request_words(list: &[Applied]) -> Option<String> {
+    use crate::advisor::BoundedUntrustedText as Bounded;
+    let mut lines: Vec<String> = Vec::new();
+    for a in list.iter().filter(|a| a.on) {
+        lines.push(format!("- \"{}\": {}", Bounded::new(&a.module.title, 256, &[]), Bounded::new(&a.module.description, super::DESCRIPTION_MAX_BYTES, &[])));
+        for (i, (p, v)) in a.module.params.iter().zip(&a.values).enumerate() {
+            lines.push(format!("  {} ({}): {}..{}, now {v}", control_name(a, i), Bounded::new(&p.title, 256, &[]), p.lo, p.hi));
+        }
+    }
+    (!lines.is_empty()).then(|| {
+        format!(
+            "PLUG-INS the photographer switched on for this photograph, drawn over the finished picture. Their sliders are \
+global controls like the others: set one in \"global\" by its name where the brief is served by it, and leave the rest.\n{}",
+            lines.join("\n")
+        )
+    })
+}
+
+/// How many times the search goes over every slider.
+const SEARCH_ROUNDS: usize = 3;
+
+/// The sliders of the modules that are on, set so that `err` of the picture
+/// is lowest: a grid over each slider in turn, then halving steps around the
+/// best. A module whose absence is no worse by `quantum` is switched off.
+/// Returns the list and its error.
+pub(crate) fn search(start: &[Applied], quantum: f32, err: &dyn Fn(&[Applied]) -> f32) -> (Vec<Applied>, f32) {
+    let mut best = start.to_vec();
+    let mut low = err(&best);
+    let attempt = |best: &mut Vec<Applied>, low: &mut f32, i: usize, p: usize, v: f64| {
+        let mut next = best.clone();
+        next[i].values[p] = v;
+        let e = err(&next);
+        if e < *low {
+            (*best, *low) = (next, e);
+        }
+    };
+    let on: Vec<usize> = (0..start.len()).filter(|&i| start[i].on).collect();
+    for round in 0..SEARCH_ROUNDS {
+        for &i in &on {
+            for p in 0..start[i].module.params.len() {
+                let (lo, hi) = (start[i].module.params[p].lo, start[i].module.params[p].hi);
+                if round == 0 {
+                    for k in 0..=6 {
+                        attempt(&mut best, &mut low, i, p, lo + (hi - lo) * f64::from(k) / 6.0);
+                    }
+                }
+                let mut step = (hi - lo) / 12.0 / f64::from(1 << round);
+                for _ in 0..3 {
+                    let at = best[i].values[p];
+                    attempt(&mut best, &mut low, i, p, (at - step).max(lo));
+                    attempt(&mut best, &mut low, i, p, (at + step).min(hi));
+                    step /= 2.0;
+                }
+            }
+        }
+    }
+    for &i in &on {
+        let mut without = best.clone();
+        without[i].on = false;
+        let e = err(&without);
+        if e - low < quantum {
+            // Off, at the sliders it came with: the search moved them for nothing.
+            without[i].values = start[i].values.clone();
+            (best, low) = (without, e);
+        }
+    }
+    (best, low)
+}

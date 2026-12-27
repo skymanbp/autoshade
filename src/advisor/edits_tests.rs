@@ -28,6 +28,7 @@ fn whole(req: &VisionRequest) -> String {
 
 fn ask<'a>(controls: &'a str, masks: &'a [String], areas: &'a [(AreaName, AreaLook)]) -> EditAsk<'a> {
     EditAsk {
+        modules: &[],
         mask_lines: &[],
         card: None,
         frame_jpeg: b"jpeg",
@@ -109,7 +110,7 @@ fn the_reply_schema_is_strict_everywhere() {
             }
         }
     }
-    walk(&edit_schema(), "reply");
+    walk(&edit_schema(&[]), "reply");
 }
 
 /// A reply's usable edits stand while each unusable one is dropped with its
@@ -248,7 +249,7 @@ fn the_request_tells_the_scale_the_spans_and_how_selections_behave() {
     assert!(t.contains("paints a flat patch") && t.contains("reads as a cut-out"), "{t}");
     assert!(t.contains("THE SCALE OF THE NUMBERS") && t.contains("a strong colour (chroma 28 or more)"), "strength 0.8 is committed: {t}");
     assert!(t.contains("there are no references' targets to depart from"), "{t}");
-    let schema = edit_schema().to_string();
+    let schema = edit_schema(&[]).to_string();
     assert!(schema.contains("\"exclude\""), "{schema}");
 }
 
@@ -537,4 +538,27 @@ fn requests_without_named_references_are_as_they_were() {
     let library = edit_request(&a);
     assert_eq!(library.frames.len(), 3);
     assert_eq!((request_print(&plain), request_print(&library)), ((21593, 12658833293236303009), (23186, 11760290203984473926)), "the prints");
+}
+
+/// A plug-in's slider reaches the photo from the AI's answer when the
+/// plug-in is on, and is no control when it is off; a photo without one is
+/// asked word for word what it always was. Catches: a slider offered and then
+/// dropped, an off plug-in moved, or the plain request changed.
+#[test]
+fn a_plug_in_that_is_on_is_a_control_of_the_edit() {
+    use crate::custom::applied::Applied;
+    let mut start = EditRecipe { modules: vec![Applied::new(crate::custom::tests::glow("glow"))], ..Default::default() };
+    let plain = ask("controls", &[], &[]);
+    let with = EditAsk { modules: &start.modules, ..plain };
+    let (without, asked) = (whole(&edit_request(&plain)), whole(&edit_request(&with)));
+    assert!(!without.contains("PLUG-INS") && asked.contains("module.glow.strength"));
+    assert!(edit_schema(&start.modules).to_string().contains("module.glow.strength"));
+    let reply = r#"{"look":"x","global":[{"control":"module.glow.strength","value":0.9}]}"#;
+    let parsed = parse_edits_with(reply, &[], &[], &start.modules, 0, &[]).unwrap();
+    let applied = crate::pipeline::edit_apply::apply(&start, &parsed).unwrap();
+    let got = applied.dosed(&applied.initial()).unwrap();
+    assert!((got.modules[0].values[0] - 0.9).abs() < 1e-6, "{:?} {:?}", got.modules, applied.dropped);
+    start.modules[0].on = false;
+    let parsed = parse_edits_with(reply, &[], &[], &start.modules, 0, &[]).unwrap();
+    assert!(parsed.global.is_empty() && parsed.dropped.len() == 1);
 }

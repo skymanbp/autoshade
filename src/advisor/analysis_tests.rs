@@ -216,6 +216,7 @@ fn every_moved_caller_reports_the_analysis_role_missing_with_only_an_image_key()
             continued: false,
             footprints: None,
             controls: "",
+            modules: &[],
             mask_lines: &[],
             card: None,
             masks: &[],

@@ -315,6 +315,7 @@ impl AutoShadeApp {
             pre.colour_field = None;
             pre.hdr_edit = false;
             pre.pixel_layers.clear();
+            pre.modules.clear();
         }
         pre
     }

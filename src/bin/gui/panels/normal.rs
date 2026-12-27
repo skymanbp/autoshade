@@ -767,6 +767,10 @@ impl AutoShadeApp {
             // with them.
             let held = self.held_on_the_base();
             ui.add_enabled_ui(!held, |ui| self.normal_fine_tune(ui));
+            if self.dev_plugins(ui) {
+                self.recipe.clamp();
+                self.dirty = true;
+            }
             self.normal_noise(ui);
             self.normal_save(ui);
         });

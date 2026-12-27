@@ -396,6 +396,9 @@ pub fn frame_and_finish(
     if r.straighten_deg != 0.0 {
         img = super::rotate_straighten(&img, r.straighten_deg);
     }
+    // The photo's Workshop modules, on the whole frame: a blur or a point of
+    // light is a share of the frame, which the crop must not move.
+    img = crate::custom::applied::render(img, &r.modules);
     // Constrain Crop (`crs:CropConstrainToWarp`) shrinks the crop until it lies
     // inside the warped frame. Measured `"0"` on all 52 of this library's
     // sidecars that carry it, so the usual answer is that the crop stands and

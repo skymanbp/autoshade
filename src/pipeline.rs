@@ -1745,6 +1745,7 @@ pub(crate) fn carry_over_unrepresentable(
     // nothing re-stamps it per photo. A refine that dropped it would silently
     // delete a solved field the user can see in the canvas.
     recipe.colour_field = base.colour_field.clone();
+    recipe.modules = base.modules.clone();
     // …and so does every other engine-only carrier with no `crs:` key
     // (2026-10-13): the imported spot removals, the generative-fill layers and
     // the AI lens blur. Each is pixels or geometry measured from THIS photo,
@@ -5428,6 +5429,7 @@ mod guard_tests {
                 "pixel_layers",
                 "lens_blur",
                 "colour_field",
+                "modules",
                 // v1.19.4: the nested layer of a two-layer develop, in either
                 // spelling; probed below, one base per spelling.
                 "base_layer",
@@ -5435,12 +5437,13 @@ mod guard_tests {
             ],
             "a new crs-less carrier needs a carry line and a probe value here"
         );
-        let rows = ["retouch", "pixel_layers", "lens_blur", "colour_field"];
+        let rows = ["retouch", "pixel_layers", "lens_blur", "colour_field", "modules"];
         let base = EditRecipe {
             retouch: vec![crate::retouch::RetouchArea::default()],
             pixel_layers: vec![crate::render::PixelLayer { path: "layer.png".into(), ..Default::default() }],
             lens_blur: Some(crate::render::LensBlur { depth_map: "depth.png".into(), ..Default::default() }),
             colour_field: Some(crate::recipe::ColourField::default()),
+            modules: vec![crate::custom::applied::Applied::new(crate::custom::tests::glow("probe"))],
             ..Default::default()
         };
         let field = |r: &EditRecipe, name: &str| serde_json::to_value(r).ok().and_then(|v| v.get(name).cloned());

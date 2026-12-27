@@ -79,7 +79,7 @@ pub(crate) fn fold_row(name: &str) {
 
 /// The written modules of the store as rows (the built-ins are drawn from
 /// their table, `workshop_builtin.rs`).
-fn read_rows() -> Vec<Row> {
+pub(crate) fn read_rows() -> Vec<Row> {
     custom::list()
         .into_iter()
         .filter_map(|l| match l {

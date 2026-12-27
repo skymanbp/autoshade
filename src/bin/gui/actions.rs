@@ -4124,6 +4124,8 @@ impl AutoShadeApp {
         let scope = self.model_scope(Some(&flag));
         let cfg = self.worker_config();
         self.analyze_inflight = true;
+        // A fresh analysis starts over from the photo; its plug-ins stay on.
+        let plugins = self.recipe.modules.clone();
         self.spawn_worker(
             move || {
                 // Test seam: a headless test stands in for the paid chain.
@@ -4136,17 +4138,19 @@ impl AutoShadeApp {
                 let cfg = cfg();
                 let res = scope.run(|| {
                     autoshade::library::with_library(library, || {
-                        autoshade::pipeline::produce_develop(
-                            &path,
-                            pixels.as_deref(),
-                            &cfg,
-                            false,
-                            guidance.as_deref(),
-                            base.as_ref(),
-                            req,
-                            judge,
-                            autoshade::diag::stderr(),
-                        )
+                        autoshade::custom::applied::with_photo_modules(plugins, || {
+                            autoshade::pipeline::produce_develop(
+                                &path,
+                                pixels.as_deref(),
+                                &cfg,
+                                false,
+                                guidance.as_deref(),
+                                base.as_ref(),
+                                req,
+                                judge,
+                                autoshade::diag::stderr(),
+                            )
+                        })
                     })
                 });
                 Msg::Analyzed(epoch, Box::new(res))
@@ -4214,6 +4218,8 @@ impl AutoShadeApp {
         // The fit's AI review answers to a Workshop turn's Stop and counts
         // on its ledger (`model_scope`); the fit itself is local.
         let scope = self.model_scope(None);
+        // The plug-ins on the photo now: the fit may use those switched on.
+        let plugins = self.recipe.modules.clone();
         self.spawn_worker(
             move || {
                 // Full-frame commit budget (budget.rs); the target's own
@@ -4308,6 +4314,7 @@ impl AutoShadeApp {
                     let mut fit_base = fit_base;
                     let fitted_target =
                         autoshade::pipeline::fit_target(&mut plate, raw_source, &target, &mut fit_base)?;
+                    fit_base.modules = plugins;
                     // The file the terminal full-size reading renders: the
                     // master when one was named, else the source, RAW or
                     // baked alike (review D D-5).
@@ -4340,6 +4347,7 @@ impl AutoShadeApp {
                             &autoshade::render::Plate::thumbnail_of(&base, JUDGE_EDGE),
                             recipe,
                         );
+                        let fitted = autoshade::custom::applied::render(fitted, &recipe.modules);
                         let t_jpeg = enc(&autoshade::render::thumbnail(&target, JUDGE_EDGE, JUDGE_EDGE))?;
                         let f_jpeg = enc(&fitted)?;
                         Ok(autoshade::advisor::judge_pair(

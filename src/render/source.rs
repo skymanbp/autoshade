@@ -476,6 +476,9 @@ pub(super) fn finish_develop(
     // inside is the one `frame.warps()` answers with.
     //
     // Orientation was applied BEFORE the develop, so no tail rotation.
+    if let Some(why) = crate::custom::applied::memory_refusal(&recipe.modules, (w * h) as u64) {
+        return Err(anyhow!(why));
+    }
     Ok(frame_and_finish(dynimg, recipe, &geom, film, CropPolicy::Cut))
 }
 
@@ -1259,5 +1262,8 @@ pub fn render_baked_to_image(
     // same composed profile (manual CA included). Orientation is already baked
     // into the source here. A lens-corrected master takes no second resample
     // ([`tail_lens`]).
+    if let Some(why) = crate::custom::applied::memory_refusal(&recipe.modules, (w * h) as u64) {
+        return Err(anyhow!(why));
+    }
     Ok(frame_and_finish(dynimg, recipe, tail_lens(&geom, corrected), film, CropPolicy::Cut))
 }

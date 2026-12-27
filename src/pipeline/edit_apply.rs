@@ -230,6 +230,13 @@ fn set_global(v: &mut Value, control: &str, value: f32) -> Result<String, String
         *cell = json!(value);
         return Ok("color_grade".into());
     }
+    if control.starts_with("module.") {
+        let list: Vec<crate::custom::applied::Applied> = v.get("modules").cloned().and_then(|m| serde_json::from_value(m).ok()).unwrap_or_default();
+        let (i, p) = crate::custom::applied::locate(&list, control).ok_or("no such plug-in slider on this photo")?;
+        let cell = v.pointer_mut(&format!("/modules/{i}/values/{p}")).ok_or("no such plug-in slider on this photo")?;
+        *cell = json!(f64::from(value));
+        return Ok("modules".into());
+    }
     // The one switch among the sliders: a number on the wire, on at 0.5.
     let value = if control == "convert_to_grayscale" { json!(value >= 0.5) } else { json!(value) };
     obj(v).insert(control.to_string(), value);

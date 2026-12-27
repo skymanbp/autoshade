@@ -773,6 +773,7 @@ pub fn describe_global_losses(globals: &[&str]) -> Option<String> {
             "lens_profile" => "lens profile correction",
             "lens_profile_vignette" => "lens vignetting (this engine's; Lightroom applies its own profile's)",
             "colour_field" => "colour field",
+            "modules" => "Workshop modules",
             "pixel_layers" => "fill layers",
             "lens_blur" => "lens blur",
             "retouch" => "spot removal",

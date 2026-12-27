@@ -83,6 +83,7 @@ pub(crate) use detail::{chroma_nr_flat_noise_share, upsample_at};
 #[cfg(test)]
 pub(crate) use detail::{chroma_nr, ChromaNrParams};
 pub use finish::{frame_and_finish, CropPolicy};
+pub(crate) use colour::{to_u16, to_u8};
 
 const LUT_N: usize = 4096;
 pub(crate) const MASK_RASTER_BUDGET_BYTES: usize = 256 * 1024 * 1024;
@@ -114,7 +115,7 @@ pub(crate) use colour::{
 };
 use colour::{
     CHROMA_GATE, apply_calibration, apply_color_grade, apply_gray_mix, apply_hsl,
-    apply_point_colors, apply_sat_vibrance, hsl_to_rgb, to_u16, to_u8,
+    apply_point_colors, apply_sat_vibrance, hsl_to_rgb,
 };
 #[cfg(test)]
 use colour::{POINT_HUE_SHIFT_TURNS};

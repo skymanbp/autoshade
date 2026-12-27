@@ -18,6 +18,9 @@ use crate::formula::{self, Checked, ParamSpec};
 #[path = "custom/builtin.rs"]
 pub mod builtin;
 
+#[path = "custom/applied.rs"]
+pub mod applied;
+
 /// The file format this build writes and reads.
 pub const FORMAT: u32 = 1;
 
@@ -401,11 +404,15 @@ pub fn make(cfg: &crate::config::Config, sink: &dyn crate::diag::Sink, m: &Modul
 
 #[cfg(test)]
 #[path = "custom/tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "custom/tests_builtin.rs"]
 mod tests_builtin;
+
+#[cfg(test)]
+#[path = "custom/tests_applied.rs"]
+mod tests_applied;
 
 #[cfg(test)]
 #[path = "custom/tests_doc.rs"]

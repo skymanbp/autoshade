@@ -996,6 +996,10 @@ pub mod keys {
     /// renders both (`fit::confirm_at_export`).
     pub const FIT_TERMINAL_UNEARNED: &str =
         " Read as the export renders it, these controls did not earn their price against their own absence and were set back to zero: {controls}.";
+    pub const FIT_MODULES_USED: &str =
+        " Plug-ins set over the fitted develop: {modules} (difference {before} without them, {after} with them).";
+    pub const FIT_MODULES_UNUSED: &str =
+        " The plug-ins switched on brought the result no closer to the target, so they were switched off here.";
     pub const TARGET_GEOMETRY_AMBIGUOUS: &str =
         " Target geometry: undecided (alignment {corrected} corrected vs \
          {as_shot} as shot, no clear margin); the lens profile was left as it \

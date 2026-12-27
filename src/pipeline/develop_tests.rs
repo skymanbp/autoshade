@@ -578,6 +578,25 @@ fn where_the_ai_edit_fails_or_cannot_run_the_controls_analysis_runs_with_a_note(
     assert!(r.notes.iter().any(|n| n.key == keys::EDIT_UNAVAILABLE));
 }
 
+/// An analysis starts over from the photo, and the plug-ins the photographer
+/// has on it stay: offered to the model, on the develop it delivers, and on
+/// the fallback's develop too.
+///
+/// MUTATION: start from the bare initial develop — every assertion goes red.
+#[test]
+fn an_analysis_keeps_the_plug_ins_on_the_photo() {
+    use crate::custom::applied::{Applied, with_photo_modules};
+    let glow = vec![Applied::new(crate::custom::tests::glow("glow"))];
+    let r = with_photo_modules(glow.clone(), || run(vec![exposure(0.5)], Ask { no_judge: true, ..Ask::default() }));
+    assert!(r.bodies[0].contains("module.glow.strength"), "offered to the model");
+    assert_eq!(r.recipe.modules, glow);
+    let mut s = vec![propose_reply(json!({"look": "x", "global": "not a list"}))];
+    s.extend(controls_script());
+    let r = with_photo_modules(glow.clone(), || run(s, Ask::default()));
+    assert_eq!(r.recipe.modules, glow, "the fallback");
+    assert!(crate::custom::applied::photo_modules().is_empty(), "scoped");
+}
+
 /// When the revision is not judged better and has a technical defect the
 /// first develop had not, the note says so and names the defect.
 ///

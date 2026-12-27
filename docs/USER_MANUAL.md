@@ -318,7 +318,8 @@ hover over it for its description. Run it by asking ("use my shadow lifter on
 the ground") or from the fold: open its row, set its sliders and its area —
 the whole photo, the sky, the ground, the main subject, or your box — and
 **Run…**. Either way it waits on a plan card, and **Continue** puts the result
-in a new ▦ card named after the tool ("Shadow lifter 1"). A tool reads only
+in a new ▦ card named after the tool ("Shadow lifter 1"). Every tool is also
+a control in the other modes ([Plug-ins](#plug-ins)). A tool reads only
 the card's pixels and writes only its new card; it uses no network, and
 makes no paid call when it runs — making one costs the one planning call of
 your message. **✕** deletes a tool (it cannot be brought back; the cards it
@@ -865,6 +866,24 @@ you pick — Lightroom or Camera Raw settings — onto the canvas as one step yo
 can undo, and `Ctrl+S` saves it. It is the same reading-in the question on
 opening offers, for a file anywhere on disk. An `.xmp` AutoShade exported from
 a card with two layers brings both back and opens on the manual layer.
+
+### Plug-ins
+
+The tools the [Workshop](#workshop-mode) made for you are controls here too.
+The **Plug-ins** section of the Landscape, Normal and Portraits panels lists
+each one with its own switch. Switch one on and its sliders appear and the
+photo is drawn with it; switch it off and the photo is drawn without it, with
+the sliders remembered. Double-click a slider to put it back.
+
+- **A plug-in belongs to the photo.** It is saved with the photo's
+  adjustments, drawn over both layers, and kept even if you delete the tool
+  later. One photo takes up to 8.
+- **Reverse-fit uses the ones that are on.** It looks for the slider values
+  that bring the photo closest to the target, and switches a plug-in off when
+  it does not help. It can solve the photo twice for that, so it takes longer.
+- **AI Analyze and AI adjust** may move the sliders of the ones that are on.
+  A plug-in that is off is never touched.
+- Lightroom cannot draw them, so an exported `.xmp` leaves them out.
 
 ### Manual layer and base layer
 

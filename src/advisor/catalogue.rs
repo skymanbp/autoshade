@@ -381,7 +381,7 @@ fn trim_num(v: f32) -> String {
 /// Every field of [`EditRecipe`], in DECLARATION order — which is also the
 /// order the strict schema's `required` array takes, so the generated schema
 /// is byte-identical to the hand-written mirror it replaced.
-pub const RECIPE_CONTROLS: [Control; 119] = [
+pub const RECIPE_CONTROLS: [Control; 120] = [
     Control {
         name: "version",
         shape: Shape::Integer,
@@ -1788,6 +1788,18 @@ pub const RECIPE_CONTROLS: [Control; 119] = [
         purpose: "smooth 12x32x8 local colour/tone field solved by the reverse fit (rendered in-app, never exported to XMP)",
     },
     Control {
+        // The Workshop's modules on this photo. A carrier: each brings its
+        // own sliders, which no fixed schema row can name.
+        name: "modules",
+        shape: Shape::EngineCarrier,
+        range: None,
+        neutral: "empty = no module",
+        engine_only: true,
+        crs: CrsKey::None,
+        tier: Some(Tier::RenderedNotExported),
+        purpose: "the photographer's own Workshop modules on this photo, with their sliders",
+    },
+    Control {
         name: "rationale",
         shape: Shape::Text,
         range: None,
@@ -2516,10 +2528,10 @@ pub const STAMPED_CALIBRATION: [&str; 6] = [
     "upright_transform",
 ];
 
-/// The 21 families the global controls partition into — 13 the AI plans with
-/// plus eight engine-only groupings (see [`Family::ai_visible`]); `effects`,
+/// The 22 families the global controls partition into — 13 the AI plans with
+/// plus nine engine-only groupings (see [`Family::ai_visible`]); `effects`,
 /// `black_white` and `calibration` crossed to the planned side on 2026-10-21.
-pub const CONTROL_FAMILIES: [Family; 21] = [
+pub const CONTROL_FAMILIES: [Family; 22] = [
     Family {
         name: "tone",
         covers: "exposure, contrast and the four tonal bands (highlights / shadows / whites / blacks)",
@@ -2622,6 +2634,11 @@ pub const CONTROL_FAMILIES: [Family; 21] = [
         name: "colour_field",
         covers: "the smooth local colour/tone field the reverse fit solves — engine-only, no Lightroom equivalent",
         members: &["colour_field"],
+    },
+    Family {
+        name: "modules",
+        covers: "the photographer's own Workshop modules — engine-only, no Lightroom equivalent",
+        members: &["modules"],
     },
     Family {
         // The first family with no AI-visible member (R25 B2), which is what
@@ -3104,6 +3121,8 @@ pub enum GlobalValue<'a> {
     Lens(&'a LensProfile),
     /// The solved colour field, or `None` for a recipe that carries none.
     ColourField(Option<&'a crate::recipe::ColourField>),
+    /// The Workshop modules on the photo; equality is the whole list.
+    Modules(&'a [crate::custom::applied::Applied]),
     /// The R25 B4 pass-through block: `crs:` key → the verbatim string
     /// Lightroom wrote. Equality is the whole map, which is the right
     /// "is it active" answer for a value nothing interprets.
@@ -3248,6 +3267,7 @@ pub fn global_value<'a>(r: &'a EditRecipe, name: &str) -> Option<GlobalValue<'a>
         pixel_layers,
         lens_blur,
         colour_field,
+        modules,
         passthrough,
         cal_shadow_tint,
         cal_red_hue,
@@ -3368,6 +3388,7 @@ pub fn global_value<'a>(r: &'a EditRecipe, name: &str) -> Option<GlobalValue<'a>
         "pixel_layers" => GlobalValue::Layers(pixel_layers),
         "lens_blur" => GlobalValue::LensBlur(lens_blur.as_ref()),
         "colour_field" => GlobalValue::ColourField(colour_field.as_ref()),
+        "modules" => GlobalValue::Modules(modules),
         "passthrough" => GlobalValue::PassThrough(passthrough),
         "cal_shadow_tint" => GlobalValue::Num(*cal_shadow_tint),
         "cal_red_hue" => GlobalValue::Num(*cal_red_hue),
@@ -3827,6 +3848,7 @@ mod tests {
             // R33 §G's field skips on `None`, for the argument its doc spells
             // out — the same argument `quarter_turns` makes one line up.
             colour_field: Some(crate::recipe::ColourField::default()),
+            modules: vec![crate::custom::applied::Applied::new(crate::custom::tests::glow("probe"))],
             // …and so does the 2026-10-13 lens blur.
             lens_blur: Some(crate::render::LensBlur::default()),
             // v1.5.0's list skips when empty, by the same argument again.
@@ -4502,6 +4524,8 @@ mod tests {
                 // scale its masks' Temp and Tint were saved in). The model
                 // answers in the one scale the catalogue states.
                 "mask_wb_era",
+                // The photographer's own modules: their sliders are no fixed row.
+                "modules",
                 "nr_contrast",
                 "nr_detail",
                 // v1.5.0: the parametric curve, on the second kind's ground —

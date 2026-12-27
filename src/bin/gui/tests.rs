@@ -22,6 +22,7 @@
     include!("tests/headings_and_widths.rs");
     include!("tests/screenshot.rs");
     include!("tests/lens_blur.rs");
+    include!("tests/plugins.rs");
     include!("tests/mode.rs");
     include!("tests/normal.rs");
     include!("tests/portrait.rs");

@@ -684,6 +684,7 @@ impl AutoShadeApp {
             changed |= self.portrait_skin(ui);
             changed |= self.portrait_eyes(ui);
             changed |= self.portrait_background(ui);
+            changed |= self.dev_plugins(ui);
         });
         if changed {
             self.recipe.clamp();

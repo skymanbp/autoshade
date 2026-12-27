@@ -514,10 +514,10 @@ pub(super) fn apply_point_colors(data: &mut [[f32; 3]], points: &[crate::recipe:
     });
 }
 
-pub(super) fn to_u8(v: f32) -> u8 {
+pub(crate) fn to_u8(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-pub(super) fn to_u16(v: f32) -> u16 {
+pub(crate) fn to_u16(v: f32) -> u16 {
     (v.clamp(0.0, 1.0) * 65535.0).round() as u16
 }

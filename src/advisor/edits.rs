@@ -151,6 +151,9 @@ pub struct EditAsk<'a> {
     pub haze: Option<[f32; 4]>,
     /// The start's global controls, compact (`controls_text::describe`).
     pub controls: &'a str,
+    /// The Workshop modules on the photograph; the sliders of those switched
+    /// on may be set (`custom::applied`).
+    pub modules: &'a [crate::custom::applied::Applied],
     /// The start's own masks, one line each: its selection, its adjustments
     /// and what it measures (`controls_text::describe_masks` and the
     /// session's measurement).
@@ -483,6 +486,10 @@ it is kept out of it, so light or colour meant for the land lands on it, not on 
             s[0], s[2], s[1], s[3]
         ));
     }
+    if let Some(words) = crate::custom::applied::request_words(ask.modules) {
+        text.push_str("\n\n");
+        text.push_str(&words);
+    }
     if !ask.mask_lines.is_empty() {
         text.push_str("\n\nMASKS the photograph already has, each with its selection, its adjustments and what it measures NOW in IMAGE 1:\n");
         text.push_str(&ask.mask_lines.join("\n"));
@@ -613,11 +620,11 @@ non-decreasing; keep a believable tonal range; highlights stay below 98 unless t
         text.push_str(super::FENCE_STYLE_REFERENCE);
         text.push_str(&block.to_string());
     }
-    VisionRequest { system: Some(words::system_text()), instruction: text, frames, schema: Some(("control_edits", edit_schema())) }
+    VisionRequest { system: Some(words::system_text()), instruction: text, frames, schema: Some(("control_edits", edit_schema(ask.modules))) }
 }
 
-/// The strict reply schema.
-pub(crate) fn edit_schema() -> Value {
+/// The strict reply schema, with the sliders of the `modules` that are on.
+pub(crate) fn edit_schema(modules: &[crate::custom::applied::Applied]) -> Value {
     let numbers = json!({"type": "array", "items": {"type": "number"}});
     let set = |names: Vec<String>| {
         json!({"type": "array", "items": {"type": "object", "additionalProperties": false,
@@ -637,7 +644,7 @@ pub(crate) fn edit_schema() -> Value {
         "properties": {
             "look": {"type": "string"},
             "guides": {"type": "array", "items": {"type": "integer"}},
-            "global": set(global_names()),
+            "global": set(global_names().into_iter().chain(crate::custom::applied::control_names(modules)).collect()),
             "curves": {"type": "array", "items": {"type": "object", "additionalProperties": false,
                 "required": ["curve", "points"],
                 "properties": {"curve": {"type": "string", "enum": GLOBAL_CURVES}, "points": curve.clone()}}},
@@ -810,6 +817,19 @@ pub fn parse_edits(
     reference_count: usize,
     secrets: &[&str],
 ) -> Result<EditReply, AdvisorError> {
+    parse_edits_with(text, areas, masks, &[], reference_count, secrets)
+}
+
+/// [`parse_edits`] with the photograph's `modules`, whose sliders (of those
+/// switched on) a global edit may set too.
+pub(crate) fn parse_edits_with(
+    text: &str,
+    areas: &[AreaName],
+    masks: &[String],
+    modules: &[crate::custom::applied::Applied],
+    reference_count: usize,
+    secrets: &[&str],
+) -> Result<EditReply, AdvisorError> {
     let v: Value = serde_json::from_str(super::strip_code_fence(text))?;
     let look = v.get("look").and_then(Value::as_str).ok_or_else(|| refuse("have no look sentence"))?;
     let look = BoundedUntrustedText::new(look.trim(), LOOK_MAX_BYTES, secrets).into_string();
@@ -825,7 +845,8 @@ pub fn parse_edits(
             out.guides.push(n);
         }
     }
-    let names = global_names();
+    let mut names = global_names();
+    names.extend(crate::custom::applied::control_names(modules));
     out.global = set_values(v.get("global"), &|c| names.iter().any(|n| n == c), &mut out.dropped, "");
     for c in v.get("curves").and_then(Value::as_array).into_iter().flatten() {
         let curve = c.get("curve").and_then(Value::as_str).unwrap_or("");
@@ -914,7 +935,7 @@ pub fn ask_edits(cfg: &Config, ask: &EditAsk<'_>) -> Result<EditReply, AdvisorEr
     let req = edit_request(ask);
     let text = role.vision(&req, super::PROPOSE_TIMEOUT_SECS, "could not locate structured output in the control edits response")?;
     let names: Vec<AreaName> = ask.areas.iter().map(|(n, _)| *n).collect();
-    parse_edits(&text, &names, ask.masks, ask.references.len(), &role.secrets())
+    parse_edits_with(&text, &names, ask.masks, ask.modules, ask.references.len(), &role.secrets())
 }
 
 #[path = "edits_words.rs"]

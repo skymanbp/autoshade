@@ -84,7 +84,9 @@ pub(super) fn compact(v: &Value) -> String {
 /// dehaze 20 -> 80 to reach the references' tonal spread, and its clouds
 /// came back crunchy and rimmed. The reply's own value of a detail control
 /// stands.
-pub(super) const NOT_DOSED: [&str; 10] = [
+pub(super) const NOT_DOSED: [&str; 11] = [
+    // A plug-in's slider: what it does is its script's, never a dose.
+    "modules",
     "amount",
     "toning_hue",
     "post_crop_vignette_mid",

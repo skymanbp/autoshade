@@ -157,6 +157,9 @@ pub(crate) fn produce_develop_with(
     let base = anchored.as_ref();
     let fallback = |note: Note| -> Result<(EditRecipe, Verdict, Vec<Note>)> {
         let (mut recipe, verdict, mut notes) = super::produce_recipe(raw, pixels, cfg, verbose, guidance, base, req, judge, sink)?;
+        if base.is_none() {
+            recipe.modules = crate::custom::applied::photo_modules();
+        }
         push(&mut recipe, &mut notes, note);
         Ok((recipe, verdict, notes))
     };

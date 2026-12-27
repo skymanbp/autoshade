@@ -158,6 +158,11 @@ pub fn describe(r: &EditRecipe) -> (String, Vec<String>) {
     if r.colour_field.is_some() {
         kept.push("a colour field a reverse fit made".into());
     }
+    // Those switched on are the request's own paragraph (`custom::applied`).
+    let off = r.modules.iter().filter(|a| !a.on).count();
+    if off > 0 {
+        kept.push(format!("{off} plug-in(s) of the photographer's own, switched off"));
+    }
     if !r.pixel_layers.is_empty() {
         kept.push(format!("{} generated pixel layer(s)", r.pixel_layers.len()));
     }

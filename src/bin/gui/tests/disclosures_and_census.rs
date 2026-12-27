@@ -748,7 +748,7 @@
         // Lightroom has no second develop for.
         assert_eq!(
             chosen,
-            vec!["retouch", "pixel_layers", "lens_blur", "colour_field", "manual_layer"],
+            vec!["retouch", "pixel_layers", "lens_blur", "colour_field", "modules", "manual_layer"],
             "…and the five the photographer asked for and can still act on"
         );
 

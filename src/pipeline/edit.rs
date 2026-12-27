@@ -288,6 +288,12 @@ pub(crate) fn without_framing(r: &EditRecipe) -> EditRecipe {
     EditRecipe { crop: None, straighten_deg: 0.0, upright_transform: Vec::new(), ..r.clone() }
 }
 
+/// `r` developed on `plate` with the plug-ins it carries drawn over it, as
+/// the photographer sees it.
+pub(crate) fn rendered(plate: &crate::render::Plate, r: &EditRecipe) -> image::DynamicImage {
+    crate::custom::applied::render(crate::render::develop_preview(plate, r), &r.modules)
+}
+
 /// What one round produced.
 pub struct EditOutcome {
     /// The start with the dosed edits: every control the edits did not

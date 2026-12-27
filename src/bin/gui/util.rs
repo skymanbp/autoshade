@@ -676,6 +676,7 @@ pub(crate) fn xmp_loss_line(
             "lens_profile" => tr(lang, "lens profile correction").to_string(),
             "lens_profile_vignette" => tr(lang, "lens vignetting (this engine's; Lightroom applies its own profile's)").to_string(),
             "colour_field" => tr(lang, "colour field").to_string(),
+            "modules" => tr(lang, "Workshop modules").to_string(),
             "pixel_layers" => tr(lang, "fill layers").to_string(),
             "lens_blur" => tr(lang, "lens blur").to_string(),
             "manual_layer" => tr(lang, "the manual layer (the adjustments made over the finished picture)").to_string(),

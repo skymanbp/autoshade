@@ -609,6 +609,7 @@ impl Session {
                 let tgt = crate::render::source_pixels(&target, Some(2048))?;
                 let raw = crate::decode::is_raw(&self.photo).then_some(self.photo.as_path());
                 let fitted = crate::pipeline::fit_target(&mut plate, raw, &tgt, &mut base)?;
+                base.modules = self.card().recipe.modules.clone();
                 let (report, _) = crate::pipeline::run_fit(&crate::pipeline::FitRun {
                     plate: &plate,
                     target: &fitted,

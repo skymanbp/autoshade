@@ -138,11 +138,11 @@ impl<'a> EditSession<'a> {
         // blue-hazed range, the range read as the sky's own colour and a
         // third of its columns went to the "haze" (the road's adjust of
         // 2026-11-23). Its sky cut is the frame's; the two share a geometry.
-        let as_it_came = base.is_some().then(|| crate::render::develop_preview(&plate, &super::without_framing(&initial)));
-        let start = base.cloned().unwrap_or(initial);
-        let frame = crate::render::develop_preview(&plate, &super::without_framing(&start));
+        let as_it_came = base.is_some().then(|| super::rendered(&plate, &super::without_framing(&initial)));
+        let start = base.cloned().unwrap_or_else(|| EditRecipe { modules: crate::custom::applied::photo_modules(), ..initial });
+        let frame = super::rendered(&plate, &super::without_framing(&start));
         let small = crate::render::Plate::thumbnail_of(&plate, dose::DOSE_EDGE);
-        let start_small = crate::render::develop_preview(&small, &super::without_framing(&start));
+        let start_small = super::rendered(&small, &super::without_framing(&start));
         let sky = match (tools.sky)(&frame) {
             Ok(m) => Some(super::soft_area_mask(&frame, &m)),
             Err(e) => {
@@ -272,6 +272,7 @@ impl<'a> EditSession<'a> {
             spans: &self.spans,
             haze: self.haze.as_ref().map(|(_, s)| *s),
             controls: &self.controls,
+            modules: &self.start.modules,
             mask_lines: &self.mask_lines,
             card: self.card.as_deref(),
             masks: &self.masks,
@@ -319,7 +320,7 @@ impl<'a> EditSession<'a> {
         applied.keep_shapes_off_cuts();
         let edited = applied.dosed(&applied.initial())?;
         let small = &self.small;
-        let render = |r: &EditRecipe| -> Result<image::DynamicImage> { Ok(crate::render::develop_preview(small, &super::without_framing(r))) };
+        let render = |r: &EditRecipe| -> Result<image::DynamicImage> { Ok(super::rendered(small, &super::without_framing(r))) };
         let global = applied.groups.iter().position(|g| g.kind == GroupKind::Global).unwrap_or(usize::MAX);
         let (mask_goals, mut coverage) = super::mask_goals(&applied, &edited, small, &self.measured.lab, &reply);
         let areas = super::area_goals(&self.measured, &self.targets, &reply, global);
@@ -933,7 +934,7 @@ fn selection(applied: &edit_apply::Applied, plate: &crate::render::Plate, g: usi
 /// swatch's wheel reads it (`render::tint_from_push`). `None` when it lacks
 /// no colour worth a tint (under 2 in a*b*).
 fn lacking_hue(goal: &dose::Goal, recipe: &EditRecipe, plate: &crate::render::Plate) -> Option<f32> {
-    let lab = crate::advisor::look::lab_of_image(&crate::render::develop_preview(plate, &super::without_framing(recipe)).to_rgb8());
+    let lab = crate::advisor::look::lab_of_image(&super::rendered(plate, &super::without_framing(recipe)).to_rgb8());
     let now = dose::seen(goal, &crate::advisor::look::measure(&lab, &goal.weight));
     let da = (0..3).map(|k| goal.goal.ab[k][0] - now.ab[k][0]).sum::<f32>() / 3.0;
     let db = (0..3).map(|k| goal.goal.ab[k][1] - now.ab[k][1]).sum::<f32>() / 3.0;

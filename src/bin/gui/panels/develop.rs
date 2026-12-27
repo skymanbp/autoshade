@@ -499,6 +499,7 @@ impl AutoShadeApp {
         changed |= self.dev_calibration(ui, calibration_active);
         changed |= self.dev_detail(ui, detail_active);
         changed |= self.dev_effects(ui, effects_active);
+        changed |= self.dev_plugins(ui);
         changed |= self.dev_lens_blur(ui);
         changed |= self.dev_lens(ui);
         // In Lightroom's own panel order (Transform follows Lens Corrections).

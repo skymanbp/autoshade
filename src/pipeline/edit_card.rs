@@ -149,7 +149,7 @@ fn diff(after: &AreaLook, before: &AreaLook) -> [f32; 11] {
 /// `start_lab`, and the regions. A probe mask for an area is a bitmap of the
 /// area's weight, written under `scratch` and removed after.
 pub(crate) fn measure(plate: &crate::render::Plate, start: &EditRecipe, start_lab: &[[f32; 3]], regions: &[Region], scratch: &Path) -> Result<Card> {
-    let render = |r: &EditRecipe| look::lab_of_image(&crate::render::develop_preview(plate, &super::without_framing(r)).to_rgb8());
+    let render = |r: &EditRecipe| look::lab_of_image(&super::rendered(plate, &super::without_framing(r)).to_rgb8());
     let before: Vec<AreaLook> = regions.iter().map(|r| look::measure(start_lab, &r.weight)).collect();
     let base = serde_json::to_value(start).context("the start as JSON")?;
     let parse = |v: serde_json::Value| -> Result<EditRecipe> { serde_json::from_value(v).context("the probed start does not parse") };

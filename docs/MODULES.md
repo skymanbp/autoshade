@@ -21,15 +21,34 @@ again. There are two kinds:
   a job too large for the formula language. They need no file and no switch.
   The first is the two-photo composite (section 7).
 
-Modules show in two places only: the **Modules** fold under the bench in
-the Workshop, and the command line (`autoshade module`). No other mode
-lists or runs them.
+The **Modules** fold under the bench in the Workshop and the command line
+(`autoshade module`) list and run both kinds. A written module is also a
+control of every photo: see [As a control](#as-a-control-of-a-photo) below.
 
-What a module touches: it reads the pixels of the card on the canvas, and
-it makes a new master and a new card from them, with the card's develop
-carried on top. It reads no other file, writes no other file, uses no
+What a run from the Workshop touches: it reads the pixels of the card on the
+canvas, and it makes a new master and a new card from them, with the card's
+develop carried on top. It reads no other file, writes no other file, uses no
 network, and makes no paid call when it runs. The photo itself and the card
 it started from stay as they were.
+
+### As a control of a photo
+
+Every written module is listed in the **Plug-ins** section of the Landscape,
+Normal and Portraits panels, with a switch of its own and its sliders. There
+it makes no new card: it is a setting of the photo, like any slider.
+
+- **Where it is drawn.** After the develop and the straighten, before the
+  crop, on the whole picture, in the order the modules were switched on. The
+  preview and the export draw it the same way.
+- **What is saved.** The photo's develop keeps a copy of the module, its
+  slider values and its switch. Deleting or replacing the module later does
+  not change a photo that uses it. One photo takes at most 8.
+- **Reverse-fit and AI.** Both may move the sliders of the modules that are
+  switched on, and only those. They go by the sliders' names, titles and
+  ranges, so name a slider after what it does, let its lowest value do
+  nothing, and let the effect grow steadily with it.
+- **Memory.** An export that would need more memory than is free is refused
+  with a message.
 
 ## 2. The written module's file
 
