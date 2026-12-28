@@ -157,7 +157,7 @@ All on the **[v1.19.6 release page](https://github.com/skymanbp/autoshade/releas
 | **Landscape** | Everything: the full develop, masks and both AI paths |
 | **Portraits** | Everything, plus a panel for people, skin, eyes and the background |
 | **Normal** | A short one-click panel for phone and jpg photos |
-| **Workshop** | Say what you want; the AI does it with the app's own tools, and can combine two photos |
+| **Workshop** | Say what you want; the AI does it with the app's own tools, and can combine two photos. A tool it writes for you becomes a [plug-in](docs/USER_MANUAL.md#plug-ins) with sliders in every mode |
 
 <sub>[Choosing a mode](docs/USER_MANUAL.md#choosing-a-mode) · [Workshop mode](docs/USER_MANUAL.md#workshop-mode) · [Two photos in the Workshop](docs/USER_MANUAL.md#two-photos-in-the-workshop) · [Workshop modules](docs/MODULES.md)</sub>
 
