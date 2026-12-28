@@ -702,8 +702,6 @@ impl AutoShadeApp {
             tr(lang, "Point Color eyedropper — click the colour to adjust · Esc to exit")
         } else if self.plugins.picking.is_some() {
             tr(lang, "Colour eyedropper — click the colour the plug-in should take · Esc to exit")
-        } else if self.plugins.placing.is_some() {
-            tr(lang, "Point — click or drag on the photo to place it · Esc to exit")
         } else if self.clone_mode {
             tr(lang, "Stamp — Alt+click to set the source · drag to brush the area to cover · Esc to exit")
         } else if self.paint_mode {
@@ -983,8 +981,6 @@ impl AutoShadeApp {
             if let Some(px) = self.sample_developed(ui, &resp, xf) {
                 self.pick_plugin_hue(px);
             }
-        } else if self.plugins.placing.is_some() {
-            self.handle_plugin_point(ui, &resp, xf);
         } else if self.lens_focus_picking {
             self.draw_lens_focus(ui, xf);
             self.handle_lens_focus_pick(ui, &resp, xf);

@@ -76,14 +76,8 @@ pub struct Param {
 pub enum Role {
     /// A hue in degrees: a coloured slider with an eyedropper.
     Hue,
-    /// How strongly the hue just before it counts: the eyedropper sets it
-    /// too.
+    /// How strongly that hue tints: the eyedropper sets it too.
     Tint,
-    /// How far across the frame a point is, 0 left to 1 right: with
-    /// [`Role::Down`], a point the photographer places on the photo.
-    Across,
-    /// How far down the frame that point is, 0 top to 1 bottom.
-    Down,
     /// 1 while the photographer looks at what the module works on, 0
     /// otherwise and in every export: an eye button, no slider.
     Peek,
@@ -230,23 +224,12 @@ impl Module {
                 Role::Hue => ((0.0, 360.0), p.default),
                 Role::Tint => ((0.0, p.hi), p.default),
                 Role::Peek => ((0.0, 1.0), 0.0),
-                // The same room beyond either edge: a turned photo swaps the two.
-                Role::Across | Role::Down => ((p.lo.min(0.0), 1.0 - p.lo.min(0.0)), p.default),
             };
             if (p.lo, p.hi) != range || p.default != default || p.only.is_some() {
-                return Some(format!("the parameter \"{}\" does not have the range of its role (hue 0 to 360, tint from 0, peek 0 to 1 with default 0, across and down 0 to 1 or as far past both edges), or has a condition", p.name));
+                return Some(format!("the parameter \"{}\" does not have the range of its role (hue 0 to 360, tint from 0, peek 0 to 1 with default 0), or has a condition", p.name));
             }
-            // Hues and tints may be several: each tint goes with the hue before it.
-            if !matches!(role, Role::Hue | Role::Tint) && self.params[..i].iter().any(|q| q.role == p.role) {
+            if self.params[..i].iter().any(|q| q.role == p.role) {
                 return Some(format!("two parameters have the role of \"{}\"", p.name));
-            }
-            if let Some(other) = match role {
-                Role::Across => Some(Role::Down),
-                Role::Down => Some(Role::Across),
-                _ => None,
-            } && !self.role(other).is_some_and(|j| (self.params[j].lo, self.params[j].hi) == (p.lo, p.hi))
-            {
-                return Some(format!("the parameter \"{}\" is half a point: across and down come together, with one range", p.name));
             }
         }
         if let Some(only) = &p.only
@@ -260,18 +243,6 @@ impl Module {
     /// The parameter with `role`, by its place.
     pub fn role(&self, role: Role) -> Option<usize> {
         self.params.iter().position(|p| p.role == Some(role))
-    }
-
-    /// The point the photographer places: its across and its down.
-    pub fn point(&self) -> Option<(usize, usize)> {
-        Some((self.role(Role::Across)?, self.role(Role::Down)?))
-    }
-
-    /// The tint of the hue at `hue`: the first one after it, before any other
-    /// hue.
-    pub fn tint_of(&self, hue: usize) -> Option<usize> {
-        let role = |i: usize| self.params[i].role;
-        (hue + 1..self.params.len()).take_while(|&i| role(i) != Some(Role::Hue)).find(|&i| role(i) == Some(Role::Tint))
     }
 
     /// Whether parameter `i` does anything at `values`: its condition holds.

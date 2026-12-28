@@ -2723,8 +2723,8 @@ pub fn rotate_recipe(
             }
         }
     }
-    for a in r.modules.iter_mut() {
-        a.turn(o);
+    for area in r.modules.iter_mut().filter_map(|a| a.area.as_mut()) {
+        area.turn(o);
     }
     r.quarter_turns = (r.quarter_turns + delta) % 4;
     Ok(RotateOutcome { quarter_turns: r.quarter_turns, rasters_turned: rewritten.len() })

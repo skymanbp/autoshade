@@ -44,69 +44,6 @@ fn the_added_fields_are_checked() {
     assert!(!old.contains("choices") && !old.contains("role") && !old.contains("only"), "{old}");
 }
 
-fn placed() -> Module {
-    let mut m = module();
-    let at = |name: &str, role| Param { name: name.into(), title: name.into(), lo: -0.5, hi: 1.5, default: 0.5, role: Some(role), ..Default::default() };
-    m.params.extend([at("px", Role::Across), at("py", Role::Down)]);
-    m
-}
-
-/// A point is an across and a down of one range, alike past both edges.
-/// Catches: half a point, or one a turned photo would push off its slider.
-#[test]
-fn a_point_is_whole_or_refused() {
-    assert_eq!((placed().refusal(), placed().point()), (None, Some((5, 6))));
-    type Break = fn(&mut Module);
-    let breaks: [Break; 4] = [
-        |m| drop(m.params.pop()),
-        |m| m.params[6].role = Some(Role::Across),
-        |m| m.params[6].lo = 0.0,
-        |m| (m.params[6].lo, m.params[6].hi) = (0.0, 1.0),
-    ];
-    for (i, b) in breaks.iter().enumerate() {
-        let mut m = placed();
-        b(&mut m);
-        assert!(m.refusal().is_some(), "break {i}");
-    }
-}
-
-/// A placed point stays on its spot when the photo is turned. Catches: a lamp
-/// left where another part of the photo now is.
-#[test]
-fn a_placed_point_turns_with_the_photo() {
-    let mut a = Applied::new(placed());
-    (a.values[5], a.values[6]) = (0.25, -0.5);
-    a.turn(crate::render::quarter_turn_orientation(1));
-    assert_eq!(a.values[5..7], [1.5, 0.25]);
-    a.turn(crate::render::quarter_turn_orientation(3));
-    assert_eq!(a.values[5..7], [0.25, -0.5]);
-}
-
-/// A tint goes with the hue before it. Catches: a colour picked for one hue
-/// raising another's tint.
-#[test]
-fn each_hue_has_its_own_tint() {
-    let mut m = module();
-    let p = |name: &str, hi: f64, role| Param { name: name.into(), title: name.into(), hi, role: Some(role), ..Default::default() };
-    m.params.extend([p("t1", 1.0, Role::Tint), p("h2", 360.0, Role::Hue), p("h3", 360.0, Role::Hue), p("t3", 1.0, Role::Tint)]);
-    assert_eq!(m.refusal(), None);
-    assert_eq!([3, 6, 7].map(|h| m.tint_of(h)), [Some(5), None, Some(8)]);
-}
-
-/// The photo's copy is replaced by the saved module with the sliders found by
-/// name. Catches: values shifted onto the wrong sliders by a new one.
-#[test]
-fn a_newer_module_keeps_the_sliders_by_name() {
-    let mut a = Applied::new(module());
-    a.values[1] = 0.9;
-    let mut now = Module { made: 99, ..module() };
-    assert!(!a.outdated(&now), "saved again, the same");
-    now.params.insert(1, Param { name: "new".into(), title: "new".into(), hi: 1.0, default: 0.3, ..Default::default() });
-    assert!(a.outdated(&now));
-    a.renew(&now);
-    assert_eq!((a.values.as_slice(), a.outdated(&now)), ([0.0, 0.3, 0.9, 0.5, 40.0, 0.0].as_slice(), false));
-}
-
 /// The AI and the fit get the sliders that do something, never the choice nor
 /// the eye. Catches: the AI changing the kind of light, or moving a slider
 /// that is hidden.

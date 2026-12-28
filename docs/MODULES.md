@@ -82,7 +82,7 @@ Each parameter is an object with these fields; the last three may be left out:
 | `hi` | number | The slider's high end; `lo` must be below `hi`, both finite. |
 | `default` | number | Between `lo` and `hi`, both included. |
 | `choices` | list of text | 2 to 8 names of 1 to 32 characters, for a parameter that is one of a few things. Then `lo` is 0, `hi` is the number of names less one, and the script reads 0, 1, 2, … |
-| `role` | text | What the parameter is, so the window can give it a control of its own. `hue`: 0 to 360 degrees, with a colour strip and an eyedropper. `tint`: how strongly the hue just before it counts. `across` and `down`: a point of the frame, 0 to 1 from the left and from the top, which the photographer places on the photo; the two come together, with one range, which may reach past both edges alike (−0.5 to 1.5). `peek`: 0 to 1, default 0; at 1 the script shows only what it works from. It is a button, never saved and never exported. A module may have several hues and tints, and one parameter of each other role. |
+| `role` | text | What the parameter is, so the window can give it a control of its own. `hue`: 0 to 360 degrees, with a colour strip and an eyedropper. `tint`: how strongly that hue is laid on. `peek`: 0 to 1, default 0; at 1 the script shows only what it works from. It is a button, never saved and never exported. One parameter for each role. |
 | `only` | object | `{ "param": "kind", "is": 1 }` — shown only while that other parameter, one with `choices`, stands at that choice. |
 
 A parameter is a number in the script, under its name; a slider sets it.
@@ -228,7 +228,7 @@ the reason belongs to a line, that line: `line N: …`, otherwise
 | Out of range | a blur radius, a percentile's p or a curve point outside its range, or a curve whose x does not rise — tried with the defaults when the module is checked, and with your values before a run |
 
 A module's own fields are refused with the field and the rule: the format
-number, the name rule, the title or description length, more than 16
+number, the name rule, the title or description length, more than 6
 parameters, a parameter name that breaks the rule, already means
 something in formulas or is used twice, a parameter title, `lo`, `hi` and
 `default` out of order, and a file whose `name` is not its own file name.

@@ -55,13 +55,13 @@ pub(crate) fn choice_row(ui: &mut egui::Ui, p: &Param, v: &mut f64) -> bool {
     next != now
 }
 
-/// Set the hue slider `h` of a plug-in from a colour the photographer pointed
-/// at. A tint of nothing would leave the pick without effect, so it is raised
-/// to be seen.
-pub(crate) fn set_hue(a: &mut Applied, h: usize, deg: f64) {
-    let Some(p) = a.module.params.get(h).filter(|p| p.role == Some(Role::Hue)) else { return };
+/// Set a plug-in's hue from a colour the photographer pointed at. A tint of
+/// nothing would leave the pick without effect, so it is raised to be seen.
+pub(crate) fn set_hue(a: &mut Applied, deg: f64) {
+    let Some(h) = a.module.role(Role::Hue) else { return };
+    let p = &a.module.params[h];
     a.values[h] = deg.round().clamp(p.lo, p.hi);
-    if let Some(t) = a.module.tint_of(h) {
+    if let Some(t) = a.module.role(Role::Tint) {
         let p = &a.module.params[t];
         if a.values[t] <= p.lo {
             a.values[t] = p.lo + (p.hi - p.lo) * 0.6;
@@ -93,13 +93,6 @@ fn hue_strip(ui: &mut egui::Ui, size: egui::Vec2, now: f32) -> Option<f64> {
     Some(f64::from(((p.x - bar.left()) / bar.width().max(1.0)).clamp(0.0, 1.0)) * 360.0)
 }
 
-/// The mark of a placed point: a ring that reads on light and on dark.
-fn point_ring(p: &egui::Painter, c: egui::Pos2) {
-    p.circle_stroke(c, 10.0, egui::Stroke::new(3.0, egui::Color32::from_black_alpha(150)));
-    p.circle_stroke(c, 10.0, egui::Stroke::new(1.5, egui::Color32::from_white_alpha(235)));
-    p.circle_filled(c, 2.0, egui::Color32::WHITE);
-}
-
 /// Switch `module` on or off in `list`: on for the first time it joins at its
 /// defaults; off and on again it comes back with the sliders it had. `false`
 /// when the photo carries as many as it can.
@@ -120,10 +113,8 @@ pub(crate) fn switch(list: &mut Vec<Applied>, module: &Module, on: bool) -> bool
 pub(crate) struct PluginUi {
     /// The plug-in whose own light alone is on the canvas (`Role::Peek`).
     pub(crate) peek: Option<String>,
-    /// The plug-in and the hue slider of it the next click on the photo sets.
-    pub(crate) picking: Option<(String, usize)>,
-    /// The plug-in whose point a click or a drag on the photo places.
-    pub(crate) placing: Option<String>,
+    /// The plug-in the next click on the photo gives a hue to.
+    pub(crate) picking: Option<String>,
     /// The plug-in the live brush session paints the area of.
     pub(crate) brush: Option<String>,
     /// The preset being named: its plug-in and the text so far.
@@ -135,12 +126,10 @@ pub(crate) struct PluginUi {
 /// What a row's controls asked for that needs the whole app.
 enum Ask {
     Peek,
-    Pick(usize),
-    Place,
+    Pick,
     Paint,
     SavePreset(String),
     DropPreset(String),
-    Renew,
 }
 
 impl AutoShadeApp {
@@ -173,47 +162,16 @@ impl AutoShadeApp {
 
     /// The colour under the click becomes the hue of the plug-in picking.
     pub(crate) fn pick_plugin_hue(&mut self, px: [f32; 3]) {
-        let Some((name, slider)) = self.plugins.picking.clone() else { return };
+        let Some(name) = self.plugins.picking.clone() else { return };
         let Some(deg) = hue_of(px) else {
             self.status = tr(self.lang, "That spot is grey and has no hue — click a coloured one").into();
             return;
         };
         self.plugins.picking = None;
         if let Some(a) = self.applied_mut(&name) {
-            set_hue(a, slider, deg);
+            set_hue(a, deg);
             self.dirty = true;
         }
-    }
-
-    /// Put the point of the plug-in being placed at (`x`, `y`) of the frame
-    /// on the canvas, the one the plug-ins are drawn on. The tool stays in
-    /// hand, so the point can be moved until it is right.
-    pub(crate) fn place_plugin_point(&mut self, (x, y): (f32, f32)) {
-        let Some(name) = self.plugins.placing.clone() else { return };
-        let Some(a) = self.applied_mut(&name) else { return };
-        let Some((i, j)) = a.module.point() else { return };
-        for (k, v) in [(i, x), (j, y)] {
-            let p = &a.module.params[k];
-            a.values[k] = f64::from(v).clamp(p.lo, p.hi);
-        }
-        self.dirty = true;
-    }
-
-    /// The point tool on the canvas: a press or a drag moves the point, a ring
-    /// shows where it stands.
-    pub(crate) fn handle_plugin_point(&mut self, ui: &egui::Ui, resp: &egui::Response, xf: ViewXform) {
-        if resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-        }
-        if (resp.clicked() || resp.dragged_by(egui::PointerButton::Primary))
-            && let Some(p) = resp.interact_pointer_pos()
-        {
-            self.place_plugin_point(xf.to_norm(p));
-        }
-        let Some(name) = self.plugins.placing.clone() else { return };
-        let Some(a) = self.applied_mut(&name) else { return };
-        let Some((i, j)) = a.module.point() else { return };
-        point_ring(&ui.painter_at(xf.rect), xf.to_screen(a.values[i] as f32, a.values[j] as f32));
     }
 
     /// Show the photo as it is again, not one plug-in's light alone.
@@ -329,8 +287,7 @@ impl AutoShadeApp {
         let marks = self.mode.shell().canvas_tool_marks;
         let all = self.plugin_presets(name);
         let painting = self.plugins.brush.as_deref() == Some(name);
-        let picking = self.plugins.picking.as_ref().filter(|(n, _)| n == name).map(|(_, slider)| *slider);
-        let placing = self.plugins.placing.as_deref() == Some(name);
+        let picking = self.plugins.picking.as_deref() == Some(name);
         let mut naming = self.plugins.naming.take();
         let mut ask = None;
         let mut changed = false;
@@ -354,23 +311,11 @@ impl AutoShadeApp {
                     ui.horizontal(|ui| {
                         let size = beside_glyphs(ui, usize::from(marks));
                         if let Some(deg) = hue_strip(ui, size, a.values[i] as f32) {
-                            set_hue(a, i, deg);
+                            set_hue(a, deg);
                             changed = true;
                         }
-                        if marks && glyph_toggle(ui, picking == Some(i), "💧").on_hover_text(tr(lang, "Take the colour from the photo: click a spot")).clicked() {
-                            ask = Some(Ask::Pick(i));
-                        }
-                    });
-                }
-                // Under the second of the two sliders it sets.
-                if marks && a.module.point().is_some_and(|(x, y)| i == x.max(y)) {
-                    ui.horizontal(|ui| {
-                        let cell = beside_glyphs(ui, 0);
-                        if toggle_in(ui, cell, placing, tr(lang, "🎯 Place on the photo"))
-                            .on_hover_text(tr(lang, "Click or drag on the photo to put this point there; the sliders above reach past its edges"))
-                            .clicked()
-                        {
-                            ask = Some(Ask::Place);
+                        if marks && glyph_toggle(ui, picking, "💧").on_hover_text(tr(lang, "Take the colour from the photo: click a spot")).clicked() {
+                            ask = Some(Ask::Pick);
                         }
                     });
                 }
@@ -381,13 +326,9 @@ impl AutoShadeApp {
         }
         self.plugins.naming = naming;
         match ask {
-            Some(Ask::Pick(slider)) => {
+            Some(Ask::Pick) => {
                 self.disarm_tools();
-                self.plugins.picking = (picking != Some(slider)).then(|| (name.to_string(), slider));
-            }
-            Some(Ask::Place) => {
-                self.disarm_tools();
-                self.plugins.placing = (!placing).then(|| name.to_string());
+                self.plugins.picking = (!picking).then(|| name.to_string());
             }
             Some(Ask::Paint) if painting => self.disarm_tools(),
             Some(Ask::Paint) => self.start_plugin_brush(name),
@@ -396,7 +337,7 @@ impl AutoShadeApp {
                 self.presets_changed(name, kept);
             }
             Some(Ask::DropPreset(title)) => self.presets_changed(name, Some(presets::delete(name, &title))),
-            Some(Ask::Peek | Ask::Renew) | None => {}
+            Some(Ask::Peek) | None => {}
         }
         if painting {
             self.brush_session(ui);
@@ -412,14 +353,9 @@ impl AutoShadeApp {
     }
 
     /// One plug-in's row: its switch and name, and at the right end — while it
-    /// is on — its saved version when the photo carries another, its own light
-    /// alone, and back to its defaults.
+    /// is on — its own light alone, and back to its defaults.
     fn plugin_row(&mut self, ui: &mut egui::Ui, m: &Module) -> bool {
         let lang = self.lang;
-        let newer = self.workshop.view.modules.rows.iter().find_map(|r| match r {
-            Row::Ok(now) if now.name == m.name && self.recipe.modules.iter().any(|a| a.module.name == m.name && a.outdated(now)) => Some(now.clone()),
-            _ => None,
-        });
         let ready = self.src_path.is_some();
         let mut on = self.recipe.modules.iter().any(|a| a.on && a.module.name == m.name);
         let peeking = self.plugins.peek.as_deref() == Some(m.name.as_str());
@@ -436,25 +372,14 @@ impl AutoShadeApp {
                         let reset = glyph(ui, true, "↺").on_hover_text(tr(lang, "Back to this plug-in's defaults")).clicked();
                         let peek = m.role(Role::Peek).is_some()
                             && glyph_toggle(ui, peeking, "👁").on_hover_text(tr(lang, "Show only what this plug-in works from")).clicked();
-                        let renew = newer.is_some()
-                            && glyph(ui, true, "↻")
-                                .on_hover_text(tr(lang, "This photo has another version of the plug-in than the Workshop: take the Workshop's, and keep the sliders"))
-                                .clicked();
-                        (reset, if renew { Some(Ask::Renew) } else { peek.then_some(Ask::Peek) })
+                        (reset, peek.then_some(Ask::Peek))
                     },
                     |ui| check_if(ui, ready, &mut on, &m.title).on_hover_text(format!("{}\n{hover}", m.description)).changed(),
                 )
             })
             .inner;
         let mut changed = false;
-        if let (Some(Ask::Renew), Some(now)) = (&ask, &newer) {
-            // A tool in hand names a slider of the version that goes.
-            self.disarm_tools();
-            if let Some(a) = self.applied_mut(&m.name) {
-                a.renew(now);
-            }
-            changed = true;
-        } else if ask.is_some() {
+        if ask.is_some() {
             self.plugins.peek = (!peeking).then(|| m.name.clone());
             changed = true;
         }
@@ -467,8 +392,7 @@ impl AutoShadeApp {
                 if peeking {
                     self.plugins.peek = None;
                 }
-                let picking = self.plugins.picking.as_ref().map(|(n, _)| n);
-                if [self.plugins.brush.as_ref(), self.plugins.placing.as_ref(), picking].into_iter().flatten().any(|n| *n == m.name) {
+                if [&self.plugins.brush, &self.plugins.picking].into_iter().flatten().any(|n| *n == m.name) {
                     self.disarm_tools();
                 }
             }
