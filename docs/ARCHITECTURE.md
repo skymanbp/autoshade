@@ -1,6 +1,9 @@
 # AutoShade — Architecture
 
-> Status: **implemented** (v1.19.6 — a card draws and exports every fill layer it holds, each
+> Status: **implemented** (v1.19.7 — a tool the Workshop writes is a control of every photo,
+> with its own switch, presets, painted area and place in the reverse fit and the AI edit, and
+> the panels keep their explanations on hover;
+> v1.19.6 — a card draws and exports every fill layer it holds, each
 > charged to the raster budget as the tiles its painted area covers and not as a whole frame, and
 > a whole-image adjust of a generated card tells the model to change nothing its words do not name;
 > v1.19.5 — the desktop reverse fit can draw its previews on the
@@ -297,10 +300,10 @@
 > `scripts/roundtrip_gate.py` is an optional developer instrument (Photoshop
 > with Camera Raw, driven through `scripts/acr_render.ps1`), not part of the
 > release battery.
-> 2409 library + 36 CLI + 519 GUI + 2+2+1 contract tests are enumerated in the GUI
-> build; the library result is 2385 pass + 24 `#[ignore]`d forensic probes and
-> the GUI result is 503 pass + sixteen ignored (an explicit scratch-recipe export
-> probe, a table of a selected mask's row widths and the offline panel, window, mode-workspace, Settings, controls-width, library, Versions-section, .xmp-question, selected-mask, Updates-row, Workshop, two-photo, modules-fold and mask-parts screenshots) in the ordinary battery. One of the
+> 2422 library + 36 CLI + 527 GUI + 2+2+1 contract tests are enumerated in the GUI
+> build; the library result is 2398 pass + 24 `#[ignore]`d forensic probes and
+> the GUI result is 510 pass + seventeen ignored (an explicit scratch-recipe export
+> probe, a table of a selected mask's row widths and the offline panel, window, mode-workspace, Settings, controls-width, library, Versions-section, .xmp-question, selected-mask, Updates-row, Workshop, two-photo, modules-fold, mask-parts and Plug-ins screenshots) in the ordinary battery. One of the
 > ignored library names was not a probe: the production reverse fit end to end on a small
 > synthetic stated-look pair, ignored for its duration (most of an hour) and run by name for a
 > release (retired with the stated look in 2026-11). The one CLI name added for v1.6.2 is the `--negative`
