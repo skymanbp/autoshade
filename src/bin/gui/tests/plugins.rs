@@ -51,7 +51,7 @@
         assert_eq!(hue_of([0.5, 0.5, 0.5]), None);
         assert!((hue_of([0.1, 0.2, 0.9]).unwrap() - 232.5).abs() < 0.5);
         let mut app = app_with_plugin();
-        app.plugins.picking = Some("glow".into());
+        app.plugins.picking = Some(("glow".into(), 1));
         assert!(app.tool_armed());
         app.pick_plugin_hue([0.4, 0.4, 0.4]);
         assert!(app.plugins.picking.is_some(), "a grey spot keeps the eyedropper");
@@ -59,9 +59,61 @@
         assert_eq!(app.recipe.modules[0].values[1..3], [120.0, 60.0]);
         assert!(app.plugins.picking.is_none() && app.dirty);
         app.recipe.modules[0].values[2] = 10.0;
-        app.plugins.picking = Some("glow".into());
+        app.plugins.picking = Some(("glow".into(), 1));
         app.pick_plugin_hue([1.0, 0.0, 0.0]);
         assert_eq!(app.recipe.modules[0].values[1..3], [0.0, 10.0]);
+        // The second hue takes its own pick and raises its own tint.
+        app.plugins.picking = Some(("glow".into(), 4));
+        app.pick_plugin_hue([0.0, 0.0, 1.0]);
+        assert_eq!(app.recipe.modules[0].values[1..6], [0.0, 10.0, 0.0, 240.0, 60.0]);
+    }
+
+    /// The point tool sets the plug-in's two sliders to where the photo is
+    /// pressed, stays in hand to be moved again, and goes with the other
+    /// tools. Catches: across and down swapped, and a tool Esc leaves armed.
+    #[test]
+    fn a_point_placed_on_the_photo_reaches_the_plugin() {
+        let mut app = app_with_plugin();
+        app.dirty = false;
+        app.plugins.placing = Some("glow".into());
+        assert!(app.tool_armed());
+        app.place_plugin_point((0.25, 0.75));
+        assert_eq!(app.recipe.modules[0].values[6..8], [0.25, 0.75]);
+        assert!(app.dirty && app.plugins.placing.is_some());
+        app.place_plugin_point((1.0, 0.0));
+        assert_eq!(app.recipe.modules[0].values[6..8], [1.0, 0.0]);
+        app.disarm_tools();
+        assert!(app.plugins.placing.is_none() && !app.tool_armed());
+    }
+
+    /// The same through the mouse, on a zoomed canvas: a click puts the point
+    /// under the pointer, a drag takes it along. Catches: a point that lands
+    /// where the click would be on the whole photo.
+    #[test]
+    fn a_click_and_a_drag_place_the_point_under_the_pointer() {
+        let mut app = app_with_plugin();
+        app.plugins.placing = Some("glow".into());
+        let rect = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(400.0, 200.0));
+        let xf = ViewXform { rect, uv: egui::Rect::from_min_max(egui::pos2(0.5, 0.0), egui::pos2(1.0, 0.5)) };
+        let ctx = egui::Context::default();
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 400.0))), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let resp = ui.interact(rect, ui.id().with("canvas"), egui::Sense::click_and_drag());
+                    app.handle_plugin_point(ui, &resp, xf);
+                });
+            });
+            [app.recipe.modules[0].values[6], app.recipe.modules[0].values[7]]
+        };
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let (a, b) = (egui::pos2(300.0, 100.0), egui::pos2(400.0, 200.0));
+        frame(vec![]);
+        assert_eq!(frame(vec![egui::Event::PointerMoved(a)]), [0.0, 0.0], "a hover places nothing");
+        frame(vec![button(a, true)]);
+        assert_eq!(frame(vec![button(a, false)]), [0.75, 0.125]);
+        frame(vec![button(a, true)]);
+        assert_eq!(frame(vec![egui::Event::PointerMoved(b)]), [0.875, 0.375]);
     }
 
     /// The brush session begun for a plug-in ends in its area and in no mask;
@@ -114,8 +166,8 @@
             name: "glow".into(),
             title: "Glow".into(),
             description: String::new(),
-            params: vec![p("k", 1.0, None), p("hue", 360.0, Some(Role::Hue)), p("tint", 100.0, Some(Role::Tint)), p("only", 1.0, Some(Role::Peek))],
-            script: "out = src * (1 + k + hue + tint + only)".into(),
+            params: vec![p("k", 1.0, None), p("hue", 360.0, Some(Role::Hue)), p("tint", 100.0, Some(Role::Tint)), p("only", 1.0, Some(Role::Peek)), p("hue2", 360.0, Some(Role::Hue)), p("tint2", 100.0, Some(Role::Tint)), p("px", 1.0, Some(Role::Across)), p("py", 1.0, Some(Role::Down))],
+            script: "out = src * (1 + k + hue + tint + only + hue2 + tint2 + px + py)".into(),
             made: 1,
         };
         assert!(crate::panels::plugins::switch(&mut app.recipe.modules, &m, true));

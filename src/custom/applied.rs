@@ -33,6 +33,31 @@ impl Applied {
         let values = module.params.iter().map(|p| p.default).collect();
         Applied { module, values, on: true, area: None }
     }
+
+    /// Whether `now`, the module as it is saved today, is another one than
+    /// the photo's copy: when it was made says nothing.
+    pub fn outdated(&self, now: &Module) -> bool {
+        self.module != Module { made: self.module.made, ..now.clone() }
+    }
+
+    /// Take `now` in place of the photo's copy: a slider of the same name
+    /// keeps its value, a new one stands at its default.
+    pub fn renew(&mut self, now: &Module) {
+        let had = |name: &str| self.module.params.iter().zip(&self.values).find(|(p, _)| p.name == name).map(|(_, v)| *v);
+        self.values = now.params.iter().map(|p| had(&p.name).map_or(p.default, |v| v.clamp(p.lo, p.hi))).collect();
+        self.module = now.clone();
+    }
+
+    /// The photo was turned: its painted area and its placed point turn too.
+    pub(crate) fn turn(&mut self, o: rawler::Orientation) {
+        if let Some(area) = self.area.as_mut() {
+            area.turn(o);
+        }
+        if let Some((x, y)) = self.module.point() {
+            let (nx, ny) = crate::render::orient_point(o, self.values[x] as f32, self.values[y] as f32);
+            (self.values[x], self.values[y]) = (f64::from(nx), f64::from(ny));
+        }
+    }
 }
 
 /// The recipe's own clamp for its modules: at most [`APPLIED_MAX`], one of a

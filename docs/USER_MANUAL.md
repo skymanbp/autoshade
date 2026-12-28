@@ -882,6 +882,11 @@ all back.
   offers that. It is a view: an export never has it.
 - **A colour** can be picked on the rainbow strip, or with **💧** by clicking
   the photo.
+- **🎯 Place on the photo**, on a plug-in that works from a point such as a
+  light: click or drag on the photo to put it there. Its sliders reach past the
+  photo's edges.
+- **↻** appears when the Workshop has another version of the plug-in than this
+  photo: it takes that one and keeps your sliders.
 - **🖌 Paint area** limits the plug-in to what you paint; **Invert** turns that
   around, **🗑** gives it the whole photo again. Normal mode has no brush.
 
