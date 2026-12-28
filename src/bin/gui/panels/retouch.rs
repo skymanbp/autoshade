@@ -1173,7 +1173,8 @@ impl AutoShadeApp {
         let lang = self.lang;
         let armed = self.brush_armed(owner);
         ui.horizontal(|ui| {
-            let cell = columns(ui, 2);
+            let painted = self.area_painted(owner);
+            let cell = beside_glyphs(ui, usize::from(painted));
             if toggle_in(ui, cell, armed, tr(lang, "🖌 Paint area"))
                 .on_hover_text(tr(lang, "Brush over the area this tool works on (box-select pauses while the brush is armed); click again or press Esc to put the brush away. Each tool keeps its own painted area."))
                 .clicked()
@@ -1184,7 +1185,7 @@ impl AutoShadeApp {
                     self.arm_brush(owner);
                 }
             }
-            if action_in(ui, cell, true, tr(lang, "Clear area"))
+            if painted && glyph(ui, true, "🗑")
                 .on_hover_text(tr(lang, "Wipe this tool's painted area (the other tools' areas stay)"))
                 .clicked()
             {
@@ -1270,31 +1271,27 @@ impl AutoShadeApp {
             let total = self.recipe.retouch.len();
             let synth =
                 self.recipe.retouch.iter().filter(|a| a.origin.is_synthesised()).count();
-            sub_caption(ui, tr(lang, "Imported removal"));
-            // Both sentences are `steady_note`s, as every note of the column
-            // is (2026-11-19): as plain labels they wrapped at the real
-            // width, so a drag of the panel's edge changed their line count
-            // and moved everything under them.
-            steady_note(
-                ui,
-                trf(
-                    lang,
-                    "Lightroom removed {n} area(s) here; re-solved from this photo's own pixels.",
-                    &[("n", &total.to_string())],
-                ),
+            let mut said = trf(
+                lang,
+                "Lightroom removed {n} area(s) here; re-solved from this photo's own pixels.",
+                &[("n", &total.to_string())],
             );
             if synth > 0 {
                 // The sentence that keeps the panel honest: for these areas
                 // the picture on screen is THIS app's repair, and Adobe's own
                 // result is not in the sidecar to be shown.
-                steady_note(
-                    ui,
-                    trf(
-                        lang,
-                        "{n} of them were synthesised by Adobe — those pixels are not in the sidecar, so what you see is this app's repair.",
-                        &[("n", &synth.to_string())],
-                    ),
-                );
+                said = format!("{said}\n{}", trf(
+                    lang,
+                    "{n} of them were synthesised by Adobe — those pixels are not in the sidecar, so what you see is this app's repair.",
+                    &[("n", &synth.to_string())],
+                ));
+            }
+            ui.add_space(SPACE_MD);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(tr(lang, "Imported removal")).weak().small());
+                info(ui, &said);
+            });
+            if synth > 0 {
                 ui.add_enabled_ui(!self.busy, |ui| {
                     if action_row(ui, true, tr(lang, "✨ Regenerate those areas"))
                         .on_hover_text(tr(lang, "Paint the synthesised areas into Generative Fill's painted area and run the generative model over exactly them — an empty prompt removes, and the result lands as a fill layer over this card (gpt-image API call — costs per image)"))
@@ -1385,7 +1382,7 @@ impl AutoShadeApp {
                 if primary_row(ui, ready, verb).on_hover_text(hint).clicked() {
                     self.start_fill();
                 }
-                explainer(ui, lang, tr(lang, "Write what to change and press ✨ AI edit — the model finds where. Or paint an area first: an empty prompt then removes it, words fill it. Either way the result is a fill layer over this card (its own pixels never change), levelled to the colours around it. Later slider changes on the manual layer reach it too; after a large change to the base layer, run it again. Needs an image API (OPENAI_API_KEY, or the OAuth image bridge in Settings)."));
+                explainer(ui, tr(lang, "Write what to change and press ✨ AI edit — the model finds where. Or paint an area first: an empty prompt then removes it, words fill it. Either way the result is a fill layer over this card (its own pixels never change), levelled to the colours around it. Later slider changes on the manual layer reach it too; after a large change to the base layer, run it again. Needs an image API (OPENAI_API_KEY, or the OAuth image bridge in Settings)."));
                 self.layer_rows(ui);
             });
 
@@ -1425,7 +1422,7 @@ impl AutoShadeApp {
                 // downsample the unchecked path bakes into the master.
                 check(ui, &mut self.heal_fullres, tr(lang, "Full-res heal"))
                     .on_hover_text(tr(lang, "Heal at full resolution (slow; without it the retouched image is saved at 2048px)"));
-                explainer(ui, lang, tr(lang, "AI auto-detects dust / blemishes, or paint a mask and Heal it. Pixel retouch from surrounding pixels; saved to the delivery folder."));
+                explainer(ui, tr(lang, "AI auto-detects dust / blemishes, or paint a mask and Heal it. Pixel retouch from surrounding pixels; saved to the delivery folder."));
             });
 
         card_fold(ui, egui::CollapsingHeader::new(tr(lang, "Clone Stamp"))
@@ -1438,7 +1435,8 @@ impl AutoShadeApp {
                 // and the stamp's one verb fills the row under them.
                 let armed = self.brush_armed(BrushOwner::Stamp);
                 ui.horizontal(|ui| {
-                    let cell = columns(ui, 2);
+                    let painted = self.area_painted(BrushOwner::Stamp);
+                    let cell = beside_glyphs(ui, usize::from(painted));
                     let label = if armed { tr(lang, "✓ Done") } else { tr(lang, "⎘ Enter stamp") };
                     if action_in(ui, cell, true, label)
                         .on_hover_text(tr(lang, "Arm the stamp: Alt+click samples a source, the brush paints the target; your painted mask survives"))
@@ -1455,7 +1453,7 @@ impl AutoShadeApp {
                                 tr(lang, "Stamp: Alt+click to set the source → brush the target area → 「⎘ Clone painted area」").into();
                         }
                     }
-                    if action_in(ui, cell, true, tr(lang, "Clear area"))
+                    if painted && glyph(ui, true, "🗑")
                         .on_hover_text(tr(lang, "Wipe this tool's painted area (the other tools' areas stay)"))
                         .clicked()
                     {
@@ -1476,7 +1474,7 @@ impl AutoShadeApp {
                 // rule as Heal beside it (L15-7).
                 check(ui, &mut self.clone_fullres, tr(lang, "Full-res clone"))
                     .on_hover_text(tr(lang, "Clone at full resolution (slow; without it the retouched image is saved at 2048px)"));
-                explainer(ui, lang, tr(lang, "Photoshop-style clone stamp: Alt+click to sample a source (cross marker), brush the area to \
+                explainer(ui, tr(lang, "Photoshop-style clone stamp: Alt+click to sample a source (cross marker), brush the area to \
                          cover, and pixels are carried over as-is from the source (feathered edges, no tone matching). \
                          Local compute, saves a pixel master in the delivery folder."));
             });

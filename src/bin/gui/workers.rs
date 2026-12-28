@@ -1,6 +1,7 @@
 //! Background workers: spawn, master loads, the Msg pump.
 
 use super::*;
+use autoshade::custom::applied::with_peek;
 use crate::panels::workshop_steps::{analyzed_facts, retouched_facts, Await, Facts};
 
 /// The status line a folder scan of `n` photos rests on. One function for
@@ -329,6 +330,7 @@ impl AutoShadeApp {
             }
         };
         let recipe = self.recipe.clone();
+        let peek = self.plugins.peek.clone();
         let show_clipping = self.show_clipping;
         let film = self.film_short_edge();
         let tag = self.frame_tag();
@@ -337,7 +339,7 @@ impl AutoShadeApp {
             let cut = self.draft.dispatching(&base, edge, &recipe);
             self.spawn_worker(
                 move || {
-                    let (frame, edge, reduced) = build_draft(base, cut, edge, recipe, show_clipping, film, source);
+                    let (frame, edge, reduced) = with_peek(peek, || build_draft(base, cut, edge, recipe, show_clipping, film, source));
                     Msg::DraftDeveloped(Box::new(Ok((frame.tagged(tag), edge, reduced))))
                 },
                 |e| Msg::DraftDeveloped(Box::new(Err(e))),
@@ -347,7 +349,7 @@ impl AutoShadeApp {
         self.develop_inflight = true;
         self.dirty = false;
         self.spawn_worker(
-            move || Msg::Developed(Box::new(Ok(build_preview(base, recipe, show_clipping, film, source).tagged(tag)))),
+            move || Msg::Developed(Box::new(Ok(with_peek(peek, || build_preview(base, recipe, show_clipping, film, source)).tagged(tag)))),
             |e| Msg::Developed(Box::new(Err(e))),
         );
     }

@@ -708,15 +708,15 @@
         // Premise, from the registry rather than from memory. It used to read
         // "every global the export can lose IS engine calibration", and R33 §G
         // ended that: `colour_field` is an unexportable global the USER asked
-        // for. So the premise is now the split itself — eight rows in the
-        // tier since v1.19.4's manual layer (seven from v1.17.0, when the
+        // for. So the premise is now the split itself — nine rows in the
+        // tier since the plug-ins (eight from v1.19.4's manual layer, seven from v1.17.0, when the
         // writer began emitting `<crs:Look>`), of which exactly the
         // un-actionable ones are quiet.
         let rows: Vec<_> = RECIPE_CONTROLS
             .iter()
             .filter(|c| c.tier == Some(Tier::RenderedNotExported))
             .collect();
-        assert_eq!(rows.len(), 8, "the tier's membership moved — re-read this test");
+        assert_eq!(rows.len(), 9, "the tier's membership moved — re-read this test");
         assert!(
             rows.iter().all(|c| c.engine_only),
             "premise: no unexportable global is a value the advisor can state"
@@ -749,7 +749,7 @@
         assert_eq!(
             chosen,
             vec!["retouch", "pixel_layers", "lens_blur", "colour_field", "modules", "manual_layer"],
-            "…and the five the photographer asked for and can still act on"
+            "…and the six the photographer asked for and can still act on"
         );
 
         // The quiet arm: the real, universal case — a stamped base curve.

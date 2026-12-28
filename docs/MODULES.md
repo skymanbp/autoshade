@@ -14,7 +14,7 @@ again. There are two kinds:
 
 - **Written modules** — tools the Workshop writes when you ask for one
   ("make me a tool that lifts the shadows, with a slider for how much"). A
-  written module is a small file: a title, a description, up to 6 sliders,
+  written module is a small file: a title, a description, up to 16 sliders,
   and a short script in the formula language below. Written modules are off
   until you switch them on in the Workshop.
 - **Built-in modules** — tools whose work is a step the app already has, for
@@ -68,11 +68,11 @@ not on this list, and the file is refused:
 | `name` | text | 1 to 32 characters, each a lowercase letter, a digit or a dash; the file's own name without `.json`. A built-in module's name cannot be taken. |
 | `title` | text | 1 to 64 characters, not only spaces. Shown in the list and on the new card. |
 | `description` | text | At most 300 bytes (a Chinese character is 3 bytes). Shown when you hover over the module. |
-| `params` | list | At most 6 parameters, each as below. May be empty. |
+| `params` | list | At most 16 parameters, each as below. May be empty. |
 | `script` | text | The formula (section 3). |
 | `made` | whole number | When it was made, in seconds since 1970 (UTC). |
 
-Each parameter is an object with exactly these fields:
+Each parameter is an object with these fields; the last three may be left out:
 
 | Field | Type | Rule |
 |---|---|---|
@@ -81,8 +81,16 @@ Each parameter is an object with exactly these fields:
 | `lo` | number | The slider's low end. |
 | `hi` | number | The slider's high end; `lo` must be below `hi`, both finite. |
 | `default` | number | Between `lo` and `hi`, both included. |
+| `choices` | list of text | 2 to 8 names of 1 to 32 characters, for a parameter that is one of a few things. Then `lo` is 0, `hi` is the number of names less one, and the script reads 0, 1, 2, … |
+| `role` | text | What the parameter is, so the window can give it a control of its own. `hue`: 0 to 360 degrees, with a colour strip and an eyedropper. `tint`: how strongly that hue is laid on. `peek`: 0 to 1, default 0; at 1 the script shows only what it works from. It is a button, never saved and never exported. One parameter for each role. |
+| `only` | object | `{ "param": "kind", "is": 1 }` — shown only while that other parameter, one with `choices`, stands at that choice. |
 
 A parameter is a number in the script, under its name; a slider sets it.
+
+A module's presets are kept beside it, in
+`<store>/modules/presets/<name>.json`: a list of up to 64
+`{ "title": …, "values": { "<parameter>": number, … } }`. A parameter a
+preset does not name stands at its default.
 
 ## 3. The formula language
 
@@ -190,7 +198,7 @@ functions above, never with a plane or an image.
 | The points of a curve | 2 to 16 |
 | The p of percentile | 0 to 100 |
 | The seed of noise | a whole number from 0 to 4294967295, written as a number |
-| The parameters of a module | 6 |
+| The parameters of a module | 16 |
 | A module's title | 64 characters |
 | A module's description | 300 bytes |
 | A parameter's name | 24 characters |

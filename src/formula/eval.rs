@@ -228,6 +228,9 @@ impl Run<'_> {
                 let radius = num(&args[1], self.params);
                 let px = ((f64::from(radius) / 1000.0) * self.w.max(self.h) as f64).round() as usize;
                 let one = |p: &[f32]| {
+                    if dark(p) {
+                        return self.buf(vec![0.0; p.len()]);
+                    }
                     // blur_plane's own output and intermediate plane.
                     self.meter.add(2);
                     let out = crate::render::blur_plane(p, self.w, self.h, px);
@@ -245,6 +248,9 @@ impl Run<'_> {
                 let k: Vec<f32> = args[1..].iter().map(|a| num(a, self.params)).collect();
                 let long = self.w.max(self.h) as f32;
                 let one = |p: &[f32]| {
+                    if dark(p) {
+                        return self.buf(vec![0.0; p.len()]);
+                    }
                     // The smear's own planes, its output among them.
                     let held = if f == Func::Streak { 3 } else { 2 };
                     self.meter.add(held);
@@ -298,6 +304,12 @@ impl Run<'_> {
             _ => Val::Num(f32::NAN),
         }
     }
+}
+
+/// A plane of zeros: spreading it gives zeros, so a module that offers two
+/// ways of spreading light pays for the one chosen.
+fn dark(p: &[f32]) -> bool {
+    p.par_iter().all(|v| *v == 0.0)
 }
 
 /// Piecewise linear through `pts` (x rising), flat outside them.

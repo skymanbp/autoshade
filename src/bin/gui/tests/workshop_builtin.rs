@@ -163,10 +163,10 @@
         };
         let params: Vec<autoshade::custom::Param> = (1..=autoshade::custom::PARAMS_MAX)
             .map(|i| {
-                let pname = format!("glow_part_{i}_strength_abc");
+                let pname = format!("glow_part_{i:02}_strength_ab");
                 assert_eq!(pname.len(), PARAM_NAME_MAX, "{pname}");
                 let title = longest(&format!("{i}: how strongly the glow lifts the brightest highlights of the sky"));
-                autoshade::custom::Param { name: pname, title, lo: 0.0, hi: 1.0, default: 0.5 }
+                autoshade::custom::Param { name: pname, title, lo: 0.0, hi: 1.0, default: 0.5, ..Default::default() }
             })
             .collect();
         let script = format!("out = src + 0 * ({})", params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(" + "));
@@ -265,7 +265,7 @@
         std::fs::create_dir_all(&dir).unwrap();
         // The rows stand by file name: "...-glow" before "...-wide-shot".
         let glow = format!("t{}-glow", std::process::id());
-        let param = |name: &str, title: &str, default: f64| autoshade::custom::Param { name: name.into(), title: title.into(), lo: 0.0, hi: 1.0, default };
+        let param = |name: &str, title: &str, default: f64| autoshade::custom::Param { name: name.into(), title: title.into(), lo: 0.0, hi: 1.0, default, ..Default::default() };
         let ordinary = autoshade::custom::Module {
             format: autoshade::custom::FORMAT,
             name: glow.clone(),

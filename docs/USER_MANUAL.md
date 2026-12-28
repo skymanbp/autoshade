@@ -85,7 +85,7 @@ either way. The first time, the noise model is downloaded (about 72 MB).
 
 **Save.** **Save as jpg** saves the photo with its look as a jpg at the
 quality you pick (High, Medium or Small file); the original file is never
-changed. It never goes next to the photo: the line under the button names
+changed. It never goes next to the photo: hover over the button to see
 where it goes — the app's output folder (change it in Settings), the folder
 you last saved to, or a question each time, the same destination the full
 workspace's Export uses. `Ctrl+S` and `Ctrl+E` do the same as the button.
@@ -310,7 +310,7 @@ Workshop write and run its own tools (experimental)** in the **Modules** fold
 under the bench. Then you can ask the
 workshop for a photo-editing tool of your own — "make me a tool that lifts
 the shadows, with a slider for how much" — and it writes one: a title, a
-description, up to 6 sliders, and a short formula over the photo's pixels.
+description, up to 16 sliders, and a short formula over the photo's pixels.
 The app checks the formula, tries it on a small copy of the photo and shows
 the try in the chat; the photo itself does not change, and a tool whose try
 changes nothing, or fails, is not kept. A kept tool is listed in the fold;
@@ -870,10 +870,20 @@ a card with two layers brings both back and opens on the manual layer.
 ### Plug-ins
 
 The tools the [Workshop](#workshop-mode) made for you are controls here too.
-The **Plug-ins** section of the Landscape, Normal and Portraits panels lists
+The **Plug-ins** section, in Landscape, Normal and Portraits, lists
 each one with its own switch. Switch one on and its sliders appear and the
 photo is drawn with it; switch it off and the photo is drawn without it, with
-the sliders remembered. Double-click a slider to put it back.
+the sliders remembered. Double-click a slider to put it back; **↺** puts them
+all back.
+
+- **Presets.** The list on top holds ready-made settings; **＋** keeps the
+  sliders as they stand under a name of yours, **🗑** deletes the one chosen.
+- **👁** shows only the part of the photo the plug-in works from, where it
+  offers that. It is a view: an export never has it.
+- **A colour** can be picked on the rainbow strip, or with **💧** by clicking
+  the photo.
+- **🖌 Paint area** limits the plug-in to what you paint; **Invert** turns that
+  around, **🗑** gives it the whole photo again. Normal mode has no brush.
 
 - **A plug-in belongs to the photo.** It is saved with the photo's
   adjustments, drawn over both layers, and kept even if you delete the tool
@@ -1149,7 +1159,7 @@ already denoised — in the browser's export and download and in `auto
 **Spot removal you did in Lightroom comes across.** If a photo's `.xmp`
 carries Lightroom's healing — dust, a power line, somebody in the background —
 then once you have read it in, the Retouch panel shows an **Imported removal**
-line saying how many areas it found, and the canvas has them off. Those repairs are AutoShade's
+line whose **ⓘ** says how many areas it found, and the canvas has them off. Those repairs are AutoShade's
 own: for all but the plainest kind Lightroom keeps its result in Adobe's store
 rather than in the sidecar, so the panel also says how many areas Adobe
 synthesised and leaves a **✨ Regenerate those areas** button, which paints
@@ -1161,7 +1171,7 @@ none existed carries no removals at all, and **Export .xmp beside the photo**
 names that.
 
 Each of Generative Fill, Heal and Clone Stamp carries its own **🖌 Paint area**
-/ **Clear area** row and its own painted area — what you paint for one tool is
+button (with a **🗑** beside it once something is painted) and its own painted area — what you paint for one tool is
 not what another reads — and the **Brush size** slider appears under whichever
 brush is armed. Every brush shows as a ring of its own size in place of the
 pointer, inks the moment the button goes down, and flashes its size for a
@@ -2040,7 +2050,7 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   photos** on, the reference photos also go as pictures beside their
   measured numbers (measured once per library photo and cached in the
   develop store); off, they go as their look phrases and numbers.
-- **Adjust the selected variant · paid API:** the fold under Analysis. Type
+- **Adjust the selected variant** (paid API)**:** the fold under Analysis. Type
   what to change on the card you are looking at ("darken the sky a little,
   warm the faces") and click **🤖 AI adjust**. It is the same mechanism as AI
   Analyze, started from this card's current develop — hand-edited,
@@ -2131,17 +2141,17 @@ develop** (Analysis, Adjust the selected variant, Reference library).
   **Generate whole image** fold turns it back on. An Adjust or a fill does not ask, and neither does Normal mode,
   which has no reverse-fit.
 
-- **Adjust generated image · paid API:** the fold directly after Reimagine
+- **Adjust generated image** (paid API)**:** the fold directly after Reimagine
   under **AI generation & reverse-fit** edits the selected **✨ AI generated**
   card or its **✎** edit.
   It has its own prompt, remembered high/medium/low quality, and its own
-  **🖌 Paint area** / **Clear area** pair: every tool that takes a brush
+  **🖌 Paint area** button, with a **🗑** once something is painted: every tool that takes a brush
   (Generative Fill, Heal, Clone Stamp and this fold) keeps a painted area of
   its own, and only that tool's verb reads it. With no strokes, enter what to
   change (for example, "make the sky bluer") and click **✨ Adjust** to edit
   the whole image. With strokes in this fold's area, only the painted area is
-  regenerated; leave the prompt blank to remove what you painted. The line
-  above the button says which area it will read. A blank
+  regenerated; leave the prompt blank to remove what you painted. Hover
+  over the button to see which area it will read. A blank
   prompt without strokes, another kind of card, or a running job disables it.
   The model sees this card's pixels under its current sliders and masks, both
   layers of a card that has two. Each

@@ -2430,6 +2430,8 @@ impl AutoShadeApp {
         self.range_picking = None;
         self.point_color_picking = false;
         self.lens_focus_picking = false;
+        self.plugins.picking = None;
+        self.end_peek();
         self.placing_mask = None;
         self.place_start = None;
         self.crop_drag = None;
@@ -2451,6 +2453,7 @@ impl AutoShadeApp {
     /// session was actually live, so a caller whose teardown is NOT
     /// user-initiated can disclose the discarded strokes.
     pub(crate) fn end_mask_brush(&mut self) -> bool {
+        self.plugins.brush = None;
         if self.mask_brush.take().is_some() {
             self.mask_brush_gray = None;
             self.paint_mode = false;
@@ -2499,6 +2502,7 @@ impl AutoShadeApp {
             || self.wb_picking
             || self.range_picking.is_some()
             || self.point_color_picking
+            || self.plugins.picking.is_some()
             || self.placing_mask.is_some()
     }
 

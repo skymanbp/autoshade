@@ -132,7 +132,7 @@ fn every_step() -> Vec<Step> {
             name: "glow".into(),
             title: "Soft glow".into(),
             description: "A soft glow over the highlights.".into(),
-            params: vec![crate::custom::Param { name: "strength".into(), title: "Strength".into(), lo: 0.0, hi: 1.0, default: 0.5 }],
+            params: vec![crate::custom::Param { name: "strength".into(), title: "Strength".into(), lo: 0.0, hi: 1.0, default: 0.5, ..Default::default() }],
             script: "halo = blur(max(src - 0.5, 0), 30)\nout = src + strength * halo".into(),
             replace: false,
         },

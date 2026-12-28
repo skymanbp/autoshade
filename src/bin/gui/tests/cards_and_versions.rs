@@ -1107,8 +1107,8 @@
         for gone in ["Variants (2)", "Snapshot history", "＋", "▣ Original", "◈ Denoised negative", "· current"] {
             assert!(!seen.contains(&gone), "{gone:?} is still drawn: {seen:?}");
         }
+        assert!(crate::headings::HOVERS.take().iter().any(|t| t == "A version is a saved copy of the current adjustments — load it back whenever you like."));
         for drawn in [
-            "A version is a saved copy of the current adjustments — load it back whenever you like.",
             "＋ Save as version",
             "Only versions saved from this variant",
             "v3",

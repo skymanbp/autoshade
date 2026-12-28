@@ -203,7 +203,7 @@ mod tests {
             name: name.clone(),
             title: "Dim".into(),
             description: "Darker by k.".into(),
-            params: vec![autoshade::custom::Param { name: "k".into(), title: "Amount".into(), lo: 0.0, hi: 1.0, default: 0.5 }],
+            params: vec![autoshade::custom::Param { name: "k".into(), title: "Amount".into(), lo: 0.0, hi: 1.0, default: 0.5, ..Default::default() }],
             script: "out = src * k".into(),
             made: 1_764_374_400,
         };

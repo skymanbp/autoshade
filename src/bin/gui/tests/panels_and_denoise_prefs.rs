@@ -74,6 +74,7 @@
                     });
                 });
                 texts(&out.shapes, &mut seen);
+                seen.extend(crate::headings::HOVERS.take());
                 seen
             };
             // ① a mask selected: the group captions and the engine-only note.
@@ -300,15 +301,15 @@
                 seen.iter().any(|t| t == caption),
                 "{lang:?}: no {caption:?} group over the selected mask's curve editor: {seen:?}"
             );
-            // ② nothing selected → no per-mask curve group. (The global
-            //    「Curves」 section is a different caption on purpose, so this
-            //    negative cannot be satisfied by it.)
+            // ② nothing selected → no per-mask curve group: in Chinese the
+            //    global section has the same name, and stands alone then.
             app.sel_mask = None;
             let seen = tall_frame(&mut app, |a, ui| {
                 a.develop_panel(ui);
             });
-            assert!(
-                !seen.iter().any(|t| t == caption),
+            assert_eq!(
+                seen.iter().filter(|t| *t == caption).count(),
+                usize::from(tr(lang, "Curves") == caption),
                 "{lang:?}: a {caption:?} group with no mask selected: {seen:?}"
             );
         }
@@ -510,7 +511,9 @@
         }
     }
 
+    /// What a user can read there: the words drawn, then the words on hover.
     fn tall_frame(app: &mut AutoShadeApp, f: impl Fn(&mut AutoShadeApp, &mut egui::Ui)) -> Vec<String> {
+        crate::headings::HOVERS.take();
         let ctx = egui::Context::default();
         crate::theme::install_theme(&ctx, crate::theme::ThemePref::Dark);
         let input = egui::RawInput {
@@ -526,7 +529,9 @@
                 egui::ScrollArea::vertical().show(ui, |ui| f(app, ui));
             });
         });
-        drawn_texts(&out.shapes)
+        let mut texts = drawn_texts(&out.shapes);
+        texts.extend(crate::headings::HOVERS.take());
+        texts
     }
 
     /// User decision 2026-09-20: the AI header describes this photo's verdict

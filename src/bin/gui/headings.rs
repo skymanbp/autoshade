@@ -107,11 +107,64 @@ pub(crate) fn paint_chevron(ui: &mut egui::Ui, openness: f32, response: &egui::R
 /// line's tooltip, so nothing it says is lost, and the panel shows one row
 /// where it used to show three to six. Status lines and warnings stay plain
 /// labels — only explanation goes here.
-pub(crate) fn explainer(ui: &mut egui::Ui, lang: Lang, text: &str) -> egui::Response {
-    ui.label(egui::RichText::new(tr(lang, "ⓘ How this works")).small().weak()).on_hover_ui(|ui| {
+///
+/// Inside a card ([`card_fold`]) it takes no row at all (2026-12-27, user:
+/// 「说明型文字可以全部放入鼠标悬浮提示栏」): the card's title carries one ⓘ
+/// at its right end, and everything the body explains opens from there.
+pub(crate) fn explainer(ui: &mut egui::Ui, text: &str) {
+    #[cfg(test)]
+    HOVERS.with_borrow_mut(|h| h.push(text.to_string()));
+    let held = FOLD_HINTS.with_borrow_mut(|all| all.last_mut().map(|h| h.push(text.to_string())).is_some());
+    if !held {
+        info(ui, text);
+    }
+}
+
+thread_local! {
+    /// What the cards being drawn explain, the innermost last.
+    static FOLD_HINTS: std::cell::RefCell<Vec<Vec<String>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What waits under the pointer rather than on the panel, in the order it
+    /// was laid — a test reads here what a user reads by hovering.
+    pub(crate) static HOVERS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A quiet ⓘ in a row, its text on hover.
+pub(crate) fn info(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    #[cfg(test)]
+    HOVERS.with_borrow_mut(|h| h.push(text.to_string()));
+    ui.label(egui::RichText::new("ⓘ").small().weak()).on_hover_ui(|ui| {
         ui.set_max_width(EXPLAINER_W);
         ui.label(text);
     })
+}
+
+/// A hover text that shows on a greyed control too: why it is greyed is
+/// asked exactly then.
+pub(crate) trait HoverAlways {
+    fn hover_always(self, text: impl Into<egui::WidgetText>) -> egui::Response;
+    /// Only while it is greyed.
+    fn hover_greyed(self, text: &str) -> egui::Response;
+}
+
+impl HoverAlways for egui::Response {
+    fn hover_always(self, text: impl Into<egui::WidgetText>) -> egui::Response {
+        let text = text.into();
+        #[cfg(test)]
+        HOVERS.with_borrow_mut(|h| h.push(text.text().to_string()));
+        self.on_hover_text(text.clone()).on_disabled_hover_text(text)
+    }
+
+    fn hover_greyed(self, text: &str) -> egui::Response {
+        #[cfg(test)]
+        if !self.enabled {
+            HOVERS.with_borrow_mut(|h| h.push(text.to_string()));
+        }
+        self.on_disabled_hover_text(text)
+    }
 }
 
 /// How wide an [`explainer`]'s paragraph opens.
@@ -141,7 +194,23 @@ pub(crate) fn card_fold<R>(
     let plate = ui.painter().add(egui::Shape::Noop);
     let lift = ui.painter().add(egui::Shape::Noop);
     let (left, right) = (ui.max_rect().left(), ui.max_rect().right());
+    FOLD_HINTS.with_borrow_mut(|all| all.push(Vec::new()));
     let r = header.icon(paint_chevron).show(ui, body);
+    let hints = FOLD_HINTS.with_borrow_mut(Vec::pop).unwrap_or_default();
+    if !hints.is_empty() {
+        let row = r.header_response.rect;
+        let side = row.height();
+        let at = egui::Rect::from_min_size(egui::pos2(right - side, row.top()), egui::vec2(side, side));
+        let over = ui.interact(at, r.header_response.id.with("hints"), egui::Sense::hover());
+        let colour = if over.hovered() { ui.visuals().text_color() } else { ui.visuals().weak_text_color() };
+        ui.painter().text(at.center(), egui::Align2::CENTER_CENTER, "ⓘ", egui::TextStyle::Small.resolve(ui.style()), colour);
+        over.on_hover_ui(|ui| {
+            ui.set_max_width(EXPLAINER_W);
+            for h in &hints {
+                ui.label(h);
+            }
+        });
+    }
     // The header is the fold's button, and it rises under the pointer
     // (2026-10-14, user: 「"展开折叠"的按钮，放上去给阴影动画」): a raised plate
     // with a soft downward shadow fades in over MOTION_FADE_S and out again,

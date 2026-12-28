@@ -146,11 +146,14 @@ fn fold_body(ui: &mut egui::Ui, lang: Lang, m: &mut ModulesView, now: &crate::pa
     crate::panels::workshop_builtin::builtin_rows(ui, lang, &mut m.open, &mut m.builtins, now, intents);
     ui.separator();
     check(ui, &mut m.on, tr(lang, "Let the Workshop write and run its own tools (experimental)"))
-        .on_hover_text(tr(lang, "Photo-editing tools the Workshop writes when you ask; they run inside the app, read and write nothing else, and make no paid call when used"));
+        .on_hover_text(format!(
+            "{}\n{}",
+            tr(lang, "Photo-editing tools the Workshop writes when you ask; they run inside the app, read and write nothing else, and make no paid call when used"),
+            tr(lang, "Tools the Workshop writes are switched off: the box above turns them on. The built-in ones above work either way."),
+        ));
     if !m.on {
         #[cfg(test)]
         fold_row("switch-off");
-        ui.label(egui::RichText::new(tr(lang, "Tools the Workshop writes are switched off: the box above turns them on. The built-in ones above work either way.")).weak());
         return;
     }
     if !m.read {
@@ -200,6 +203,7 @@ fn fold_body(ui: &mut egui::Ui, lang: Lang, m: &mut ModulesView, now: &crate::pa
         if m.open.as_deref() != Some(module.name.as_str()) {
             continue;
         }
+        let live: Vec<bool> = (0..module.params.len()).map(|i| module.live(i, &m.values)).collect();
         ui.indent(("ws-module-open", &module.name), |ui| {
             // Each parameter: its title in full on its own line (wrapping if
             // it must — these are the controls a module is worked with), and
@@ -211,7 +215,14 @@ fn fold_body(ui: &mut egui::Ui, lang: Lang, m: &mut ModulesView, now: &crate::pa
             // `available - interact_size.x - item_spacing.x` would overrun
             // the column whenever the number is. The box drags at the
             // window's own sliders' rate (`develop.rs`: the range over 300).
-            for (p, v) in module.params.iter().zip(m.values.iter_mut()) {
+            for (i, (p, v)) in module.params.iter().zip(m.values.iter_mut()).enumerate() {
+                if p.role == Some(custom::Role::Peek) || !live[i] {
+                    continue;
+                }
+                if !p.choices.is_empty() {
+                    crate::panels::plugins::choice_row(ui, p, v);
+                    continue;
+                }
                 let _title = ui.label(&p.title);
                 #[cfg(test)]
                 PARAM_TITLE_LINES.with_borrow_mut(|t| t.push((_title.rect.height() / ui.text_style_height(&egui::TextStyle::Body)).round() as usize));

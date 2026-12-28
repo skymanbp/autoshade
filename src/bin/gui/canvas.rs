@@ -700,6 +700,8 @@ impl AutoShadeApp {
             tr(lang, "Color range — click the color to pick in the image · Esc to exit")
         } else if self.point_color_picking {
             tr(lang, "Point Color eyedropper — click the colour to adjust · Esc to exit")
+        } else if self.plugins.picking.is_some() {
+            tr(lang, "Colour eyedropper — click the colour the plug-in should take · Esc to exit")
         } else if self.clone_mode {
             tr(lang, "Stamp — Alt+click to set the source · drag to brush the area to cover · Esc to exit")
         } else if self.paint_mode {
@@ -732,6 +734,7 @@ impl AutoShadeApp {
         // is the passive-help style, and it was the only always-on indicator
         // when the arming control sat in a collapsed section.
         let armed = marks && !comparing && self.tool_armed();
+        let rest = hint.to_string();
         let hint = if armed {
             egui::RichText::new(hint).color(self.theme.colors().armed_hint).small()
         } else {
@@ -824,7 +827,11 @@ impl AutoShadeApp {
                         self.open_path(p);
                     }
                 }
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.label(hint));
+                // What the mouse does at rest is a hover's worth; a tool in
+                // hand, or the photo shown as it was, says so in words.
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if armed || comparing { ui.label(hint) } else { info(ui, &rest) }
+                });
             });
         });
 
@@ -970,6 +977,10 @@ impl AutoShadeApp {
             self.handle_range_pick(ui, &resp, xf);
         } else if self.point_color_picking {
             self.handle_point_color_pick(ui, &resp, xf);
+        } else if self.plugins.picking.is_some() {
+            if let Some(px) = self.sample_developed(ui, &resp, xf) {
+                self.pick_plugin_hue(px);
+            }
         } else if self.lens_focus_picking {
             self.draw_lens_focus(ui, xf);
             self.handle_lens_focus_pick(ui, &resp, xf);
@@ -1283,26 +1294,29 @@ impl AutoShadeApp {
     /// and the film edge are that build's too (no geometry stage, the canvas's
     /// own film edge), and the click maps back to the original frame first.
     pub(crate) fn handle_point_color_pick(&mut self, ui: &egui::Ui, resp: &egui::Response, xf: ViewXform) {
-        let Some((nx, ny)) = self.clicked_orig_norm(ui, resp, xf) else { return };
-        let px = {
-            let Some(base) = self.base_preview.clone() else { return };
-            let reference = autoshade::render::point_color_sampling_recipe(&self.recipe);
-            let film = self.film_short_edge();
-            let Ok(source) = self.source_frame() else { return };
-            let composed = autoshade::render::geometry_profile(&self.recipe);
-            let img = autoshade::render::develop_preview_framed(
-                &base,
-                &reference,
-                &autoshade::diag::pixels(),
-                self.sampled_frame(&composed),
-                film,
-                &source,
-            );
-            let (bx, by) = self.orig_to_base_norm((nx, ny));
-            let Some(px) = sample_5x5_mean(&img, bx, by) else { return };
-            px
-        };
-        self.pick_point_color(px);
+        if let Some(px) = self.sample_developed(ui, resp, xf) {
+            self.pick_point_color(px);
+        }
+    }
+
+    /// The developed colour under a click, as Point Color sees it.
+    fn sample_developed(&mut self, ui: &egui::Ui, resp: &egui::Response, xf: ViewXform) -> Option<[f32; 3]> {
+        let at = self.clicked_orig_norm(ui, resp, xf)?;
+        let base = self.base_preview.clone()?;
+        let reference = autoshade::render::point_color_sampling_recipe(&self.recipe);
+        let film = self.film_short_edge();
+        let source = self.source_frame().ok()?;
+        let composed = autoshade::render::geometry_profile(&self.recipe);
+        let img = autoshade::render::develop_preview_framed(
+            &base,
+            &reference,
+            &autoshade::diag::pixels(),
+            self.sampled_frame(&composed),
+            film,
+            &source,
+        );
+        let (bx, by) = self.orig_to_base_norm(at);
+        sample_5x5_mean(&img, bx, by)
     }
 
     /// What ONE eyedropper sample does — the canvas-free half of

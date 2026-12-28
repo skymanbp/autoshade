@@ -88,16 +88,15 @@ pub(crate) fn builtin_rows(ui: &mut egui::Ui, lang: Lang, open: &mut Option<Stri
         crate::panels::workshop_modules::fold_row(b.name);
         // Wrapped: the "built in" mark goes under the title when the column
         // is too narrow for both on one line.
+        let need = needs(lang, b, now);
         ui.horizontal_wrapped(|ui| {
             if ui.selectable_label(is_open, tr(lang, b.title)).on_hover_text(tr(lang, b.description)).clicked() {
                 toggled = Some(b.name);
             }
-            ui.label(egui::RichText::new(tr(lang, "built in")).weak().small());
+            if let Some(why) = need {
+                info(ui, why);
+            }
         });
-        let need = needs(lang, b, now);
-        if let Some(why) = need {
-            ui.label(egui::RichText::new(why).weak());
-        }
         if !is_open {
             continue;
         }

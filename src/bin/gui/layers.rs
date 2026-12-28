@@ -103,18 +103,13 @@ impl AutoShadeApp {
                 let mut other = false;
                 ui.horizontal(|ui| {
                     let cell = columns(ui, 2);
-                    for (layer, name) in [(LayerFocus::Manual, tr(lang, "Manual layer")), (LayerFocus::Base, tr(lang, "Base layer"))] {
-                        other |= toggle_in(ui, cell, focus == layer, name).clicked() && focus != layer;
+                    for (layer, name, what) in [
+                        (LayerFocus::Manual, tr(lang, "Manual layer"), tr(lang, "Adjustments here apply to the finished picture, over the base layer.")),
+                        (LayerFocus::Base, tr(lang, "Base layer"), tr(lang, "You are adjusting the base layer. The manual layer still applies on top.")),
+                    ] {
+                        other |= toggle_in(ui, cell, focus == layer, name).hover_always(what).clicked() && focus != layer;
                     }
                 });
-                steady_note(
-                    ui,
-                    if focus == LayerFocus::Manual {
-                        tr(lang, "Adjustments here apply to the finished picture, over the base layer.")
-                    } else {
-                        tr(lang, "You are adjusting the base layer. The manual layer still applies on top.")
-                    },
-                );
                 if other {
                     self.switch_layer();
                 }

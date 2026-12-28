@@ -104,7 +104,7 @@
             // Two first-level sections (2026-10-21), each a Heading over its
             // own folds: generation and reverse-fit first, analysis second,
             // and the adjust fold sits inside the analysis section.
-            let fold = seen[at(tr(lang, "Analysis · paid API"))].1;
+            let fold = seen[at(tr(lang, "Analysis"))].1;
             let titles = [tr(lang, "AI generation & reverse-fit"), tr(lang, "AI analysis & auto develop")];
             for title in titles {
                 let size = seen[at(title)].1;
@@ -112,10 +112,10 @@
             }
             let order = [
                 at(tr(lang, "AI generation & reverse-fit")),
-                at(tr(lang, "Generate whole image · paid API")),
+                at(tr(lang, "Generate whole image")),
                 at(tr(lang, "AI analysis & auto develop")),
-                at(tr(lang, "Analysis · paid API")),
-                at(tr(lang, "Adjust the selected variant · paid API")),
+                at(tr(lang, "Analysis")),
+                at(tr(lang, "Adjust the selected variant")),
             ];
             assert!(order.windows(2).all(|w| w[0] < w[1]), "{lang:?}: section heads out of order: {order:?}");
             // The retired verb, by its two old labels (no longer in the table).

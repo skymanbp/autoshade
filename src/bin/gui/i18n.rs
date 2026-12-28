@@ -300,7 +300,7 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         " [该提案超出了配方上限——已丢弃 {dropped}]"),
     // ── Settings ────────────────────────────────────────────────────────────
     ("Language", "语言"),
-    ("Match a look (reverse-fit) · local", "反推配方（从成片反求滑杆）· 本地"),
+    ("Match a look (reverse-fit)", "反推配方"),
     ("Analysis model — every AI call except image generation: AI Analyze, AI adjust, the AI review, spot detection", "分析模型 —— 图像生成以外的全部 AI 调用：AI 分析、AI 调整、AI 打分、瑕疵检测"),
     ("Provider", "提供方"),
     ("Model", "模型"),
@@ -442,7 +442,7 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         "除人物以外的部分颜色稍微变淡。"),
 
     // ── Gallery / Library ─────────────────────────────────────────────────────
-    ("Library", "图库 · Library"),
+    ("Library", "图库"),
     ("{dir} · {count} photos", "{dir} · {count} 张照片"),
     ("Copy recipe", "复制配方"),
     ("Copy every develop setting from the current photo", "复制当前照片的全部 develop 参数"),
@@ -478,11 +478,11 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     ("● edited", "● 已编辑"),
 
     // ── Retouch (reimagine / fill / heal / clone) ─────────────────────────────
-    ("Retouch", "修饰 · Retouch"),
-    ("Generate whole image · paid API", "AI 生成出片（整图）· 付费 API"),
+    ("Retouch", "修饰"),
+    ("Generate whole image", "AI 生成出片"),
     ("✨ Generate image", "✨ AI 生成出片"),
-    ("Adjust generated image · paid API",
-        "调整 AI 生成图 · Adjust · 付费 API"),
+    ("Adjust generated image",
+        "调整 AI 生成图"),
     ("✨ Adjust",
         "✨ 调整"),
     ("what to change — e.g. make the sky bluer, remove the wires on the left; blank with a painted area = remove",
@@ -553,10 +553,9 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     ("🖌 Paint area", "🖌 涂抹区域"),
     ("Brush over the area this tool works on (box-select pauses while the brush is armed); click again or press Esc to put the brush away. Each tool keeps its own painted area.",
         "在这个工具要处理的区域上涂抹（画笔打开时框选暂停）；再点一次或按 Esc 收起画笔。每个工具各有自己的涂抹区域。"),
-    ("Clear area", "清除涂抹"),
     ("Wipe this tool's painted area (the other tools' areas stay)",
         "清空这个工具的涂抹区域（其他工具的不动）"),
-    ("Generative Fill", "生成填充 · Generative Fill"),
+    ("Generative Fill", "生成填充"),
     ("what to change — e.g. remove the wires on the left, make the sky bluer; or paint an area (empty then removes it)",
         "要改什么——例如：去掉左侧的电线、让天空更蓝；或涂抹区域（留空即移除涂抹的内容）"),
     // R22 #16: one 「Full-res」 key served FOUR checkboxes in three panels (fill
@@ -589,7 +588,7 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     ("Remove this fill layer from the card (Ctrl+Z brings it back)", "从这个变体移除此填充图层（Ctrl+Z 可恢复）"),
     ("Fill opacity", "填充不透明度"),
     ("How strongly this fill layer covers the develop under it; 100% is the fill as it was made.", "此填充图层盖住下方调色的程度；100% 即生成时的原样。"),
-    ("Heal (pixel)", "去瑕疵 · Heal（像素）"),
+    ("Heal (pixel)", "去瑕疵（像素）"),
     // v1.5.0 F9 — Lightroom's own spot removal, imported and re-solved.
     ("Imported removal", "导入的移除"),
     (
@@ -609,7 +608,7 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     ("Heal area", "修复涂抹区域"),
     ("AI auto-detects dust / blemishes, or paint a mask and Heal it. Pixel retouch from surrounding pixels; saved to the delivery folder.",
         "AI 自动识别灰尘/瑕疵，或涂抹蒙版后修复。按周围像素做像素级修饰；存到成片文件夹。"),
-    ("Clone Stamp", "仿制图章 · Clone Stamp"),
+    ("Clone Stamp", "仿制图章"),
     // ✓ (geometric) since 阶段5 — one finish-glyph family with 「✓ Apply」.
     ("✓ Done", "✓ 完成"),
     ("Stamp: Alt+click to set the source → brush the target area → 「⎘ Clone painted area」",
@@ -628,8 +627,8 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         "双击 / 右键恢复默认值 · 悬停按 ↑/↓ 微调（Shift ×10）"),
 
     // ── Develop · panel + Tone & WB ──────────────────────────────────────────
-    ("Develop", "显影 · Develop"),
-    ("Tone & WB", "色调 · Tone & WB"),
+    ("Develop", "显影"),
+    ("Tone & WB", "色调"),
     ("Custom white balance (off = as-shot)", "自定义白平衡（关=按拍摄值）"),
     ("as shot ≈ {k} K · tint {t}", "拍摄时 ≈ {k} K · 色调 {t}"),
     ("{n} XMP numeric setting(s) unreadable ({list}) — read as neutral",
@@ -675,7 +674,7 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     ("Blacks", "黑色"),
 
     // ── Develop · Presence / Detail ──────────────────────────────────────────
-    ("Curves", "曲线 · Curves"),
+    ("Curves", "曲线"),
     // v1.5.0 — the parametric tone curve inside Curves. Its outer regions
     // reuse the Tone section's 「Highlights / Shadows」 pairs: same word,
     // same tonal idea.
@@ -685,12 +684,12 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     ("Shadow split", "阴影分界"),
     ("Midtone split", "中间调分界"),
     ("Highlight split", "高光分界"),
-    ("Presence", "质感 · Presence"),
+    ("Presence", "质感"),
     ("Clarity", "清晰度"),
     ("Dehaze", "去朦胧"),
     ("Vibrance", "自然饱和度"),
     ("Saturation", "饱和度"),
-    ("Detail", "细节 · Detail"),
+    ("Detail", "细节"),
     ("Sharpening", "锐化"),
     ("Noise Reduction", "降噪"),
     // R25 B3 — the eight detail axes (carried then, rendered since v1.5.0). Qualified labels for the
@@ -728,11 +727,11 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         "「颜色染色」推向的色相（0–360°），用 Lightroom 自己的色环。「颜色染色」大于 0 之前不起作用。"),
 
     // ── Develop · Color Mixer (HSL) + Grading ────────────────────────────────
-    ("Color Mixer (HSL)", "颜色混合器 · HSL"),
+    ("Color Mixer (HSL)", "颜色混合器"),
     ("Reset all", "全部重置"),
     ("Hue", "色相"),
     ("Luminance", "明度"),
-    ("Color Grading", "颜色分级 · Grading"),
+    ("Color Grading", "颜色分级"),
     ("Blending", "混合"),
     ("Balance", "平衡"),
     // HSL_BANDS labels (Color Mixer band picker).
@@ -759,12 +758,12 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     ("Range", "范围"),
 
     // ── Develop · Crop + Lens ────────────────────────────────────────────────
-    ("Crop", "裁剪 · Crop"),
+    ("Crop", "裁剪"),
     ("Enter crop", "进入裁剪"),
     ("Straighten (°)", "拉直 (°)"),
     ("Once in (R): drag corner/edge handles to resize, drag inside to move, drag OUTSIDE the box (or the canvas border while the box is full-frame) to rotate-straighten; arrows nudge the box, Enter commits; preview, export and XMP all match. Straighten auto-crops the black corners.",
         "进入后（R）：拖角/边把手调整大小、框内拖动移动、框外（满幅时沿画布边缘）拖动旋转拉直；方向键微移裁剪框，Enter 提交；预览、导出与 XMP 三者一致。拉直会自动裁掉黑边。"),
-    ("Lens", "镜头 · Lens"),
+    ("Lens", "镜头"),
     ("Profile corrections (from camera metadata)", "机内镜头校正（相机元数据）"),
     ("Vignetting", "暗角校正"),
     ("Chromatic aberration", "色差校正"),
@@ -919,7 +918,7 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     // does not write). A real develop section now, so the house 「中文 ·
     // English」 heading — and the bare 「校准」 that the heading used to be
     // reads, in this app's own prose, as the camera curve a delivery applies.
-    ("Calibration", "校准 · Calibration"),
+    ("Calibration", "校准"),
     ("Red primary", "红原色"),
     ("Green primary", "绿原色"),
     ("Blue primary", "蓝原色"),
@@ -1021,7 +1020,7 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         "清除这个蒙版的分通道重上色增益（一步 Ctrl+Z 可撤销）"),
 
     // ── Develop · Versions ───────────────────────────────────────────────────
-    ("Versions ({n})", "版本 · Versions ({n})"),
+    ("Versions ({n})", "版本 ({n})"),
     ("＋ Save as version", "＋ 存为版本"),
     ("A version is a saved copy of the current adjustments — load it back whenever you like.",
         "版本就是把当前这组调整存一份，之后随时可以载回。"),
@@ -1781,7 +1780,7 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     ("Style extraction failed", "风格提取失败"),
 
     // ── Shortcuts cheat-sheet window (title + both columns) ───────────────────
-    ("⌨ Shortcuts", "⌨ 快捷键 · Shortcuts"),
+    ("⌨ Shortcuts", "⌨ 快捷键"),
     ("Open photo", "打开照片"),
     ("Undo / Redo", "撤销 / 重做"),
     ("Copy recipe / paste to selected", "复制配方 / 粘贴到选中"),
@@ -1824,21 +1823,21 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     ("Reshape / move the selected mask", "改形 / 移动选中蒙版"),
 
     // ── Drag & drop overlay ──────────────────────────────────────────────────
-    ("Drop to open", "松开打开 · Drop to open"),
+    ("Drop to open", "松开打开"),
 
     // ── Round-2 polish batch (quit guard / develop store /
     //    versions delete / settings statuses) ─────────────────────────────────
     // ("AI verdict") retired in round 10: the section title has been the bare
     // "AI" key since the UX batch — the old key matched no call site.
     ("No photo open.", "未打开照片。"),
-    ("Before (source)", "原图（源）· Before"),
+    ("Before (source)", "原图（源）"),
     ("Version v{n} deleted", "版本 v{n} 已删除"),
     ("Delete v{n} failed: {err}", "删除 v{n} 失败：{err}"),
     ("{n} photo(s) have edits that were never saved:", "{n} 张照片的编辑尚未保存："),
     ("Save all & quit", "全部保存并退出"),
     ("Discard & quit", "放弃并退出"),
     ("Cancel", "取消"),
-    ("Develop store", "显影库 · Develop store"),
+    ("Develop store", "显影库"),
     // R25: the read-only segmentation-sidecar row (closing R22-1 as the
     // security ruling it is — see panels/settings.rs).
     ("Segmentation helper", "分割脚本"),
@@ -1912,7 +1911,7 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     ("Ctrl+Z · undo the last edit", "Ctrl+Z · 撤销上一步编辑"),
     ("Ctrl+Y · redo the undone edit", "Ctrl+Y · 重做撤销的编辑"),
     ("◫ Compare", "◫ 对比"),
-    ("Export", "导出 · Export"),
+    ("Export", "导出"),
     ("Export to the Destination (Destination + settings in the Export section)",
         "导出到「目标位置」（目标位置与设置都在「导出」一节）"),
     ("Format", "格式"),
@@ -2743,6 +2742,21 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     ("No plug-ins yet — ask the Workshop to make one.", "还没有插件——到工坊里让 AI 做一个。"),
     ("On: the photo is drawn with this plug-in. Off: it is drawn without it, and the sliders keep their values.", "打开：照片带上这个插件的效果。关闭：去掉效果，滑杆的数值保留。"),
     ("One photo takes at most {n} plug-ins", "一张照片最多用 {n} 个插件"),
+    ("Back to this plug-in's defaults", "这个插件的滑杆全部回到默认"),
+    ("Show only what this plug-in works from", "只看这个插件取到的部分"),
+    ("Presets", "预设"),
+    ("None yet", "还没有"),
+    ("Preset name", "预设名字"),
+    ("Keep these sliders as a preset", "把现在的滑杆存成预设"),
+    ("Delete this preset", "删除这个预设"),
+    ("The preset change was not kept: {why}", "预设没存上：{why}"),
+    ("The presets could not be read: {why}", "预设读不出来：{why}"),
+    ("Paint where this plug-in works; with nothing painted it works on the whole photo", "涂出这个插件作用的地方；不涂就作用在整张照片"),
+    ("Work everywhere except the painted area", "改成只作用在没涂的地方"),
+    ("Drop the painted area: the plug-in works on the whole photo again", "清掉涂抹：插件重新作用在整张照片"),
+    ("Take the colour from the photo: click a spot", "从照片上取颜色：点一下想要的颜色"),
+    ("Colour eyedropper — click the colour the plug-in should take · Esc to exit", "取色——点一下要给插件用的颜色 · Esc 退出"),
+    ("That spot is grey and has no hue — click a coloured one", "这里是灰的，没有色相——换个有颜色的地方点"),
     ("Lens Blur", "镜头虚化"),
     ("lens blur", "镜头虚化"),
     ("🤖 Estimate depth", "🤖 估算景深"),
@@ -2896,14 +2910,14 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         " 按导出的方式重读一遍（全尺寸渲染后再缩放），成片配方（{full}）没有比只做标定的基础配方（{base}）更接近目标，差距在目标函数自身的舍入以内，所以交付基础配方。"),
     (" Target geometry: undecided (alignment {corrected} corrected vs {as_shot} as shot, no clear margin); the lens profile was left as it was, and the target was paired as it stands with the source in the frame that profile renders.",
         " 目标几何：判不出（对齐读数：校正后 {corrected}，按拍摄 {as_shot}，差距不明显）；镜头档照旧，目标按原样配对，源图放进这份镜头档出图的画面里。"),
-    ("Analysis · paid API", "分析 · 付费 API"),
+    ("Analysis", "分析"),
     ("Pixel-level AI tools stay at their tools: select subject / select sky in Local Masks, denoise in Detail, heal and fill in Retouch.",
         "像素级 AI 工具就近放置：选主体 / 选天空在局部蒙版，降噪在细节，修复填充在修饰。"),
     ("More AI features are in the AI area at the top of this panel",
         "更多 AI 功能都在本面板上方的 AI 区"),
     ("AI generation & reverse-fit", "AI 生图与反推"),
     ("AI analysis & auto develop", "AI 分析与自动调色"),
-    ("Adjust the selected variant · paid API", "基于选中变体 AI 调整 · 付费 API"),
+    ("Adjust the selected variant", "基于选中变体 AI 调整"),
     ("Type what to change on the selected card; the AI changes the card's controls toward it and keeps everything else as it is.",
         "写下要对选中变体改什么；AI 按它修改这张变体的控件，其余的保持不变。"),
     ("e.g. darken the sky a little, warm the faces, more texture on the rocks",
@@ -3116,8 +3130,6 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         "参考图库已建好：来自 {path} 的 {n} 张成片"),
     ("Reference library built: {n} finished photos from {path}, {m} with look phrases",
         "参考图库已建好：来自 {path} 的 {n} 张成片，其中 {m} 张带外观短语"),
-    ("Reference library · local",
-        "参考图库 · 本地"),
     ("Search the library when analysing",
         "分析时检索参考图库"),
     ("The reference library could not be read ({err}) — rebuild it below.",
@@ -3138,10 +3150,6 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         "🗂 RAW 文件夹…"),
     ("Optional: the folder your RAWs live in. On the next build each finished photo's RAW is found by its file name; when the RAW's .xmp develops to the finished photo, its settings go to the AI beside that reference. A .xmp that develops to a different picture (an older version, or work done later in Photoshop) is ignored.",
         "可选：你放 RAW 的文件夹。下次建库时按文件名为每张成片找到它的 RAW；RAW 旁边的 .xmp 渲染出来和成片对得上，它的参数才会随这张参考一起发给 AI。渲染出来是另一张图的 .xmp（旧版本，或之后在 Photoshop 里改过）不用。"),
-    ("✕ Clear",
-        "✕ 清除"),
-    ("ⓘ How this works",
-        "ⓘ 说明"),
     ("Stop looking for RAW settings",
         "不再找 RAW 参数"),
     ("no RAW folder: references go without settings",
@@ -3180,7 +3188,6 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     ("Cool night", "冷调夜景"),
     ("Film", "胶片感"),
     ("Black & white", "黑白"),
-    ("or", "或者"),
     ("Match my reference photos…", "照着我的参考照片…"),
     ("Chosen: {name}", "已选：{name}"),
     ("Look strength", "效果强度"),

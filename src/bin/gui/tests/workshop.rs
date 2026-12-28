@@ -192,7 +192,7 @@
                 }
                 let texts = drawn_texts(&out.shapes);
                 let hint = tr(lang, "Drag a box to point at an area · scroll to zoom · hold B to see the original");
-                assert!(texts.iter().any(|t| t == hint), "{at}: the canvas's Workshop line is missing");
+                assert!(crate::headings::HOVERS.take().iter().any(|t| t == hint), "{at}: the canvas's Workshop line is missing from its ⓘ");
                 for tool in [
                     tr(lang, "Mask brush — paint to select · 「Erase」 removes · 「Apply」 bakes · Esc cancels"),
                     tr(lang, "After — drag a box = local AI · scroll to zoom · space/middle-drag to pan · hold B to compare"),

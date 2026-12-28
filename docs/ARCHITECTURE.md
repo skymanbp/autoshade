@@ -9752,14 +9752,16 @@ step to the driver as a plan of one step (`ws_run_step`, no planner call);
 from (the file, the language, the limits, the built-ins); `custom::tests_doc`
 holds its function list, its given names and every limit to the code.
 A written module is also a control: [`src/custom/applied.rs`](../src/custom/applied.rs)
-is the card fact `modules` (a copy of the module, its values, its switch),
+is the card fact `modules` (a copy of the module, its values, its switch, and
+the area painted for it, [`src/custom/area.rs`](../src/custom/area.rs)),
 drawn by `render/finish.rs` after the straighten and before the crop, offered
 to the AI edit as `module.<name>.<param>` only while on, and searched by the
 reverse fit (`pipeline/fit_run.rs`, `with_modules`): over the plain fit, and,
 where the pictures pair by pixel, again over a fit toward the target with the
 modules' own part taken off; the closer one ships.
 [`src/bin/gui/panels/plugins.rs`](../src/bin/gui/panels/plugins.rs) is its
-section in the three modes.
+section, once in each of the three modes; its brush is the mask brush's own
+session, its presets are [`src/custom/presets.rs`](../src/custom/presets.rs).
 [`src/workshop/run_pair.rs`](../src/workshop/run_pair.rs)
 runs them through `PairTools`, a set of closures tests replace with fakes; its
 production set calls `measure_files` and `composite_files`, the two

@@ -684,7 +684,6 @@ impl AutoShadeApp {
             changed |= self.portrait_skin(ui);
             changed |= self.portrait_eyes(ui);
             changed |= self.portrait_background(ui);
-            changed |= self.dev_plugins(ui);
         });
         if changed {
             self.recipe.clamp();
@@ -695,15 +694,20 @@ impl AutoShadeApp {
     }
 
     /// A group's sub-heading.
-    fn portrait_group(ui: &mut egui::Ui, title: &str) {
+    fn portrait_group(ui: &mut egui::Ui, title: &str, hint: Option<&str>) {
         ui.add_space(SPACE_MD);
-        ui.label(egui::RichText::new(title).strong());
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(title).strong());
+            if let Some(hint) = hint {
+                info(ui, hint);
+            }
+        });
     }
 
     /// Group 1 — the people and the background, and the AI portrait look.
     fn portrait_people(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
-        Self::portrait_group(ui, tr(lang, "People and background"));
+        Self::portrait_group(ui, tr(lang, "People and background"), Some(tr(lang, "Find the people first: the skin, eyes and background tools work on what is found.")));
         let ready = self.src_path.is_some() && self.base_preview.is_some() && !self.busy && !self.analyze_inflight;
         let mut find = false;
         let mut look = false;
@@ -729,12 +733,15 @@ impl AutoShadeApp {
         // The line wraps at the panel's narrowest width (`steady_label`,
         // 2026-11-17), so a drag of the panel's edge cannot change how many
         // lines it takes and move the groups below it.
+        let idle = self.portrait.line == PortraitLine::Idle || (self.portrait.line == PortraitLine::Looking && !self.analyze_inflight);
+        if !idle {
         ui.horizontal(|ui| {
             if self.portrait.line == PortraitLine::Finding || (self.portrait.line == PortraitLine::Looking && self.analyze_inflight) {
                 ui.spinner();
             }
             steady_label(ui, egui::RichText::new(line).small());
         });
+        }
         if find {
             self.start_find_people();
         }
@@ -746,8 +753,8 @@ impl AutoShadeApp {
     /// Group 2 — the skin: soften, warmth, colour, the guardrail switch.
     fn portrait_skin(&mut self, ui: &mut egui::Ui) -> bool {
         let lang = self.lang;
-        Self::portrait_group(ui, tr(lang, "Skin"));
         let gate = self.portrait_face_gate(lang);
+        Self::portrait_group(ui, tr(lang, "Skin"), gate);
         let guarded = self.keep_skin_on();
         let mut changed = false;
         ui.add_enabled_ui(gate.is_none(), |ui| {
@@ -788,19 +795,16 @@ impl AutoShadeApp {
         {
             self.start_remove_blemishes();
         }
-        if let Some(why) = gate {
-            steady_note(ui, why);
-        }
         changed
     }
 
     /// Group 3 — the eyes: brighten, crisp.
     fn portrait_eyes(&mut self, ui: &mut egui::Ui) -> bool {
         let lang = self.lang;
-        Self::portrait_group(ui, tr(lang, "Eyes"));
         let gate = self.portrait_face_gate(lang).or_else(|| {
             (!self.recipe.masks.iter().any(|m| m.role == MaskRole::Eyes)).then(|| self.portrait_find_first(lang, &[MaskRole::Eyes]))
         });
+        Self::portrait_group(ui, tr(lang, "Eyes"), gate);
         let mut changed = false;
         ui.add_enabled_ui(gate.is_none(), |ui| {
             let mut probe = LocalAdjustment::default();
@@ -812,9 +816,6 @@ impl AutoShadeApp {
                 changed = true;
             }
         });
-        if let Some(why) = gate {
-            steady_note(ui, why);
-        }
         changed
     }
 
@@ -822,7 +823,8 @@ impl AutoShadeApp {
     /// darken / fade on the background mask.
     fn portrait_background(&mut self, ui: &mut egui::Ui) -> bool {
         let lang = self.lang;
-        Self::portrait_group(ui, tr(lang, "Background"));
+        let has_bg = self.recipe.masks.iter().any(|m| m.role == MaskRole::Background);
+        Self::portrait_group(ui, tr(lang, "Background"), (!has_bg).then(|| self.portrait_find_first(lang, &[MaskRole::Background])));
         let mut changed = false;
         let subject = subject_raster(&self.recipe);
         if self.recipe.lens_blur.is_none() {
@@ -846,7 +848,6 @@ impl AutoShadeApp {
                 changed |= self.set_keep_person_sharp(keep);
             }
         }
-        let has_bg = self.recipe.masks.iter().any(|m| m.role == MaskRole::Background);
         ui.add_enabled_ui(has_bg, |ui| {
             let mut probe = LocalAdjustment::default();
             let m = role_mask(&mut self.recipe, MaskRole::Background).unwrap_or(&mut probe);
@@ -861,9 +862,6 @@ impl AutoShadeApp {
                 changed = true;
             }
         });
-        if !has_bg {
-            steady_note(ui, self.portrait_find_first(lang, &[MaskRole::Background]));
-        }
         changed
     }
 }

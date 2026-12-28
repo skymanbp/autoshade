@@ -1380,7 +1380,7 @@ impl AutoShadeApp {
                 );
                 ui.add_space(SPACE_SM);
                 steady_note(ui, tr(lang, "SDR rendition"));
-                steady_note(ui, tr(lang, "renders only in HDR mode"));
+                explainer(ui, tr(lang, "renders only in HDR mode"));
                 for (label, v) in [
                     (tr(lang, "Blend"), &mut r.sdr_blend),
                     (tr(lang, "Brightness"), &mut r.sdr_brightness),
@@ -1527,7 +1527,7 @@ impl AutoShadeApp {
                     ui.add_space(SPACE_SM);
                     changed |= Self::slider(ui, lang, tr(lang, "Colour noise reduction"), &mut r.color_nr, 0.0, 100.0, 0.0);
                     if linear_colour {
-                        steady_note(ui, tr(lang, "Colour noise: the linear stage has one strength; detail and smoothness apply to sources without a mosaic"));
+                        explainer(ui, tr(lang, "Colour noise: the linear stage has one strength; detail and smoothness apply to sources without a mosaic"));
                     } else {
                         changed |= Self::companion_slider(ui, lang, tr(lang, "Colour noise detail"), r, "color_nr_detail", 0.0, 100.0, SliderFeel::Int);
                         changed |= Self::companion_slider(ui, lang, tr(lang, "Colour noise smoothness"), r, "color_nr_smooth", 0.0, 100.0, SliderFeel::Int);
@@ -1614,7 +1614,7 @@ impl AutoShadeApp {
             .id_salt("sec_stack")
             .default_open(false)
             , |ui| {
-                explainer(ui, lang, tr(lang, "Merge several frames of one scene into a new ▦ negative. This card's frame is the reference — its framing and its exposure are the ones the result keeps — and the frames you pick join it."));
+                explainer(ui, tr(lang, "Merge several frames of one scene into a new ▦ negative. This card's frame is the reference — its framing and its exposure are the ones the result keeps — and the frames you pick join it."));
                 ui.add_space(SPACE_SM);
                 // The kind of merge is the section's one choice, so its
                 // dropdown takes the row the way the verb under it does
@@ -1736,7 +1736,7 @@ impl AutoShadeApp {
                     // card is stripped of (`strip_baked_start`: save, reopen,
                     // batch export, Reset), so a tick here rendered on the
                     // canvas and was gone from everything the card became.
-                    steady_note(ui, tr(lang, "This card's pixels are an AI image — the camera's lens corrections are not applied to it"));
+                    explainer(ui, tr(lang, "This card's pixels are an AI image — the camera's lens corrections are not applied to it"));
                     ui.add_space(SPACE_MD);
                 } else if has_v || has_d || has_c {
                     steady_label(ui, tr(lang, "Profile corrections (from camera metadata)"));
@@ -1793,7 +1793,7 @@ impl AutoShadeApp {
                     }
                     ui.add_space(SPACE_MD);
                 } else if self.src_path.as_deref().is_some_and(autoshade::decode::is_raw) {
-                    steady_note(ui, tr(lang, "No in-camera lens correction data in this file"));
+                    explainer(ui, tr(lang, "No in-camera lens correction data in this file"));
                     ui.add_space(SPACE_MD);
                 }
                 // 「Lens vignetting」, not 「Vignette」 (R25 B2): the Effects
@@ -1864,7 +1864,7 @@ impl AutoShadeApp {
                     changed |= Self::slider_hinted(ui, lang, tr(lang, "Green hue high"), &mut r.defringe_green_hi, 0.0, 100.0, 60.0, window);
                 }
                 ui.add_space(SPACE_SM);
-                explainer(ui, lang, tr(lang, "Vignette: positive brightens the corners (compensates falloff), negative darkens; a radial gain in linear light. Distortion: positive fixes barrel (wide-angle bulge), negative fixes pincushion (tele pinch); auto-scales to fill the frame, and masks / brush still position on the corrected image. Preview / export / XMP match. Manual CA, the auto-CA switch and de-fringe all render here too."));
+                explainer(ui, tr(lang, "Vignette: positive brightens the corners (compensates falloff), negative darkens; a radial gain in linear light. Distortion: positive fixes barrel (wide-angle bulge), negative fixes pincushion (tele pinch); auto-scales to fill the frame, and masks / brush still position on the corrected image. Preview / export / XMP match. Manual CA, the auto-CA switch and de-fringe all render here too."));
             });
         changed
     }
@@ -1949,7 +1949,7 @@ impl AutoShadeApp {
                     } else {
                         UPRIGHT_NOTES[2]
                     };
-                    steady_note(ui, tr(lang, upright_note));
+                    explainer(ui, tr(lang, upright_note));
                 }
                 ui.add_space(SPACE_SM);
                 changed |= Self::slider(ui, lang, tr(lang, "Vertical"), &mut self.recipe.perspective_vertical, -100.0, 100.0, 0.0);
@@ -1969,7 +1969,7 @@ impl AutoShadeApp {
                     changed = true;
                 }
                 ui.add_space(SPACE_SM);
-                explainer(ui, lang, tr(lang, "One projective map, after the lens correction and before the straighten. Preview / export / XMP match. Upright renders the matrix Lightroom published when there is one; the sliders were measured against Lightroom's own exports. A keystone frames a little differently — Lightroom also stretches that axis, by an amount its lens sets."));
+                explainer(ui, tr(lang, "One projective map, after the lens correction and before the straighten. Preview / export / XMP match. Upright renders the matrix Lightroom published when there is one; the sliders were measured against Lightroom's own exports. A keystone frames a little differently — Lightroom also stretches that axis, by an amount its lens sets."));
                 // v1.5.0 F7 — WHICH rendering this photograph starts from.
                 // Read-only here on purpose: the profile is a file on the
                 // photographer's machine and the Look is Adobe's own creative
@@ -2012,7 +2012,7 @@ impl AutoShadeApp {
                         } else {
                             tr(lang, "Neither its creative colour table nor its baked tone curve and sliders render")
                         };
-                        steady_note(ui, line);
+                        explainer(ui, line);
                     }
                 }
                 if self.recipe.passthrough.is_empty() {
@@ -2054,9 +2054,34 @@ impl AutoShadeApp {
                 // — and everything under it rose 12 px — as the panel was
                 // dragged wider (found 2026-11-19, the first time a layout
                 // check laid a recipe with carried keys).
-                steady_note(ui, tr(lang, "Carried through to the sidecar unchanged; AutoShade never interprets these"));
+                explainer(ui, tr(lang, "Carried through to the sidecar unchanged; AutoShade never interprets these"));
             });
         changed
+    }
+
+    /// The rows of a live mask-brush session: erase, keep, give up, and the
+    /// brush itself — under whichever tool armed it.
+    pub(crate) fn brush_session(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
+        let Some((target, erase)) = self.mask_brush else { return };
+        ui.horizontal(|ui| {
+            let cell = columns(ui, 3);
+            if toggle_in(ui, cell, erase, tr(lang, "Erase"))
+                .on_hover_text(tr(lang, "Strokes remove from the selection instead of adding"))
+                .clicked()
+            {
+                self.mask_brush = Some((target, !erase));
+            }
+            if primary_in(ui, cell, true, tr(lang, "✓ Apply")).clicked() {
+                self.commit_mask_brush();
+            }
+            if action_in(ui, cell, true, tr(lang, "✕ Cancel")).clicked() {
+                self.disarm_tools();
+            }
+        });
+        // #9: the radius belongs AT THE TOOL. This is the same `self.brush`
+        // the Retouch panel's slider drives (and the `[` / `]` keys).
+        self.brush_size_slider(ui);
     }
 
     /// One develop-panel section — body extracted verbatim from
@@ -2083,7 +2108,8 @@ impl AutoShadeApp {
                 // (2026-09-27): a 70 px combo between two own-width verbs was
                 // the one three-item row in this panel.
                 ui.horizontal(|ui| {
-                    let cell = columns(ui, 2);
+                    let cut = self.recipe.crop.is_some();
+                    let cell = beside_glyphs(ui, usize::from(cut));
                     // ✓ (geometric) — same finish-glyph as 「✓ Apply」; the
                     // emoji ✅ was the odd one out of the check family.
                     let label = if self.crop_mode { tr(lang, "✓ Done") } else { tr(lang, "Enter crop") };
@@ -2092,7 +2118,7 @@ impl AutoShadeApp {
                         self.disarm_tools();
                         self.set_crop_mode(on);
                     }
-                    if action_in(ui, cell, true, tr(lang, "Clear crop")).clicked()
+                    if cut && glyph(ui, true, "🗑").on_hover_text(tr(lang, "Clear crop")).clicked()
                         && self.recipe.crop.take().is_some()
                     {
                         // Through the panel's own change path: clamp + dirty,
@@ -2136,7 +2162,7 @@ impl AutoShadeApp {
                     45.0,
                     0.0,
                 );
-                explainer(ui, lang, tr(lang, "Once in (R): drag corner/edge handles to resize, drag inside to move, drag OUTSIDE the box (or the canvas border while the box is full-frame) to rotate-straighten; arrows nudge the box, Enter commits; preview, export and XMP all match. Straighten auto-crops the black corners."));
+                explainer(ui, tr(lang, "Once in (R): drag corner/edge handles to resize, drag inside to move, drag OUTSIDE the box (or the canvas border while the box is full-frame) to rotate-straighten; arrows nudge the box, Enter commits; preview, export and XMP all match. Straighten auto-crops the black corners."));
             });
         changed
     }
@@ -2207,7 +2233,7 @@ impl AutoShadeApp {
                 // Bitmap mask (the raster carrier + bilinear sampler + cache
                 // all pre-existed; this wires the paint canvas into
                 // recipe.masks — see start_mask_brush / commit_mask_brush).
-                let brush_armed = matches!(self.mask_brush, Some((None, _)));
+                let brush_armed = self.plugins.brush.is_none() && matches!(self.mask_brush, Some((None, _)));
                 if toggle_in(ui, cell, brush_armed, tr(lang, "🖌 Brush"))
                     .on_hover_text(tr(lang, "Paint a free-form mask (drag the 「Brush size」 slider, or press [ / ]); 「Apply」 bakes it into a new mask"))
                     .clicked()
@@ -2222,28 +2248,8 @@ impl AutoShadeApp {
             // Brush-session controls (create OR raster-edit): erase toggle +
             // the bake/cancel pair. Lives up here so it is visible whichever
             // row armed the session.
-            if let Some((target, erase)) = self.mask_brush {
-                ui.horizontal(|ui| {
-                    let cell = columns(ui, 3);
-                    if toggle_in(ui, cell, erase, tr(lang, "Erase"))
-                        .on_hover_text(tr(lang, "Strokes remove from the selection instead of adding"))
-                        .clicked()
-                    {
-                        self.mask_brush = Some((target, !erase));
-                    }
-                    if primary_in(ui, cell, true, tr(lang, "✓ Apply")).clicked() {
-                        self.commit_mask_brush();
-                    }
-                    if action_in(ui, cell, true, tr(lang, "✕ Cancel")).clicked() {
-                        self.disarm_tools();
-                    }
-                });
-                // #9: the radius belongs AT THE TOOL. This is the same
-                // `self.brush` the Retouch panel's slider drives (and the
-                // `[` / `]` keys) — one session block covers both arms, the
-                // 「＋ Brush」 above and 「🖌 Edit raster」 down in the mask row.
-                // Outside the row closure: that closure holds `&mut self`.
-                self.brush_size_slider(ui);
+            if self.plugins.brush.is_none() {
+                self.brush_session(ui);
             }
             // --- AI segmentation → bitmap masks (gap batch A②) ---------------
             ui.horizontal(|ui| {
@@ -2288,7 +2294,7 @@ impl AutoShadeApp {
             // one quiet line says where masks come from.
             if n_masks == 0 {
                 ui.add_space(SPACE_XS);
-                steady_note(ui, tr(lang, "No masks yet — draw one with the tools above; AI Analyze adds its own too."));
+                explainer(ui, tr(lang, "No masks yet — draw one with the tools above; AI Analyze adds its own too."));
             }
             // Mask list: click to select (shows overlay + sliders), 🗑 deletes;
             // HOVERING a row previews that mask's coverage without selecting.
@@ -2920,7 +2926,7 @@ impl AutoShadeApp {
                         self.place_start = None;
                     }
                     if n_comp > 0 {
-                        explainer(ui, lang, tr(lang, "Shapes compose in order onto the first one. Select a shape to drag its knobs on the image and change it with the controls below. Linear, radial, brush and AI components export to Lightroom; bitmap components have a named loss."));
+                        explainer(ui, tr(lang, "Shapes compose in order onto the first one. Select a shape to drag its knobs on the image and change it with the controls below. Linear, radial, brush and AI components export to Lightroom; bitmap components have a named loss."));
                     }
                 }
                 // The part the geometry controls below act on: the selected
@@ -3340,7 +3346,7 @@ impl AutoShadeApp {
                     // (2026-11-17): as one wrapped row the verb stood beside
                     // the note or under it depending on the panel's width, so
                     // dragging the panel's edge moved everything below.
-                    steady_note(ui, tr(lang, "carries reverse-fit recolour (written to XMP as Temp/Tint)"));
+                    explainer(ui, tr(lang, "carries reverse-fit recolour (written to XMP as Temp/Tint)"));
                     ui.horizontal(|ui| {
                         let cell = columns(ui, 2);
                         if action_in(ui, cell, true, tr(lang, "↺ Clear"))
@@ -3365,13 +3371,13 @@ impl AutoShadeApp {
                 group(ui, tr(lang, "Curve"));
                 changed |= self.curve_editor_for(ui, CurveTarget::Mask(i));
             } else if n_masks == 0 {
-                explainer(ui, lang, tr(lang, "Lightroom-style local adjustments: add a gradient to darken the sky, a radial to brighten the subject. AI Analyze also writes to this list."));
+                explainer(ui, tr(lang, "Lightroom-style local adjustments: add a gradient to darken the sky, a radial to brighten the subject. AI Analyze also writes to this list."));
             } else {
                 // Masks exist, none is selected — one click on the selected
                 // row (it toggles) lands here, and the section then showed a
                 // list with no adjustments under it and no reason why.
                 ui.add_space(SPACE_XS);
-                steady_note(ui, tr(lang, "Select a mask above to edit its adjustments"));
+                explainer(ui, tr(lang, "Select a mask above to edit its adjustments"));
             }
         });
         changed
@@ -3419,7 +3425,7 @@ impl AutoShadeApp {
                 // what a version is, offers the one verb that makes one, and
                 // lists them. The line is always there, not only while the
                 // list is empty: it is the answer to "what is this section".
-                steady_note(ui, tr(lang, "A version is a saved copy of the current adjustments — load it back whenever you like."));
+                explainer(ui, tr(lang, "A version is a saved copy of the current adjustments — load it back whenever you like."));
                 let save = action_row(ui, true, tr(lang, "＋ Save as version"))
                     // The strip's ＋ on the active card says the same
                     // sentence: one action, one key.
@@ -3692,6 +3698,13 @@ impl AutoShadeApp {
                 // and it is the one whose wrong value sends the file somewhere
                 // the user has to hunt for — so it leads the section instead of
                 // hiding under the encoder dials.
+                // The RESOLVED target, spelled out: "./out" is relative to
+                // whichever directory the app was launched from, and "last used
+                // folder" says nothing about which folder that is.
+                let place = match self.export_dest_dir() {
+                    Some(d) => abs_display(&d),
+                    None => tr(lang, "a save dialog opens on every export").to_string(),
+                };
                 ui.horizontal(|ui| {
                     row_label(ui, tr(lang, "Destination"), &export_row_names(lang));
                     egui::ComboBox::from_id_salt("exp_dest")
@@ -3701,18 +3714,10 @@ impl AutoShadeApp {
                             for d in ExportDest::ALL {
                                 ui.selectable_value(&mut self.exp_dest, d, tr(lang, d.label()));
                             }
-                        });
+                        })
+                        .response
+                        .on_hover_text(place);
                 });
-                // The RESOLVED target, spelled out: "./out" is relative to
-                // whichever directory the app was launched from, and "last used
-                // folder" says nothing about which folder that is.
-                steady_note(
-                    ui,
-                    match self.export_dest_dir() {
-                        Some(d) => abs_display(&d),
-                        None => tr(lang, "a save dialog opens on every export").to_string(),
-                    },
-                );
                 // One setting per row: two label+combo pairs in a non-wrapping
                 // horizontal overflowed the 320px panel in Chinese.
                 ui.horizontal(|ui| {
@@ -3788,7 +3793,7 @@ impl AutoShadeApp {
                         ),
                     );
                 });
-                explainer(ui, lang, tr(lang, "Applied by 「Export」 in the toolbar (Ctrl+Shift+E, or Ctrl+E) and by 「Render」 in the library. The ▾ beside Export delivers one file to a path you pick without touching the Destination."));
+                explainer(ui, tr(lang, "Applied by 「Export」 in the toolbar (Ctrl+Shift+E, or Ctrl+E) and by 「Render」 in the library. The ▾ beside Export delivers one file to a path you pick without touching the Destination."));
                 // --- The .xmp doors (2026-11-18) ---------------------------
                 // An .xmp is an external source: the app writes one only
                 // here, at the user's click, beside the photo where Lightroom

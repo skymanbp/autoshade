@@ -175,8 +175,8 @@
             "Curves",
             "Retouch",
             "Generative Fill",
-            "Generate whole image · paid API",
-            "Reference library · local",
+            "Generate whole image",
+            "Reference library",
             "Reverse-fit strength",
             "Ask after each AI generation",
             "Export .xmp beside the photo",
@@ -237,7 +237,7 @@
             "Extract style",
             "From:",
             "Develop",
-            "Analysis · paid API",
+            "Analysis",
             "Export",
             "Exposure",
             "Saturation",
@@ -249,7 +249,7 @@
         // Pass B: folds at their defaults.
         for mode in [Mode::Landscape, Mode::Portraits] {
             let texts = frame(mode, false);
-            for key in ["Reverse-fit strength", "2 · Standard", "Whole-frame fit at 65% + local areas"] {
+            for key in ["Reverse-fit strength", "2 · Standard"] {
                 assert!(has(&texts, key), "{mode:?}: the strength control stands open in the fold: {key:?}");
             }
             for gone in ["Local areas", "Fit local areas too", "Up to four semantic regions", "AI review", "Retry once"] {

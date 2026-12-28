@@ -397,8 +397,21 @@ pub fn frame_and_finish(
         img = super::rotate_straighten(&img, r.straighten_deg);
     }
     // The photo's Workshop modules, on the whole frame: a blur or a point of
-    // light is a share of the frame, which the crop must not move.
-    img = crate::custom::applied::render(img, &r.modules);
+    // light is a share of the frame, which the crop must not move. A painted
+    // area is on the photo's own frame, so it takes the steps above too.
+    img = crate::custom::applied::render_in(img, &r.modules, &|area| {
+        let mut m = DynamicImage::ImageRgb8(DynamicImage::ImageLuma8(area).into_rgb8());
+        if geom.geometry_active() || r.lens_distortion != 0.0 {
+            m = super::apply_lens_geometry(&m, geom, r.lens_distortion);
+        }
+        if let Some(h) = super::perspective::transform(r, &m) {
+            m = super::perspective::apply(&m, h);
+        }
+        if r.straighten_deg != 0.0 {
+            m = super::rotate_straighten(&m, r.straighten_deg);
+        }
+        m.into_luma8()
+    });
     // Constrain Crop (`crs:CropConstrainToWarp`) shrinks the crop until it lies
     // inside the warped frame. Measured `"0"` on all 52 of this library's
     // sidecars that carry it, so the usual answer is that the crop stands and

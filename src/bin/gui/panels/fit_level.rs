@@ -119,7 +119,11 @@ impl AutoShadeApp {
             (label, rail)
         });
         let (label, rail) = scope.inner;
-        let tip = fit_level_tooltip(lang);
+        // A step that costs money says so on the panel; the others on hover.
+        if self.fit_level.settings().ai_judge {
+            steady_note(ui, fit_level_summary(lang, self.fit_level));
+        }
+        let tip = format!("{}\n\n{}", fit_level_summary(lang, self.fit_level), fit_level_tooltip(lang));
         let label = label.on_hover_text(&tip);
         let rail = rail.on_hover_text(&tip);
         if [&label, &rail].iter().any(|r| r.double_clicked() || r.secondary_clicked()) {
@@ -129,6 +133,5 @@ impl AutoShadeApp {
             // belt for a typed or dragged in-between value.
             self.fit_level = FitLevel::from_step(step.round() as u8).unwrap_or_default();
         }
-        steady_note(ui, fit_level_summary(lang, self.fit_level));
     }
 }

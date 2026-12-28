@@ -212,16 +212,13 @@
         let layer = autoshade::render::PixelLayer { path: "fill.png".into(), ..Default::default() };
         let filled = EditRecipe { pixel_layers: vec![layer], ..Default::default() };
         let (nothing, over_all) = (|_: Lang| vec![], |lang| {
-            vec![tr(lang, "Manual layer"), tr(lang, "Base layer"), tr(lang, "Adjustments here apply to the finished picture, over the base layer.")]
+            vec![tr(lang, "Manual layer"), tr(lang, "Base layer")]
         });
-        let under_all = |lang| {
-            vec![tr(lang, "Manual layer"), tr(lang, "Base layer"), tr(lang, "You are adjusting the base layer. The manual layer still applies on top.")]
-        };
         let verb = |lang| vec![tr(lang, "Edit on top of this look")];
         type Drawn = fn(Lang) -> Vec<&'static str>;
         let cases: Vec<(&str, VariantKind, EditRecipe, Drawn)> = vec![
             ("two layers, the manual one in focus", VariantKind::Fitted, two_layers(), over_all),
-            ("two layers, the base in focus", VariantKind::Fitted, two_layers_base_focus(), under_all),
+            ("two layers, the base in focus", VariantKind::Fitted, two_layers_base_focus(), over_all),
             ("two layers on the negative's own card", VariantKind::Original, two_layers(), over_all),
             ("a reverse fit saved with one layer", VariantKind::Fitted, sliders.clone(), verb),
             ("a colour field on the negative", VariantKind::Original, field, verb),
@@ -243,7 +240,7 @@
                 let has = |text: &str| items.iter().any(|(_, t, _)| t == text);
                 assert!(has(tr(lang, "Develop")), "premise: the column was drawn: {items:?}");
                 let drawn = drawn(lang);
-                for text in [over_all(lang), under_all(lang), verb(lang)].concat() {
+                for text in [over_all(lang), verb(lang)].concat() {
                     assert_eq!(has(text), drawn.contains(&text), "{lang:?}, {what}: {text:?}: {items:?}");
                 }
                 assert_eq!(app.recipe, *recipe, "{what}: drawing it changes nothing");

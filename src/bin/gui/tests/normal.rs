@@ -523,18 +523,24 @@
             let mut app = app_in(Mode::Normal, lang);
             app.exp_dest = ExportDest::LastUsed;
             app.last_export_dir = Some(std::env::temp_dir().join("Deliveries"));
-            let (texts, _, _) = window_frame(&mut app, egui::vec2(1400.0, 1000.0));
+            crate::headings::HOVERS.take();
+            window_frame(&mut app, egui::vec2(1400.0, 1000.0));
+            let said = crate::headings::HOVERS.take().join("\n");
             let last = trf(lang, "Saves to the folder you last saved to: {folder}", &[("folder", "Deliveries")]);
-            assert!(texts.contains(&last), "{lang:?}: {last:?}");
+            assert!(said.contains(&last), "{lang:?}: {last:?}");
             app.exp_dest = ExportDest::OutFolder;
-            let (texts, _, _) = window_frame(&mut app, egui::vec2(1400.0, 1000.0));
+            crate::headings::HOVERS.take();
+            window_frame(&mut app, egui::vec2(1400.0, 1000.0));
+            let said = crate::headings::HOVERS.take().join("\n");
             let root = autoshade::config::delivery_root();
             let name = root.file_name().map_or_else(|| abs_display(&root), |n| n.to_string_lossy().into_owned());
             let out = trf(lang, "Saves to the app's output folder {folder} (change it in Settings ⚙)", &[("folder", &name)]);
-            assert!(texts.contains(&out), "{lang:?}: {out:?}");
+            assert!(said.contains(&out), "{lang:?}: {out:?}");
             app.exp_dest = ExportDest::Ask;
-            let (texts, _, _) = window_frame(&mut app, egui::vec2(1400.0, 1000.0));
-            assert!(texts.iter().any(|t| t == tr(lang, "Asks where to save each time")), "{lang:?}: ask");
+            crate::headings::HOVERS.take();
+            window_frame(&mut app, egui::vec2(1400.0, 1000.0));
+            let said = crate::headings::HOVERS.take().join("\n");
+            assert!(said.contains(tr(lang, "Asks where to save each time")), "{lang:?}: ask");
         }
     }
 

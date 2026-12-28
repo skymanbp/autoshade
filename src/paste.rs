@@ -64,7 +64,10 @@ pub fn paste_payload(src: EditRecipe, paste_geometry: bool) -> PastePayload {
     // Both layers of a two-layer develop (v1.19.4): the nested one's masks
     // name the source's rasters as much as the top level's do. Everything
     // stripped below is a card fact, held at the top level only.
-    let unpastable_masks = foreign.all_masks().filter(|m| photo_keyed(m)).count();
+    // A plug-in's painted area is a mask of this photo too; the plug-in goes
+    // across without it.
+    let areas = foreign.modules.iter_mut().filter_map(|a| a.area.take()).count();
+    let unpastable_masks = areas + foreign.all_masks().filter(|m| photo_keyed(m)).count();
     foreign.masks.retain(|m| !photo_keyed(m));
     for layer in [&mut foreign.base_layer, &mut foreign.manual_layer].into_iter().flatten() {
         layer.masks.retain(|m| !photo_keyed(m));

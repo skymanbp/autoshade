@@ -101,12 +101,6 @@ impl AutoShadeApp {
                 app.ai_analysis(ui);
                 app.ai_adjust_edit(ui);
                 app.ai_libraries(ui);
-                // Where the AI verbs that did NOT move to this panel live.
-                // A panel called "AI" reads as the complete inventory
-                // otherwise, and the pixel-level tools are deliberately
-                // elsewhere.
-                ui.add_space(SPACE_XS);
-                explainer(ui, lang, tr(lang, "Pixel-level AI tools stay at their tools: select subject / select sky in Local Masks, denoise in Detail, heal and fill in Retouch."));
             });
         });
         ui.add_space(SPACE_MD); // fence to the Develop heading below
@@ -306,7 +300,7 @@ impl AutoShadeApp {
     /// Default OPEN: it is the panel's first read.
     fn ai_analysis(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
-        card_fold(ui, egui::CollapsingHeader::new(tr(lang, "Analysis · paid API"))
+        card_fold(ui, egui::CollapsingHeader::new(tr(lang, "Analysis"))
             .id_salt("sec_ai_analysis")
             .default_open(true)
             // Headless layout tests must see these rows — a test frame never
@@ -544,12 +538,14 @@ impl AutoShadeApp {
     fn ai_adjust_edit(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
         ui.add_space(SPACE_XS);
-        card_fold(ui, egui::CollapsingHeader::new(tr(lang, "Adjust the selected variant · paid API"))
+        card_fold(ui, egui::CollapsingHeader::new(tr(lang, "Adjust the selected variant"))
             .id_salt("sec_ai_adjust_edit")
             .default_open(true)
             .open(fold_open_in_tests())
             , |ui| {
-                explainer(ui, lang, tr(lang, "Type what to change on the selected card; the AI changes the card's controls toward it and keeps everything else as it is."));
+                // Where the AI verbs that did NOT move to this panel live.
+                explainer(ui, tr(lang, "Pixel-level AI tools stay at their tools: select subject / select sky in Local Masks, denoise in Detail, heal and fill in Retouch."));
+                explainer(ui, tr(lang, "Type what to change on the selected card; the AI changes the card's controls toward it and keeps everything else as it is."));
                 let _field = prompt_field(
                     ui,
                     &mut self.adjust_edit_prompt,
@@ -607,7 +603,7 @@ impl AutoShadeApp {
         // about what "reads a library" means.
         let by_direction = self.guide == autoshade::pipeline::Guide::Direction;
         let reads_a_library = !by_direction && self.style_strength > 0.0;
-        card_fold(ui, egui::CollapsingHeader::new(tr(lang, "Reference library · local"))
+        card_fold(ui, egui::CollapsingHeader::new(tr(lang, "Reference library"))
             .id_salt("sec_ai_libraries")
             .default_open(false)
             // Headless layout tests must see these rows: a test frame never
@@ -625,7 +621,7 @@ impl AutoShadeApp {
                     } else {
                         tr(lang, "Style is at 0%: the analysis reads no library")
                     };
-                    steady_note(ui, why);
+                    explainer(ui, why);
                 }
                 ui.add_enabled_ui(reads_a_library, |ui| {
                     #[cfg(test)]
@@ -640,6 +636,8 @@ impl AutoShadeApp {
     /// Which library, how big, how old, and where — or why there is none.
     fn ai_library_status(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
+        // What the hover adds to the short line.
+        let mut detail = String::new();
         let line = match &self.style_info {
             Some(autoshade::library::Summary::Built { photos, phrased, with_settings, dir, age }) => {
                 let mut t = trf(
@@ -664,7 +662,8 @@ impl AutoShadeApp {
                         trf(lang, "built {days}d ago", &[("days", &(secs / (24 * HOUR)).to_string())])
                     });
                 }
-                egui::RichText::new(t).small()
+                detail = t;
+                egui::RichText::new(trf(lang, "{n} finished photos", &[("n", &photos.to_string())])).small()
             }
             Some(autoshade::library::Summary::Unusable(err)) => egui::RichText::new(trf(
                 lang,
@@ -673,19 +672,18 @@ impl AutoShadeApp {
             ))
             .color(ui.visuals().warn_fg_color)
             .small(),
-            Some(autoshade::library::Summary::Absent) => egui::RichText::new(tr(lang,
-                "No reference library yet — the Style slider above has nothing to follow. Pick a folder of finished photos whose look you like (JPEG, TIFF or PNG exports).",
-            ))
-            .small(),
+            Some(autoshade::library::Summary::Absent) => {
+                detail = tr(lang,
+                    "No reference library yet — the Style slider above has nothing to follow. Pick a folder of finished photos whose look you like (JPEG, TIFF or PNG exports).",
+                ).to_string();
+                egui::RichText::new(tr(lang, "No reference library yet")).weak().small()
+            }
             None => egui::RichText::new(tr(lang, "reading the reference library…")).weak().small(),
         };
         // Wrapped at the steady width, as every note of the column is: the
         // no-library sentence runs to several lines.
-        steady_label(ui, line).on_hover_text(trf(
-            lang,
-            "Library file: {path}",
-            &[("path", &abs_display(&autoshade::library::path()))],
-        ));
+        let file = trf(lang, "Library file: {path}", &[("path", &abs_display(&autoshade::library::path()))]);
+        steady_label(ui, line).hover_always(if detail.is_empty() { file } else { format!("{detail}\n{file}") });
     }
 
     /// The folder picker, the build button, the phrase switch and progress —
@@ -728,28 +726,29 @@ impl AutoShadeApp {
             });
             // The RAW folder for the settings check: optional, remembered, and
             // read on the next build.
+            let raw_note = match &self.style_raw_dir {
+                Some(d) => abs_display(d),
+                None => tr(lang, "no RAW folder: references go without settings").to_string(),
+            };
             let mut pick_raw = false;
             ui.horizontal(|ui| {
-            if action_in(ui, cell, true, tr(lang, "🗂 RAW folder…"))
-                .on_hover_text(tr(lang,
+            let has_raw = self.style_raw_dir.is_some();
+            let cell = beside_glyphs(ui, usize::from(has_raw));
+            if toggle_in(ui, cell, has_raw, tr(lang, "🗂 RAW folder…"))
+                .on_hover_text(format!("{raw_note}\n{}", tr(lang,
                     "Optional: the folder your RAWs live in. On the next build each finished photo's RAW is found by its file name; when the RAW's .xmp develops to the finished photo, its settings go to the AI beside that reference. A .xmp that develops to a different picture (an older version, or work done later in Photoshop) is ignored.",
-                ))
+                )))
                 .clicked()
             {
                 pick_raw = true;
             }
-            if action_in(ui, cell, self.style_raw_dir.is_some(), tr(lang, "✕ Clear"))
+            if has_raw && glyph(ui, true, "✕")
                 .on_hover_text(tr(lang, "Stop looking for RAW settings"))
                 .clicked()
             {
                 self.style_raw_dir = None;
             }
             });
-            let raw_note = match &self.style_raw_dir {
-                Some(d) => abs_display(d),
-                None => tr(lang, "no RAW folder: references go without settings").to_string(),
-            };
-            steady_note(ui, raw_note);
             if pick_raw && let Some(d) = rfd::FileDialog::new().pick_folder() {
                 self.style_raw_dir = Some(d);
             }
@@ -833,7 +832,7 @@ impl AutoShadeApp {
     fn ai_generate(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
         ui.add_space(SPACE_XS);
-        card_fold(ui, egui::CollapsingHeader::new(tr(lang, "Generate whole image · paid API"))
+        card_fold(ui, egui::CollapsingHeader::new(tr(lang, "Generate whole image"))
             .id_salt("sec_ai_reimagine")
             .default_open(false)
             // Headless layout tests must see this row: it carries the R19
@@ -944,7 +943,7 @@ impl AutoShadeApp {
                      Off = never spend extra.",
                     &[("limit", &format!("{:.2}", autoshade::fit::DIVERGENCE_GLOBAL))],
                 ));
-                explainer(ui, lang, tr(lang, "After generating, use 「Reverse-fit recipe」 to turn the look into an editable base layer \
+                explainer(ui, tr(lang, "After generating, use 「Reverse-fit recipe」 to turn the look into an editable base layer \
                          (the full-resolution way)."));
                 // The way back from the fit prompt's 「Don't ask again」
                 // (v1.17.0). It sat in the reverse-fit fold until the stepped
@@ -967,7 +966,7 @@ impl AutoShadeApp {
     fn ai_adjust(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
         ui.add_space(SPACE_XS);
-        card_fold(ui, egui::CollapsingHeader::new(tr(lang, "Adjust generated image · paid API"))
+        card_fold(ui, egui::CollapsingHeader::new(tr(lang, "Adjust generated image"))
             .id_salt("sec_ai_adjust")
             .default_open(false)
             .open(fold_open_in_tests())
@@ -985,9 +984,19 @@ impl AutoShadeApp {
                 // (2026-11-17): the bare 「high ▾」 at its text's own width
                 // named no setting and lined up with nothing. 「Quality · …」
                 // is the Normal panel's own spelling of the same dropdown.
+                self.brush_row(ui, BrushOwner::Adjust);
+                let note = if !self.active_on_ai_pixels() {
+                    tr(lang, "select a ✨ AI generated card (or its ✎ edit) first")
+                } else if self.area_painted(BrushOwner::Adjust) {
+                    tr(lang, "painted area only")
+                } else {
+                    tr(lang, "whole image (paint an area to limit it)")
+                };
+                let resp = ui.horizontal(|ui| {
+                let cell = columns(ui, 2);
                 egui::ComboBox::from_id_salt("adjust_quality")
                     .selected_text(format!("{} · {}", tr(lang, "Quality"), tr(lang, ["high", "medium", "low"][self.adjust_quality.min(2)])))
-                    .width(columns(ui, 2).x)
+                    .width(cell.x)
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut self.adjust_quality, 0, tr(lang, "high"));
                         ui.selectable_value(&mut self.adjust_quality, 1, tr(lang, "medium"));
@@ -997,19 +1006,11 @@ impl AutoShadeApp {
                     .on_hover_text(tr(lang, "gpt-image render quality — higher looks better and costs more per image"));
                 // This fold's own brush and painted area (2026-09-27): it used
                 // to read the Retouch panel's shared mask with no control here.
-                self.brush_row(ui, BrushOwner::Adjust);
-                let note = if !self.active_on_ai_pixels() {
-                    tr(lang, "select a ✨ AI generated card (or its ✎ edit) first")
-                } else if self.area_painted(BrushOwner::Adjust) {
-                    tr(lang, "painted area only")
-                } else {
-                    tr(lang, "whole image (paint an area to limit it)")
-                };
-                steady_note(ui, note);
-                let resp = primary_row(ui, self.can_adjust(), tr(lang, "✨ Adjust"))
-                    .on_hover_text(tr(lang,
+                primary_in(ui, cell, self.can_adjust(), tr(lang, "✨ Adjust"))
+                    .hover_always(format!("{note}\n{}", tr(lang,
                         "Change the generated picture with the prompt: the whole image, or only the painted area when this section's brush has strokes (blank = remove there). One gpt-image call per adjust — costs per image. The result is a new ✨ AI generated card; this card stays as it is; crop / straighten are not carried (set them on the new card). Needs an image API (OPENAI_API_KEY, or the OAuth image bridge in Settings).",
-                    ));
+                    )))
+                }).inner;
                 #[cfg(test)]
                 {
                     self.adjust_btn_enabled = Some(resp.enabled());
@@ -1047,7 +1048,7 @@ impl AutoShadeApp {
     fn ai_reverse_fit(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
         ui.add_space(SPACE_XS);
-        card_fold(ui, egui::CollapsingHeader::new(tr(lang, "Match a look (reverse-fit) · local"))
+        card_fold(ui, egui::CollapsingHeader::new(tr(lang, "Match a look (reverse-fit)"))
             .id_salt("sec_ai_reverse_fit")
             .default_open(true)
             // Same reason as the folds above: a headless frame never clicks a
@@ -1057,18 +1058,17 @@ impl AutoShadeApp {
             .open(fold_open_in_tests())
             , |ui| {
             let can_fit = self.fit_target().is_some() && self.source_preview.is_some();
-            if !can_fit {
-                // Fitting a card onto itself recovers nothing new: the line
-                // says so, and where to choose another target.
-                let note = if self.source_preview.is_some() && self.fit_target_is_source() {
+            // Fitting a card onto itself recovers nothing new: the greyed verbs
+            // say so, and where to choose another target.
+            let why = {
+                if self.source_preview.is_some() && self.fit_target_is_source() {
                     tr(lang,
                         "The target and the starting point are the same card — pick another card under To:, or choose a reference.")
                 } else {
                     tr(lang,
                         "Pick a reference below, or choose a card under To:, to reverse-fit a recipe.")
-                };
-                steady_note(ui, note);
-            }
+                }
+            };
             // ── the SOURCE row (2026-09-30, user decision): which negative the
             // fit solves FROM — the ▣ card or any ◈ / ▦ master — named and
             // choosable. Until then the fold showed the target only, and the
@@ -1264,6 +1264,7 @@ impl AutoShadeApp {
                         Self::fit_explainer(lang),
                         tr(lang, " Uses the Reverse-fit strength step above: its budget and the passes it turns on."),
                     ))
+                    .hover_greyed(why)
                     .clicked()
                 {
                     self.start_fit();
@@ -1274,6 +1275,7 @@ impl AutoShadeApp {
                          style prompt: auto-fills the Generate image prompt (ready to restyle other photos) and \
                          saves <stem>.style.txt in the delivery folder.",
                     ))
+                    .hover_greyed(why)
                     .clicked()
                 {
                     self.start_style_prompt();

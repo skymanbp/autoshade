@@ -401,6 +401,12 @@ impl AutoShadeApp {
     /// the red display wash) and the greyscale weight buffer, at canvas
     /// resolution, so the session bakes exactly what it shows.
     pub(crate) fn start_mask_brush(&mut self, target: Option<usize>) {
+        self.begin_mask_brush(target, None);
+    }
+
+    /// [`Self::start_mask_brush`] over `have`, the weights the session starts
+    /// from when they are no mask's (a plug-in's area).
+    pub(crate) fn begin_mask_brush(&mut self, target: Option<usize>, have: Option<image::GrayImage>) {
         self.disarm_tools();
         let Some(base) = self.base_preview.as_ref() else { return };
         let (mw, mh) = base.dimensions();
@@ -408,6 +414,19 @@ impl AutoShadeApp {
         self.stash_owner_area();
         let mut gray = image::GrayImage::new(mw, mh);
         let mut canvas = image::RgbaImage::new(mw, mh);
+        let mut seed = |img: &image::GrayImage| {
+            let g = image::imageops::resize(img, mw, mh, image::imageops::FilterType::Triangle);
+            for (x, y, p) in g.enumerate_pixels() {
+                if p[0] > 0 {
+                    let a = (p[0] as u16 * 160 / 255) as u8;
+                    canvas.put_pixel(x, y, image::Rgba([255, 64, 64, a]));
+                }
+            }
+            gray = g;
+        };
+        if let Some(have) = &have {
+            seed(have);
+        }
         // The raster this session SEEDS from, asked by file and not by variant
         // (`render::geometry_raster_path`): a reverse-fit zone rides Lightroom's
         // Select Sky component now, and a `Bitmap`-only test would have made
@@ -420,21 +439,7 @@ impl AutoShadeApp {
             // paints in (a reverse-fit zone may be drawn lens-corrected).
             let at = std::path::Path::new(path);
             match autoshade::render::open_mask_raster(at).and_then(|r| r.into_sensor_gray(&self.recipe, at)) {
-                Ok(img) => {
-                    let g = image::imageops::resize(
-                        &img,
-                        mw,
-                        mh,
-                        image::imageops::FilterType::Triangle,
-                    );
-                    for (x, y, p) in g.enumerate_pixels() {
-                        if p[0] > 0 {
-                            let a = (p[0] as u16 * 160 / 255) as u8;
-                            canvas.put_pixel(x, y, image::Rgba([255, 64, 64, a]));
-                        }
-                    }
-                    gray = g;
-                }
+                Ok(img) => seed(&img),
                 Err(e) => {
                     let t = trf(
                         self.lang,
@@ -463,6 +468,9 @@ impl AutoShadeApp {
     /// version snapshots keep rendering what they rendered), then the target
     /// mask repoints at it, or a new Bitmap mask is pushed.
     pub(crate) fn commit_mask_brush(&mut self) {
+        if let Some(name) = self.plugins.brush.clone() {
+            return self.commit_plugin_brush(&name);
+        }
         let Some((target, _)) = self.mask_brush else { return };
         let Some(gray) = self.mask_brush_gray.clone() else { return };
         let Some(src) = self.src_path.clone() else { return };

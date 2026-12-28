@@ -373,7 +373,9 @@
         texts
     }
 
+    /// The frame's words, on the panel or one a line of a hover.
     fn draw_adjust_frame(app: &mut AutoShadeApp, ctx: &egui::Context) -> Vec<String> {
+        crate::headings::HOVERS.take();
         let out = ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 20_000.0))),
             ..Default::default()
@@ -381,7 +383,9 @@
             ctx.memory_mut(|m| m.set_everything_is_visible(true));
             egui::SidePanel::left("adjust-controls").default_width(320.0).show(ctx, |ui| app.ai_panel(ui));
         });
-        drawn_texts(&out.shapes)
+        let mut texts = drawn_texts(&out.shapes);
+        texts.extend(crate::headings::HOVERS.take().iter().flat_map(|h| h.lines().map(str::to_string)));
+        texts
     }
 
     #[test]
@@ -586,7 +590,7 @@
             ("masks.rs::paint_mask_changed", 1),
             ("masks.rs::clear_mask", 1),
             ("masks.rs::select_brush_owner", 1),
-            ("masks.rs::start_mask_brush", 1),
+            ("masks.rs::begin_mask_brush", 1),
             ("masks.rs::unstash_owner_area", 1),
             ("panels/retouch.rs::handle_paint", 1),
             ("panels/workshop_steps.rs::ws_paint_box", 1),

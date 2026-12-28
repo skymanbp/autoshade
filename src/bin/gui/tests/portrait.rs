@@ -36,11 +36,14 @@
                 time: Some(i as f64),
                 ..Default::default()
             };
+            crate::headings::HOVERS.take();
             out = Some(ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| app.portrait_panel(ui));
             }));
         }
-        drawn_texts(&out.unwrap().shapes)
+        let mut texts = drawn_texts(&out.unwrap().shapes);
+        texts.extend(crate::headings::HOVERS.take());
+        texts
     }
 
     /// Design §3 on one frame, in both languages: the panel's heading and its

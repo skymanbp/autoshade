@@ -92,6 +92,13 @@ pub(crate) fn columns(ui: &egui::Ui, n: usize) -> egui::Vec2 {
     egui::vec2(((width - gaps) / n as f32 - ROW_GUARD).max(0.0), row_h(ui))
 }
 
+/// The cell a verb takes in a row that ends in `n` icon buttons ([`glyph`]).
+pub(crate) fn beside_glyphs(ui: &egui::Ui, n: usize) -> egui::Vec2 {
+    let h = row_h(ui);
+    let width = ui.available_width().min(FIELD_W_MAX) - n as f32 * (h + ui.spacing().item_spacing.x);
+    egui::vec2((width - ROW_GUARD).max(0.0), h)
+}
+
 /// The width of a dropdown that takes what is left of its row — after the
 /// row's label — so a labelled dropdown ends on the row's right edge, where
 /// the sliders, the fields and the button cells end (2026-11-17). Each

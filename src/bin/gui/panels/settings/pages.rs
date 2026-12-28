@@ -197,9 +197,7 @@ fn image_gen_api_ui(ui: &mut egui::Ui, f: &mut SettingsForm, lang: Lang) {
                 Err(e) => form_warn(ui, &format!("⚠ {e:#}")),
             }
         }
-        explainer(
-            ui,
-            lang,
+        explainer(ui,
             tr(
                 lang,
                 "Describe the provider's image-edit call as JSON, sent to the Base URL above with the API key above: \"path\" is added to the Base URL, \"body\" is what is sent, and \"reply\" is \"image\" when the answer is the picture itself, or a JSON pointer to its base64 (default /data/0/b64_json). In the body, {model} {prompt} {image} {image_data_url} {mask} {mask_data_url} {marked} {marked_data_url} {marked_note} {reference} {reference_data_url} {reference_note} {width} {height} {size} {quality} are filled in; {mask} is white where the picture should change. For a provider with no mask parameter, send {marked} (the picture with the painted area tinted red) as another image and put {marked_note} after {prompt}: it tells the model to change only the red area. All three are left out when nothing is painted. A Workshop step that names a bench photo as a reference sends it as {reference}, to put right after {image}, with {reference_note} saying what it is; without {reference} such a step is refused.",
@@ -559,9 +557,7 @@ impl AutoShadeApp {
                 ui.radio_value(&mut f.image_provider_oauth, false, tr(lang, "API (OpenAI-compatible)"));
                 ui.radio_value(&mut f.image_provider_oauth, true, tr(lang, "Sign in with ChatGPT (via the local Codex bridge)"));
                 if f.image_provider_oauth {
-                    explainer(
-                        ui,
-                        lang,
+                    explainer(ui,
                         tr(lang, "Uses your ChatGPT subscription through the Codex bridge (CLIProxyAPI) running on this computer — no OpenAI key. To set it up: download CLIProxyAPI from its GitHub releases, start it, sign in with your ChatGPT account when it asks, and paste the api-keys value from its configuration file as the bridge password below. Start the bridge before an edit, or the call cannot connect. Generated images are capped at about 1.5 MP by the subscription; for full-resolution edits switch to API with a real key."),
                     );
                 }

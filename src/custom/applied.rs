@@ -7,7 +7,8 @@
 use image::DynamicImage;
 use serde::{Deserialize, Serialize};
 
-use super::Module;
+use super::area::Area;
+use super::{Module, Role};
 
 /// The most modules one photo carries.
 pub const APPLIED_MAX: usize = 8;
@@ -21,13 +22,16 @@ pub struct Applied {
     pub values: Vec<f64>,
     /// Off keeps the sliders and renders nothing.
     pub on: bool,
+    /// Where it works: the part the photographer painted, `None` everywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<Area>,
 }
 
 impl Applied {
     /// `module` at its own defaults, on.
     pub fn new(module: Module) -> Applied {
         let values = module.params.iter().map(|p| p.default).collect();
-        Applied { module, values, on: true }
+        Applied { module, values, on: true, area: None }
     }
 }
 
@@ -46,6 +50,15 @@ pub fn clamp(list: &mut Vec<Applied>) {
         a.values.resize(a.module.params.len(), f64::NAN);
         for (v, p) in a.values.iter_mut().zip(&a.module.params) {
             *v = if v.is_finite() { v.clamp(p.lo, p.hi) } else { p.default };
+            if !p.choices.is_empty() {
+                *v = v.round();
+            }
+            if p.role == Some(Role::Peek) {
+                *v = 0.0;
+            }
+        }
+        if a.area.as_ref().is_some_and(|x| !x.fits()) {
+            a.area = None;
         }
     }
 }
@@ -57,9 +70,15 @@ pub fn memory_refusal(list: &[Applied], px: u64) -> Option<String> {
     list.iter().filter(|a| a.on).find_map(|a| super::memory_refusal(&a.module, &a.module.check().ok()?, px))
 }
 
-/// Run every module that is on over `img`, in order. A module whose values
-/// the check refuses changes nothing.
+/// [`render_in`] on a picture in the frame the areas were painted in.
 pub fn render(img: DynamicImage, list: &[Applied]) -> DynamicImage {
+    render_in(img, list, &|area| area)
+}
+
+/// Run every module that is on over `img`, in order, each inside its own
+/// painted area, which `warp` carries into `img`'s frame. A module whose
+/// values the check refuses, or whose area cannot be read, changes nothing.
+pub fn render_in(img: DynamicImage, list: &[Applied], warp: &dyn Fn(image::GrayImage) -> image::GrayImage) -> DynamicImage {
     let ready: Vec<_> = list.iter().filter(|a| a.on).filter_map(|a| Some((a, a.module.check().ok()?))).collect();
     if ready.is_empty() || img.width() == 0 || img.height() == 0 {
         return img;
@@ -71,9 +90,20 @@ pub fn render(img: DynamicImage, list: &[Applied]) -> DynamicImage {
     } else {
         img.into_rgb8().pixels().map(|p| p.0.map(|v| f32::from(v) / 255.0)).collect()
     };
-    let area = vec![1.0f32; w * h];
+    let peeked = PEEKED.with_borrow(Clone::clone);
     for (a, checked) in ready {
-        if let Ok(done) = crate::formula::apply(&checked, &px, w, h, &area, &a.values) {
+        let area = match &a.area {
+            None => vec![1.0f32; w * h],
+            Some(x) => match x.weights(w, h, warp) {
+                Some(v) => v,
+                None => continue,
+            },
+        };
+        let mut values = a.values.clone();
+        if let Some(p) = a.module.role(Role::Peek).filter(|_| peeked.as_deref() == Some(a.module.name.as_str())) {
+            values[p] = 1.0;
+        }
+        if let Ok(done) = crate::formula::apply(&checked, &px, w, h, &area, &values) {
             px = done.px;
         }
     }
@@ -82,6 +112,25 @@ pub fn render(img: DynamicImage, list: &[Applied]) -> DynamicImage {
     } else {
         DynamicImage::ImageRgb8(image::ImageBuffer::from_fn(w as u32, h as u32, |x, y| image::Rgb(px[y as usize * w + x as usize].map(crate::render::to_u8))))
     }
+}
+
+thread_local! {
+    /// The module this thread's renders show the workings of ([`with_peek`]).
+    static PEEKED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` with the module `name` drawn as its [`Role::Peek`] shows it: the
+/// canvas's preview while the photographer holds that eye open. The recipe
+/// never carries it, so no export, thumbnail or saved photo can.
+pub fn with_peek<R>(name: Option<String>, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<String>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PEEKED.set(self.0.take());
+        }
+    }
+    let _restore = Restore(PEEKED.replace(name));
+    f()
 }
 
 thread_local! {
@@ -116,15 +165,22 @@ fn control_name(a: &Applied, p: usize) -> String {
     format!("module.{}.{}", a.module.name, a.module.params[p].name)
 }
 
+/// Whether the AI and the reverse fit may move slider `p`: one that does
+/// something now, and not a choice, which is the photographer's own.
+fn movable(a: &Applied, p: usize) -> bool {
+    let q = &a.module.params[p];
+    q.choices.is_empty() && q.role != Some(Role::Peek) && a.module.live(p, &a.values)
+}
+
 /// The sliders an AI edit may set: those of the modules switched ON on the
 /// photo, by wire name. None on, none offered.
 pub fn control_names(list: &[Applied]) -> Vec<String> {
-    list.iter().filter(|a| a.on).flat_map(|a| (0..a.module.params.len()).map(|p| control_name(a, p))).collect()
+    list.iter().filter(|a| a.on).flat_map(|a| (0..a.module.params.len()).filter(|&p| movable(a, p)).map(|p| control_name(a, p))).collect()
 }
 
 /// Where `control` stands in `list`: the module's index and the slider's.
 pub fn locate(list: &[Applied], control: &str) -> Option<(usize, usize)> {
-    list.iter().enumerate().filter(|(_, a)| a.on).find_map(|(i, a)| (0..a.module.params.len()).find(|&p| control_name(a, p) == control).map(|p| (i, p)))
+    list.iter().enumerate().filter(|(_, a)| a.on).find_map(|(i, a)| (0..a.module.params.len()).find(|&p| movable(a, p) && control_name(a, p) == control).map(|p| (i, p)))
 }
 
 /// The request's paragraph on the modules switched on; `None` without any,
@@ -135,7 +191,7 @@ pub fn request_words(list: &[Applied]) -> Option<String> {
     let mut lines: Vec<String> = Vec::new();
     for a in list.iter().filter(|a| a.on) {
         lines.push(format!("- \"{}\": {}", Bounded::new(&a.module.title, 256, &[]), Bounded::new(&a.module.description, super::DESCRIPTION_MAX_BYTES, &[])));
-        for (i, (p, v)) in a.module.params.iter().zip(&a.values).enumerate() {
+        for (i, (p, v)) in a.module.params.iter().zip(&a.values).enumerate().filter(|(i, _)| movable(a, *i)) {
             lines.push(format!("  {} ({}): {}..{}, now {v}", control_name(a, i), Bounded::new(&p.title, 256, &[]), p.lo, p.hi));
         }
     }
@@ -169,7 +225,7 @@ pub(crate) fn search(start: &[Applied], quantum: f32, err: &dyn Fn(&[Applied]) -
     let on: Vec<usize> = (0..start.len()).filter(|&i| start[i].on).collect();
     for round in 0..SEARCH_ROUNDS {
         for &i in &on {
-            for p in 0..start[i].module.params.len() {
+            for p in (0..start[i].module.params.len()).filter(|&p| movable(&start[i], p)) {
                 let (lo, hi) = (start[i].module.params[p].lo, start[i].module.params[p].hi);
                 if round == 0 {
                     for k in 0..=6 {

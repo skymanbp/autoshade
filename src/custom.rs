@@ -21,11 +21,21 @@ pub mod builtin;
 #[path = "custom/applied.rs"]
 pub mod applied;
 
+#[path = "custom/area.rs"]
+pub mod area;
+
+#[path = "custom/presets.rs"]
+pub mod presets;
+
 /// The file format this build writes and reads.
 pub const FORMAT: u32 = 1;
 
 /// The most parameters a module has.
-pub const PARAMS_MAX: usize = 6;
+pub const PARAMS_MAX: usize = 16;
+
+/// The most words a parameter chooses among, and the longest of them.
+pub const CHOICES_MAX: usize = 8;
+pub const CHOICE_MAX_CHARS: usize = 32;
 
 /// The longest title, characters, and description, bytes.
 pub const TITLE_MAX_CHARS: usize = 64;
@@ -39,7 +49,7 @@ pub const PARAM_NAME_MAX: usize = 24;
 pub const TRY_EDGE: u32 = crate::pipeline::ADVISOR_PREVIEW_EDGE;
 
 /// One numeric parameter.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Param {
     pub name: String,
@@ -47,6 +57,38 @@ pub struct Param {
     pub lo: f64,
     pub hi: f64,
     pub default: f64,
+    /// The words the value chooses among: value 0 is the first. Empty for a
+    /// slider.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+    /// What the window adds to the slider ([`Role`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
+    /// Shown, searched and offered to the AI only while another parameter
+    /// has this choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Only>,
+}
+
+/// What a parameter is to the window beyond a slider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// A hue in degrees: a coloured slider with an eyedropper.
+    Hue,
+    /// How strongly that hue tints: the eyedropper sets it too.
+    Tint,
+    /// 1 while the photographer looks at what the module works on, 0
+    /// otherwise and in every export: an eye button, no slider.
+    Peek,
+}
+
+/// "While `param` has choice `is`".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Only {
+    pub param: String,
+    pub is: u32,
 }
 
 /// A saved module.
@@ -157,8 +199,55 @@ impl Module {
             if !ordered || !(p.lo..=p.hi).contains(&p.default) {
                 return Some(format!("the parameter \"{}\" needs lo < hi with its default between them", p.name));
             }
+            if let Some(why) = self.extras_refusal(i) {
+                return Some(why);
+            }
         }
         None
+    }
+
+    /// Why parameter `i`'s choices, role or condition cannot stand.
+    fn extras_refusal(&self, i: usize) -> Option<String> {
+        let p = &self.params[i];
+        let n = p.choices.len();
+        if n > 0 {
+            let words = p.choices.iter().all(|c| !c.trim().is_empty() && c.chars().count() <= CHOICE_MAX_CHARS);
+            if !(2..=CHOICES_MAX).contains(&n) || !words {
+                return Some(format!("the parameter \"{}\" chooses among 2 to {CHOICES_MAX} words of 1 to {CHOICE_MAX_CHARS} characters", p.name));
+            }
+            if p.lo != 0.0 || p.hi != (n - 1) as f64 || p.default.fract() != 0.0 || p.role.is_some() {
+                return Some(format!("the parameter \"{}\" has {n} choices, so its range is 0 to {}, its default a whole number and it has no role", p.name, n - 1));
+            }
+        }
+        if let Some(role) = p.role {
+            let (range, default) = match role {
+                Role::Hue => ((0.0, 360.0), p.default),
+                Role::Tint => ((0.0, p.hi), p.default),
+                Role::Peek => ((0.0, 1.0), 0.0),
+            };
+            if (p.lo, p.hi) != range || p.default != default || p.only.is_some() {
+                return Some(format!("the parameter \"{}\" does not have the range of its role (hue 0 to 360, tint from 0, peek 0 to 1 with default 0), or has a condition", p.name));
+            }
+            if self.params[..i].iter().any(|q| q.role == p.role) {
+                return Some(format!("two parameters have the role of \"{}\"", p.name));
+            }
+        }
+        if let Some(only) = &p.only
+            && !self.params.iter().any(|q| q.name == only.param && q.name != p.name && q.only.is_none() && (only.is as usize) < q.choices.len())
+        {
+            return Some(format!("the parameter \"{}\" is shown for a choice \"{}\" does not have", p.name, only.param.chars().take(32).collect::<String>()));
+        }
+        None
+    }
+
+    /// The parameter with `role`, by its place.
+    pub fn role(&self, role: Role) -> Option<usize> {
+        self.params.iter().position(|p| p.role == Some(role))
+    }
+
+    /// Whether parameter `i` does anything at `values`: its condition holds.
+    pub fn live(&self, i: usize, values: &[f64]) -> bool {
+        self.params[i].only.as_ref().is_none_or(|o| self.params.iter().zip(values).any(|(q, v)| q.name == o.param && v.round() == f64::from(o.is)))
     }
 
     fn specs(&self) -> Vec<ParamSpec<'_>> {
@@ -413,6 +502,10 @@ mod tests_builtin;
 #[cfg(test)]
 #[path = "custom/tests_applied.rs"]
 mod tests_applied;
+
+#[cfg(test)]
+#[path = "custom/tests_controls.rs"]
+mod tests_controls;
 
 #[cfg(test)]
 #[path = "custom/tests_doc.rs"]

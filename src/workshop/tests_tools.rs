@@ -42,7 +42,7 @@ fn make_dim(name: &str, script: &str) -> Step {
         name: name.to_string(),
         title: "Dim".into(),
         description: "Darker by k.".into(),
-        params: vec![crate::custom::Param { name: "k".into(), title: "Amount".into(), lo: 0.0, hi: 1.0, default: 0.5 }],
+        params: vec![crate::custom::Param { name: "k".into(), title: "Amount".into(), lo: 0.0, hi: 1.0, default: 0.5, ..Default::default() }],
         script: script.to_string(),
         replace: false,
     }

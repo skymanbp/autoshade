@@ -544,6 +544,7 @@ pub(crate) struct AutoShadeApp {
     // --- Point Color eyedropper (v1.5.0) ---
     pub(crate) point_color_picking: bool,             // next image click adds a Point Color swatch
     // --- AI lens blur (2026-10-13) ---
+    pub(crate) plugins: crate::panels::plugins::PluginUi,
     pub(crate) lens_focus_picking: bool,              // next image click sets the lens blur's focus point
     // --- clone stamp ---
     pub(crate) clone_mode: bool,                      // brush paints the clone target; Alt+click = source
@@ -2061,6 +2062,7 @@ impl Default for AutoShadeApp {
             range_picking: None,
             point_color_picking: false,
             lens_focus_picking: false,
+            plugins: Default::default(),
             clone_mode: false,
             clone_src: None,
             clone_fullres: false,

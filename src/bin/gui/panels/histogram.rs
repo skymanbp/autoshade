@@ -346,7 +346,7 @@ impl AutoShadeApp {
             }
         }
 
-        explainer(ui, self.lang, tr(self.lang, "Click to add a point · drag to move · drag outside the box to delete — preview and export match (XMP carries the closest Lightroom form)"));
+        explainer(ui, tr(self.lang, "Click to add a point · drag to move · drag outside the box to delete — preview and export match (XMP carries the closest Lightroom form)"));
         changed
     }
 }

@@ -807,17 +807,16 @@ impl AutoShadeApp {
                 }
             });
         }
-        ui.vertical_centered(|ui| steady_note(ui, tr(lang, "or")));
-        let pick = action_row(ui, ready, tr(lang, "Match my reference photos…"))
-            .on_hover_text(tr(
-                lang,
-                "Pick a folder of photos whose look you like. They are read on this computer (the first time, a 1.5 GB model is downloaded for it); then the AI looks at this photo and up to 3 of them, each billed as one more picture.",
-            ))
-            .clicked();
+        let mut ref_hint = tr(
+            lang,
+            "Pick a folder of photos whose look you like. They are read on this computer (the first time, a 1.5 GB model is downloaded for it); then the AI looks at this photo and up to 3 of them, each billed as one more picture.",
+        )
+        .to_string();
         if let Some(dir) = &self.normal.ref_dir {
             let name = dir.file_name().map_or_else(|| abs_display(dir), |n| n.to_string_lossy().into_owned());
-            steady_note(ui, trf(lang, "Chosen: {name}", &[("name", &name)]));
+            ref_hint = format!("{}\n{ref_hint}", trf(lang, "Chosen: {name}", &[("name", &name)]));
         }
+        let pick = action_row(ui, ready, tr(lang, "Match my reference photos…")).on_hover_text(ref_hint).clicked();
         Self::slider_pct_hinted(
             ui,
             lang,
@@ -831,12 +830,16 @@ impl AutoShadeApp {
         // The line wraps at the panel's narrowest width (`steady_label`,
         // 2026-11-17), so a drag of the panel's edge cannot change how many
         // lines it takes and move the groups below it.
+        let idle = !self.normal.building && (self.normal.line == NormalLine::Idle || (self.normal.line == NormalLine::Working && !self.analyze_inflight));
+        // Nothing to report is nothing on the panel.
+        if !idle {
         ui.horizontal(|ui| {
             if self.normal.building || (self.normal.line == NormalLine::Working && self.analyze_inflight) {
                 ui.spinner();
             }
             steady_label(ui, egui::RichText::new(line).small());
         });
+        }
         if self.normal.key_present == Some(false) {
             steady_note(ui, tr(lang, "To make looks with AI, add a service key in Settings (⚙)."));
         }
@@ -916,8 +919,12 @@ impl AutoShadeApp {
         }
         let helper = denoise_helper_available();
         let mut on = self.normal_denoise_on();
+        let mut noise_hint = tr(lang, "Cleans the grain out of the photo, and the preview shows the result — it helps night and dark phone photos most; it uses the graphics card when there is one. Turn it off to see the photo without it.").to_string();
+        for line in self.noise_lines(lang, helper) {
+            noise_hint = format!("{noise_hint}\n{line}");
+        }
         let toggled = check_if(ui, helper && !self.busy, &mut on, tr(lang, "AI denoise"))
-            .on_hover_text(tr(lang, "Cleans the grain out of the photo, and the preview shows the result — it helps night and dark phone photos most; it uses the graphics card when there is one. Turn it off to see the photo without it."))
+            .hover_always(noise_hint)
             .changed();
         if helper && self.normal.denoise_ready.is_none() {
             let cfg = autoshade::config::Config::load();
@@ -926,9 +933,6 @@ impl AutoShadeApp {
         }
         if toggled {
             self.set_normal_denoise(on);
-        }
-        for line in self.noise_lines(lang, helper) {
-            steady_note(ui, line);
         }
     }
 
@@ -956,22 +960,6 @@ impl AutoShadeApp {
         let lang = self.lang;
         ui.add_space(SPACE_LG);
         panel_heading(ui, tr(lang, "Save"), false, |_| {});
-        let ready = self.src_path.is_some() && !self.busy;
-        let mut save = false;
-        ui.horizontal(|ui| {
-            let cell = columns(ui, 2);
-            save = primary_in(ui, cell, ready, tr(lang, "Save as jpg"))
-                .on_hover_text(tr(lang, "Saves the photo with this look as a jpg; the original file is never changed."))
-                .clicked();
-            egui::ComboBox::from_id_salt("normal_quality")
-                .selected_text(format!("{} · {}", tr(lang, "Quality"), self.normal.quality.label(lang)))
-                .width(cell.x)
-                .show_ui(ui, |ui| {
-                    for q in SaveQuality::ALL {
-                        ui.selectable_value(&mut self.normal.quality, q, q.label(lang));
-                    }
-                });
-        });
         // Never beside the photo (the library is read-only): the app's output
         // folder from Settings, or the folder last saved to, or a dialog —
         // the one destination setting the workspace's Export reads.
@@ -987,7 +975,22 @@ impl AutoShadeApp {
             ),
         };
         let full = self.export_dest_dir().map(|d| abs_display(&d)).unwrap_or_default();
-        steady_note(ui, place).on_hover_text(full);
+        let ready = self.src_path.is_some() && !self.busy;
+        let mut save = false;
+        ui.horizontal(|ui| {
+            let cell = columns(ui, 2);
+            save = primary_in(ui, cell, ready, tr(lang, "Save as jpg"))
+                .hover_always(format!("{}\n{place}\n{full}", tr(lang, "Saves the photo with this look as a jpg; the original file is never changed.")))
+                .clicked();
+            egui::ComboBox::from_id_salt("normal_quality")
+                .selected_text(format!("{} · {}", tr(lang, "Quality"), self.normal.quality.label(lang)))
+                .width(cell.x)
+                .show_ui(ui, |ui| {
+                    for q in SaveQuality::ALL {
+                        ui.selectable_value(&mut self.normal.quality, q, q.label(lang));
+                    }
+                });
+        });
         let all = action_row(ui, ready && !self.gallery.is_empty(), tr(lang, "Apply this look to every photo in the folder"))
             .on_hover_text(tr(lang, "Gives every photo in the open folder this look and saves each one as a jpg."))
             .on_disabled_hover_text(tr(lang, "Open a folder first — the library on the left."))

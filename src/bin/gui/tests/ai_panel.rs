@@ -13,7 +13,8 @@
         // ── Nothing built: the entry point, the pointer sentence, AND the
         // slider's own warning.
         let mut app = AutoShadeApp { style_info: Some(Summary::Absent), ..Default::default() };
-        let seen = tall_frame(&mut app, |a, ui| a.ai_panel(ui));
+        let mut seen = tall_frame(&mut app, |a, ui| a.ai_panel(ui));
+        seen.extend(crate::headings::HOVERS.take());
         for want in ["No reference library yet", "folder of finished photos", "no library", "Pick folder"] {
             assert!(seen.iter().any(|t| t.contains(want)), "missing {want:?}: {seen:?}");
         }
@@ -29,7 +30,8 @@
             }),
             ..Default::default()
         };
-        let seen = tall_frame(&mut app, |a, ui| a.ai_panel(ui));
+        let mut seen = tall_frame(&mut app, |a, ui| a.ai_panel(ui));
+        seen.extend(crate::headings::HOVERS.take());
         assert!(
             seen.iter().any(|t| t.contains("412") && t.contains("D:/photos/finished") && t.contains("300 with look phrases")),
             "the count, the folder and the phrase coverage: {seen:?}"
@@ -61,12 +63,12 @@
             let seen = tall_frame(&mut app, |a, ui| a.ai_panel(ui));
             let want = [
                 tr(lang, "AI generation & reverse-fit"),
-                tr(lang, "Generate whole image · paid API"),
-                tr(lang, "Match a look (reverse-fit) · local"),
+                tr(lang, "Generate whole image"),
+                tr(lang, "Match a look (reverse-fit)"),
                 tr(lang, "AI analysis & auto develop"),
-                tr(lang, "Analysis · paid API"),
-                tr(lang, "Adjust the selected variant · paid API"),
-                tr(lang, "Reference library · local"),
+                tr(lang, "Analysis"),
+                tr(lang, "Adjust the selected variant"),
+                tr(lang, "Reference library"),
             ];
             let mut at = 0usize;
             for w in want {

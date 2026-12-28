@@ -451,6 +451,8 @@
             ..Default::default()
         };
         app.base_preview = Some(std::sync::Arc::new(image::DynamicImage::new_rgb8(64, 96)));
+        // No plug-in of the store's: another test may be writing one there.
+        app.workshop.view.modules.read = true;
         app.recipe.masks.push(LocalAdjustment {
             mask: MaskGeometry::Bitmap { path: "mask-buttons.png".into() },
             components: vec![MaskComponent::default()],
@@ -1398,7 +1400,6 @@
             );
             let count = |label: &str| drawn.iter().filter(|d| d.label == label).count();
             assert_eq!(count(tr(lang, "🖌 Paint area")), 3, "{lang:?}: Fill, Heal and Adjust each carry their own brush toggle");
-            assert_eq!(count(tr(lang, "Clear area")), 4, "{lang:?}: Fill, Heal, the Stamp and Adjust each carry their own clear verb");
         }
     }
 

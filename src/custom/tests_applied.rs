@@ -7,7 +7,7 @@ use image::{DynamicImage, GenericImageView, Rgb, RgbImage};
 
 fn dim(name: &str) -> Applied {
     let mut m = super::tests::glow(name);
-    m.params = vec![super::Param { name: "k".into(), title: "How much".into(), lo: 0.0, hi: 1.0, default: 0.5 }];
+    m.params = vec![super::Param { name: "k".into(), title: "How much".into(), lo: 0.0, hi: 1.0, default: 0.5, ..Default::default() }];
     m.script = "out = src * (1 - k * x)".into();
     Applied::new(m)
 }

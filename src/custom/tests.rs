@@ -9,7 +9,7 @@ pub(crate) fn glow(name: &str) -> Module {
         name: name.to_string(),
         title: "Soft glow".into(),
         description: "A soft glow over the highlights.".into(),
-        params: vec![Param { name: "strength".into(), title: "Strength".into(), lo: 0.0, hi: 1.0, default: 0.5 }],
+        params: vec![Param { name: "strength".into(), title: "Strength".into(), lo: 0.0, hi: 1.0, default: 0.5, ..Default::default() }],
         script: "halo = blur(max(src - 0.5, 0), 30)\nout = src + strength * halo".into(),
         made: 1_764_374_400,
     }
@@ -96,7 +96,7 @@ fn a_modules_fields_values_and_planner_line() {
         (Box::new(|m: &mut Module| m.description = "x".repeat(301)), "at most 300 bytes"),
         (Box::new(|m: &mut Module| m.params[0].name = "9lives".into()), "is not a lowercase letter"),
         (Box::new(|m: &mut Module| m.params[0].default = 2.0), "lo < hi with its default"),
-        (Box::new(|m: &mut Module| m.params = (0..7).map(|i| Param { name: format!("p{i}"), title: "P".into(), lo: 0.0, hi: 1.0, default: 0.5 }).collect()), "at most 6 parameters"),
+        (Box::new(|m: &mut Module| m.params = (0..17).map(|i| Param { name: format!("p{i}"), title: "P".into(), lo: 0.0, hi: 1.0, default: 0.5, ..Default::default() }).collect()), "at most 16 parameters"),
         (Box::new(|m: &mut Module| m.format = 2), "format 2"),
     ] {
         let mut bad = m.clone();
@@ -122,8 +122,8 @@ fn a_modules_fields_values_and_planner_line() {
 fn a_parameter_name_the_formulas_already_use_is_refused() {
     let shadow = |p: &str| Module {
         params: vec![
-            Param { name: p.into(), title: "How much".into(), lo: 0.0, hi: 1.0, default: 0.4 },
-            Param { name: "softness".into(), title: "Soft edge".into(), lo: 1.0, hi: 100.0, default: 20.0 },
+            Param { name: p.into(), title: "How much".into(), lo: 0.0, hi: 1.0, default: 0.4, ..Default::default() },
+            Param { name: "softness".into(), title: "Soft edge".into(), lo: 1.0, hi: 100.0, default: 20.0, ..Default::default() },
         ],
         script: format!("l = luma(src)\ndark = 1 - smoothstep(0, 0.25, l)\nmask = blur(dark, softness)\nout = src * (1 + {p} * mask)"),
         ..glow("shadow-lift")
