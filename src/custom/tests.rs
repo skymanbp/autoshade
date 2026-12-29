@@ -96,7 +96,7 @@ fn a_modules_fields_values_and_planner_line() {
         (Box::new(|m: &mut Module| m.description = "x".repeat(301)), "at most 300 bytes"),
         (Box::new(|m: &mut Module| m.params[0].name = "9lives".into()), "is not a lowercase letter"),
         (Box::new(|m: &mut Module| m.params[0].default = 2.0), "lo < hi with its default"),
-        (Box::new(|m: &mut Module| m.params = (0..17).map(|i| Param { name: format!("p{i}"), title: "P".into(), lo: 0.0, hi: 1.0, default: 0.5, ..Default::default() }).collect()), "at most 16 parameters"),
+        (Box::new(|m: &mut Module| m.params = (0..25).map(|i| Param { name: format!("p{i}"), title: "P".into(), lo: 0.0, hi: 1.0, default: 0.5, ..Default::default() }).collect()), "at most 24 parameters"),
         (Box::new(|m: &mut Module| m.format = 2), "format 2"),
     ] {
         let mut bad = m.clone();

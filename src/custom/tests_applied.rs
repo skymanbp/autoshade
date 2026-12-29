@@ -67,14 +67,60 @@ fn the_search_finds_the_slider_and_drops_a_useless_module() {
     let target = super::applied::render(img(), &[made]).to_rgb8();
     let mut flip = dim("flip");
     flip.module.script = "out = src * (1 - 0.5 * k * y)".into();
-    let err = |l: &[Applied]| {
-        let got = super::applied::render(img(), l).to_rgb8();
-        got.iter().zip(target.iter()).map(|(a, b)| f32::from(a.abs_diff(*b)) / 255.0).sum::<f32>() / got.len() as f32
-    };
-    let (found, e) = super::applied::search(&[dim("dim"), flip], 1e-3, &err);
+    let (found, e) = found_over(&img(), &DynamicImage::ImageRgb8(target), &[dim("dim"), flip]);
     assert!((found[0].values[0] - 0.83).abs() < 0.02 && found[0].on, "{found:?}");
     assert!(!found[1].on && found[1].values == [0.5], "the useless one is off, its slider as it was");
     assert!(e < 5e-3, "{e}");
+}
+
+/// [`super::applied::search`] over `photo` toward `target`, by mean difference.
+fn found_over(photo: &DynamicImage, target: &DynamicImage, start: &[Applied]) -> (Vec<Applied>, f32) {
+    let target = crate::fit::pixels_of(target);
+    let draw = |l: &[Applied]| crate::fit::pixels_of(&super::applied::render(photo.clone(), l));
+    let err = |px: &[[f32; 3]]| px.iter().zip(&target).map(|(p, q)| (0..3).map(|c| (p[c] - q[c]).abs()).sum::<f32>()).sum::<f32>() / (3 * px.len()) as f32;
+    super::applied::search(start, &super::applied::Ruler { draw: &draw, err: &err, gain: &|a, b| err(b) - err(a), quantum: 1e-3 })
+}
+
+/// A wide, weak glow is found from a start that is narrow, starts too low and
+/// is far too strong, where none at all is closer than the start. Catches: the
+/// search turning the strength to nothing first, which leaves every other
+/// slider dead and the plug-in off.
+#[test]
+fn a_start_that_is_too_strong_is_not_turned_off() {
+    let photo = DynamicImage::ImageRgb8(RgbImage::from_fn(96, 64, |x, y| {
+        let lamp = (x as i32 - 30).pow(2) + (y as i32 - 30).pow(2) < 60;
+        Rgb([if lamp { 250 } else { 40 + ((x / 5 + y / 7) % 6) as u8 * 22 }; 3])
+    }));
+    let p = |name: &str, hi: f64, default: f64| super::Param { name: name.into(), title: name.into(), lo: 0.0, hi, default, ..Default::default() };
+    let mut m = super::tests::glow("glow");
+    m.params = vec![p("strength", 100.0, 100.0), p("size", 100.0, 5.0), p("start", 1.0, 0.05)];
+    m.script = "l = blur(src * smoothstep(start, start + 0.1, luma(src)), size * 2 + 1)\nout = src + (1 - src) * clamp(l * strength / 25, 0, 1)".into();
+    let start = Applied::new(m);
+    let mut made = start.clone();
+    made.values = vec![22.0, 60.0, 0.5];
+    let target = super::applied::render(photo.clone(), &[made]);
+    let (found, e) = found_over(&photo, &target, std::slice::from_ref(&start));
+    assert!(found[0].on && e < 0.004, "{e} {:?}", found[0].values);
+}
+
+/// A tint is found together with its hue, from none of either. Catches: a
+/// blue light solved as a grey one, because the hue moved alone does nothing
+/// and the tint moved alone is the wrong colour.
+#[test]
+fn a_tint_is_found_with_its_hue() {
+    use super::{Param, Role};
+    let photo = DynamicImage::ImageRgb8(RgbImage::from_fn(60, 40, |x, y| Rgb([(x * 3 + 40) as u8, (y * 4 + 40) as u8, 120])));
+    let p = |name: &str, hi: f64, default: f64, role| Param { name: name.into(), title: name.into(), lo: 0.0, hi, default, role: Some(role), ..Default::default() };
+    let mut m = super::tests::glow("tint");
+    m.params = vec![p("hue", 360.0, 35.0, Role::Hue), p("tint", 100.0, 0.0, Role::Tint)];
+    m.script = "cr = curve(hue, 0, 1, 60, 1, 120, 0, 240, 0, 300, 1, 360, 1)\ncg = curve(hue, 0, 0, 60, 1, 180, 1, 240, 0, 360, 0)\n\
+cb = curve(hue, 0, 0, 120, 0, 180, 1, 300, 1, 360, 0)\nl = luma(src)\nout = mix(src, rgb(l * cr, l * cg, l * cb), tint / 100)".into();
+    let start = Applied::new(m);
+    let mut made = start.clone();
+    made.values = vec![212.0, 45.0];
+    let target = super::applied::render(photo.clone(), &[made]);
+    let (found, e) = found_over(&photo, &target, std::slice::from_ref(&start));
+    assert!(found[0].on && e < 0.004 && (found[0].values[0] - 212.0).abs() < 8.0, "{e} {:?}", found[0].values);
 }
 
 /// Only a module that is on is offered to the AI, by names that find their

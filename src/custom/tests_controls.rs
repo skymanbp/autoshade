@@ -94,6 +94,83 @@ fn a_painted_area_holds_the_plug_in() {
 /// wrong sliders.
 #[test]
 fn a_preset_is_kept_by_slider_name() {
-    let p = super::presets::Preset { title: "one".into(), values: [("k".to_string(), 9.0), ("gone".to_string(), 1.0)].into() };
+    let p = super::presets::Preset { title: "one".into(), values: [("k".to_string(), 9.0), ("gone".to_string(), 1.0)].into(), fixed: false };
     assert_eq!(p.on(&module()), [0.0, 1.0, 0.5, 40.0, 0.0]);
+}
+
+fn banded() -> Module {
+    let mut m = module();
+    m.params.truncate(2);
+    for (role, hi, prefix) in [(Role::Lights, 100.0, "l"), (Role::Hues, 360.0, "h")] {
+        for (k, default) in [0.0, 0.0, hi, hi].into_iter().enumerate() {
+            m.params.push(Param { name: format!("{prefix}{k}"), title: "Band".into(), hi, default, role: Some(role), ..Default::default() });
+        }
+    }
+    m.script = "out = src * (1 - k) + 0 * (l0 + h0)".into();
+    m
+}
+
+/// A band is four parameters in a row, and stays in its order whatever moves
+/// one of them; the AI and the fit get its two edges only. Catches: a band
+/// with an end missing, an edge past the other, and a band across red read as
+/// every other hue.
+#[test]
+fn a_band_is_four_values_in_order() {
+    let m = banded();
+    assert_eq!(m.check().err(), None);
+    type Break = fn(&mut Module);
+    let breaks: [Break; 4] = [|m| { m.params.pop(); }, |m| m.params[3].hi = 50.0, |m| m.params[2].default = 60.0, |m| m.params.swap(1, 4)];
+    for (i, b) in breaks.iter().enumerate() {
+        let mut m = banded();
+        b(&mut m);
+        assert!(m.refusal().is_some(), "break {i}");
+    }
+    let (lights, hues) = (m.bands()[0], m.bands()[1]);
+    let set = |b: super::Band, four: [f64; 4]| {
+        let mut v = vec![0.0; 10];
+        v[b.at..b.at + 4].copy_from_slice(&four);
+        b.settle(&mut v);
+        v[b.at..b.at + 4].to_vec()
+    };
+    assert_eq!(set(lights, [40.0, 30.0, 20.0, 10.0]), [30.0, 30.0, 30.0, 30.0]);
+    assert_eq!(set(hues, [0.0, 0.0, 360.0, 360.0]), [0.0, 0.0, 360.0, 360.0]);
+    assert_eq!(set(hues, [330.0, 340.0, 20.0, 40.0]), [330.0, 340.0, 20.0, 40.0], "across red");
+    assert_eq!(set(hues, [50.0, 40.0, 80.0, 70.0]), [40.0, 40.0, 80.0, 80.0], "a soft end behind its edge goes");
+    let names = control_names(&[Applied::new(m)]);
+    assert_eq!(names, ["module.light.k", "module.light.l1", "module.light.l2", "module.light.h1", "module.light.h2"]);
+}
+
+/// A preset the plug-in came with is neither deleted nor saved over; one of
+/// the photographer's own is. Catches: losing a preset that cannot be made
+/// again.
+#[test]
+fn a_preset_that_came_with_the_plug_in_stays() {
+    use super::presets::{delete, list, save, Preset};
+    let mut m = module();
+    m.name = format!("t{}-fixed", std::process::id());
+    let file = super::dir().join("presets").join(format!("{}.json", m.name));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let own = Preset { title: "own".into(), values: [("k".to_string(), 0.2)].into(), fixed: true };
+    std::fs::write(&file, serde_json::to_vec(&[&own]).unwrap()).unwrap();
+    save(&m, "mine", &[0.0, 0.9, 0.5, 40.0, 0.0]).unwrap();
+    assert!(delete(&m.name, "own").is_err() && save(&m, "own", &[0.0; 5]).is_err());
+    delete(&m.name, "mine").unwrap();
+    let left = list(&m.name);
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(left.unwrap(), [own]);
+}
+
+/// The Workshop's version taken onto a photo keeps the sliders both have.
+/// Catches: values shifted onto their neighbours, or a photo offered a version
+/// it already has.
+#[test]
+fn a_photo_takes_the_workshops_version_and_keeps_its_sliders() {
+    let mut a = Applied::new(module());
+    a.values[1] = 0.8;
+    assert!(!a.outdated(&Module { made: 99, ..module() }));
+    let now = banded();
+    assert!(a.outdated(&now));
+    a.renew(&now);
+    assert_eq!(a.values, [0.0, 0.8, 0.0, 0.0, 100.0, 100.0, 0.0, 0.0, 360.0, 360.0]);
+    assert!(!a.outdated(&now));
 }

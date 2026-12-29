@@ -51,7 +51,7 @@
         assert_eq!(hue_of([0.5, 0.5, 0.5]), None);
         assert!((hue_of([0.1, 0.2, 0.9]).unwrap() - 232.5).abs() < 0.5);
         let mut app = app_with_plugin();
-        app.plugins.picking = Some("glow".into());
+        app.plugins.picking = Some(("glow".into(), false));
         assert!(app.tool_armed());
         app.pick_plugin_hue([0.4, 0.4, 0.4]);
         assert!(app.plugins.picking.is_some(), "a grey spot keeps the eyedropper");
@@ -59,9 +59,85 @@
         assert_eq!(app.recipe.modules[0].values[1..3], [120.0, 60.0]);
         assert!(app.plugins.picking.is_none() && app.dirty);
         app.recipe.modules[0].values[2] = 10.0;
-        app.plugins.picking = Some("glow".into());
+        app.plugins.picking = Some(("glow".into(), false));
         app.pick_plugin_hue([1.0, 0.0, 0.0]);
         assert_eq!(app.recipe.modules[0].values[1..3], [0.0, 10.0]);
+    }
+
+    fn band_values(around: bool, four: [f64; 4]) -> (autoshade::custom::Band, Vec<f64>) {
+        (autoshade::custom::Band { at: 0, around }, four.to_vec())
+    }
+
+    /// Each part of a band's strip moves what it stands for: an edge takes its
+    /// soft end along and stops at the other, the middle keeps the width and
+    /// goes across red, a mark softens its own edge only. Catches: a handle
+    /// that moves the other side, and a band torn open at red.
+    #[test]
+    fn a_bands_handles_move_their_own_part() {
+        use crate::panels::band::{around_hue, drag, grip_at, weight, Grip};
+        let (lights, start) = band_values(false, [30.0, 40.0, 80.0, 90.0]);
+        let moved = |b: &autoshade::custom::Band, v: &[f64], g: Grip, x: f64| {
+            let mut v = v.to_vec();
+            drag(b, &mut v, g, x);
+            v
+        };
+        assert_eq!(grip_at(&lights, &start, 41.0, 3.0, false), Grip::Edge(false));
+        assert_eq!(grip_at(&lights, &start, 60.0, 3.0, false), Grip::Middle(20.0));
+        assert_eq!(grip_at(&lights, &start, 88.0, 3.0, true), Grip::Soft(true));
+        assert_eq!(moved(&lights, &start, Grip::Edge(false), 60.0), [50.0, 60.0, 80.0, 90.0]);
+        assert_eq!(moved(&lights, &start, Grip::Edge(false), 95.0), [70.0, 80.0, 80.0, 90.0]);
+        assert_eq!(moved(&lights, &start, Grip::Middle(20.0), 100.0), [50.0, 60.0, 100.0, 100.0]);
+        assert_eq!(moved(&lights, &start, Grip::Soft(false), 10.0), [10.0, 40.0, 80.0, 90.0]);
+        let (hues, mut red) = band_values(true, [0.0, 0.0, 360.0, 360.0]);
+        assert_eq!(moved(&hues, &red, Grip::Edge(true), 60.0), [0.0, 0.0, 60.0, 60.0]);
+        assert_eq!((grip_at(&hues, &red, 359.0, 5.0, false), grip_at(&hues, &red, 2.0, 5.0, false)), (Grip::Edge(true), Grip::Edge(false)));
+        assert_eq!(weight(&hues, &red, 200.0), 1.0);
+        around_hue(&hues, &mut red, 10.0);
+        assert_eq!(red, [335.0, 350.0, 30.0, 45.0]);
+        assert_eq!((weight(&hues, &red, 5.0), weight(&hues, &red, 180.0)), (1.0, 0.0));
+        assert_eq!(grip_at(&hues, &red, 0.0, 5.0, false), Grip::Middle(10.0));
+        assert_eq!(moved(&hues, &red, Grip::Middle(10.0), 60.0), [35.0, 50.0, 90.0, 105.0]);
+        assert_eq!(moved(&hues, &red, Grip::Soft(true), 100.0), [335.0, 350.0, 30.0, 100.0]);
+    }
+
+    /// The eyedropper of the band sets the band and leaves the tint, and the
+    /// drawn strip follows the pointer. Catches: the two eyedroppers crossed,
+    /// and a strip that cannot be dragged.
+    #[test]
+    fn a_plugins_band_is_dragged_and_picked() {
+        use autoshade::custom::{Param, Role};
+        let mut app = app_with_plugin();
+        let mut m = app.recipe.modules[0].module.clone();
+        for (k, default) in [0.0, 0.0, 360.0, 360.0].into_iter().enumerate() {
+            m.params.push(Param { name: format!("h{k}"), title: "Hues".into(), lo: 0.0, hi: 360.0, default, role: Some(Role::Hues), ..Default::default() });
+        }
+        app.recipe.modules = vec![autoshade::custom::applied::Applied::new(m)];
+        app.plugins.picking = Some(("glow".into(), true));
+        app.pick_plugin_hue([0.0, 1.0, 0.0]);
+        assert_eq!(app.recipe.modules[0].values[1..], [0.0, 0.0, 0.0, 85.0, 100.0, 140.0, 155.0]);
+
+        let ctx = egui::Context::default();
+        let band = autoshade::custom::Band { at: 0, around: false };
+        let mut v = vec![0.0, 0.0, 100.0, 100.0];
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 200.0))), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::Area::new("strip".into()).fixed_pos(egui::pos2(0.0, 0.0)).show(ctx, |ui| {
+                    crate::panels::band::band_strip(ui, crate::i18n::Lang::En, "Light", &band, &mut v, [0.0, 0.0, 100.0, 100.0], 208.0);
+                });
+            });
+        };
+        let at = |x: f32| egui::pos2(4.0 + x * 2.0, 20.0);
+        let button = |x: f32, pressed| egui::Event::PointerButton { pos: at(x), button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        // An area is laid once unseen before it takes the pointer.
+        frame(vec![]);
+        frame(vec![egui::Event::PointerMoved(at(1.0))]);
+        frame(vec![]);
+        frame(vec![button(1.0, true)]);
+        frame(vec![egui::Event::PointerMoved(at(20.0))]);
+        frame(vec![egui::Event::PointerMoved(at(40.0))]);
+        frame(vec![button(40.0, false)]);
+        assert_eq!(v, [40.0, 40.0, 100.0, 100.0]);
     }
 
     /// The brush session begun for a plug-in ends in its area and in no mask;

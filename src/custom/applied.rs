@@ -33,6 +33,28 @@ impl Applied {
         let values = module.params.iter().map(|p| p.default).collect();
         Applied { module, values, on: true, area: None }
     }
+
+    /// The four values of every band in their order again ([`Band::settle`]).
+    pub fn settle(&mut self) {
+        for b in self.module.bands() {
+            b.settle(&mut self.values);
+        }
+    }
+
+    /// Whether `now`, the module as it is saved today, is another one than
+    /// the photo's copy: when it was made says nothing.
+    pub fn outdated(&self, now: &Module) -> bool {
+        self.module != Module { made: self.module.made, ..now.clone() }
+    }
+
+    /// Take `now` in place of the photo's copy: a slider of the same name
+    /// keeps its value, a new one stands at its default.
+    pub fn renew(&mut self, now: &Module) {
+        let had = |name: &str| self.module.params.iter().zip(&self.values).find(|(p, _)| p.name == name).map(|(_, v)| *v);
+        self.values = now.params.iter().map(|p| had(&p.name).map_or(p.default, |v| v.clamp(p.lo, p.hi))).collect();
+        self.module = now.clone();
+        self.settle();
+    }
 }
 
 /// The recipe's own clamp for its modules: at most [`APPLIED_MAX`], one of a
@@ -57,6 +79,7 @@ pub fn clamp(list: &mut Vec<Applied>) {
                 *v = 0.0;
             }
         }
+        a.settle();
         if a.area.as_ref().is_some_and(|x| !x.fits()) {
             a.area = None;
         }
@@ -166,10 +189,11 @@ fn control_name(a: &Applied, p: usize) -> String {
 }
 
 /// Whether the AI and the reverse fit may move slider `p`: one that does
-/// something now, and not a choice, which is the photographer's own.
+/// something now, and not a choice, which is the photographer's own, nor the
+/// soft end of a band, which follows its edge.
 fn movable(a: &Applied, p: usize) -> bool {
     let q = &a.module.params[p];
-    q.choices.is_empty() && q.role != Some(Role::Peek) && a.module.live(p, &a.values)
+    q.choices.is_empty() && q.role != Some(Role::Peek) && a.module.live(p, &a.values) && !a.module.bands().iter().any(|b| p == b.at || p == b.at + 3)
 }
 
 /// The sliders an AI edit may set: those of the modules switched ON on the
@@ -204,52 +228,121 @@ global controls like the others: set one in \"global\" by its name where the bri
     })
 }
 
-/// How many times the search goes over every slider.
-const SEARCH_ROUNDS: usize = 3;
+/// One reading of a picture by [`search`].
+type Pixels = [[f32; 3]];
 
-/// The sliders of the modules that are on, set so that `err` of the picture
-/// is lowest: a grid over each slider in turn, then halving steps around the
-/// best. A module whose absence is no worse by `quantum` is switched off.
+/// What [`search`] works with.
+pub(crate) struct Ruler<'a> {
+    /// The picture with these modules drawn on it.
+    pub draw: &'a (dyn Fn(&[Applied]) -> Vec<[f32; 3]> + Sync),
+    /// How far a picture is from the target.
+    pub err: &'a (dyn Fn(&Pixels) -> f32 + Sync),
+    /// What a module brings: the picture with it, then without.
+    pub gain: &'a (dyn Fn(&Pixels, &Pixels) -> f32 + Sync),
+    /// The least gain that keeps a module on.
+    pub quantum: f32,
+}
+
+/// One step [`search`] tries: a module, and what it sets of its sliders.
+type Try = (usize, Vec<(usize, f64)>);
+
+/// The parts of a module's effect [`search`] tries while it looks for the
+/// effect's shape.
+const DOSES: [f32; 8] = [0.03, 0.06, 0.12, 0.2, 0.35, 0.55, 0.8, 1.0];
+
+/// The sliders of the modules that are on, set so that the picture is closest
+/// to the target. The SHAPE of the effect is found first, each candidate read
+/// at the dose that suits it best: read as drawn, a glow of the right shape
+/// that starts too strong is beaten by none at all, the first slider that can
+/// put it out does, and every other slider is dead from then on. Then the
+/// sliders are set for the effect as it is drawn, beginning with the ONE that
+/// brings it closest. A hue and its tint are also tried together: a hue does
+/// nothing without a tint, and a tint of the wrong hue only harms. A module whose gain is under the quantum is switched off.
 /// Returns the list and its error.
-pub(crate) fn search(start: &[Applied], quantum: f32, err: &dyn Fn(&[Applied]) -> f32) -> (Vec<Applied>, f32) {
+pub(crate) fn search(start: &[Applied], ruler: &Ruler) -> (Vec<Applied>, f32) {
+    use rayon::prelude::*;
+    let Ruler { draw, err, gain, quantum } = *ruler;
     let mut best = start.to_vec();
-    let mut low = err(&best);
-    let attempt = |best: &mut Vec<Applied>, low: &mut f32, i: usize, p: usize, v: f64| {
-        let mut next = best.clone();
-        next[i].values[p] = v;
-        let e = err(&next);
-        if e < *low {
-            (*best, *low) = (next, e);
+    let on: Vec<usize> = (0..start.len()).filter(|&i| start[i].on).collect();
+    let mut none = start.to_vec();
+    none.iter_mut().for_each(|a| a.on = false);
+    let bare = draw(&none);
+    let drawn = |list: &[Applied]| err(&draw(list));
+    let shaped = |list: &[Applied]| {
+        let full = draw(list);
+        DOSES.iter().map(|d| err(&bare.iter().zip(&full).map(|(a, b)| std::array::from_fn(|c| a[c] + d * (b[c] - a[c]))).collect::<Vec<_>>())).fold(f32::INFINITY, f32::min)
+    };
+    let sliders: Vec<(usize, usize)> = on.iter().flat_map(|&i| (0..start[i].module.params.len()).filter(move |&p| movable(&start[i], p)).map(move |p| (i, p))).collect();
+    let range = |(i, p): (usize, usize)| (start[i].module.params[p].lo, start[i].module.params[p].hi);
+    let grid = |at: (usize, usize), n: u32| -> Vec<Try> {
+        let (lo, hi) = range(at);
+        (0..=n).map(|k| (at.0, vec![(at.1, lo + (hi - lo) * f64::from(k) / f64::from(n))])).collect()
+    };
+    let tinted: Vec<Try> = on
+        .iter()
+        .filter_map(|&i| Some((i, start[i].module.role(Role::Hue)?, start[i].module.role(Role::Tint)?)))
+        .flat_map(|(i, h, t)| {
+            let full = start[i].module.params[t].hi;
+            (0..12).flat_map(move |k| [0.25, 0.6].map(|part| (i, vec![(h, f64::from(k) * 30.0), (t, full * part)])))
+        })
+        .collect();
+    // The best of `tries` takes the place of `best` when it is closer; the
+    // tries run side by side, and the first of equals wins whatever the order
+    // they end in.
+    let attempt = |best: &mut Vec<Applied>, low: &mut f32, tries: Vec<Try>, read: &(dyn Fn(&[Applied]) -> f32 + Sync)| {
+        let read: Vec<(Vec<Applied>, f32)> = tries
+            .into_par_iter()
+            .map(|(i, set)| {
+                let mut next = best.clone();
+                for (p, v) in set {
+                    next[i].values[p] = v;
+                }
+                next[i].settle();
+                let e = read(&next);
+                (next, e)
+            })
+            .collect();
+        for (next, e) in read {
+            if e < *low {
+                (*best, *low) = (next, e);
+            }
         }
     };
-    let on: Vec<usize> = (0..start.len()).filter(|&i| start[i].on).collect();
-    for round in 0..SEARCH_ROUNDS {
-        for &i in &on {
-            for p in (0..start[i].module.params.len()).filter(|&p| movable(&start[i], p)) {
-                let (lo, hi) = (start[i].module.params[p].lo, start[i].module.params[p].hi);
-                if round == 0 {
-                    for k in 0..=6 {
-                        attempt(&mut best, &mut low, i, p, lo + (hi - lo) * f64::from(k) / 6.0);
-                    }
-                }
-                let mut step = (hi - lo) / 12.0 / f64::from(1 << round);
-                for _ in 0..3 {
-                    let at = best[i].values[p];
-                    attempt(&mut best, &mut low, i, p, (at - step).max(lo));
-                    attempt(&mut best, &mut low, i, p, (at + step).min(hi));
-                    step /= 2.0;
-                }
+    let mut low = f32::INFINITY;
+    for (as_drawn, first) in [(false, true), (false, false), (true, true), (true, false)] {
+        let read: &(dyn Fn(&[Applied]) -> f32 + Sync) = if as_drawn { &drawn } else { &shaped };
+        if first {
+            low = read(&best);
+        }
+        if as_drawn && first {
+            attempt(&mut best, &mut low, sliders.iter().flat_map(|&at| grid(at, 16)).collect(), read);
+        }
+        if first {
+            attempt(&mut best, &mut low, tinted.clone(), read);
+        }
+        for &at in &sliders {
+            let (lo, hi) = range(at);
+            if first {
+                attempt(&mut best, &mut low, grid(at, 6), read);
+            }
+            let mut step = (hi - lo) / if first { 12.0 } else { 24.0 };
+            for _ in 0..3 {
+                let now = best[at.0].values[at.1];
+                attempt(&mut best, &mut low, [(now - step).max(lo), (now + step).min(hi)].map(|v| (at.0, vec![(at.1, v)])).to_vec(), read);
+                step /= 2.0;
             }
         }
     }
     for &i in &on {
         let mut without = best.clone();
         without[i].on = false;
-        let e = err(&without);
-        if e - low < quantum {
+        let px = draw(&without);
+        let g = gain(&draw(&best), &px);
+        // Below the quantum, or not a number: nothing it can show for itself.
+        if g.is_nan() || g < quantum {
             // Off, at the sliders it came with: the search moved them for nothing.
             without[i].values = start[i].values.clone();
-            (best, low) = (without, e);
+            (best, low) = (without, err(&px));
         }
     }
     (best, low)

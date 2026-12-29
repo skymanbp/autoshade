@@ -63,16 +63,50 @@ pub fn run_fit(run: &FitRun<'_>) -> Result<(crate::fit::FitReport, Option<PathBu
 /// a plug-in must gain to stay on where the two pictures pair by pixel.
 const PIXEL_QUANT: f32 = 0.5 / 255.0;
 
-fn mean_abs(a: &[[f32; 3]], b: &[[f32; 3]]) -> f32 {
-    a.iter().zip(b).map(|(p, q)| (0..3).map(|c| (p[c] - q[c]).abs()).sum::<f32>()).sum::<f32>() / (3 * a.len().max(1)) as f32
+/// The long edge the plug-ins' sliders are searched at where the pictures pair
+/// by pixel: a search draws them about a thousand times, and their lengths are
+/// shares of the frame.
+const SEARCH_EDGE: u32 = 192;
+
+fn at_search_size(img: &image::DynamicImage) -> image::DynamicImage {
+    let long = img.width().max(img.height());
+    if long <= SEARCH_EDGE {
+        return img.clone();
+    }
+    let side = |v: u32| (v * SEARCH_EDGE / long).max(1);
+    crate::render::thumbnail_exact(img, side(img.width()), side(img.height()))
 }
 
-/// What is left between `a` and `b` once each channel of `a` is put through
+/// How far each pixel of `a` is from its own in `b`.
+fn apart(a: &[[f32; 3]], b: &[[f32; 3]]) -> Vec<f32> {
+    a.iter().zip(b).map(|(p, q)| (0..3).map(|c| (p[c] - q[c]).abs()).sum::<f32>() / 3.0).collect()
+}
+
+fn mean(v: &[f32]) -> f32 {
+    (v.iter().map(|x| f64::from(*x)).sum::<f64>() / v.len().max(1) as f64) as f32
+}
+
+/// What a plug-in brings, read on ITS OWN pixels, those it changes by a step
+/// of 8 bits: how much closer to the target they are with it. Read on the
+/// whole frame a light in one corner earns its gain times its share, and
+/// nothing local would ever stay on; the frame is the guard only, no further
+/// from the target than without (the local corrections' own ship law,
+/// `fit::look`). `left` is what each pixel of a picture still lacks.
+fn own_gain(with: &[[f32; 3]], without: &[[f32; 3]], left: &dyn Fn(&[[f32; 3]]) -> Vec<f32>) -> f32 {
+    let (after, before) = (left(with), left(without));
+    if mean(&after) > mean(&before) {
+        return 0.0;
+    }
+    let own = (0..with.len()).filter(|&i| (0..3).any(|c| (with[i][c] - without[i][c]).abs() > PIXEL_QUANT));
+    mean(&own.map(|i| before[i] - after[i]).collect::<Vec<_>>())
+}
+
+/// What is left at each pixel between `a` and `b` once each channel of `a` is put through
 /// the best quadratic: the difference no tone or colour move of the whole
 /// picture explains, which is where a glow or a beam shows before the develop
 /// is solved.
-fn shape_err(a: &[[f32; 3]], b: &[[f32; 3]]) -> f32 {
-    let mut total = 0.0f64;
+fn shape_left(a: &[[f32; 3]], b: &[[f32; 3]]) -> Vec<f32> {
+    let mut left = vec![0.0f32; a.len().min(b.len())];
     for c in 0..3 {
         let mut m = [[0.0f64; 4]; 3];
         for (p, q) in a.iter().zip(b) {
@@ -100,20 +134,26 @@ fn shape_err(a: &[[f32; 3]], b: &[[f32; 3]]) -> f32 {
         for i in (0..3).rev() {
             w[i] = (m[i][3] - (i + 1..3).map(|j| m[i][j] * w[j]).sum::<f64>()) / m[i][i];
         }
-        total += a.iter().zip(b).map(|(p, q)| { let x = f64::from(p[c]); (w[0] + w[1] * x + w[2] * x * x - f64::from(q[c])).abs() }).sum::<f64>();
+        for ((l, p), q) in left.iter_mut().zip(a).zip(b) {
+            let x = f64::from(p[c]);
+            *l += (w[0] + w[1] * x + w[2] * x * x - f64::from(q[c])).abs() as f32 / 3.0;
+        }
     }
-    (total / (3 * a.len().max(1)) as f64) as f32
+    left
 }
 
 /// The fit with plug-ins switched on. The plain fit is solved first, and the
-/// sliders are searched over its develop. It has already bent its curves to
-/// what a plug-in did, though, so where the two pictures pair by pixel a
-/// second way is tried: the plug-ins' own part is found on the unsolved
-/// photo, taken off the target, the develop solved toward what is left and
-/// the sliders searched again. The way that ends closer to the target ships;
-/// a plug-in that does not earn its quantum is switched off.
+/// sliders are searched over its develop. That develop has already brightened
+/// and painted the frame to stand in for what a plug-in did, though, so a
+/// second way is tried: the plug-ins' own part is found over the whole-frame
+/// develop alone, taken off the target, the develop solved toward what is left
+/// and the sliders searched again. The way that ends closer to the target
+/// ships, both read as the first one's pairing says. That pairing is no reason
+/// to leave the second out: a strong light blurs the frame enough to be taken
+/// for another picture. A plug-in that does not earn its quantum on its own
+/// pixels is switched off.
 fn with_modules(run: &FitRun<'_>) -> Result<(crate::fit::FitReport, Option<PathBuf>)> {
-    use crate::custom::applied::{render, search, Applied};
+    use crate::custom::applied::{render, search, Applied, Ruler};
     use crate::fit::pixels_of;
     let asked = &run.base.modules;
     let bare = EditRecipe { modules: Vec::new(), ..run.base.clone() };
@@ -122,45 +162,54 @@ fn with_modules(run: &FitRun<'_>) -> Result<(crate::fit::FitReport, Option<PathB
     let paired = report.pairing == crate::fit::PairingScale::Pixel;
     let (small, target_small) = crate::fit::analysis_pair(run.plate, &run.target.image);
     let target = pixels_of(&target_small);
+    let near = pixels_of(&at_search_size(&target_small));
     let evidence = report.evidence.clone();
     let look = |px: &[[f32; 3]]| crate::fit::look_err_with_evidence(px, &target, &evidence);
-    let quantum = if paired { PIXEL_QUANT } else { crate::fit::FIT_QUANT };
-    let over = |recipe: &EditRecipe| -> (Vec<Applied>, f32) {
+    let over = |recipe: &EditRecipe, from: &[Applied]| -> (Vec<Applied>, f32) {
         let develop = crate::render::develop_preview(&small, recipe);
-        search(asked, quantum, &|list| {
-            let px = pixels_of(&render(develop.clone(), list));
-            if paired { mean_abs(&px, &target) } else { look(&px) }
-        })
+        let develop = if paired { at_search_size(&develop) } else { develop };
+        let draw = |list: &[Applied]| pixels_of(&render(develop.clone(), list));
+        if paired {
+            let left = |px: &[[f32; 3]]| apart(px, &near);
+            search(from, &Ruler { draw: &draw, err: &|px| mean(&left(px)), gain: &|a, b| own_gain(a, b, &left), quantum: PIXEL_QUANT })
+        } else {
+            search(from, &Ruler { draw: &draw, err: &look, gain: &|a, b| look(b) - look(a), quantum: crate::fit::FIT_QUANT })
+        }
     };
-    let (mut found, err) = over(&report.recipe);
-    if paired {
-        let start = crate::render::develop_preview(&small, &bare);
-        let (seen, _) = search(asked, PIXEL_QUANT, &|list| shape_err(&pixels_of(&render(start.clone(), list)), &target));
-        if seen.iter().any(|a| a.on) {
-            let whole = crate::render::develop_preview(run.plate, &bare);
-            let (w, h) = (run.target.image.width(), run.target.image.height());
-            let at = |img: &image::DynamicImage| crate::render::thumbnail_exact(img, w, h).to_rgb8();
-            let (without, with) = (at(&whole), at(&render(whole.clone(), &seen)));
-            let mut left = run.target.image.to_rgb8();
-            for ((t, a), b) in left.iter_mut().zip(without.iter()).zip(with.iter()) {
-                *t = (i16::from(*t) - (i16::from(*b) - i16::from(*a))).clamp(0, 255) as u8;
-            }
-            let left = super::FitTarget { image: image::DynamicImage::ImageRgb8(left), geometry: run.target.geometry };
-            let (second, second_claimed) = run_develop(&FitRun { target: &left, ..plain })?;
-            let (second_found, second_err) = over(&second.recipe);
-            let loser = if second_err < err {
-                let before = report.err_before;
-                report = second;
-                report.err_before = before;
-                found = second_found;
-                std::mem::replace(&mut claimed, second_claimed)
-            } else {
-                second_claimed
-            };
-            // The way not taken leaves no raster behind: it is this run's own.
-            if let Some(p) = loser {
-                let _ = std::fs::remove_file(p);
-            }
+    let (mut found, err) = over(&report.recipe, asked);
+    // In the look's own light: over the unsolved photo a light is
+    // measured in the photo's brightness, not the target's. And with the
+    // tone free to give way ([`shape_left`]): this develop has already
+    // brightened the frame to stand in for the light.
+    let frame = EditRecipe { masks: bare.masks.clone(), colour_field: bare.colour_field.clone(), ..report.recipe.clone() };
+    let start = at_search_size(&crate::render::develop_preview(&small, &frame));
+    let left = |px: &[[f32; 3]]| shape_left(px, &near);
+    let draw = |list: &[Applied]| pixels_of(&render(start.clone(), list));
+    let (seen, _) = search(asked, &Ruler { draw: &draw, err: &|px| mean(&left(px)), gain: &|a, b| own_gain(a, b, &left), quantum: PIXEL_QUANT });
+    if seen.iter().any(|a| a.on) {
+        let whole = crate::render::develop_preview(run.plate, &frame);
+        let (w, h) = (run.target.image.width(), run.target.image.height());
+        let at = |img: &image::DynamicImage| crate::render::thumbnail_exact(img, w, h).to_rgb8();
+        let (without, with) = (at(&whole), at(&render(whole.clone(), &seen)));
+        let mut left = run.target.image.to_rgb8();
+        for ((t, a), b) in left.iter_mut().zip(without.iter()).zip(with.iter()) {
+            *t = (i16::from(*t) - (i16::from(*b) - i16::from(*a))).clamp(0, 255) as u8;
+        }
+        let left = super::FitTarget { image: image::DynamicImage::ImageRgb8(left), geometry: run.target.geometry };
+        let (second, second_claimed) = run_develop(&FitRun { target: &left, ..plain })?;
+        let (second_found, second_err) = over(&second.recipe, &seen);
+        let loser = if second_err < err {
+            let before = report.err_before;
+            report = second;
+            report.err_before = before;
+            found = second_found;
+            std::mem::replace(&mut claimed, second_claimed)
+        } else {
+            second_claimed
+        };
+        // The way not taken leaves no raster behind: it is this run's own.
+        if let Some(p) = loser {
+            let _ = std::fs::remove_file(p);
         }
     }
     let develop = crate::render::develop_preview(&small, &report.recipe);
@@ -233,7 +282,7 @@ mod tests {
             run_fit(&FitRun { plate: &plate, target: &target, base: &base, options, zoned: None, reread: None, sink: crate::diag::silent() }).unwrap().0
         };
         let (with, without) = (fit(true), fit(false));
-        let shown = |r: &EditRecipe| mean_abs(&crate::fit::pixels_of(&render(crate::render::develop_preview(&plate, r), &r.modules)), &crate::fit::pixels_of(&target.image));
+        let shown = |r: &EditRecipe| mean(&apart(&crate::fit::pixels_of(&render(crate::render::develop_preview(&plate, r), &r.modules)), &crate::fit::pixels_of(&target.image)));
         let (near, far) = (shown(&with.recipe), shown(&without.recipe));
         eprintln!("PLUGFIT near {near} far {far} on {} slider {:?} err {} ; off err {}", with.recipe.modules[0].on, with.recipe.modules[0].values, with.err_after, without.err_after);
         assert!(!without.recipe.modules[0].on && without.recipe.modules[0].values == [0.3]);

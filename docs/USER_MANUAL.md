@@ -310,7 +310,7 @@ Workshop write and run its own tools (experimental)** in the **Modules** fold
 under the bench. Then you can ask the
 workshop for a photo-editing tool of your own — "make me a tool that lifts
 the shadows, with a slider for how much" — and it writes one: a title, a
-description, up to 16 sliders, and a short formula over the photo's pixels.
+description, up to 24 sliders, and a short formula over the photo's pixels.
 The app checks the formula, tries it on a small copy of the photo and shows
 the try in the chat; the photo itself does not change, and a tool whose try
 changes nothing, or fails, is not kept. A kept tool is listed in the fold;
@@ -878,10 +878,16 @@ all back.
 
 - **Presets.** The list on top holds ready-made settings; **＋** keeps the
   sliders as they stand under a name of yours, **🗑** deletes the one chosen.
+  The ones a plug-in came with cannot be deleted.
 - **👁** shows only the part of the photo the plug-in works from, where it
   offers that. It is a view: an export never has it.
 - **A colour** can be picked on the rainbow strip, or with **💧** by clicking
   the photo.
+- **A strip with two edges** says which brightness or which hues the plug-in
+  works from. Drag an edge, or the middle to move it all; the marks above make
+  each edge softer; double-click resets. **💧** takes the hues from the photo.
+- **↻** appears when the Workshop has another version of the plug-in than this
+  photo: it takes that one and keeps the sliders both have.
 - **🖌 Paint area** limits the plug-in to what you paint; **Invert** turns that
   around, **🗑** gives it the whole photo again. Normal mode has no brush.
 
@@ -890,7 +896,9 @@ all back.
   later. One photo takes up to 8.
 - **Reverse-fit uses the ones that are on.** It looks for the slider values
   that bring the photo closest to the target, and switches a plug-in off when
-  it does not help. It can solve the photo twice for that, so it takes longer.
+  it brings the parts it changes no closer. The local corrections can paint a
+  light too, so with them a plug-in is often left off; the lightest strength
+  has none. It can solve the photo twice for that, so it takes longer.
 - **AI Analyze and AI adjust** may move the sliders of the ones that are on.
   A plug-in that is off is never touched.
 - Lightroom cannot draw them, so an exported `.xmp` leaves them out.

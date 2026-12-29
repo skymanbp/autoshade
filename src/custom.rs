@@ -31,7 +31,7 @@ pub mod presets;
 pub const FORMAT: u32 = 1;
 
 /// The most parameters a module has.
-pub const PARAMS_MAX: usize = 16;
+pub const PARAMS_MAX: usize = 24;
 
 /// The most words a parameter chooses among, and the longest of them.
 pub const CHOICES_MAX: usize = 8;
@@ -81,6 +81,55 @@ pub enum Role {
     /// 1 while the photographer looks at what the module works on, 0
     /// otherwise and in every export: an eye button, no slider.
     Peek,
+    /// One of the four values of a band of hues ([`Band`]), in degrees.
+    Hues,
+    /// One of the four values of a band of brightness, 0 the darkest.
+    Lights,
+}
+
+/// Four parameters in a row that are one strip in the window: where the band
+/// begins, where it is full, where it stops being full and where it ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Band {
+    /// The place of the first of the four.
+    pub at: usize,
+    /// Hues go around: a band may run past red, its end below its start.
+    pub around: bool,
+}
+
+/// The softest edge of a band of hues, degrees.
+pub const HUE_SOFT_MAX: f64 = 90.0;
+
+impl Band {
+    /// From one hue on to another, 0 up to 360 degrees.
+    pub fn sweep(from: f64, to: f64) -> f64 {
+        (to - from).rem_euclid(360.0)
+    }
+
+    /// Whether the band is every hue there is.
+    pub fn whole(&self, v: &[f64]) -> bool {
+        self.around && v[self.at + 2] - v[self.at + 1] >= 360.0
+    }
+
+    /// The four in their order again after one of them moved: the two edges
+    /// stay, the soft ends follow them. Around the hues, a soft end on the
+    /// wrong side of its edge or too far from it goes, and the two never meet
+    /// behind the band.
+    pub fn settle(&self, v: &mut [f64]) {
+        let Some(v) = v.get_mut(self.at..self.at + 4) else { return };
+        if !self.around {
+            v[2] = v[2].max(v[1]);
+            v[0] = v[0].min(v[1]);
+            v[3] = v[3].max(v[2]);
+        } else if v[2] - v[1] >= 360.0 {
+            (v[0], v[3]) = (0.0, 360.0);
+        } else {
+            let room = (360.0 - Self::sweep(v[1], v[2])) / 2.0;
+            let soft = |d: f64| if d > HUE_SOFT_MAX { 0.0 } else { d.min(room) };
+            v[0] = (v[1] - soft(Self::sweep(v[0], v[1]))).rem_euclid(360.0);
+            v[3] = (v[2] + soft(Self::sweep(v[2], v[3]))).rem_euclid(360.0);
+        }
+    }
 }
 
 /// "While `param` has choice `is`".
@@ -224,6 +273,8 @@ impl Module {
                 Role::Hue => ((0.0, 360.0), p.default),
                 Role::Tint => ((0.0, p.hi), p.default),
                 Role::Peek => ((0.0, 1.0), 0.0),
+                Role::Hues => return self.band_refusal(i, role, 360.0),
+                Role::Lights => return self.band_refusal(i, role, 100.0),
             };
             if (p.lo, p.hi) != range || p.default != default || p.only.is_some() {
                 return Some(format!("the parameter \"{}\" does not have the range of its role (hue 0 to 360, tint from 0, peek 0 to 1 with default 0), or has a condition", p.name));
@@ -238,6 +289,24 @@ impl Module {
             return Some(format!("the parameter \"{}\" is shown for a choice \"{}\" does not have", p.name, only.param.chars().take(32).collect::<String>()));
         }
         None
+    }
+
+    /// Why parameter `i`, one of a band's four, cannot stand.
+    fn band_refusal(&self, i: usize, role: Role, hi: f64) -> Option<String> {
+        let p = &self.params[i];
+        let at = self.role(role).unwrap_or(i);
+        let mut set: Vec<f64> = self.params.iter().map(|p| p.default).collect();
+        if let Some(b) = self.bands().iter().find(|b| b.at == at) {
+            b.settle(&mut set);
+        }
+        let four = self.params.iter().filter(|q| q.role == Some(role)).count() == 4 && (at..at + 4).contains(&i);
+        let fits = (p.lo, p.hi) == (0.0, hi) && p.only.is_none() && set[i] == p.default;
+        (!four || !fits).then(|| format!("the parameter \"{}\" is not one of a band's four: they stand one after the other (begins, full from, full to, ends), each 0 to {hi}, their defaults in that order, without a condition", p.name))
+    }
+
+    /// The module's bands, by the place of their first parameter.
+    pub fn bands(&self) -> Vec<Band> {
+        [(Role::Lights, false), (Role::Hues, true)].into_iter().filter_map(|(r, around)| self.role(r).map(|at| Band { at, around })).collect()
     }
 
     /// The parameter with `role`, by its place.

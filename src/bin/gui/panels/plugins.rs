@@ -5,6 +5,7 @@
 //! carries the module itself (`autoshade::custom::applied`), so one whose
 //! file was deleted since still has its row on the photos that use it.
 
+use crate::panels::band;
 use crate::panels::workshop_modules::{read_rows, Row};
 use crate::*;
 use autoshade::custom::applied::{Applied, APPLIED_MAX};
@@ -13,7 +14,7 @@ use autoshade::custom::presets::{self, Preset};
 use autoshade::custom::{Module, Param, Role};
 
 /// The colour a hue slider stands for, at full strength.
-fn hue_colour(deg: f32) -> egui::Color32 {
+pub(crate) fn hue_colour(deg: f32) -> egui::Color32 {
     egui::ecolor::Hsva::new((deg / 360.0).rem_euclid(1.0), 0.85, 0.95, 1.0).into()
 }
 
@@ -113,8 +114,9 @@ pub(crate) fn switch(list: &mut Vec<Applied>, module: &Module, on: bool) -> bool
 pub(crate) struct PluginUi {
     /// The plug-in whose own light alone is on the canvas (`Role::Peek`).
     pub(crate) peek: Option<String>,
-    /// The plug-in the next click on the photo gives a hue to.
-    pub(crate) picking: Option<String>,
+    /// The plug-in the next click on the photo gives a hue to, and whether it
+    /// is the band of hues it works on (`Role::Hues`) or the one it tints with.
+    pub(crate) picking: Option<(String, bool)>,
     /// The plug-in the live brush session paints the area of.
     pub(crate) brush: Option<String>,
     /// The preset being named: its plug-in and the text so far.
@@ -126,7 +128,8 @@ pub(crate) struct PluginUi {
 /// What a row's controls asked for that needs the whole app.
 enum Ask {
     Peek,
-    Pick,
+    /// The eyedropper: for the band of hues, or the tint.
+    Pick(bool),
     Paint,
     SavePreset(String),
     DropPreset(String),
@@ -162,14 +165,17 @@ impl AutoShadeApp {
 
     /// The colour under the click becomes the hue of the plug-in picking.
     pub(crate) fn pick_plugin_hue(&mut self, px: [f32; 3]) {
-        let Some(name) = self.plugins.picking.clone() else { return };
+        let Some((name, of_band)) = self.plugins.picking.clone() else { return };
         let Some(deg) = hue_of(px) else {
             self.status = tr(self.lang, "That spot is grey and has no hue — click a coloured one").into();
             return;
         };
         self.plugins.picking = None;
         if let Some(a) = self.applied_mut(&name) {
-            set_hue(a, deg);
+            match a.module.bands().into_iter().find(|b| b.around) {
+                Some(b) if of_band => band::around_hue(&b, &mut a.values, deg),
+                _ => set_hue(a, deg),
+            }
             self.dirty = true;
         }
     }
@@ -219,9 +225,10 @@ impl AutoShadeApp {
         let peek = a.module.role(Role::Peek);
         let same = |p: &Preset| p.on(&a.module).iter().zip(&a.values).enumerate().all(|(i, (x, y))| Some(i) == peek || (x - y).abs() < 1e-6);
         let at = all.iter().position(same);
+        let own = at.filter(|&i| !all[i].fixed);
         let mut chosen = None;
         ui.horizontal(|ui| {
-            let cell = beside_glyphs(ui, 1 + usize::from(at.is_some()));
+            let cell = beside_glyphs(ui, 1 + usize::from(own.is_some()));
             egui::ComboBox::from_id_salt(("plugin-presets", &a.module.name))
                 .width(cell.x)
                 .selected_text(at.map_or(tr(lang, "Presets"), |i| all[i].title.as_str()))
@@ -238,7 +245,7 @@ impl AutoShadeApp {
             if glyph(ui, true, "＋").on_hover_text(tr(lang, "Keep these sliders as a preset")).clicked() {
                 *naming = Some((a.module.name.clone(), String::new()));
             }
-            if let Some(i) = at
+            if let Some(i) = own
                 && glyph(ui, true, "🗑").on_hover_text(tr(lang, "Delete this preset")).clicked()
             {
                 *ask = Some(Ask::DropPreset(all[i].title.clone()));
@@ -287,7 +294,8 @@ impl AutoShadeApp {
         let marks = self.mode.shell().canvas_tool_marks;
         let all = self.plugin_presets(name);
         let painting = self.plugins.brush.as_deref() == Some(name);
-        let picking = self.plugins.picking.as_deref() == Some(name);
+        let picking = |of_band: bool| self.plugins.picking.as_ref().is_some_and(|(n, b)| n == name && *b == of_band);
+        let (pick_band, pick_tint) = (picking(true), picking(false));
         let mut naming = self.plugins.naming.take();
         let mut ask = None;
         let mut changed = false;
@@ -302,6 +310,21 @@ impl AutoShadeApp {
                     changed |= choice_row(ui, &p, &mut a.values[i]);
                     continue;
                 }
+                if let Some(b) = a.module.bands().into_iter().find(|b| (b.at..b.at + 4).contains(&i)) {
+                    if i == b.at {
+                        let reset = std::array::from_fn(|k| a.module.params[i + k].default);
+                        row_label(ui, &p.title, &[]);
+                        ui.horizontal(|ui| {
+                            let pick = marks && b.around;
+                            let width = beside_glyphs(ui, usize::from(pick)).x;
+                            changed |= band::band_strip(ui, lang, &p.title, &b, &mut a.values, reset, width);
+                            if pick && glyph_toggle(ui, pick_band, "💧").on_hover_text(tr(lang, "Take the colour from the photo: click a spot")).clicked() {
+                                ask = Some(Ask::Pick(true));
+                            }
+                        });
+                    }
+                    continue;
+                }
                 let mut v = a.values[i] as f32;
                 if Self::slider(ui, lang, &p.title, &mut v, p.lo as f32, p.hi as f32, p.default as f32) {
                     a.values[i] = f64::from(v);
@@ -314,8 +337,8 @@ impl AutoShadeApp {
                             set_hue(a, deg);
                             changed = true;
                         }
-                        if marks && glyph_toggle(ui, picking, "💧").on_hover_text(tr(lang, "Take the colour from the photo: click a spot")).clicked() {
-                            ask = Some(Ask::Pick);
+                        if marks && glyph_toggle(ui, pick_tint, "💧").on_hover_text(tr(lang, "Take the colour from the photo: click a spot")).clicked() {
+                            ask = Some(Ask::Pick(false));
                         }
                     });
                 }
@@ -326,9 +349,10 @@ impl AutoShadeApp {
         }
         self.plugins.naming = naming;
         match ask {
-            Some(Ask::Pick) => {
+            Some(Ask::Pick(of_band)) => {
+                let held = if of_band { pick_band } else { pick_tint };
                 self.disarm_tools();
-                self.plugins.picking = (!picking).then(|| name.to_string());
+                self.plugins.picking = (!held).then(|| (name.to_string(), of_band));
             }
             Some(Ask::Paint) if painting => self.disarm_tools(),
             Some(Ask::Paint) => self.start_plugin_brush(name),
@@ -353,26 +377,33 @@ impl AutoShadeApp {
     }
 
     /// One plug-in's row: its switch and name, and at the right end — while it
-    /// is on — its own light alone, and back to its defaults.
-    fn plugin_row(&mut self, ui: &mut egui::Ui, m: &Module) -> bool {
+    /// is on — its own light alone, and back to its defaults; before them,
+    /// while the Workshop has another version (`stored`) than the photo, a
+    /// button that takes it.
+    fn plugin_row(&mut self, ui: &mut egui::Ui, m: &Module, stored: Option<&Module>) -> bool {
         let lang = self.lang;
         let ready = self.src_path.is_some();
         let mut on = self.recipe.modules.iter().any(|a| a.on && a.module.name == m.name);
         let peeking = self.plugins.peek.as_deref() == Some(m.name.as_str());
         let hover = tr(lang, "On: the photo is drawn with this plug-in. Off: it is drawn without it, and the sliders keep their values.");
         let was = on;
-        let ((reset, ask), flipped) = ui
+        let newer = stored.filter(|s| self.recipe.modules.iter().any(|a| a.on && a.module.name == m.name && a.outdated(s)));
+        let ((reset, ask, renew), flipped) = ui
             .horizontal(|ui| {
                 row_ending_in(
                     ui,
                     |ui| {
                         if !was {
-                            return (false, None);
+                            return (false, None, false);
                         }
                         let reset = glyph(ui, true, "↺").on_hover_text(tr(lang, "Back to this plug-in's defaults")).clicked();
                         let peek = m.role(Role::Peek).is_some()
                             && glyph_toggle(ui, peeking, "👁").on_hover_text(tr(lang, "Show only what this plug-in works from")).clicked();
-                        (reset, peek.then_some(Ask::Peek))
+                        let renew = newer.is_some()
+                            && glyph(ui, true, "↻")
+                                .on_hover_text(tr(lang, "This photo has another version of the plug-in than the Workshop: take the Workshop's, and keep the sliders both have"))
+                                .clicked();
+                        (reset, peek.then_some(Ask::Peek), renew)
                     },
                     |ui| check_if(ui, ready, &mut on, &m.title).on_hover_text(format!("{}\n{hover}", m.description)).changed(),
                 )
@@ -381,6 +412,10 @@ impl AutoShadeApp {
         let mut changed = false;
         if ask.is_some() {
             self.plugins.peek = (!peeking).then(|| m.name.clone());
+            changed = true;
+        }
+        if renew && let (Some(s), Some(a)) = (newer, self.applied_mut(&m.name)) {
+            a.renew(s);
             changed = true;
         }
         if reset && let Some(a) = self.applied_mut(&m.name) {
@@ -392,7 +427,7 @@ impl AutoShadeApp {
                 if peeking {
                     self.plugins.peek = None;
                 }
-                if [&self.plugins.brush, &self.plugins.picking].into_iter().flatten().any(|n| *n == m.name) {
+                if self.plugins.brush.as_ref() == Some(&m.name) || self.plugins.picking.as_ref().is_some_and(|(n, _)| *n == m.name) {
                     self.disarm_tools();
                 }
             }
@@ -414,11 +449,10 @@ impl AutoShadeApp {
             self.workshop.view.modules.rows = read_rows();
             self.workshop.view.modules.read = true;
         }
+        let stored: Vec<Module> = self.workshop.view.modules.rows.iter().filter_map(|r| if let Row::Ok(m) = r { Some(m.clone()) } else { None }).collect();
         let mut rows: Vec<Module> = self.recipe.modules.iter().map(|a| a.module.clone()).collect();
-        for r in &self.workshop.view.modules.rows {
-            if let Row::Ok(m) = r
-                && !rows.iter().any(|have| have.name == m.name)
-            {
+        for m in &stored {
+            if !rows.iter().any(|have| have.name == m.name) {
                 rows.push(m.clone());
             }
         }
@@ -432,7 +466,7 @@ impl AutoShadeApp {
                 steady_note(ui, tr(lang, "No plug-ins yet — ask the Workshop to make one."));
             }
             for m in &rows {
-                changed |= self.plugin_row(ui, m);
+                changed |= self.plugin_row(ui, m, stored.iter().find(|s| s.name == m.name));
                 if self.recipe.modules.iter().any(|a| a.on && a.module.name == m.name) {
                     ui.indent(("plugin", &m.name), |ui| changed |= self.plugin_controls(ui, &m.name));
                 }

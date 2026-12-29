@@ -8,6 +8,7 @@ pub(crate) mod gallery;
 pub(crate) mod histogram;
 pub(crate) mod lens_blur;
 pub(crate) mod normal;
+pub(crate) mod band;
 pub(crate) mod plugins;
 pub(crate) mod portrait;
 pub(crate) mod retouch;

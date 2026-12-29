@@ -215,10 +215,20 @@ fn fold_body(ui: &mut egui::Ui, lang: Lang, m: &mut ModulesView, now: &crate::pa
             // `available - interact_size.x - item_spacing.x` would overrun
             // the column whenever the number is. The box drags at the
             // window's own sliders' rate (`develop.rs`: the range over 300).
-            for (i, (p, v)) in module.params.iter().zip(m.values.iter_mut()).enumerate() {
-                if p.role == Some(custom::Role::Peek) || !live[i] {
+            for (i, p) in module.params.iter().enumerate() {
+                if p.role == Some(custom::Role::Peek) || !live[i] || i >= m.values.len() {
                     continue;
                 }
+                if let Some(b) = module.bands().into_iter().find(|b| (b.at..b.at + 4).contains(&i)) {
+                    if i == b.at && m.values.len() >= i + 4 {
+                        ui.label(&p.title);
+                        let reset = std::array::from_fn(|k| module.params[i + k].default);
+                        let width = ui.available_width();
+                        crate::panels::band::band_strip(ui, lang, &p.title, &b, &mut m.values, reset, width);
+                    }
+                    continue;
+                }
+                let v = &mut m.values[i];
                 if !p.choices.is_empty() {
                     crate::panels::plugins::choice_row(ui, p, v);
                     continue;
