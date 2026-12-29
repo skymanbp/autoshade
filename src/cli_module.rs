@@ -72,13 +72,14 @@ pub fn run_to(cfg: &Config, cmd: ModuleCmd, out: &mut dyn Write) -> Result<()> {
     match cmd {
         ModuleCmd::List => {
             let listed = custom::list();
-            let saved = listed.iter().any(|l| !matches!(l, Listed::BuiltIn(_)));
+            let saved = listed.iter().any(|l| !matches!(l, Listed::BuiltIn(_)) && !matches!(l, Listed::Ok(m) if custom::shipped::is(m)));
             for l in listed {
                 match l {
                     Listed::BuiltIn(b) => writeln!(out, "{} — \"{}\", built in; on the command line: {}", b.name, b.title, b.command)?,
                     Listed::Ok(m) => {
                         let params = m.params.iter().map(|p| format!("{} {}..{} (default {})", p.name, p.lo, p.hi, p.default)).collect::<Vec<_>>().join(", ");
-                        writeln!(out, "{} — \"{}\", made {}; {}", m.name, m.title, custom::day(m.made), if params.is_empty() { "no parameters".into() } else { params })?;
+                        let from = if custom::shipped::is(&m) { "comes with the program".into() } else { format!("made {}", custom::day(m.made)) };
+                        writeln!(out, "{} — \"{}\", {from}; {}", m.name, m.title, if params.is_empty() { "no parameters".into() } else { params })?;
                     }
                     Listed::Refused { name, why } => writeln!(out, "{name} — cannot be used: {why}")?,
                 }

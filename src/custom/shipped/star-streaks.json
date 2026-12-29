@@ -1,0 +1,55 @@
+{
+  "module": {
+    "format": 1,
+    "name": "star-streaks",
+    "title": "Star streaks",
+    "description": "The brightest points of light grow long thin rays; set their angle and length.",
+    "params": [
+      {
+        "name": "strength",
+        "title": "Strength",
+        "lo": 0,
+        "hi": 6,
+        "default": 1
+      },
+      {
+        "name": "start",
+        "title": "Glows from this brightness",
+        "lo": 0.3,
+        "hi": 0.99,
+        "default": 0.85
+      },
+      {
+        "name": "length",
+        "title": "Ray length",
+        "lo": 5,
+        "hi": 400,
+        "default": 45
+      },
+      {
+        "name": "angle",
+        "title": "Angle",
+        "lo": -90,
+        "hi": 90,
+        "default": 20
+      },
+      {
+        "name": "cross",
+        "title": "Cross (0 one line, 1 both)",
+        "lo": 0,
+        "hi": 1,
+        "default": 1
+      },
+      {
+        "name": "warmth",
+        "title": "Warmth",
+        "lo": -1,
+        "hi": 1,
+        "default": 0.1
+      }
+    ],
+    "script": "l = max(max(r, g), b)\ns = lin(start)\nlit = src * smoothstep(s * 0.85, min(s * 1.2, 1), l)\n# only small lights: a pixel must stand well above its surroundings, so a\n# sky or a lit wall gives no streaks\nnear = blur(l, 3)\nwide = blur(l, 14)\nlit = lit * smoothstep(0.35, 0.7, l - near) * (1 - smoothstep(0.1, 0.3, wide))\none = streak(lit, angle, length)\ntwo = streak(lit, angle + 90, length)\nstar = (one + two * cross) * rgb(1 + 0.4 * warmth, 1, 1 - 0.4 * warmth)\nout = src + (1 - src) * clamp(star * strength * 2.5, 0, 1)\n",
+    "made": 1798329600
+  },
+  "presets": []
+}

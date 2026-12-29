@@ -46,6 +46,7 @@ from __future__ import annotations
 import sys
 from collections import Counter
 from pathlib import Path
+import json
 import re
 
 REPO = Path(__file__).resolve().parent.parent
@@ -95,6 +96,9 @@ STACK = (REPO / "src" / "stack" / "merge.rs").read_text(encoding="utf-8")
 # the Workshop's built-in modules: their window words are the arguments of
 # `ui_words(...)` in their descriptor table
 BUILTIN = (REPO / "src" / "custom" / "builtin.rs").read_text(encoding="utf-8")
+# the plug-ins that come with the app: their words are data, shown through
+# `plugin_word`
+SHIPPED = [json.loads(p.read_text(encoding="utf-8")) for p in sorted((REPO / "src" / "custom" / "shipped").glob("*.json"))]
 
 # ── Dynamic-key registry ────────────────────────────────────────────────────
 # Every `tr(lang, <non-literal>)` call site must match one of these argument
@@ -380,6 +384,19 @@ def zh_pairs(src: str) -> list[tuple[str, str]]:
     return list(zip(lits[0::2], lits[1::2]))
 
 
+def shipped_words() -> set[str]:
+    """Every word of the shipped plug-ins the window shows."""
+    words: set[str] = set()
+    for s in SHIPPED:
+        m = s["module"]
+        words |= {m["title"], m["description"], *(p["title"] for p in s["presets"])}
+        for p in m["params"]:
+            words |= {p["title"], *p.get("choices", [])}
+    if not words:
+        raise SystemExit("no shipped plug-in was read: the folder moved")
+    return {x for x in words if lettered(x)}
+
+
 PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 
 
@@ -662,7 +679,7 @@ def main() -> int:
                 else:
                     j += 1
 
-    dynamic_keys = extracted | inline_keys | set(DECLARED_DYNAMIC)
+    dynamic_keys = extracted | inline_keys | set(DECLARED_DYNAMIC) | shipped_words()
     wanted = keys | dynamic_keys
     missing = sorted(k for k in wanted if k not in zh_set)
     dead = sorted(k for k in zh_set if k not in wanted)

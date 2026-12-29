@@ -160,9 +160,6 @@ fn fold_body(ui: &mut egui::Ui, lang: Lang, m: &mut ModulesView, now: &crate::pa
         m.rows = read_rows();
         m.read = true;
     }
-    if m.rows.is_empty() {
-        ui.label(egui::RichText::new(tr(lang, "No modules yet — ask the Workshop to make one.")).weak());
-    }
     let rows = m.rows.clone();
     for row in &rows {
         #[cfg(test)]
@@ -176,16 +173,18 @@ fn fold_body(ui: &mut egui::Ui, lang: Lang, m: &mut ModulesView, now: &crate::pa
         match row {
             Row::Ok(module) => {
                 let open = m.open.as_deref() == Some(module.name.as_str());
+                let title = plugin_word(lang, &module.title);
                 let (cross, label) = ui
                     .horizontal(|ui| {
                         row_ending_in(
                             ui,
-                            |ui| glyph(ui, true, "✕").on_hover_text(tr(lang, "Delete this module — it cannot be brought back; the cards it made stay")),
-                            |ui| ui.selectable_label(open, &module.title).on_hover_text(format!("{}\n{}", module.title, module.description)),
+                            // One that comes with the app stays.
+                            |ui| (!custom::shipped::is(module)).then(|| glyph(ui, true, "✕").on_hover_text(tr(lang, "Delete this module — it cannot be brought back; the cards it made stay"))),
+                            |ui| ui.selectable_label(open, title).on_hover_text(format!("{title}\n{}", plugin_word(lang, &module.description))),
                         )
                     })
                     .inner;
-                if cross.clicked() {
+                if cross.is_some_and(|c| c.clicked()) {
                     intents.push(Intent::Module(ModuleIntent::Drop(module.name.clone())));
                 }
                 if label.clicked() {
@@ -221,19 +220,19 @@ fn fold_body(ui: &mut egui::Ui, lang: Lang, m: &mut ModulesView, now: &crate::pa
                 }
                 if let Some(b) = module.bands().into_iter().find(|b| (b.at..b.at + 4).contains(&i)) {
                     if i == b.at && m.values.len() >= i + 4 {
-                        ui.label(&p.title);
+                        ui.label(plugin_word(lang, &p.title));
                         let reset = std::array::from_fn(|k| module.params[i + k].default);
                         let width = ui.available_width();
-                        crate::panels::band::band_strip(ui, lang, &p.title, &b, &mut m.values, reset, width);
+                        crate::panels::band::band_strip(ui, lang, plugin_word(lang, &p.title), &b, &mut m.values, reset, width);
                     }
                     continue;
                 }
                 let v = &mut m.values[i];
                 if !p.choices.is_empty() {
-                    crate::panels::plugins::choice_row(ui, p, v);
+                    crate::panels::plugins::choice_row(ui, lang, p, v);
                     continue;
                 }
-                let _title = ui.label(&p.title);
+                let _title = ui.label(plugin_word(lang, &p.title));
                 #[cfg(test)]
                 PARAM_TITLE_LINES.with_borrow_mut(|t| t.push((_title.rect.height() / ui.text_style_height(&egui::TextStyle::Body)).round() as usize));
                 ui.horizontal(|ui| {
@@ -282,7 +281,7 @@ pub(crate) fn module_step_words(lang: Lang, step: &Step) -> String {
     match step {
         Step::MakeTool { title, .. } => trf(lang, "Make the module “{title}” and try it on a small copy", &[("title", title)]),
         Step::Tool { name, area, .. } => {
-            let title = custom::load(name).map_or_else(|_| name.clone(), |m| m.title);
+            let title = custom::load(name).map_or_else(|_| name.clone(), |m| plugin_word(lang, &m.title).to_string());
             trf(lang, "Run “{title}” on {area}, into a new version card", &[("title", &title), ("area", area_word(lang, *area))])
         }
         Step::DropTool { name } => trf(lang, "Delete the module “{name}”", &[("name", name)]),
@@ -300,7 +299,7 @@ pub(crate) fn module_note_text(lang: Lang, n: &Note) -> String {
             "Made the module “{title}”; tried on a small copy of this photo it changed {changed} % of the pixels. The photo itself is unchanged.",
             &[("title", a("title")), ("changed", a("changed"))],
         ),
-        keys::TOOL_RAN => trf(lang, "Ran “{title}” into a new card, “{card}” ({changed} % of the pixels changed).", &[("title", a("title")), ("card", a("card")), ("changed", a("changed"))]),
+        keys::TOOL_RAN => trf(lang, "Ran “{title}” into a new card, “{card}” ({changed} % of the pixels changed).", &[("title", plugin_word(lang, a("title"))), ("card", a("card")), ("changed", a("changed"))]),
         keys::TOOL_NONFINITE if autoshade::workshop::one(a("count")) => trf(lang, "{n} pixel came out as no number and kept the photo's own value.", &[("n", a("count"))]),
         keys::TOOL_NONFINITE => trf(lang, "{n} pixels came out as no number and kept the photo's own value.", &[("n", a("count"))]),
         keys::TOOL_DROPPED => trf(lang, "Deleted the module “{name}”; the cards it made stay.", &[("name", a("name"))]),
@@ -491,8 +490,9 @@ impl AutoShadeApp {
                 o
             }
             Some((out, img)) => {
-                let taken = self.variants.iter().filter(|v| v.name.as_deref().is_some_and(|n| n.starts_with(&module.title))).count();
-                let name = format!("{} {}", module.title, taken + 1);
+                let title = plugin_word(lang, &module.title);
+                let taken = self.variants.iter().filter(|v| v.name.as_deref().is_some_and(|n| n.starts_with(title))).count();
+                let name = format!("{title} {}", taken + 1);
                 self.push_variant(
                     Variant { kind: VariantKind::Stacked, id: new_variant_id(), name: Some(name.clone()), recipe: self.recipe.clone(), base: Some(Arc::new(img)), origin: Some(out), thumb: None },
                     ctx,

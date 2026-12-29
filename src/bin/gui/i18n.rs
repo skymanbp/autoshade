@@ -160,6 +160,16 @@ pub fn trf(lang: Lang, en: &'static str, args: &[(&str, &str)]) -> String {
     out
 }
 
+/// A plug-in's own words as shown: those of one that comes with the app have
+/// their entry in [`ZH_ENTRIES`]; any others are the photographer's, as they
+/// wrote them.
+pub fn plugin_word(lang: Lang, s: &str) -> &str {
+    match lang {
+        Lang::En => s,
+        Lang::Zh => zh_map().get(s).copied().unwrap_or(s),
+    }
+}
+
 /// Lazily materialise the English→Chinese lookup from the flat [`ZH_ENTRIES`]
 /// slice (built once, on the first `Zh` translation).
 fn zh_map() -> &'static HashMap<&'static str, &'static str> {
@@ -2739,7 +2749,37 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
     (" The plug-ins switched on brought the result no closer to the target, so they were switched off here.",
         " 打开的插件没有让结果更接近目标，所以在这张结果上关掉了。"),
     ("Workshop modules", "工坊插件"),
-    ("No plug-ins yet — ask the Workshop to make one.", "还没有插件——到工坊里让 AI 做一个。"),
+    // The plug-ins that come with the app (`src/custom/shipped/*.json`).
+    ("Soft glow", "柔和光晕"),
+    ("Dreamy", "梦幻"),
+    ("Neon night", "霓虹夜景"),
+    ("Warm light", "暖光"),
+    ("Cool light", "冷光"),
+    ("Starburst", "星芒"),
+    ("Highlight glow", "高光柔光"),
+    ("Bright parts give off a soft glow or streaks. Two strips choose which brightness and which colours glow; it can be tinted, scattered, or painted onto one part.", "让亮处发出柔和的光或条纹。两条色带选哪些亮度、哪些颜色的光会发光；可染色、散射，也可只涂一块地方。"),
+    ("Kind of light", "光的样子"),
+    ("Soft", "漫射"),
+    ("Streaks", "条纹"),
+    ("Spread", "范围"),
+    ("Brightness that glows", "发光的亮度"),
+    ("Colours that glow", "发光的颜色"),
+    ("Colour fringes", "光散射（彩色边）"),
+    ("Number of streaks", "条纹数"),
+    ("Streak detail", "条纹细节"),
+    ("Tint colour", "染成的颜色"),
+    ("Tint strength", "染色"),
+    ("Only the glowing light", "只看发光的部分"),
+    ("Light beams", "光束"),
+    ("Light streams out of the bright parts from the place of the light; dark things in its way block it.", "让亮处的光从光源位置射出来，暗的物体会挡住光。"),
+    ("Light, left (0) to right (1)", "光源左右位置（0 左 1 右）"),
+    ("Light, top (0) to bottom (1)", "光源上下位置（0 上 1 下）"),
+    ("Beam length", "光束长度"),
+    ("Glows from this brightness", "从多亮开始发光"),
+    ("Star streaks", "星芒光条"),
+    ("The brightest points of light grow long thin rays; set their angle and length.", "让最亮的光点拉出细长的光芒，可调角度和长度。"),
+    ("Ray length", "光芒长度"),
+    ("Cross (0 one line, 1 both)", "十字光芒（0 单条 1 十字）"),
     ("On: the photo is drawn with this plug-in. Off: it is drawn without it, and the sliders keep their values.", "打开：照片带上这个插件的效果。关闭：去掉效果，滑杆的数值保留。"),
     ("One photo takes at most {n} plug-ins", "一张照片最多用 {n} 个插件"),
     ("Back to this plug-in's defaults", "这个插件的滑杆全部回到默认"),
@@ -2760,6 +2800,9 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         "拖两边改范围，拖中间整体移动；上面的小标记越往外，边缘越柔和 · 双击恢复"),
     ("This photo has another version of the plug-in than the Workshop: take the Workshop's, and keep the sliders both have",
         "这张照片上的插件和工坊里的版本不一样：换成工坊里的，两边都有的滑杆数值保留"),
+    ("🎯 Place on the photo", "🎯 在照片上点位置"),
+    ("Click or drag on the photo to put this point there; the sliders above reach past its edges", "在照片上点一下或拖动，位置就放到那里；要放到照片外面，用上面的滑杆"),
+    ("Point — click or drag on the photo to place it · Esc to exit", "定位置——在照片上点一下或拖动 · Esc 退出"),
     ("That spot is grey and has no hue — click a coloured one", "这里是灰的，没有色相——换个有颜色的地方点"),
     ("Lens Blur", "镜头虚化"),
     ("lens blur", "镜头虚化"),
@@ -3513,8 +3556,6 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         "让工坊自己写工具、自己用（试验）"),
     ("Photo-editing tools the Workshop writes when you ask; they run inside the app, read and write nothing else, and make no paid call when used",
         "你开口，工坊就写一个修图工具；它只在软件里面跑，不读也不写别的东西，用的时候不花钱"),
-    ("No modules yet — ask the Workshop to make one.",
-        "还没有工具——让工坊做一个。"),
     ("Delete this module — it cannot be brought back; the cards it made stay",
         "删掉这个工具——删了就找不回来；它做出来的卡片还留着"),
     ("This module cannot be used: {why}",

@@ -323,7 +323,7 @@ a control in the other modes ([Plug-ins](#plug-ins)). A tool reads only
 the card's pixels and writes only its new card; it uses no network, and
 makes no paid call when it runs — making one costs the one planning call of
 your message. **✕** deletes a tool (it cannot be brought back; the cards it
-made stay). Switched off, the workshop is told nothing of them and refuses
+made stay); the three plug-ins that come with the app have none. Switched off, the workshop is told nothing of them and refuses
 their steps with a line that says where the switch is. The module file, the
 formula language with every function and limit, the checks, the memory a
 run needs and how a built-in module joins are in
@@ -869,9 +869,16 @@ a card with two layers brings both back and opens on the manual layer.
 
 ### Plug-ins
 
-The tools the [Workshop](#workshop-mode) made for you are controls here too.
-The **Plug-ins** section, in Landscape, Normal and Portraits, lists
-each one with its own switch. Switch one on and its sliders appear and the
+The **Plug-ins** section, in Landscape, Normal and Portraits, lists effects
+you can switch on for a photo. Three come with the app:
+
+- **Highlight glow**: bright parts give off a soft glow or streaks. You choose
+  which brightness and which colours glow, and can tint the light.
+- **Light beams**: light streams out from a point you place on the photo.
+- **Star streaks**: small bright lights grow long thin rays.
+
+The tools the [Workshop](#workshop-mode) made for you are listed here too. Each
+has its own switch. Switch one on and its sliders appear and the
 photo is drawn with it; switch it off and the photo is drawn without it, with
 the sliders remembered. Double-click a slider to put it back; **↺** puts them
 all back.
@@ -886,6 +893,9 @@ all back.
 - **A strip with two edges** says which brightness or which hues the plug-in
   works from. Drag an edge, or the middle to move it all; the marks above make
   each edge softer; double-click resets. **💧** takes the hues from the photo.
+- **🎯 Place on the photo**, on a plug-in that works from a point such as a
+  light: click or drag on the photo to put it there. Its sliders reach past the
+  photo's edges.
 - **↻** appears when the Workshop has another version of the plug-in than this
   photo: it takes that one and keeps the sliders both have.
 - **🖌 Paint area** limits the plug-in to what you paint; **Invert** turns that

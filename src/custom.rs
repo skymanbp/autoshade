@@ -27,6 +27,9 @@ pub mod area;
 #[path = "custom/presets.rs"]
 pub mod presets;
 
+#[path = "custom/shipped.rs"]
+pub mod shipped;
+
 /// The file format this build writes and reads.
 pub const FORMAT: u32 = 1;
 
@@ -78,6 +81,11 @@ pub enum Role {
     Hue,
     /// How strongly that hue tints: the eyedropper sets it too.
     Tint,
+    /// How far across the frame a point is, 0 left to 1 right: with
+    /// [`Role::Down`], a point the photographer places on the photo.
+    Across,
+    /// How far down the frame that point is, 0 top to 1 bottom.
+    Down,
     /// 1 while the photographer looks at what the module works on, 0
     /// otherwise and in every export: an eye button, no slider.
     Peek,
@@ -273,14 +281,24 @@ impl Module {
                 Role::Hue => ((0.0, 360.0), p.default),
                 Role::Tint => ((0.0, p.hi), p.default),
                 Role::Peek => ((0.0, 1.0), 0.0),
+                // The same room beyond either edge: a turned photo swaps the two.
+                Role::Across | Role::Down => ((p.lo.min(0.0), 1.0 - p.lo.min(0.0)), p.default),
                 Role::Hues => return self.band_refusal(i, role, 360.0),
                 Role::Lights => return self.band_refusal(i, role, 100.0),
             };
             if (p.lo, p.hi) != range || p.default != default || p.only.is_some() {
-                return Some(format!("the parameter \"{}\" does not have the range of its role (hue 0 to 360, tint from 0, peek 0 to 1 with default 0), or has a condition", p.name));
+                return Some(format!("the parameter \"{}\" does not have the range of its role (hue 0 to 360, tint from 0, peek 0 to 1 with default 0, across and down 0 to 1 or as far past both edges), or has a condition", p.name));
             }
             if self.params[..i].iter().any(|q| q.role == p.role) {
                 return Some(format!("two parameters have the role of \"{}\"", p.name));
+            }
+            if let Some(other) = match role {
+                Role::Across => Some(Role::Down),
+                Role::Down => Some(Role::Across),
+                _ => None,
+            } && !self.role(other).is_some_and(|j| (self.params[j].lo, self.params[j].hi) == (p.lo, p.hi))
+            {
+                return Some(format!("the parameter \"{}\" is half a point: across and down come together, with one range", p.name));
             }
         }
         if let Some(only) = &p.only
@@ -312,6 +330,11 @@ impl Module {
     /// The parameter with `role`, by its place.
     pub fn role(&self, role: Role) -> Option<usize> {
         self.params.iter().position(|p| p.role == Some(role))
+    }
+
+    /// The point the photographer places: its across and its down.
+    pub fn point(&self) -> Option<(usize, usize)> {
+        Some((self.role(Role::Across)?, self.role(Role::Down)?))
     }
 
     /// Whether parameter `i` does anything at `values`: its condition holds.
@@ -382,11 +405,15 @@ pub fn read_file(file: &Path) -> Result<Module, String> {
     Ok(m)
 }
 
-/// The catalogue: the built-in modules first ([`builtin::ALL`]), then every
-/// module of the folder, by name; a file that cannot be used is listed as
-/// refused, with why, and hides no other.
+/// The catalogue: the built-in modules first ([`builtin::ALL`]), then the
+/// plug-ins that come with the program ([`shipped`]) but for those a file
+/// stands in for, then every module of the folder, by name; a file that
+/// cannot be used is listed as refused, with why, and hides no other.
 pub fn list() -> Vec<Listed> {
-    builtin::ALL.iter().map(Listed::BuiltIn).chain(written()).collect()
+    let own = written();
+    let replaced = |s: &Module| own.iter().any(|l| matches!(l, Listed::Ok(m) if m.name == s.name));
+    let came: Vec<Listed> = shipped::all().filter(|s| !replaced(s)).cloned().map(Listed::Ok).collect();
+    builtin::ALL.iter().map(Listed::BuiltIn).chain(came).chain(own).collect()
 }
 
 /// The written modules: every file of the folder, by name.
@@ -407,7 +434,7 @@ fn written() -> Vec<Listed> {
         .collect()
 }
 
-/// The usable written modules, as the planner reads them (a built-in is
+/// The usable modules with a script, as the planner reads them (a built-in is
 /// reached through its own steps, which the planner already has).
 pub fn planner_lines() -> Vec<String> {
     list().into_iter().filter_map(|l| if let Listed::Ok(m) = l { Some(m.planner_line()) } else { None }).collect()
@@ -418,11 +445,16 @@ pub fn load(name: &str) -> Result<Module, String> {
     if let Some(why) = name_refusal(name) {
         return Err(why);
     }
-    let file = path(name);
+    let (file, came) = (path(name), shipped::find(name).cloned());
     if !file.is_file() {
-        return Err(format!("there is no module named \"{name}\""));
+        return came.ok_or_else(|| format!("there is no module named \"{name}\""));
     }
-    read_file(&file)
+    read_file(&file).or_else(|why| came.ok_or(why))
+}
+
+/// Whether a module goes by `name` already.
+fn taken(name: &str) -> bool {
+    path(name).exists() || shipped::find(name).is_some()
 }
 
 fn exists(name: &str) -> String {
@@ -434,7 +466,7 @@ fn exists(name: &str) -> String {
 pub fn save(m: &Module, replace: bool) -> Result<PathBuf, String> {
     m.check()?;
     let file = path(&m.name);
-    if file.exists() && !replace {
+    if taken(&m.name) && !replace {
         return Err(exists(&m.name));
     }
     std::fs::create_dir_all(dir()).map_err(|e| format!("the modules folder cannot be made ({e})"))?;
@@ -443,13 +475,20 @@ pub fn save(m: &Module, replace: bool) -> Result<PathBuf, String> {
     Ok(file)
 }
 
+/// Why the module `name` cannot be deleted, `None` when it can.
+pub fn delete_refusal(name: &str) -> Option<String> {
+    name_refusal(name).or_else(|| {
+        (!path(name).is_file()).then(|| match shipped::find(name) {
+            Some(_) => format!("the module \"{name}\" comes with the program and stays"),
+            None => format!("there is no module named \"{name}\""),
+        })
+    })
+}
+
 /// Delete the module `name` (the cards it made stay).
 pub fn delete(name: &str) -> Result<(), String> {
-    if let Some(why) = name_refusal(name) {
+    if let Some(why) = delete_refusal(name) {
         return Err(why);
-    }
-    if !path(name).is_file() {
-        return Err(format!("there is no module named \"{name}\""));
     }
     std::fs::remove_file(path(name)).map_err(|e| format!("the module cannot be deleted ({e})"))
 }
@@ -547,7 +586,7 @@ pub fn run_files(cfg: &crate::config::Config, sink: &dyn crate::diag::Sink, m: &
 /// the photo's pixels are only read. The try is what comes back.
 pub fn make(cfg: &crate::config::Config, sink: &dyn crate::diag::Sink, m: &Module, replace: bool, a: &Path, a_source: &Path, part: &crate::render::BasePart) -> Result<Ran> {
     let c = m.check().map_err(anyhow::Error::msg)?;
-    if !replace && path(&m.name).exists() {
+    if !replace && taken(&m.name) {
         anyhow::bail!(exists(&m.name));
     }
     let values = m.values(&[]).map_err(anyhow::Error::msg)?;
@@ -575,6 +614,10 @@ mod tests_applied;
 #[cfg(test)]
 #[path = "custom/tests_controls.rs"]
 mod tests_controls;
+
+#[cfg(test)]
+#[path = "custom/tests_shipped.rs"]
+mod tests_shipped;
 
 #[cfg(test)]
 #[path = "custom/tests_doc.rs"]

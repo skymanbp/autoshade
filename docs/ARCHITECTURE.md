@@ -9765,6 +9765,14 @@ modules' own part taken off; the closer one ships.
 [`src/bin/gui/panels/plugins.rs`](../src/bin/gui/panels/plugins.rs) is its
 section, once in each of the three modes; its brush is the mask brush's own
 session, its presets are [`src/custom/presets.rs`](../src/custom/presets.rs).
+A band of brightness or hues (`custom::Band`, four parameters of one role) is
+one strip there ([`src/bin/gui/panels/band.rs`](../src/bin/gui/panels/band.rs)),
+and a point (`Role::Across` with `Role::Down`) is placed on the canvas.
+Three written modules come with the program
+([`src/custom/shipped.rs`](../src/custom/shipped.rs), JSON files built into
+it): `custom::list` and `load` give them unless a saved file stands in, and
+neither they nor their presets can be deleted. Their words are i18n keys,
+shown through `plugin_word`.
 [`src/workshop/run_pair.rs`](../src/workshop/run_pair.rs)
 runs them through `PairTools`, a set of closures tests replace with fakes; its
 production set calls `measure_files` and `composite_files`, the two

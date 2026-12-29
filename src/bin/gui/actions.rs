@@ -2431,6 +2431,7 @@ impl AutoShadeApp {
         self.point_color_picking = false;
         self.lens_focus_picking = false;
         self.plugins.picking = None;
+        self.plugins.placing = None;
         self.end_peek();
         self.placing_mask = None;
         self.place_start = None;
@@ -2503,6 +2504,7 @@ impl AutoShadeApp {
             || self.range_picking.is_some()
             || self.point_color_picking
             || self.plugins.picking.is_some()
+            || self.plugins.placing.is_some()
             || self.placing_mask.is_some()
     }
 

@@ -140,26 +140,6 @@ fn a_band_is_four_values_in_order() {
     assert_eq!(names, ["module.light.k", "module.light.l1", "module.light.l2", "module.light.h1", "module.light.h2"]);
 }
 
-/// A preset the plug-in came with is neither deleted nor saved over; one of
-/// the photographer's own is. Catches: losing a preset that cannot be made
-/// again.
-#[test]
-fn a_preset_that_came_with_the_plug_in_stays() {
-    use super::presets::{delete, list, save, Preset};
-    let mut m = module();
-    m.name = format!("t{}-fixed", std::process::id());
-    let file = super::dir().join("presets").join(format!("{}.json", m.name));
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let own = Preset { title: "own".into(), values: [("k".to_string(), 0.2)].into(), fixed: true };
-    std::fs::write(&file, serde_json::to_vec(&[&own]).unwrap()).unwrap();
-    save(&m, "mine", &[0.0, 0.9, 0.5, 40.0, 0.0]).unwrap();
-    assert!(delete(&m.name, "own").is_err() && save(&m, "own", &[0.0; 5]).is_err());
-    delete(&m.name, "mine").unwrap();
-    let left = list(&m.name);
-    std::fs::remove_file(&file).unwrap();
-    assert_eq!(left.unwrap(), [own]);
-}
-
 /// The Workshop's version taken onto a photo keeps the sliders both have.
 /// Catches: values shifted onto their neighbours, or a photo offered a version
 /// it already has.
@@ -173,4 +153,42 @@ fn a_photo_takes_the_workshops_version_and_keeps_its_sliders() {
     a.renew(&now);
     assert_eq!(a.values, [0.0, 0.8, 0.0, 0.0, 100.0, 100.0, 0.0, 0.0, 360.0, 360.0]);
     assert!(!a.outdated(&now));
+}
+
+fn placed() -> Module {
+    let mut m = module();
+    let at = |name: &str, role| Param { name: name.into(), title: name.into(), lo: -0.5, hi: 1.5, default: 0.5, role: Some(role), ..Default::default() };
+    m.params.extend([at("px", Role::Across), at("py", Role::Down)]);
+    m
+}
+
+/// A point is an across and a down of one range, alike past both edges.
+/// Catches: half a point, or one a turned photo would push off its slider.
+#[test]
+fn a_point_is_whole_or_refused() {
+    assert_eq!((placed().refusal(), placed().point()), (None, Some((5, 6))));
+    type Break = fn(&mut Module);
+    let breaks: [Break; 4] = [
+        |m| drop(m.params.pop()),
+        |m| m.params[6].role = Some(Role::Across),
+        |m| m.params[6].lo = 0.0,
+        |m| (m.params[6].lo, m.params[6].hi) = (0.0, 1.0),
+    ];
+    for (i, b) in breaks.iter().enumerate() {
+        let mut m = placed();
+        b(&mut m);
+        assert!(m.refusal().is_some(), "break {i}");
+    }
+}
+
+/// A placed point stays on its spot when the photo is turned. Catches: a lamp
+/// left where another part of the photo now is.
+#[test]
+fn a_placed_point_turns_with_the_photo() {
+    let mut a = Applied::new(placed());
+    (a.values[5], a.values[6]) = (0.25, -0.5);
+    a.turn(crate::render::quarter_turn_orientation(1));
+    assert_eq!(a.values[5..7], [1.5, 0.25]);
+    a.turn(crate::render::quarter_turn_orientation(3));
+    assert_eq!(a.values[5..7], [0.25, -0.5]);
 }

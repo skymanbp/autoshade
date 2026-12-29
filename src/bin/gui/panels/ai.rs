@@ -245,7 +245,13 @@ impl AutoShadeApp {
                 self.rationale.strip_suffix(det.as_str()).map(|prose| {
                     let mut s = String::from(prose);
                     for n in &tail {
-                        s.push_str(&trf(lang, n.key, &note_args(n)));
+                        let mut n = (*n).clone();
+                        if n.key == autoshade::rationale::keys::FIT_MODULES_USED {
+                            for (_, v) in n.args.iter_mut().filter(|(k, _)| *k == "modules") {
+                                *v = v.split(", ").map(|t| plugin_word(lang, t)).collect::<Vec<_>>().join(", ");
+                            }
+                        }
+                        s.push_str(&trf(lang, n.key, &note_args(&n)));
                     }
                     s
                 })

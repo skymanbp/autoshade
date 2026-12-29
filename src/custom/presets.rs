@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Module, Role, TITLE_MAX_CHARS};
+use super::{shipped, Module, Role, TITLE_MAX_CHARS};
 
 /// The most presets a plug-in has.
 pub const PRESETS_MAX: usize = 64;
@@ -17,8 +17,9 @@ pub const PRESETS_MAX: usize = 64;
 pub struct Preset {
     pub title: String,
     pub values: BTreeMap<String, f64>,
-    /// One the plug-in came with: it can be neither deleted nor saved over.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// One the plug-in came with ([`shipped::presets`]; no file says so): it
+    /// can be neither deleted nor saved over.
+    #[serde(skip)]
     pub fixed: bool,
 }
 
@@ -36,9 +37,20 @@ fn path(module: &str) -> PathBuf {
     super::dir().join("presets").join(format!("{module}.json"))
 }
 
-/// The presets of the module `name`, in the order they were saved; none when
-/// the file is missing. A file that cannot be read says so.
+/// The presets of the module `name`: those it came with, then the saved ones
+/// in the order they were saved. A file that cannot be read says so.
 pub fn list(name: &str) -> Result<Vec<Preset>, String> {
+    let mut all = shipped::presets(name).to_vec();
+    let own = saved(name)?;
+    all.extend(own.into_iter().filter(|p| !came_with(name, &p.title)));
+    Ok(all)
+}
+
+fn came_with(name: &str, title: &str) -> bool {
+    shipped::presets(name).iter().any(|p| p.title == title)
+}
+
+fn saved(name: &str) -> Result<Vec<Preset>, String> {
     if !super::valid_name(name) || !path(name).is_file() {
         return Ok(Vec::new());
     }
@@ -62,11 +74,13 @@ pub fn save(m: &Module, title: &str, values: &[f64]) -> Result<(), String> {
     if title.is_empty() || !super::valid_name(&m.name) {
         return Err("a preset needs a name".into());
     }
-    let mut all = list(&m.name)?;
+    if came_with(&m.name, &title) {
+        return Err(FIXED.into());
+    }
+    let mut all = saved(&m.name)?;
     let values = m.params.iter().zip(values).filter(|(p, _)| p.role != Some(Role::Peek)).map(|(p, v)| (p.name.clone(), *v)).collect();
     let new = Preset { title, values, fixed: false };
     match all.iter().position(|p| p.title == new.title) {
-        Some(i) if all[i].fixed => return Err(FIXED.into()),
         Some(i) => all[i] = new,
         None if all.len() >= PRESETS_MAX => return Err(format!("a plug-in has at most {PRESETS_MAX} presets")),
         None => all.push(new),
@@ -76,10 +90,10 @@ pub fn save(m: &Module, title: &str, values: &[f64]) -> Result<(), String> {
 
 /// Delete the preset `title` of the module `name`; one it came with stays.
 pub fn delete(name: &str, title: &str) -> Result<(), String> {
-    let mut all = list(name)?;
-    if all.iter().any(|p| p.title == title && p.fixed) {
+    if came_with(name, title) {
         return Err(FIXED.into());
     }
+    let mut all = saved(name)?;
     all.retain(|p| p.title != title);
     write(name, &all)
 }

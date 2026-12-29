@@ -1,0 +1,57 @@
+{
+  "module": {
+    "format": 1,
+    "name": "light-beams",
+    "title": "Light beams",
+    "description": "Light streams out of the bright parts from the place of the light; dark things in its way block it.",
+    "params": [
+      {
+        "name": "light_x",
+        "title": "Light, left (0) to right (1)",
+        "lo": -0.5,
+        "hi": 1.5,
+        "default": 0.5,
+        "role": "across"
+      },
+      {
+        "name": "light_y",
+        "title": "Light, top (0) to bottom (1)",
+        "lo": -0.5,
+        "hi": 1.5,
+        "default": 0.3,
+        "role": "down"
+      },
+      {
+        "name": "strength",
+        "title": "Strength",
+        "lo": 0,
+        "hi": 4,
+        "default": 1
+      },
+      {
+        "name": "reach",
+        "title": "Beam length",
+        "lo": 0.1,
+        "hi": 0.98,
+        "default": 0.85
+      },
+      {
+        "name": "start",
+        "title": "Glows from this brightness",
+        "lo": 0.05,
+        "hi": 0.95,
+        "default": 0.6
+      },
+      {
+        "name": "warmth",
+        "title": "Warmth",
+        "lo": -1,
+        "hi": 1,
+        "default": 0.2
+      }
+    ],
+    "script": "l = luma(src)\ns = lin(start)\nlit = src * smoothstep(s * 0.7, min(s * 1.5, 1.2), l)\n# the light's own fine detail makes separate beams, the rest a soft veil\nbeams = rays(lit, light_x, light_y, reach)\nveil = blur(beams, 25)\nshaft = max(beams * 0.35 + (beams - veil) * 1.5, 0)\nshaft = shaft * rgb(1 + 0.4 * warmth, 1, 1 - 0.4 * warmth)\nout = src + (1 - src) * clamp(shaft * strength * 0.6, 0, 1)\n",
+    "made": 1798329600
+  },
+  "presets": []
+}

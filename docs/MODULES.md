@@ -21,6 +21,13 @@ again. There are two kinds:
   a job too large for the formula language. They need no file and no switch.
   The first is the two-photo composite (section 7).
 
+Three written modules come with the app: `highlight-bloom` (Highlight glow),
+`light-beams` (Light beams) and `star-streaks` (Star streaks). They are listed,
+run and used like any other, but they and the presets they come with cannot be
+deleted. A module saved under one of these names, which the Workshop does only
+when asked to replace it, is used in its place; deleting that one brings the
+app's back.
+
 The **Modules** fold under the bench in the Workshop and the command line
 (`autoshade module`) list and run both kinds. A written module is also a
 control of every photo: see [As a control](#as-a-control-of-a-photo) below.
@@ -82,7 +89,7 @@ Each parameter is an object with these fields; the last three may be left out:
 | `hi` | number | The slider's high end; `lo` must be below `hi`, both finite. |
 | `default` | number | Between `lo` and `hi`, both included. |
 | `choices` | list of text | 2 to 8 names of 1 to 32 characters, for a parameter that is one of a few things. Then `lo` is 0, `hi` is the number of names less one, and the script reads 0, 1, 2, … |
-| `role` | text | What the parameter is, so the window can give it a control of its own. `hue`: 0 to 360 degrees, with a colour strip and an eyedropper. `tint`: how strongly that hue is laid on. `peek`: 0 to 1, default 0; at 1 the script shows only what it works from. It is a button, never saved and never exported. One parameter for each of these. `lights` (0 to 100, dark to bright) and `hues` (0 to 360): a band, drawn as one strip with its two edges to drag. A band is four parameters one after the other, all with that role: where it begins, where it is full, where it stops being full, where it ends. A band of hues has an eyedropper, may run past red (its end then below its start), and is every hue at 0, 0, 360, 360. The first one's title names the strip. |
+| `role` | text | What the parameter is, so the window can give it a control of its own. `hue`: 0 to 360 degrees, with a colour strip and an eyedropper. `tint`: how strongly that hue is laid on. `across` and `down`: a point of the frame, 0 to 1 from the left and from the top, which the photographer places on the photo; the two come together, with one range, which may reach past both edges alike (−0.5 to 1.5). `peek`: 0 to 1, default 0; at 1 the script shows only what it works from. It is a button, never saved and never exported. One parameter for each of these. `lights` (0 to 100, dark to bright) and `hues` (0 to 360): a band, drawn as one strip with its two edges to drag. A band is four parameters one after the other, all with that role: where it begins, where it is full, where it stops being full, where it ends. A band of hues has an eyedropper, may run past red (its end then below its start), and is every hue at 0, 0, 360, 360. The first one's title names the strip. |
 | `only` | object | `{ "param": "kind", "is": 1 }` — shown only while that other parameter, one with `choices`, stands at that choice. |
 
 A parameter is a number in the script, under its name; a slider sets it.
@@ -90,8 +97,7 @@ A parameter is a number in the script, under its name; a slider sets it.
 A module's presets are kept beside it, in
 `<store>/modules/presets/<name>.json`: a list of up to 64
 `{ "title": …, "values": { "<parameter>": number, … } }`. A parameter a
-preset does not name stands at its default. With `"fixed": true` a preset can be
-neither deleted nor saved over.
+preset does not name stands at its default.
 
 ## 3. The formula language
 

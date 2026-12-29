@@ -114,7 +114,7 @@
         app.recipe.modules = vec![autoshade::custom::applied::Applied::new(m)];
         app.plugins.picking = Some(("glow".into(), true));
         app.pick_plugin_hue([0.0, 1.0, 0.0]);
-        assert_eq!(app.recipe.modules[0].values[1..], [0.0, 0.0, 0.0, 85.0, 100.0, 140.0, 155.0]);
+        assert_eq!(app.recipe.modules[0].values[1..], [0.0, 0.0, 0.0, 0.0, 0.0, 85.0, 100.0, 140.0, 155.0]);
 
         let ctx = egui::Context::default();
         let band = autoshade::custom::Band { at: 0, around: false };
@@ -138,6 +138,54 @@
         frame(vec![egui::Event::PointerMoved(at(40.0))]);
         frame(vec![button(40.0, false)]);
         assert_eq!(v, [40.0, 40.0, 100.0, 100.0]);
+    }
+
+    /// The point tool sets the plug-in's two sliders to where the photo is
+    /// pressed, stays in hand to be moved again, and goes with the other
+    /// tools. Catches: across and down swapped, and a tool Esc leaves armed.
+    #[test]
+    fn a_point_placed_on_the_photo_reaches_the_plugin() {
+        let mut app = app_with_plugin();
+        app.dirty = false;
+        app.plugins.placing = Some("glow".into());
+        assert!(app.tool_armed());
+        app.place_plugin_point((0.25, 0.75));
+        assert_eq!(app.recipe.modules[0].values[4..6], [0.25, 0.75]);
+        assert!(app.dirty && app.plugins.placing.is_some());
+        app.place_plugin_point((1.0, 0.0));
+        assert_eq!(app.recipe.modules[0].values[4..6], [1.0, 0.0]);
+        app.disarm_tools();
+        assert!(app.plugins.placing.is_none() && !app.tool_armed());
+    }
+
+    /// The same through the mouse, on a zoomed canvas: a click puts the point
+    /// under the pointer, a drag takes it along. Catches: a point that lands
+    /// where the click would be on the whole photo.
+    #[test]
+    fn a_click_and_a_drag_place_the_point_under_the_pointer() {
+        let mut app = app_with_plugin();
+        app.plugins.placing = Some("glow".into());
+        let rect = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(400.0, 200.0));
+        let xf = ViewXform { rect, uv: egui::Rect::from_min_max(egui::pos2(0.5, 0.0), egui::pos2(1.0, 0.5)) };
+        let ctx = egui::Context::default();
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 400.0))), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let resp = ui.interact(rect, ui.id().with("canvas"), egui::Sense::click_and_drag());
+                    app.handle_plugin_point(ui, &resp, xf);
+                });
+            });
+            [app.recipe.modules[0].values[4], app.recipe.modules[0].values[5]]
+        };
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let (a, b) = (egui::pos2(300.0, 100.0), egui::pos2(400.0, 200.0));
+        frame(vec![]);
+        assert_eq!(frame(vec![egui::Event::PointerMoved(a)]), [0.0, 0.0], "a hover places nothing");
+        frame(vec![button(a, true)]);
+        assert_eq!(frame(vec![button(a, false)]), [0.75, 0.125]);
+        frame(vec![button(a, true)]);
+        assert_eq!(frame(vec![egui::Event::PointerMoved(b)]), [0.875, 0.375]);
     }
 
     /// The brush session begun for a plug-in ends in its area and in no mask;
@@ -190,8 +238,8 @@
             name: "glow".into(),
             title: "Glow".into(),
             description: String::new(),
-            params: vec![p("k", 1.0, None), p("hue", 360.0, Some(Role::Hue)), p("tint", 100.0, Some(Role::Tint)), p("only", 1.0, Some(Role::Peek))],
-            script: "out = src * (1 + k + hue + tint + only)".into(),
+            params: vec![p("k", 1.0, None), p("hue", 360.0, Some(Role::Hue)), p("tint", 100.0, Some(Role::Tint)), p("only", 1.0, Some(Role::Peek)), p("px", 1.0, Some(Role::Across)), p("py", 1.0, Some(Role::Down))],
+            script: "out = src * (1 + k + hue + tint + only + px + py)".into(),
             made: 1,
         };
         assert!(crate::panels::plugins::switch(&mut app.recipe.modules, &m, true));
@@ -235,6 +283,46 @@
                     panic!("{mode:?}: {what} at {at:?}, among {near:?}");
                 }
             }
+        }
+    }
+
+    /// The plug-ins that come with the app are in the section and in the
+    /// Workshop's list, in the window's language, and the Workshop offers no ✕
+    /// for them. Catches: an English word in the Chinese window, and a delete
+    /// that can only be refused.
+    #[test]
+    fn the_shipped_plugins_are_listed_in_the_windows_language() {
+        use autoshade::custom::shipped;
+        let zh = crate::i18n::Lang::Zh;
+        for m in shipped::all() {
+            let presets = shipped::presets(&m.name).iter().map(|p| &p.title);
+            let choices = m.params.iter().flat_map(|p| &p.choices).filter(|c| c.parse::<u32>().is_err());
+            for s in [&m.title, &m.description].into_iter().chain(m.params.iter().map(|p| &p.title)).chain(choices).chain(presets) {
+                assert_ne!(plugin_word(zh, s), s, "no Chinese for it");
+            }
+        }
+        let mut app = app_with_every_button(zh);
+        app.workshop.view.modules.rows = shipped::all().cloned().map(crate::panels::workshop_modules::Row::Ok).collect();
+        app.workshop.view.modules.read = true;
+        let glow = shipped::find("highlight-bloom").unwrap();
+        assert!(crate::panels::plugins::switch(&mut app.recipe.modules, glow, true));
+        let texts = tall_frame(&mut app, |a, ui| {
+            a.dev_plugins(ui);
+        });
+        for word in ["高光柔光", "光束", "星芒光条", "发光的亮度", "柔和光晕", "漫射"] {
+            assert!(texts.iter().any(|t| t.contains(word)), "{word}: {texts:?}");
+        }
+        app.workshop.view.modules.on = true;
+        for (own, crosses) in [(false, 0), (true, 1)] {
+            if own {
+                app.workshop.view.modules.rows.push(crate::panels::workshop_modules::Row::Ok(autoshade::custom::Module { title: "Mine".into(), ..glow.clone() }));
+            }
+            crate::buttons::DRAWN.take();
+            tall_frame(&mut app, |a, ui| {
+                let now = crate::panels::workshop_builtin::BenchNow { letters: Vec::new(), canvas: None, busy: false };
+                crate::panels::workshop_modules::modules_fold(ui, zh, &mut a.workshop.view.modules, &now, &mut Vec::new());
+            });
+            assert_eq!(crate::buttons::DRAWN.take().iter().filter(|d| d.label == "✕").count(), crosses);
         }
     }
 

@@ -55,6 +55,17 @@ impl Applied {
         self.module = now.clone();
         self.settle();
     }
+
+    /// The photo was turned: its painted area and its placed point turn too.
+    pub(crate) fn turn(&mut self, o: rawler::Orientation) {
+        if let Some(area) = self.area.as_mut() {
+            area.turn(o);
+        }
+        if let Some((x, y)) = self.module.point() {
+            let (nx, ny) = crate::render::orient_point(o, self.values[x] as f32, self.values[y] as f32);
+            (self.values[x], self.values[y]) = (f64::from(nx), f64::from(ny));
+        }
+    }
 }
 
 /// The recipe's own clamp for its modules: at most [`APPLIED_MAX`], one of a

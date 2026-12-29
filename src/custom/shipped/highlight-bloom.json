@@ -1,0 +1,251 @@
+{
+  "module": {
+    "format": 1,
+    "name": "highlight-bloom",
+    "title": "Highlight glow",
+    "description": "Bright parts give off a soft glow or streaks. Two strips choose which brightness and which colours glow; it can be tinted, scattered, or painted onto one part.",
+    "params": [
+      {
+        "name": "kind",
+        "title": "Kind of light",
+        "lo": 0,
+        "hi": 1,
+        "default": 0,
+        "choices": [
+          "Soft",
+          "Streaks"
+        ]
+      },
+      {
+        "name": "strength",
+        "title": "Strength",
+        "lo": 0,
+        "hi": 100,
+        "default": 50
+      },
+      {
+        "name": "size",
+        "title": "Spread",
+        "lo": 0,
+        "hi": 100,
+        "default": 25
+      },
+      {
+        "name": "ba",
+        "title": "Brightness that glows",
+        "lo": 0,
+        "hi": 100,
+        "default": 36,
+        "role": "lights"
+      },
+      {
+        "name": "bb",
+        "title": "Brightness that glows",
+        "lo": 0,
+        "hi": 100,
+        "default": 56,
+        "role": "lights"
+      },
+      {
+        "name": "bc",
+        "title": "Brightness that glows",
+        "lo": 0,
+        "hi": 100,
+        "default": 100,
+        "role": "lights"
+      },
+      {
+        "name": "bd",
+        "title": "Brightness that glows",
+        "lo": 0,
+        "hi": 100,
+        "default": 100,
+        "role": "lights"
+      },
+      {
+        "name": "ca",
+        "title": "Colours that glow",
+        "lo": 0,
+        "hi": 360,
+        "default": 0,
+        "role": "hues"
+      },
+      {
+        "name": "cb",
+        "title": "Colours that glow",
+        "lo": 0,
+        "hi": 360,
+        "default": 0,
+        "role": "hues"
+      },
+      {
+        "name": "cc",
+        "title": "Colours that glow",
+        "lo": 0,
+        "hi": 360,
+        "default": 360,
+        "role": "hues"
+      },
+      {
+        "name": "cd",
+        "title": "Colours that glow",
+        "lo": 0,
+        "hi": 360,
+        "default": 360,
+        "role": "hues"
+      },
+      {
+        "name": "exposure",
+        "title": "Exposure",
+        "lo": 0,
+        "hi": 4,
+        "default": 0
+      },
+      {
+        "name": "disperse",
+        "title": "Colour fringes",
+        "lo": 0,
+        "hi": 100,
+        "default": 0
+      },
+      {
+        "name": "lines",
+        "title": "Number of streaks",
+        "lo": 0,
+        "hi": 2,
+        "default": 1,
+        "choices": [
+          "2",
+          "4",
+          "6"
+        ],
+        "only": {
+          "param": "kind",
+          "is": 1
+        }
+      },
+      {
+        "name": "angle",
+        "title": "Angle",
+        "lo": -90,
+        "hi": 90,
+        "default": 20,
+        "only": {
+          "param": "kind",
+          "is": 1
+        }
+      },
+      {
+        "name": "detail",
+        "title": "Streak detail",
+        "lo": 0,
+        "hi": 100,
+        "default": 70,
+        "only": {
+          "param": "kind",
+          "is": 1
+        }
+      },
+      {
+        "name": "hue",
+        "title": "Tint colour",
+        "lo": 0,
+        "hi": 360,
+        "default": 35,
+        "role": "hue"
+      },
+      {
+        "name": "tint",
+        "title": "Tint strength",
+        "lo": 0,
+        "hi": 100,
+        "default": 0,
+        "role": "tint"
+      },
+      {
+        "name": "colour",
+        "title": "Saturation",
+        "lo": 0,
+        "hi": 200,
+        "default": 110
+      },
+      {
+        "name": "light",
+        "title": "Brightness",
+        "lo": -100,
+        "hi": 0,
+        "default": 0
+      },
+      {
+        "name": "peek",
+        "title": "Only the glowing light",
+        "lo": 0,
+        "hi": 1,
+        "default": 0,
+        "role": "peek"
+      }
+    ],
+    "script": "l = mix(luma(src), max(max(r, g), b), 0.5)\nlit = src * smoothstep(lin(ba / 100), lin(bb / 100) + 0.001, l) * (1 - smoothstep(lin(bc / 100) + 0.001, lin(bd / 100) + 0.002, l))\ne = enc(src)\np = red(e) - (green(e) + blue(e)) / 2\nq = 0.866 * (green(e) - blue(e))\nc = sqrt(p * p + q * q)\nt = atan2(q, p) * 57.3 - ca\nt = t + 360 * (t < 0)\nt = t + 360 * (t < 0)\ntb = cb - ca + 360 * (cb < ca)\ntc = tb + cc - cb + 360 * (cc < cb)\ntd = tc + cd - cc + 360 * (cd < cc)\nvv = smoothstep(0.04, 0.12, c)\nfit = smoothstep(-0.01, tb, t) * (1 - smoothstep(tc, td + 0.01, t)) * vv\nfit = max(fit, (1 - vv) * smoothstep(0.15, 0.4, blur(fit, 3)))\nlit = lit * max(fit, (cc - cb) >= 360)\nown = max(mix(luma(lit), lit, colour / 100), 0)\nhr = curve(hue, 0, 1, 60, 1, 120, 0, 240, 0, 300, 1, 360, 1)\nhg = curve(hue, 0, 0, 60, 1, 180, 1, 240, 0, 360, 0)\nhb = curve(hue, 0, 0, 120, 0, 180, 1, 300, 1, 360, 0)\nk = luma(own) / max(0.21 * lin(hr) + 0.72 * lin(hg) + 0.07 * lin(hb), 0.3)\nglow = mix(own, rgb(k * lin(hr), k * lin(hg), k * lin(hb)), tint / 100)\na = glow * (kind < 0.5)\nho = rgb(blur(red(a), (size * 0.24 + 0.5) * (1 + disperse / 170)), blur(green(a), size * 0.24 + 0.5), blur(blue(a), (size * 0.24 + 0.5) * (1 - disperse / 170))) * 0.45\nho = ho + rgb(blur(red(a), (size * 1.2 + 1) * (1 + disperse / 170)), blur(green(a), size * 1.2 + 1), blur(blue(a), (size * 1.2 + 1) * (1 - disperse / 170))) * 0.35\nho = ho + blur(a, size * 3 + 2) * 0.2\nd = detail / 100\nc = glow * (kind > 0.5) * mix(1, smoothstep(0.25, 0.65, l - blur(l, 3)), d) * (1 - smoothstep(0.1, 0.3, blur(l, 14)))\nst = streak(c, angle, size * 3 + 5)\nst = st + streak(c * (lines > 0.5), angle + where(lines > 1.5, 60, 90), size * 3 + 5)\nst = st + streak(c * (lines > 1.5), angle + 120, size * 3 + 5)\nv = blur(st, 1 + disperse / 10)\nst = st + (rgb(red(v), green(st), blue(st)) - st) * disperse / 100\nsum = (ho + st * mix(1, 4, d)) * strength / 50 * pow(2, exposure) * (1 + light / 100)\nout = mix(src + (1 - src) * clamp(sum, 0, 1), lit, peek)\n",
+    "made": 1798329600
+  },
+  "presets": [
+    {
+      "title": "Soft glow",
+      "values": {}
+    },
+    {
+      "title": "Dreamy",
+      "values": {
+        "colour": 120.0,
+        "size": 55.0,
+        "strength": 65.0,
+        "ba": 23.0,
+        "bb": 38.0
+      }
+    },
+    {
+      "title": "Neon night",
+      "values": {
+        "colour": 170.0,
+        "disperse": 40.0,
+        "size": 35.0,
+        "strength": 70.0,
+        "ba": 27.0,
+        "bb": 44.0
+      }
+    },
+    {
+      "title": "Warm light",
+      "values": {
+        "strength": 55.0,
+        "size": 40.0,
+        "hue": 32.0,
+        "tint": 45.0,
+        "ba": 31.0,
+        "bb": 50.0
+      }
+    },
+    {
+      "title": "Cool light",
+      "values": {
+        "hue": 212.0,
+        "size": 40.0,
+        "strength": 55.0,
+        "tint": 45.0,
+        "ba": 31.0,
+        "bb": 50.0
+      }
+    },
+    {
+      "title": "Starburst",
+      "values": {
+        "detail": 90.0,
+        "kind": 1.0,
+        "size": 20.0,
+        "strength": 60.0,
+        "ba": 60.0,
+        "bb": 92.0
+      }
+    }
+  ]
+}

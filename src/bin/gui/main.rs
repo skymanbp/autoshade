@@ -29,7 +29,7 @@ use image::GenericImageView;
 // table with English fallback. `tr`/`trf` are called with the English literal;
 // see i18n.rs. (Private submodule — enabled by `autobins = false` in Cargo.toml.)
 mod i18n;
-use i18n::{tr, trf, Lang};
+use i18n::{plugin_word, tr, trf, Lang};
 
 mod model;
 mod persist;
