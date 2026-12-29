@@ -38,7 +38,8 @@ body:
       label: Version
       description: "`autoshade --version`, or the title bar of the desktop app."
       options:
-        - v1.19.7 (latest release)
+        - v1.19.8 (latest release)
+        - v1.19.7
         - v1.19.6
         - v1.19.5
         - v1.19.4

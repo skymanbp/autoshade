@@ -11,12 +11,12 @@ An editable, Lightroom-ready recipe instead of AI pixels.
 
 <br />
 
-[![Release](https://img.shields.io/badge/release-v1.19.7-146b5a?style=flat-square)](https://github.com/skymanbp/autoshade/releases/tag/v1.19.7)
+[![Release](https://img.shields.io/badge/release-v1.19.8-146b5a?style=flat-square)](https://github.com/skymanbp/autoshade/releases/tag/v1.19.8)
 [![Platforms](https://img.shields.io/badge/Windows%20·%20macOS%20·%20Linux-0b4b3f?style=flat-square)](#install-and-quickstart)
 [![Rust](https://img.shields.io/badge/Rust-1.94-a34b29?style=flat-square&logo=rust&logoColor=white)](rust-toolchain.toml)
 [![License](https://img.shields.io/badge/license-MIT-4f5e5a?style=flat-square)](LICENSE)
 
-**[Download v1.19.7](https://github.com/skymanbp/autoshade/releases/tag/v1.19.7)**
+**[Download v1.19.8](https://github.com/skymanbp/autoshade/releases/tag/v1.19.8)**
 &nbsp;·&nbsp; [Website](https://autoshade.dev/)
 &nbsp;·&nbsp; [Manual](docs/USER_MANUAL.md)
 &nbsp;·&nbsp; [Showcase](docs/SHOWCASE.md)
@@ -141,11 +141,11 @@ Six techniques you will not find in another RAW developer. Each is written up in
 
 | Platform | Get it |
 |---|---|
-| **Windows** | `AutoShade-Setup-1.19.7.exe` — per-user, no admin. Or the portable `autoshade-1.19.7-windows-x64.zip` |
-| **macOS** | `AutoShade-1.19.7-macos-universal.zip` (Apple silicon + Intel), or `-macos-cli.zip` |
-| **Linux** | `AutoShade-1.19.7-linux-x64.zip` — command line only |
+| **Windows** | `AutoShade-Setup-1.19.8.exe` — per-user, no admin. Or the portable `autoshade-1.19.8-windows-x64.zip` |
+| **macOS** | `AutoShade-1.19.8-macos-universal.zip` (Apple silicon + Intel), or `-macos-cli.zip` |
+| **Linux** | `AutoShade-1.19.8-linux-x64.zip` — command line only |
 
-All on the **[v1.19.7 release page](https://github.com/skymanbp/autoshade/releases/tag/v1.19.7)**. Python 3 is needed only for the local AI sidecars; model weights download on first use.
+All on the **[v1.19.8 release page](https://github.com/skymanbp/autoshade/releases/tag/v1.19.8)**. Python 3 is needed only for the local AI sidecars; model weights download on first use.
 
 > [!NOTE]
 > **macOS:** the app is ad-hoc signed, not notarised — on first launch use **System Settings → Privacy & Security → Open Anyway** (once per machine).
@@ -194,11 +194,11 @@ mirrored byte-exact on [Hugging Face](https://huggingface.co/Azng0/autoshade-mir
 |---|---:|---|
 | `autoshade.exe` (CLI) | 39,529,984 bytes | `b825c3e93a0cf4516c59e078674c83dd793176cca6c4c2d9ef1eda2a155f431c` |
 | `autoshade-gui.exe` (desktop app) | 47,948,800 bytes | `2cad1fdea2a6e33cb8cb0e0acc3db438a70f7be0a44a3ef519e943322d67859e` |
-| `AutoShade-Setup-1.19.7.exe` (installer) | 22,654,827 bytes | `afbd96776c137414b666d185f5aa0ee6511d90d8609f1ec7a91153e1d6fc26c8` |
-| `autoshade-1.19.7-windows-x64.zip` (portable archive) | 31,885,546 bytes | `992f7a872124f9a99246dd877f4a570e51b63b18510253d197f9a380c2da0032` |
-| `AutoShade-1.19.7-macos-universal.zip` (macOS app bundle) | 59,714,617 bytes | `b4d086d75c1c742387768a341085b28121491be2ebe8bd3871e8876f31a9e501` |
-| `AutoShade-1.19.7-linux-x64.zip` (Linux command line only) | 12,788,995 bytes | `bc4aa0cd023d46f899704811dec0742e801289a24b2d81c32399a27ada150b5a` |
-| `AutoShade-1.19.7-macos-cli.zip` (macOS command line only) | 26,563,254 bytes | `e45c46cd5e55e0bc8783aa3d1b44e2e97f3e2d79b71fd0155bac451998cd6733` |
+| `AutoShade-Setup-1.19.8.exe` (installer) | 22,654,827 bytes | `afbd96776c137414b666d185f5aa0ee6511d90d8609f1ec7a91153e1d6fc26c8` |
+| `autoshade-1.19.8-windows-x64.zip` (portable archive) | 31,885,546 bytes | `992f7a872124f9a99246dd877f4a570e51b63b18510253d197f9a380c2da0032` |
+| `AutoShade-1.19.8-macos-universal.zip` (macOS app bundle) | 59,714,617 bytes | `b4d086d75c1c742387768a341085b28121491be2ebe8bd3871e8876f31a9e501` |
+| `AutoShade-1.19.8-linux-x64.zip` (Linux command line only) | 12,788,995 bytes | `bc4aa0cd023d46f899704811dec0742e801289a24b2d81c32399a27ada150b5a` |
+| `AutoShade-1.19.8-macos-cli.zip` (macOS command line only) | 26,563,254 bytes | `e45c46cd5e55e0bc8783aa3d1b44e2e97f3e2d79b71fd0155bac451998cd6733` |
 | `autoshade-raw-denoise-v2.pth` (RAW denoiser weights, fetched on demand from the v1.6.0 release) | 130,590,559 bytes | `ffafa40a53f52092149db2fcf03636117ad6855e1068142d4f6b03b634e9f9c4` |
 
 </details>
@@ -274,7 +274,7 @@ Per-subsystem notes: [In depth → Implementation](docs/DEEP_DIVE.md#implementat
 
 ## Status and limitations
 
-- **Release gates at v1.19.7** cover the CLI, desktop GUI, sidecar contracts, format fixtures and the deterministic renderer.
+- **Release gates at v1.19.8** cover the CLI, desktop GUI, sidecar contracts, format fixtures and the deterministic renderer.
 - **Not in scope:** Adobe's rendering (AutoShade is its own develop engine; a sidecar carries the same settings to Lightroom, which renders them its own way), an exact X-Trans demosaic, a notarised macOS build, a Linux desktop app.
 - **Honest markers:** AI masks are local re-creations, not Adobe's pixels; the macOS app is CI-verified but has no reported interactive users yet.
 - Release ledger and rulings: [ROADMAP.md](docs/ROADMAP.md).

@@ -2266,8 +2266,8 @@ than the pre-call state; model weights remain outside the repository.
   1996 MiB / 10.247 s at 0.71: +231 MiB and +5.116 s for luminance return.
   This excludes the Python/model process. Batch rendering does not request
   AI denoise, so its ordinary 1800 MB planning constant is unchanged.
-- The current battery is **2422 library (2398 pass + 24 `#[ignore]`d forensic
-  probes) / 36 CLI / 527 GUI / 2+2+1 contract** tests — the v1.19.7 battery; v1.6.0
+- The current battery is **2431 library (2407 pass + 24 `#[ignore]`d forensic
+  probes) / 36 CLI / 532 GUI / 2+2+1 contract** tests — the v1.19.8 battery; v1.6.0
   shipped with 1683 library and 215 GUI, and the names added and retired since
   (the style index's retired with it in v1.9.0) are listed in ARCHITECTURE. Environment-gated
   Lightroom-payload, brush-table, and RAW-zoo suites are additional and are not
