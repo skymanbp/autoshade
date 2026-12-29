@@ -108,6 +108,11 @@ fn a_modules_fields_values_and_planner_line() {
     assert!(m.values(&[("strength".into(), 3.0)]).unwrap_err().contains("outside 0..1"));
     assert!(m.values(&[("radius".into(), 1.0)]).unwrap_err().contains("no parameter \"radius\""));
     assert_eq!(m.planner_line(), "fields — \"A soft glow over the highlights.\"; parameters strength 0..1 (default 0.5)");
+    // Whole while there is room, the newest first; in the list's order.
+    let newer = Module { name: "newer".into(), made: m.made + 1, ..m.clone() };
+    let room = newer.planner_file().len();
+    assert_eq!(lines_within(&[m.clone(), newer.clone()], room), [m.planner_line(), newer.planner_file()]);
+    assert_eq!(lines_within(&[m.clone(), newer.clone()], 2 * room + 1), [m.planner_file(), newer.planner_file()]);
     assert_eq!(day(1_764_374_400), "2025-11-29");
     assert_eq!(day(0), "1970-01-01");
 }

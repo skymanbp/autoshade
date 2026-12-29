@@ -37,6 +37,7 @@ pub const FORMAT: u32 = 1;
 pub const PARAMS_MAX: usize = 24;
 
 /// The most words a parameter chooses among, and the longest of them.
+pub const CHOICES_MIN: usize = 2;
 pub const CHOICES_MAX: usize = 8;
 pub const CHOICE_MAX_CHARS: usize = 32;
 
@@ -94,6 +95,9 @@ pub enum Role {
     /// One of the four values of a band of brightness, 0 the darkest.
     Lights,
 }
+
+/// Every role, as the Workshop's planner is offered them.
+pub const ROLES: [Role; 7] = [Role::Hue, Role::Tint, Role::Across, Role::Down, Role::Peek, Role::Hues, Role::Lights];
 
 /// Four parameters in a row that are one strip in the window: where the band
 /// begins, where it is full, where it stops being full and where it ends.
@@ -269,8 +273,8 @@ impl Module {
         let n = p.choices.len();
         if n > 0 {
             let words = p.choices.iter().all(|c| !c.trim().is_empty() && c.chars().count() <= CHOICE_MAX_CHARS);
-            if !(2..=CHOICES_MAX).contains(&n) || !words {
-                return Some(format!("the parameter \"{}\" chooses among 2 to {CHOICES_MAX} words of 1 to {CHOICE_MAX_CHARS} characters", p.name));
+            if !(CHOICES_MIN..=CHOICES_MAX).contains(&n) || !words {
+                return Some(format!("the parameter \"{}\" chooses among {CHOICES_MIN} to {CHOICES_MAX} words of 1 to {CHOICE_MAX_CHARS} characters", p.name));
             }
             if p.lo != 0.0 || p.hi != (n - 1) as f64 || p.default.fract() != 0.0 || p.role.is_some() {
                 return Some(format!("the parameter \"{}\" has {n} choices, so its range is 0 to {}, its default a whole number and it has no role", p.name, n - 1));
@@ -371,7 +375,14 @@ impl Module {
             .collect()
     }
 
-    /// The module as the planner reads it: its name, its description quoted
+    /// The module whole, as the planner reads one it may rewrite: what a
+    /// `make_tool` step writes, as JSON (the photographer's words, untrusted).
+    fn planner_file(&self) -> String {
+        let file = serde_json::json!({"title": self.title, "description": self.description, "params": self.params, "script": self.script});
+        format!("{} — {file}", self.name)
+    }
+
+    /// The module in short as the planner reads it: its name, its description quoted
     /// (the photographer's words, untrusted), and its parameters.
     pub fn planner_line(&self) -> String {
         let params = self.params.iter().map(|p| format!("{} {}..{} (default {})", p.name, p.lo, p.hi, p.default)).collect::<Vec<_>>().join(", ");
@@ -434,10 +445,29 @@ fn written() -> Vec<Listed> {
         .collect()
 }
 
+/// The most of the modules' files the planner is given, bytes.
+pub const PLANNER_FILES_MAX: usize = 24 * 1024;
+
 /// The usable modules with a script, as the planner reads them (a built-in is
 /// reached through its own steps, which the planner already has).
 pub fn planner_lines() -> Vec<String> {
-    list().into_iter().filter_map(|l| if let Listed::Ok(m) = l { Some(m.planner_line()) } else { None }).collect()
+    lines_within(&list().into_iter().filter_map(|l| if let Listed::Ok(m) = l { Some(m) } else { None }).collect::<Vec<_>>(), PLANNER_FILES_MAX)
+}
+
+/// `modules` in their order: whole, the newest first, while they fit in `room`
+/// bytes, the rest in short.
+fn lines_within(modules: &[Module], mut room: usize) -> Vec<String> {
+    let mut lines: Vec<String> = modules.iter().map(Module::planner_line).collect();
+    let mut newest: Vec<usize> = (0..modules.len()).collect();
+    newest.sort_by_key(|&i| std::cmp::Reverse(modules[i].made));
+    for i in newest {
+        let file = modules[i].planner_file();
+        if file.len() <= room {
+            room -= file.len();
+            lines[i] = file;
+        }
+    }
+    lines
 }
 
 /// The module `name`, checked.

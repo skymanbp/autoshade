@@ -152,20 +152,43 @@ fn modules_text() -> String {
         "Custom modules: tools the photographer asks you to write once and uses again, listed under MODULES.\n\
          - make_tool: writes one. name is 1 to {} lowercase letters, digits and dashes (no spaces, no \
          underscores); title and description say what it does in the photographer's words; params are at most {} numbers a slider sets (name a lowercase word that is not a given name or a function, title, lo, hi, \
-         default); script is the formula below; replace is true only when the photographer asks to replace the \
-         module of that name. The app checks it and tries it on this photograph at a small size before it keeps \
+         default, and choices, role and only, below); script is the formula below; replace is true only when the \
+         photographer asks to change or replace the module of that name. The app checks it and tries it on this photograph at a small size before it keeps \
          it; the photograph does not change.\n\
          - tool: runs a module of MODULES on the active card over area (all, sky, ground, subject, box) into a new \
          card; values give some of its params, the others take their defaults. It may stand inside an each, \
          without the box.\n\
          - drop_tool: deletes a module of MODULES; the cards it made stay.\n\
+         To change a module of MODULES, write it whole again under its name with replace true: what the photographer \
+         asks for changed, and every other param (its name, range, choices, role and only) and line of its script as \
+         MODULES gives it. One that MODULES gives without its script cannot be changed: say so in cannot.\n\
+         A param is a plain slider with choices [], role null and only null. Give it the control that fits:\n\
+         - choices: {} to {} words the photographer picks one of; lo 0, hi the number of words less one, default a \
+         whole number, role null. The script reads 0, 1, 2.\n\
+         - only: the param shows only while another param, one with choices, stands at choice number is.\n\
+         - role hue: a colour strip with an eyedropper, 0 to 360 degrees. role tint: from 0, how strongly that hue \
+         is laid on.\n\
+         - role across and role down: a point the photographer places on the photograph, as a light's place; always \
+         the two together, both 0 to 1 (as x and y), or both as far past the two edges, -0.5 to 1.5.\n\
+         - role peek: a button that shows what the module works on; 0 to 1, default 0, and at 1 the script gives that \
+         as out.\n\
+         - role lights: a strip with two edges for a range of brightness; role hues: the same for a range of colours, \
+         with an eyedropper. Use them wherever the photographer is to choose which brightness or which colours the \
+         module works on. A strip is FOUR params one after the other, all with that role and one title: begins, full \
+         from, full to, ends; in rising order; lights 0 to 100, dark to bright as the eye sees it, so lin(v / 100) \
+         is the linear brightness; hues 0 to 360, 0, 0, 360, 360 for every colour, and a range past red has its end \
+         below its start, so the script measures hues around the circle from the first. With e = enc(src), a pixel's hue \
+         is atan2(0.866 * (green(e) - blue(e)), red(e) - (green(e) + blue(e)) / 2) * 57.3, plus 360 where below 0.\n\
+         Each role is used once in a module (a strip's by its four), and a param with a role has only null.\n\
          A script is lines name = expression, the last one out = an image. Values are linear light, 1 the white. \
          Given: src (the image), r, g, b (its channels), x and y (0..1 across and down), area (1 inside the step's \
          area and 0 outside, as the area comes cut; blur it to soften the edge), and each param by its name. \
          Numbers, + - * /, < > <= >= (1 or 0), parentheses, and these functions: {functions}. The app clamps out \
          to 0..1 and puts it into the photograph by area.",
         crate::library::NAME_MAX,
-        crate::custom::PARAMS_MAX
+        crate::custom::PARAMS_MAX,
+        crate::custom::CHOICES_MIN,
+        crate::custom::CHOICES_MAX
     )
 }
 
@@ -256,7 +279,7 @@ fn request(view: &View<'_>, transcript: &Transcript, cause: Cause<'_>, pictures:
     }
     text.push_str(&format!("\nCONTROLS a set step may change: {settable}.\n"));
     if let Some(lines) = view.modules {
-        let saved = if lines.is_empty() { "none".to_string() } else { lines.join("; ") };
+        let saved = if lines.is_empty() { "none".to_string() } else { lines.join("\n") };
         text.push_str(&format!("\nMODULES: {saved}.\n"));
     }
     if !transcript.is_empty() {
@@ -324,7 +347,7 @@ pub fn parse_reply(text: &str, secrets: &[&str]) -> Result<Reply, AdvisorError> 
             let scrub = |s: &mut String| *s = BoundedUntrustedText::new(s.trim(), SAY_MAX_BYTES, secrets).into_string();
             scrub(title);
             scrub(description);
-            params.iter_mut().for_each(|p| scrub(&mut p.title));
+            params.iter_mut().flat_map(|p| std::iter::once(&mut p.title).chain(&mut p.choices)).for_each(scrub);
         }
         if let Some(why) = step.refusal() {
             return Err(refuse(format!("step {} ({}) is refused: {why}", i + 1, step.name())));

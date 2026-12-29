@@ -599,6 +599,11 @@ pub fn step_schema() -> Value {
         "properties": {"left": {"type": "number"}, "top": {"type": "number"}, "right": {"type": "number"}, "bottom": {"type": "number"}}});
     let controls: Vec<String> = super::settable_controls().into_iter().map(|(n, _)| n.to_string()).collect();
     let labels = json!({"type": "array", "items": {"type": "string"}});
+    let param = json!({"type": "object", "additionalProperties": false, "required": ["name", "title", "lo", "hi", "default", "choices", "role", "only"],
+        "properties": {"name": {"type": "string"}, "title": {"type": "string"}, "lo": {"type": "number"}, "hi": {"type": "number"}, "default": {"type": "number"},
+            "choices": labels, "role": {"anyOf": [{"type": "string", "enum": crate::custom::ROLES}, {"type": "null"}]},
+            "only": {"anyOf": [{"type": "object", "additionalProperties": false, "required": ["param", "is"],
+                "properties": {"param": {"type": "string"}, "is": {"type": "integer"}}}, {"type": "null"}]}}});
     let fields = |name: &str| -> Vec<(&'static str, Value)> {
         match name {
             "adjust" => vec![("direction", json!({"type": "string"})), ("from", words(&["neutral", "current"])), ("refine", json!({"type": "boolean"})), ("refs", labels.clone())],
@@ -641,8 +646,7 @@ pub fn step_schema() -> Value {
                 ("name", json!({"type": "string"})),
                 ("title", json!({"type": "string"})),
                 ("description", json!({"type": "string"})),
-                ("params", json!({"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["name", "title", "lo", "hi", "default"],
-                    "properties": {"name": {"type": "string"}, "title": {"type": "string"}, "lo": {"type": "number"}, "hi": {"type": "number"}, "default": {"type": "number"}}}})),
+                ("params", json!({"type": "array", "items": param})),
                 ("script", json!({"type": "string"})),
                 ("replace", json!({"type": "boolean"})),
             ],

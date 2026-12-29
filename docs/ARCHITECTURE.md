@@ -9734,7 +9734,10 @@ advisor's preview edge before it is saved), `tool` (CONFIRM; a new master and
 card) and `drop_tool` (CONFIRM) live in
 [`src/workshop/tools.rs`](../src/workshop/tools.rs) behind the session's
 switch; off, the request's schema leaves them out (`step_schema_for`) and
-the planner's text says nothing of modules. The window's
+the planner's text says nothing of modules. On, the text describes every
+parameter field and role, and `custom::planner_lines` gives the modules whole
+(up to `PLANNER_FILES_MAX`, the newest first), so one can be rewritten with
+its controls kept. The window's
 [`src/bin/gui/panels/workshop_modules.rs`](../src/bin/gui/panels/workshop_modules.rs)
 is the fold under the bench (the switch is a preference) and the workers,
 under the memory permit; the CLI's `module list|check|run` is

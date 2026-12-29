@@ -247,6 +247,13 @@ every name, function, argument and type, the limits, and the numbers that
 must be known before the run, tried with the defaults. The check also works
 out how many planes the script holds at once at most (an image counts 3).
 
+The Workshop can write every field above: ask for a brightness strip, a
+colour strip or a point placed on the photo, and it uses the control that
+fits. To change a module, say what should be different: it reads the module's
+controls and script and writes it again with the rest as it was. (It is given
+up to 24 KB of modules at once, the newest first; one left out can be run but
+not changed.)
+
 When the Workshop writes a module, it tries it before keeping it: on a
 small copy of the photo (1568 pixels on the long edge), over the whole
 photo, with the defaults. The try is shown in the chat; the photo does not

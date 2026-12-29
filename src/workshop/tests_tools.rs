@@ -173,6 +173,49 @@ fn the_module_steps_are_offered_with_the_switch_and_their_words_are_scrubbed() {
     assert_eq!(description, "Darker, key [REDACTED] inside.");
 }
 
+/// The planner is given every plug-in that comes with the app whole, and one
+/// sent back as the schema has it (every field there, null where empty) is
+/// the same module; every role is offered and described, and a choice's words
+/// are scrubbed. Catches: a rewrite that turns a plug-in's strip or point
+/// into bare sliders, a role the planner never hears of, or the shipped
+/// plug-ins grown past what the planner is given.
+#[test]
+fn the_planner_can_rewrite_a_plugin_with_its_controls() {
+    let schema = step_schema().to_string();
+    let recipe = EditRecipe::default();
+    let cards = ["Original".to_string()];
+    let lines: Vec<String> = Vec::new();
+    let view = View { language: "English", card: "Original", recipe: &recipe, cards: &cards, bench: &[], canvas: "A", region: None, undo: 0, redo: 0, modules: Some(&lines), unpictured: &[] };
+    let (system, _) = super::planner::request_text(&view, &Transcript::new(), "a glow");
+    for r in crate::custom::ROLES {
+        let word = serde_json::to_value(r).unwrap();
+        assert!(schema.contains(&word.to_string()) && system.contains(&format!("role {}", word.as_str().unwrap())), "{word}");
+    }
+    let given = crate::custom::planner_lines();
+    for name in ["highlight-bloom", "light-beams", "star-streaks"] {
+        let m = crate::custom::load(name).unwrap();
+        let line = given.iter().find_map(|l| l.strip_prefix(&format!("{name} — "))).expect("listed");
+        let mut step: serde_json::Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{name} is not given whole: {e}"));
+        for p in step["params"].as_array_mut().unwrap() {
+            let empty = [("choices", json!([])), ("role", json!(null)), ("only", json!(null))];
+            empty.into_iter().filter(|(k, _)| p.get(k).is_none()).collect::<Vec<_>>().into_iter().for_each(|(k, v)| p[k] = v);
+        }
+        (step["step"], step["name"], step["replace"]) = (json!("make_tool"), json!(name), json!(true));
+        let got = parse_reply(&reply_json(&step), &[]).unwrap();
+        let back = super::run::tools::module_of(&got.steps[0]).unwrap();
+        assert_eq!((back.params, back.script.trim()), (m.params, m.script.trim()), "{name}");
+    }
+    let mut step = serde_json::to_value(make_dim("scrub", "out = src * k")).unwrap();
+    step["params"][0]["choices"] = json!(["soft", "sk-test-123456"]);
+    let got = parse_reply(&reply_json(&step).replace("0.5", "0.0"), &["sk-test-123456"]).unwrap();
+    let Step::MakeTool { params, .. } = &got.steps[0] else { panic!("a make_tool") };
+    assert_eq!(params[0].choices, ["soft", "[REDACTED]"]);
+}
+
+fn reply_json(step: &serde_json::Value) -> String {
+    json!({"say": "ok", "steps": [step], "ask": null, "cannot": null}).to_string()
+}
+
 fn ok(body: String) -> (u16, &'static str, String) {
     (200, "application/json", body)
 }
