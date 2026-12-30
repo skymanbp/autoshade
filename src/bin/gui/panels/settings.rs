@@ -100,7 +100,7 @@ impl AutoShadeApp {
                 ModelRole::Analysis => cfg.analysis_api_key.as_deref().unwrap_or(""),
             });
             let cat = self.catalogue_mut(role);
-            if !cat.is_empty() && cat.from_key != fp {
+            if cat.landed && cat.from_key != fp {
                 cat.clear();
             }
         }
@@ -194,12 +194,13 @@ impl AutoShadeApp {
         }
     }
 
-    /// Fetch one role's model ids (`GET /models`) on a worker thread and fill that
-    /// role's pick-lists. Uses the key/base typed in the form if present, else the
+    /// Fetch one role's model ids (`GET /models`, or the listing the image
+    /// role's custom template names) on a worker thread and fill that role's
+    /// pick-lists. Uses the key/base typed in the form if present, else the
     /// saved config — so it works whether or not the user has saved a key yet.
     ///
     /// The base and key resolve HERE, on the UI thread, so the catalogue's
-    /// `from_base`/`from_key` stamps describe exactly what the worker sends
+    /// `from_*` stamps describe exactly what the worker sends
     /// (the worker used to re-load Config on its own thread, so the stamp and
     /// the request could disagree about which credential was used).
     pub(crate) fn fetch_models(&mut self, role: ModelRole) {
@@ -233,6 +234,10 @@ impl AutoShadeApp {
         } else {
             String::new()
         };
+        let models_path = match role {
+            ModelRole::Image => self.settings.image_models_path(),
+            ModelRole::Analysis => None,
+        };
         let cat = self.catalogue_mut(role);
         if cat.fetching {
             return;
@@ -246,6 +251,7 @@ impl AutoShadeApp {
         // rather than ids from the old server under the new URL's name.
         cat.clear();
         cat.from_base = base.clone();
+        cat.from_models_path = models_path.clone();
         cat.from_key = key_fingerprint(&key);
         let generation = cat.generation;
         self.settings.status = tr(self.lang, "fetching models…").into();
@@ -254,7 +260,14 @@ impl AutoShadeApp {
         // (this site used to hand-roll a Drop guard for exactly that; the
         // helper now covers every worker uniformly).
         self.spawn_worker(
-            move || Msg::Models(role, generation, autoshade::openai_models::list_models(&base, &key)),
+            move || {
+                use autoshade::openai_models::{list_models, list_models_at};
+                let listed = match &models_path {
+                    Some(path) => list_models_at(&base, path, &key),
+                    None => list_models(&base, &key),
+                };
+                Msg::Models(role, generation, listed)
+            },
             move |e| Msg::Models(role, generation, Err(e)),
         );
     }
@@ -358,6 +371,41 @@ impl AutoShadeApp {
                 .clicked();
         });
         save
+    }
+}
+
+impl SettingsForm {
+    /// Whether image edits go through the user's template: the subscription
+    /// bridge serves OpenAI's call only.
+    pub(crate) fn image_custom(&self) -> bool {
+        self.image_gen_custom && !self.image_provider_oauth
+    }
+
+    /// The listing the template on screen names for its call's models; `None`
+    /// is the plain `/models` (OpenAI's call, a template that names none or
+    /// does not parse).
+    pub(crate) fn image_models_path(&self) -> Option<String> {
+        if !self.image_custom() {
+            return None;
+        }
+        let ep = autoshade::image_endpoint::ImageEndpoint::parse(&self.image_gen_endpoint).ok()?;
+        ep.models_path().map(str::to_owned)
+    }
+
+    /// What the Image-gen model picker offers. The fixed ids stand in for a
+    /// missing list under OpenAI's call alone: they are its models, and
+    /// another provider's call takes none of them by those names.
+    pub(crate) fn image_gen_opts(&self) -> Vec<String> {
+        // OAuth (subscription) exposes gpt-image-2 first; API keys often
+        // still prefer gpt-image-1.5 for its input_fidelity lock.
+        let fallbacks: &[&str] = if self.image_custom() {
+            &[]
+        } else if self.image_provider_oauth {
+            &["gpt-image-2", "gpt-image-1.5"]
+        } else {
+            &["gpt-image-1.5", "gpt-image-2", "gpt-image-1", "gpt-image-1-mini", "chatgpt-image-latest"]
+        };
+        model_opts(&self.image_models.image_gen, fallbacks, &self.image_gen_model)
     }
 }
 

@@ -12,8 +12,9 @@
 //! ```json
 //! { "path": "/image/multi-edit",
 //!   "body": { "modelId": "{model}", "prompt": "{prompt}{marked_note}",
-//!             "images": ["{image}", "{marked}"], "aspect_ratio": "auto" },
-//!   "reply": "image" }
+//!             "images": ["{image}", "{marked}"], "aspect_ratio": "{aspect_ratio}" },
+//!   "reply": "image",
+//!   "models": "/models?type=inpaint" }
 //! ```
 //!
 //! * `path` is appended to the image role's base URL. It may not name another
@@ -25,6 +26,8 @@
 //!   painted-area placeholders is dropped (array element / object key) when the
 //!   edit has no painted area, and `{marked_note}` is then empty. `{mask}` is
 //!   white where the picture should change.
+//! * `{aspect_ratio}` is the request's width:height in lowest terms (`3:2`,
+//!   `1:1`, `2:3`), for a call that takes a shape rather than a size.
 //! * `{marked}` is for providers with NO mask parameter at all (Venice's edit
 //!   calls have none — checked against its API reference 2026-10-17): the
 //!   picture with the painted area tinted red, sent as another image, and
@@ -40,6 +43,10 @@
 //! * `reply` is `"image"` (the body is the picture) or a JSON pointer such as
 //!   `/data/0/b64_json` (the string there is base64 or a `data:` URL). Absent ⇒
 //!   OpenAI's own shape, `/data/0/b64_json`.
+//! * `models` (optional) is a path on the same base URL, under `path`'s rule,
+//!   that lists the models THIS call takes. Settings fetches it instead of
+//!   `/models` and offers every id in it: a provider's plain list may name
+//!   none of them (Venice's names its text models only).
 //!
 //! The answer is brought to the size that was asked for: the same picture at
 //! the same aspect (within [`ASPECT_TOLERANCE`]) is resized to it — an endpoint
@@ -56,10 +63,10 @@ use crate::generative::encode_png;
 const OPENAI_REPLY: &str = "/data/0/b64_json";
 
 /// Every name a template may use between braces.
-pub const PLACEHOLDERS: [&str; 16] = [
+pub const PLACEHOLDERS: [&str; 17] = [
     "model", "prompt", "image", "image_data_url", "mask", "mask_data_url", "marked",
     "marked_data_url", "marked_note", "reference", "reference_data_url", "reference_note",
-    "width", "height", "size", "quality",
+    "width", "height", "size", "aspect_ratio", "quality",
 ];
 
 /// The placeholders that exist only when an area was painted, or a
@@ -113,6 +120,7 @@ pub struct ImageEndpoint {
     path: String,
     body: serde_json::Value,
     reply: Reply,
+    models: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -130,14 +138,14 @@ impl ImageEndpoint {
         let v: serde_json::Value =
             serde_json::from_str(text).context("the custom image endpoint is not valid JSON")?;
         let obj = v.as_object().ok_or_else(|| anyhow!("the custom image endpoint must be a JSON object"))?;
-        if let Some(k) = obj.keys().find(|k| !matches!(k.as_str(), "path" | "body" | "reply")) {
-            return Err(anyhow!("unknown key {k:?} in the custom image endpoint (path, body, reply)"));
+        if let Some(k) = obj.keys().find(|k| !matches!(k.as_str(), "path" | "body" | "reply" | "models")) {
+            return Err(anyhow!("unknown key {k:?} in the custom image endpoint (path, body, reply, models)"));
         }
         let path = obj
             .get("path")
             .and_then(|p| p.as_str())
             .ok_or_else(|| anyhow!("the custom image endpoint needs a \"path\" string, e.g. \"/image/multi-edit\""))?;
-        check_path(path)?;
+        check_path("path", path, "/image/multi-edit")?;
         let body = obj.get("body").cloned().ok_or_else(|| anyhow!("the custom image endpoint needs a \"body\""))?;
         check_placeholders(&body)?;
         let reply = match obj.get("reply") {
@@ -150,12 +158,26 @@ impl ImageEndpoint {
                 ))
             }
         };
-        Ok(Self { path: path.to_string(), body, reply })
+        let models = match obj.get("models") {
+            None => None,
+            Some(m) => {
+                let m = m.as_str().ok_or_else(|| anyhow!("\"models\" must be a string, e.g. \"/models\""))?;
+                check_path("models", m, "/models")?;
+                Some(m.to_string())
+            }
+        };
+        Ok(Self { path: path.to_string(), body, reply, models })
     }
 
     /// The URL this template posts to, under `base`.
     pub fn url(&self, base: &str) -> String {
         format!("{}{}", base.trim_end_matches('/'), self.path)
+    }
+
+    /// The path under the base URL that lists the models this call takes, when
+    /// the template names one.
+    pub fn models_path(&self) -> Option<&str> {
+        self.models.as_deref()
     }
 
     /// Does the body tell the model WHERE the painted area is — as a mask or
@@ -170,9 +192,10 @@ impl ImageEndpoint {
     }
 }
 
-/// `path` stays on the base URL's host: a leading `/`, and nothing that could
-/// make the joined string name a different authority or leave the path.
-fn check_path(path: &str) -> Result<()> {
+/// The path under `key` stays on the base URL's host: a leading `/`, and
+/// nothing that could make the joined string name a different authority or
+/// leave the path. `example` is what the refusal shows.
+fn check_path(key: &str, path: &str, example: &str) -> Result<()> {
     let bad = !path.starts_with('/')
         || path.starts_with("//")
         || path.contains("://")
@@ -183,7 +206,7 @@ fn check_path(path: &str) -> Result<()> {
         || path.chars().any(|c| c.is_whitespace() || c.is_control());
     if bad {
         return Err(anyhow!(
-            "\"path\" must be a path on the base URL, starting with / (e.g. \"/image/multi-edit\") — \
+            "\"{key}\" must be a path on the base URL, starting with / (e.g. \"{example}\") — \
              no host, no spaces, no \"..\""
         ));
     }
@@ -234,6 +257,16 @@ fn mentions(v: &serde_json::Value, name: &str) -> bool {
     }
 }
 
+/// `width:height` in lowest terms.
+fn aspect_ratio(width: u32, height: u32) -> String {
+    let (mut a, mut b) = (width, height);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    let g = a.max(1);
+    format!("{}:{}", width / g, height / g)
+}
+
 /// One request's values.
 pub(crate) struct Values<'a> {
     pub model: &'a str,
@@ -280,6 +313,7 @@ pub(crate) fn render_body(ep: &ImageEndpoint, vals: &Values<'_>) -> Result<serde
             "width" => vals.width.to_string(),
             "height" => vals.height.to_string(),
             "size" => format!("{}x{}", vals.width, vals.height),
+            "aspect_ratio" => aspect_ratio(vals.width, vals.height),
             "image" => image.clone(),
             "image_data_url" => format!("data:image/png;base64,{image}"),
             "mask" => mask.clone()?,
@@ -512,6 +546,39 @@ mod tests {
         assert!(ImageEndpoint::parse("not json").is_err());
         // A note with no picture shows the model nothing.
         assert!(!ImageEndpoint::parse(r#"{"path":"/x","body":{"p":"{prompt}{marked_note}"}}"#).unwrap().takes_mask());
+    }
+
+    /// The optional fourth key: a path on the base URL, query and all, that
+    /// lists the models the call takes — held to `path`'s rule, because the
+    /// listing carries the same key.
+    ///
+    /// MUTATION: `parse` storing `models` without `check_path`, or dropping it.
+    #[test]
+    fn a_template_may_say_where_its_models_are_listed() {
+        let with = |models: &str| ImageEndpoint::parse(&format!(r#"{{"path":"/x","body":{{}},"models":{models}}}"#));
+        assert_eq!(with(r#""/models?type=inpaint""#).unwrap().models_path(), Some("/models?type=inpaint"));
+        assert_eq!(ImageEndpoint::parse(EXAMPLE).unwrap().models_path(), None, "absent: the plain list");
+        for bad in [r#""//evil.example/models""#, r#""https://evil.example/models""#, r#""/@evil""#, r#""models""#, "7"] {
+            let e = with(bad).unwrap_err().to_string();
+            assert!(e.contains("\"models\""), "{bad}: the refusal names the key: {e}");
+        }
+        let e = ImageEndpoint::parse(r#"{"path":"/x","body":{},"model":"/models"}"#).unwrap_err().to_string();
+        assert!(e.contains("path, body, reply, models"), "an unknown key is still refused: {e}");
+    }
+
+    /// `{aspect_ratio}` is the request's shape in lowest terms, at each size
+    /// the custom call posts, and a string even alone in its value.
+    ///
+    /// MUTATION: rendering the size unreduced (`1536:1024`), or height first.
+    #[test]
+    fn the_aspect_ratio_is_in_lowest_terms_and_stays_a_string() {
+        let ep = ImageEndpoint::parse(r#"{"path":"/x","body":{"a":"{aspect_ratio}","t":"as {aspect_ratio}"}}"#).unwrap();
+        let img = blank(2, 1);
+        for (width, height, want) in [(1536, 1024, "3:2"), (1024, 1024, "1:1"), (1024, 1536, "2:3")] {
+            let body = render_body(&ep, &Values { width, height, ..vals(&img, None) }).unwrap();
+            assert_eq!(body["a"], serde_json::Value::String(want.into()));
+            assert_eq!(body["t"], format!("as {want}"));
+        }
     }
 
     #[test]

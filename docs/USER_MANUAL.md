@@ -1879,14 +1879,17 @@ use OpenAI's `/images/edits`, which only some providers serve. **Image-gen API**
 to the same base URL with the same key — `"path"` is added to the base URL,
 `"body"` is what is sent, with `{model}`, `{prompt}`, `{image}`,
 `{image_data_url}`, `{mask}`, `{mask_data_url}`, `{width}`, `{height}`,
-`{size}` and `{quality}` filled in (`{mask}` is white where the picture should
-change). A provider with no mask parameter gets `{marked}`, the picture with the painted area tinted red, as another image,
+`{size}`, `{aspect_ratio}` and `{quality}` filled in (`{mask}` is white where the picture should
+change). For Venice, write `"aspect_ratio": "{aspect_ratio}"`, which sends the picture's shape
+(such as `3:2`): not every model there takes `auto`. A provider with no mask parameter gets `{marked}`, the picture with the painted area tinted red, as another image,
 and `{marked_note}` after the prompt, which tells the model to change only the
 red area; that is how an empty prompt (remove) still says where. A Workshop fill or Generate image that names a bench photo sends it
 as `{reference}` (or `{reference_data_url}`), to put right after `{image}`, and the sentence saying what it is as `{reference_note}`
 (after the prompt when the template has no slot); a template without `{reference}` refuses such a step before anything is spent. A lone
 painted-area or reference entry is dropped, and its note left empty, when there is none. `"reply"` is `"image"` when the answer is the picture itself or a JSON
-pointer to its base64 (default `/data/0/b64_json`). The empty box shows an
+pointer to its base64 (default `/data/0/b64_json`). An optional `"models"` is the path that lists the models this
+call takes, and **Fetch models** then offers those; for Venice, `"models": "/models?type=inpaint"`, because its
+plain list names chat models only. The empty box shows an
 example template to start from; the provider's own API reference says what
 its path, field names and reply are, and the **Image-gen model** field holds
 the model id that provider uses for edits. An empty template saves as OpenAI

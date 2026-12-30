@@ -10119,7 +10119,9 @@ OpenAI-compatible **Responses** API for the vision advisor and the visual judge
 `gpt-image-*`) for the experimental generative edits — or, for a provider whose
 edit call is shaped differently (Venice's `/image/multi-edit`), a JSON template
 the user writes in Settings (`image_endpoint.rs`: path on the same base URL,
-body with placeholders, reply as the image or a JSON pointer) — and the **`claude` CLI**
+body with placeholders (`{aspect_ratio}` for a call that takes a shape), reply
+as the image or a JSON pointer, and optionally `models`, the path that lists
+the models the call takes) — and the **`claude` CLI**
 for the analyst/verifier role — reusing Claude Code OAuth, so that role needs no
 API key at all (§3, §4.3).
 

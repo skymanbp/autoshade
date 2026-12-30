@@ -1164,6 +1164,16 @@ pub(crate) struct ModelCatalogue {
     /// provider auto-swap rewriting it) makes them ids of a different server —
     /// the pickers self-invalidate instead of offering stale ids.
     pub(crate) from_base: String,
+    /// The listing these ids came from when a custom image template named its
+    /// own (`SettingsForm::image_models_path`); `None` is the plain `/models`.
+    /// Part of where they came from, like `from_base`; every id in such a
+    /// listing is one the template's call takes.
+    pub(crate) from_models_path: Option<String>,
+    /// A listing has landed since the last [`clear`], even one that named
+    /// nothing.
+    ///
+    /// [`clear`]: ModelCatalogue::clear
+    pub(crate) landed: bool,
     /// Validity stamp for in-flight fetches: bumped by every [`clear`], and
     /// captured by `fetch_models` into [`Msg::Models`]. A completion whose
     /// stamp no longer matches was fetched for a world (key, endpoint) that a
@@ -1201,7 +1211,14 @@ impl ModelCatalogue {
         self.image_gen.clear();
         self.efforts.clear();
         self.vision.clear();
+        self.landed = false;
         self.generation += 1;
+    }
+
+    /// Whether what landed describes another listing than the one at
+    /// `models_path` (`None`: `/models`) under `base`.
+    pub(crate) fn is_stale(&self, base: &str, models_path: Option<&str>) -> bool {
+        self.landed && !(same_base(base, &self.from_base) && self.from_models_path.as_deref() == models_path)
     }
 
     /// The tiers to offer for `id`: what its listing said, when it said

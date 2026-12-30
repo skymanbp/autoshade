@@ -297,6 +297,129 @@
         assert_eq!(unset.weights_dir, "", "nothing saved shows the hint, not the resolved folder");
     }
 
+    /// A custom image template whose call lists its models at `/edit-models`.
+    const LISTED_TEMPLATE: &str = r#"{"path":"/edit","body":{"m":"{model}"},"models":"/edit-models?kind=edit"}"#;
+
+    /// Under Custom the Image-gen model picker offers no id of OpenAI's call:
+    /// the current value alone until a list is fetched, then the list. OpenAI
+    /// standard and the subscription keep their fixed ids, a hidden template
+    /// or not.
+    ///
+    /// MUTATION: `image_gen_opts` falling back to the fixed ids under Custom,
+    /// or `image_custom` ignoring the subscription preset.
+    #[test]
+    fn the_image_model_picker_offers_openai_ids_only_for_openais_call() {
+        let mut f = SettingsForm { image_gen_custom: true, image_gen_endpoint: LISTED_TEMPLATE.into(), ..Default::default() };
+        assert_eq!(f.image_gen_opts(), Vec::<String>::new());
+        f.image_gen_model = "my-edit".into();
+        assert_eq!(f.image_gen_opts(), ["my-edit"]);
+        f.image_models.image_gen = vec!["a-edit".into(), "my-edit".into()];
+        assert_eq!(f.image_gen_opts(), ["a-edit", "my-edit"]);
+        f.image_models.image_gen.clear();
+        f.image_gen_model.clear();
+        f.image_gen_custom = false;
+        assert_eq!(f.image_gen_opts(), ["gpt-image-1.5", "gpt-image-2", "gpt-image-1", "gpt-image-1-mini", "chatgpt-image-latest"]);
+        for custom in [false, true] {
+            (f.image_provider_oauth, f.image_gen_custom) = (true, custom);
+            assert_eq!(f.image_gen_opts(), ["gpt-image-2", "gpt-image-1.5"]);
+        }
+    }
+
+    /// The image role's fetch asks the listing its template names, and only
+    /// under Custom on the API preset with a template that parses; the
+    /// analysis role always asks `/models`.
+    ///
+    /// MUTATION: `fetch_models` not stamping the path, or taking the template's
+    /// for the analysis role.
+    #[test]
+    fn the_image_fetch_follows_the_templates_own_listing() {
+        let form = |custom, oauth, text: &str| SettingsForm {
+            image_gen_custom: custom,
+            image_provider_oauth: oauth,
+            image_gen_endpoint: text.into(),
+            ..Default::default()
+        };
+        assert_eq!(form(true, false, LISTED_TEMPLATE).image_models_path().as_deref(), Some("/edit-models?kind=edit"));
+        for (custom, oauth, text) in [
+            (false, false, LISTED_TEMPLATE),
+            (true, true, LISTED_TEMPLATE),
+            (true, false, autoshade::image_endpoint::EXAMPLE),
+            (true, false, "{ half typed"),
+            (true, false, ""),
+        ] {
+            assert_eq!(form(custom, oauth, text).image_models_path(), None, "custom {custom}, oauth {oauth}: {text}");
+        }
+        // Typed loopback endpoints and tokens: the workers never leave the machine.
+        let mut app = AutoShadeApp { settings: form(true, false, LISTED_TEMPLATE), ..Default::default() };
+        app.settings.image_base_url = "http://127.0.0.1:9/v1".into();
+        app.settings.image_api_key = "typed-test-token".into();
+        app.settings.analysis_base_url = "http://127.0.0.1:9/v1".into();
+        app.settings.analysis_api_key = "typed-test-token".into();
+        app.fetch_models(ModelRole::Image);
+        app.fetch_models(ModelRole::Analysis);
+        assert_eq!(app.settings.image_models.from_models_path.as_deref(), Some("/edit-models?kind=edit"));
+        assert_eq!(app.settings.analysis_models.from_models_path, None);
+    }
+
+    /// Every id of a template's own listing is one its call takes, whatever
+    /// its name; from `/models` only the image-named ones are. Either list is
+    /// dropped by the page once the form asks another listing.
+    ///
+    /// MUTATION: `on_models` filtering a template's listing by name, or
+    /// `is_stale` comparing the base URL alone.
+    #[test]
+    fn a_templates_own_listing_is_offered_whole_and_dropped_with_the_template() {
+        use crate::panels::settings::SettingsTab;
+        let ids = || Ok(vec!["alpha-edit".into(), "chatty".into(), "big-image".into()]);
+        for (listed, want) in [(true, vec!["alpha-edit", "chatty", "big-image"]), (false, vec!["big-image"])] {
+            let mut app = app_with_settings_form(Lang::En);
+            if listed {
+                app.settings.image_gen_endpoint = LISTED_TEMPLATE.into();
+            }
+            let cat = &mut app.settings.image_models;
+            cat.from_base = crate::model::OPENAI_DEFAULT_URL.into();
+            cat.from_models_path = listed.then(|| "/edit-models?kind=edit".to_string());
+            let generation = cat.generation;
+            app.on_models(Lang::En, ModelRole::Image, generation, ids());
+            assert_eq!(app.settings.image_models.image_gen, want);
+            whole_page(&mut app, SettingsTab::Models);
+            assert_eq!(app.settings.image_models.image_gen, want, "the same listing: kept");
+            app.settings.image_gen_endpoint =
+                if listed { autoshade::image_endpoint::EXAMPLE } else { LISTED_TEMPLATE }.into();
+            whole_page(&mut app, SettingsTab::Models);
+            assert!(app.settings.image_models.image_gen.is_empty(), "listed {listed}: another listing now");
+        }
+    }
+
+    /// The line under the picker: OpenAI's tip under OpenAI standard only;
+    /// under Custom, what to do once a fetched list — an empty one too —
+    /// names no model for the call, and nothing before a fetch.
+    ///
+    /// MUTATION: showing the tip under Custom, or the help before a list landed.
+    #[test]
+    fn a_list_with_no_model_for_the_custom_call_says_what_to_type() {
+        use crate::panels::settings::SettingsTab;
+        for lang in [Lang::En, Lang::Zh] {
+            let help = tr(lang, "This endpoint's model list names no model for this call. Type the model id your provider documents for it, or add a \"models\" entry to the template that lists them.");
+            let tip = tr(lang, "Tip: gpt-image-1.5 keeps the photo most faithful (input_fidelity); newer models like gpt-image-2 ignore that lock and edit more freely.");
+            let shown = |app: &mut AutoShadeApp| {
+                let (texts, past) = whole_page(app, SettingsTab::Models);
+                assert!(past.is_empty(), "{lang:?}: drawn past the page column: {past:#?}");
+                (texts.iter().any(|t| t == help), texts.iter().any(|t| t == tip))
+            };
+            for ids in [vec![], vec!["chatty".into()]] {
+                let mut app = app_with_settings_form(lang);
+                assert_eq!(shown(&mut app), (false, false), "{lang:?}: nothing fetched yet");
+                app.settings.image_models.from_base = crate::model::OPENAI_DEFAULT_URL.into();
+                let generation = app.settings.image_models.generation;
+                app.on_models(lang, ModelRole::Image, generation, Ok(ids));
+                assert_eq!(shown(&mut app), (true, false), "{lang:?}: no model for this call");
+                app.settings.image_gen_custom = false;
+                assert_eq!(shown(&mut app), (false, true), "{lang:?}: OpenAI standard");
+            }
+        }
+    }
+
     /// 「Save settings」 stands in the footer of the three pages whose fields
     /// it saves and nowhere else: General and About apply at once, and say so.
     #[test]

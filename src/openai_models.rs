@@ -135,6 +135,20 @@ fn extract_models(value: &serde_json::Value) -> Result<Vec<ModelInfo>> {
 /// id, with what the listing says about each ([`ModelInfo`]).
 /// `base_url` is the OpenAI-compatible API root (e.g. `https://api.openai.com/v1`).
 pub fn list_models(base_url: &str, api_key: &str) -> Result<Vec<ModelInfo>> {
+    list_models_at(base_url, "/models", api_key)
+}
+
+/// The URL of the listing at `path` (a leading `/`, maybe a query) under the
+/// API root.
+fn listing_url(base_url: &str, path: &str) -> String {
+    format!("{}{path}", base_url.trim_end_matches('/'))
+}
+
+/// [`list_models`] from the listing at `path` under the same root: a custom
+/// image template may name the one that lists its call's models
+/// (`image_endpoint::ImageEndpoint::models_path`, which has checked that the
+/// path stays on the root's host).
+pub fn list_models_at(base_url: &str, path: &str, api_key: &str) -> Result<Vec<ModelInfo>> {
     // Trim BEFORE the header is built, and refuse what cannot ride one. ureq
     // quotes the whole rejected header line back — `Authorization: Bearer
     // <the real key>` (2.12.1 `header.rs:147`) — and this call's errors are
@@ -152,7 +166,7 @@ pub fn list_models(base_url: &str, api_key: &str) -> Result<Vec<ModelInfo>> {
              (a stray space or newline from a copy/paste?) — re-copy it and save again"
         ));
     }
-    let url = format!("{}/models", base_url.trim_end_matches('/'));
+    let url = listing_url(base_url, path);
     let resp = ureq::get(&url)
         .timeout(std::time::Duration::from_secs(20))
         .set("Authorization", &format!("Bearer {api_key}"))
@@ -284,6 +298,18 @@ mod tests {
             assert!(!is_chat_model(id), "{id} is a completion-only model");
         }
         assert!(!is_chat_model(""), "an empty id is not a model");
+    }
+
+    /// The listing is asked under the API root, at the stated path with its
+    /// query, whether or not the root ends in a slash.
+    ///
+    /// MUTATION: `listing_url` ignoring `path`, or joining with a second `/`.
+    #[test]
+    fn the_listing_url_is_the_root_and_the_stated_path() {
+        for base in ["https://x.example/v1", "https://x.example/v1/"] {
+            assert_eq!(listing_url(base, "/models"), "https://x.example/v1/models");
+            assert_eq!(listing_url(base, "/models?type=inpaint"), "https://x.example/v1/models?type=inpaint");
+        }
     }
 
     #[test]

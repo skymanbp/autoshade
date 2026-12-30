@@ -3353,14 +3353,18 @@ impl AutoShadeApp {
         }
         match res {
             Ok(models) => {
+                // A listing the image template named holds the ids its call
+                // takes, whatever they are called; `/models` holds every
+                // kind, told apart by name.
+                let for_the_call = self.catalogue_mut(role).from_models_path.is_some();
                 let chat: Vec<String> = models
                     .iter()
-                    .filter(|m| autoshade::openai_models::is_chat_model(&m.id))
+                    .filter(|m| !for_the_call && autoshade::openai_models::is_chat_model(&m.id))
                     .map(|m| m.id.clone())
                     .collect();
                 let imgs: Vec<String> = models
                     .iter()
-                    .filter(|m| autoshade::openai_models::is_image_model(&m.id))
+                    .filter(|m| for_the_call || autoshade::openai_models::is_image_model(&m.id))
                     .map(|m| m.id.clone())
                     .collect();
                 self.settings.status = trf(
@@ -3373,6 +3377,7 @@ impl AutoShadeApp {
                     ],
                 );
                 let cat = self.catalogue_mut(role);
+                cat.landed = true;
                 cat.chat = chat;
                 // Only the image role generates images; keeping an image list
                 // on the analysis catalogue would let a picker offer ids from

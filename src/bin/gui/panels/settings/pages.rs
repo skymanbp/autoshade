@@ -200,7 +200,7 @@ fn image_gen_api_ui(ui: &mut egui::Ui, f: &mut SettingsForm, lang: Lang) {
         explainer(ui,
             tr(
                 lang,
-                "Describe the provider's image-edit call as JSON, sent to the Base URL above with the API key above: \"path\" is added to the Base URL, \"body\" is what is sent, and \"reply\" is \"image\" when the answer is the picture itself, or a JSON pointer to its base64 (default /data/0/b64_json). In the body, {model} {prompt} {image} {image_data_url} {mask} {mask_data_url} {marked} {marked_data_url} {marked_note} {reference} {reference_data_url} {reference_note} {width} {height} {size} {quality} are filled in; {mask} is white where the picture should change. For a provider with no mask parameter, send {marked} (the picture with the painted area tinted red) as another image and put {marked_note} after {prompt}: it tells the model to change only the red area. All three are left out when nothing is painted. A Workshop step that names a bench photo as a reference sends it as {reference}, to put right after {image}, with {reference_note} saying what it is; without {reference} such a step is refused.",
+                "Describe the provider's image-edit call as JSON, sent to the Base URL above with the API key above: \"path\" is added to the Base URL, \"body\" is what is sent, and \"reply\" is \"image\" when the answer is the picture itself, or a JSON pointer to its base64 (default /data/0/b64_json). An optional \"models\" is a path on the same Base URL that lists the models this call takes, and Fetch models then offers those. In the body, {model} {prompt} {image} {image_data_url} {mask} {mask_data_url} {marked} {marked_data_url} {marked_note} {reference} {reference_data_url} {reference_note} {width} {height} {size} {aspect_ratio} {quality} are filled in; {aspect_ratio} is the shape, such as 3:2, and {mask} is white where the picture should change. For a provider with no mask parameter, send {marked} (the picture with the painted area tinted red) as another image and put {marked_note} after {prompt}: it tells the model to change only the red area. All three are left out when nothing is painted. A Workshop step that names a bench photo as a reference sends it as {reference}, to put right after {image}, with {reference_note} saying what it is; without {reference} such a step is refused.",
             ),
         );
     });
@@ -445,14 +445,15 @@ impl AutoShadeApp {
         let lang = self.lang;
         let mut fetch: Option<ModelRole> = None;
         let f = &mut self.settings;
-        // Fetched ids belong to the endpoint recorded at fetch time; once
-        // that role's URL stops matching (typed edit, provider auto-swap),
-        // they describe a DIFFERENT server — self-invalidate so the
+        // Fetched ids belong to the endpoint (and, for a custom image call,
+        // the listing) recorded at fetch time; once that role's stops
+        // matching (typed edit, provider auto-swap), they describe a
+        // DIFFERENT server or call — self-invalidate so the
         // pickers fall back to grounded defaults, not a stale menu.
-        if !f.image_models.is_empty() && !same_base(&f.image_base_url, &f.image_models.from_base) {
+        if f.image_models.is_stale(&f.image_base_url, f.image_models_path().as_deref()) {
             f.image_models.clear();
         }
-        if !f.analysis_models.is_empty() && !same_base(&f.analysis_base_url, &f.analysis_models.from_base) {
+        if f.analysis_models.is_stale(&f.analysis_base_url, None) {
             f.analysis_models.clear();
         }
         settings_card(ui, tr(lang, "Analysis model — every AI call except image generation: AI Analyze, AI adjust, the AI review, spot detection"), |ui| {
@@ -628,17 +629,14 @@ impl AutoShadeApp {
                 });
             });
             form_row(ui, tr(lang, "Image-gen model"), |ui| {
-                // OAuth (subscription) exposes gpt-image-2 first; API keys often
-                // still prefer gpt-image-1.5 for its input_fidelity lock.
-                let fallbacks: &[&str] = if f.image_provider_oauth {
-                    &["gpt-image-2", "gpt-image-1.5"]
-                } else {
-                    &["gpt-image-1.5", "gpt-image-2", "gpt-image-1", "gpt-image-1-mini", "chatgpt-image-latest"]
-                };
-                let opts = model_opts(&f.image_models.image_gen, fallbacks, &f.image_gen_model);
+                let opts = f.image_gen_opts();
                 let w = field_w(ui, 0.0);
                 ui.horizontal(|ui| model_picker(ui, "set_imagegen_model", &mut f.image_gen_model, &opts, lang, w));
-                if !f.image_provider_oauth {
+                if f.image_custom() {
+                    if f.image_models.landed && f.image_models.image_gen.is_empty() {
+                        form_help(ui, tr(lang, "This endpoint's model list names no model for this call. Type the model id your provider documents for it, or add a \"models\" entry to the template that lists them."));
+                    }
+                } else if !f.image_provider_oauth {
                     form_help(ui, tr(lang, "Tip: gpt-image-1.5 keeps the photo most faithful (input_fidelity); newer models like gpt-image-2 ignore that lock and edit more freely."));
                 }
             });
