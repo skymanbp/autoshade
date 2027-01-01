@@ -253,8 +253,8 @@
     /// which the shared fixture's open card (an AI image with a colour field)
     /// draws.
     ///
-    /// MUTATION THIS CATCHES: draw the line under the switch without wrapping
-    /// (`layer_row_body`), or leave the one-layer row out of `layer_row`.
+    /// MUTATION THIS CATCHES: lay the switch wider than the column
+    /// (`segmented_row`), or leave the one-layer row out of `layer_row`.
     #[test]
     fn the_layer_rows_and_the_lens_ticks_fit_the_column() {
         for lang in [Lang::En, Lang::Zh] {
@@ -1075,4 +1075,68 @@
         strip.switch_variant(0, &ctx);
         assert_eq!(strip.variants[1].recipe.layer_focus(), LayerFocus::Base, "the strip keeps the form it was given");
         assert_eq!((strip.open_dirty_variants(), says_unsaved(&strip)), (0, NOTHING));
+    }
+
+    /// The layer row lines up with its panel, in both modes and both languages:
+    /// it starts on the panel title's left edge, ends on the right edge the
+    /// panel's other rows end on, and its two segments are equally wide and
+    /// hold their names; the one-verb row stands on the same two edges.
+    ///
+    /// MUTATION THIS CATCHES: lay the row in an `indent` again; size the
+    /// segments by their names.
+    #[test]
+    fn the_layer_row_lines_up_with_its_panel() {
+        use crate::buttons::DRAWN;
+        for lang in [Lang::En, Lang::Zh] {
+            // A full-width row of each panel: the histogram, and the two verbs
+            // of Portraits' first group.
+            for (mode, title) in [(Mode::Landscape, "Develop"), (Mode::Portraits, "Portraits")] {
+                for recipe in [two_layers(), two_layers_base_focus(), ai_look()] {
+                    let mut app = layer_app(lang, VariantKind::Fitted, recipe);
+                    app.choose_mode(mode);
+                    app.histogram = Some(vec![[0.5; 4]; 256]);
+                    let ctx = egui::Context::default();
+                    crate::theme::install_fonts(&ctx);
+                    crate::theme::install_theme(&ctx, crate::theme::ThemePref::Dark);
+                    let mut panel = egui::Rect::NOTHING;
+                    let mut items = Vec::new();
+                    for i in 0..3 {
+                        DRAWN.with_borrow_mut(Vec::clear);
+                        let input = egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 9_000.0))),
+                            time: Some(i as f64),
+                            ..Default::default()
+                        };
+                        let out = ctx.run(input, |ctx| panel = controls_panel(ctx, &mut app, crate::theme::CONTROLS_W_MIN));
+                        items = probe_items(&out.shapes, panel, None);
+                    }
+                    let drawn = DRAWN.with_borrow(|d| d.clone());
+                    let what = format!("{lang:?}, {mode:?}, {:?}", app.layer_row());
+                    let title = items.iter().find(|(k, t, _)| k == "text" && t == tr(lang, title)).expect("the title").2;
+                    let (left, right) = if mode == Mode::Portraits {
+                        let find = drawn_rect(&drawn, tr(lang, "🤖 Find people and faces"));
+                        (find.left(), drawn_rect(&drawn, tr(lang, "✨ AI portrait look")).right())
+                    } else {
+                        let hist = app.histogram_rect.expect("the histogram was drawn");
+                        (hist.left(), hist.right())
+                    };
+                    let near = |a: f32, b: f32| (a - b).abs() < 0.1;
+                    let row = match app.layer_row() {
+                        Some(LayerRow::EditOnTop) => drawn_rect(&drawn, tr(lang, "Edit on top of this look")),
+                        _ => {
+                            let named = |text| drawn.iter().find(|d| d.kind == "segment" && d.label == tr(lang, text)).expect("a segment");
+                            let (manual, base) = (named("Manual layer"), named("Base layer"));
+                            assert!(near(manual.rect.width(), base.rect.width()), "{what}: {manual:?} {base:?}");
+                            assert!(manual.fits && base.fits, "{what}: a name is wider than its segment");
+                            let track = drawn.iter().find(|d| {
+                                d.kind == "segmented" && d.rect.contains_rect(manual.rect) && d.rect.contains_rect(base.rect)
+                            });
+                            track.expect("one track round both").rect
+                        }
+                    };
+                    assert!(near(row.left(), left) && near(row.right(), right), "{what}: {row:?} against {left}..{right}");
+                    assert!((row.left() - title.left()).abs() < 1.0, "{what}: {row:?} under {title:?}");
+                }
+            }
+        }
     }

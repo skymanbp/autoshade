@@ -20,7 +20,8 @@
 //! The top bar adds three composite shapes of the same row height
 //! (2026-11-17): [`chip`] (the mode's name — a pill that says where you
 //! are), [`segmented`] (the view switch as one control) and
-//! [`split_button`] (Export and its ▾ as one pill, enabled or not).
+//! [`split_button`] (Export and its ▾ as one pill, enabled or not). A side
+//! panel has the segmented control as a slimmer row ([`segmented_row`]).
 //!
 //! A glyph PREFIX on a text verb is vocabulary, not decoration: it stays
 //! only where the same glyph marks the same meaning on at least two
@@ -429,18 +430,58 @@ pub(crate) fn chip(ui: &mut egui::Ui, text: &str) -> egui::Response {
 }
 
 /// A segmented control: ONE container a row tall holding the `items` —
-/// (label, chosen, hover text) — side by side. The chosen segment wears the
-/// app's chosen-state look (the selection fill, accent text) inset by
-/// [`SEG_INSET`]; the others are plain text that brightens under the
-/// pointer. Each segment senses the container's full height. Returns the
-/// segment clicked this frame.
+/// (label, chosen, hover text) — side by side, each at its own width. The
+/// chosen segment wears the app's chosen-state look (the selection fill,
+/// accent text) inset by [`SEG_INSET`]; the others are plain text that
+/// brightens under the pointer. Each segment senses the container's full
+/// height. Returns the segment clicked this frame.
 pub(crate) fn segmented(ui: &mut egui::Ui, items: &[(&str, bool, &str)]) -> Option<usize> {
-    let c = current_theme().colors();
-    let h = row_h(ui);
     let widths: Vec<f32> = items.iter().map(|(l, ..)| text_button_w(ui, l)).collect();
+    let mut clicked = None;
+    for (k, resp) in segments(ui, &widths, false, items).into_iter().enumerate() {
+        if resp.on_hover_text(items[k].2).clicked() {
+            clicked = Some(k);
+        }
+    }
+    clicked
+}
+
+/// The height of a [`segmented_row`]: slimmer than a button row, because it
+/// says which of two things is on rather than offering a verb.
+const SEG_ROW_H: f32 = 24.0;
+
+/// The [`segmented`] control as a side panel's row: the container is as wide
+/// as the panel's other full-width rows ([`action_row`]), the segments share
+/// it equally, and the ones not chosen stand back in a weaker text colour.
+/// The hover texts show while the row is greyed too.
+pub(crate) fn segmented_row(ui: &mut egui::Ui, items: &[(&str, bool, &str)]) -> Option<usize> {
+    let share = (columns(ui, 1).x - 2.0 * SEG_INSET) / items.len() as f32;
+    let mut clicked = None;
+    for (k, resp) in segments(ui, &vec![share; items.len()], true, items).into_iter().enumerate() {
+        if resp.hover_always(items[k].2).clicked() {
+            clicked = Some(k);
+        }
+    }
+    clicked
+}
+
+/// The one drawing of [`segmented`] and, for a panel's `row`, of
+/// [`segmented_row`]: a container around segments of these `widths`. One
+/// response per segment.
+fn segments(ui: &mut egui::Ui, widths: &[f32], row: bool, items: &[(&str, bool, &str)]) -> Vec<egui::Response> {
+    let c = current_theme().colors();
+    let text = ui.visuals().text_color();
+    // A row's edge is drawn inside its rect, so it ends where the rows round
+    // it end. Its quiet ink is halfway to egui's weak text: the weak text
+    // itself is 2.4:1 on the container and reads as a greyed control.
+    let (h, pill, edge, quiet) = if row {
+        (SEG_ROW_H, RADIUS_MD - SEG_INSET, 0.5, crate::theme::mix(text, ui.visuals().weak_text_color(), 0.5))
+    } else {
+        (row_h(ui), RADIUS_SM, 0.0, text)
+    };
     let total = widths.iter().sum::<f32>() + 2.0 * SEG_INSET;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(total, h), egui::Sense::hover());
-    ui.painter().rect(rect, RADIUS_MD, ui.visuals().extreme_bg_color, egui::Stroke::new(1.0, c.widget_edge));
+    ui.painter().rect(rect.shrink(edge), RADIUS_MD, ui.visuals().extreme_bg_color, egui::Stroke::new(1.0, c.widget_edge));
     // The container itself, so a pin can find the segments inside it.
     #[cfg(test)]
     DRAWN.with_borrow_mut(|d| {
@@ -449,28 +490,28 @@ pub(crate) fn segmented(ui: &mut egui::Ui, items: &[(&str, bool, &str)]) -> Opti
     });
     let font = egui::TextStyle::Button.resolve(ui.style());
     let mut x = rect.left() + SEG_INSET;
-    let mut clicked = None;
-    for (k, ((label, chosen, hover), w)) in items.iter().zip(widths).enumerate() {
-        let seg = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(w, h));
+    let mut out = Vec::with_capacity(items.len());
+    for ((label, chosen, _), w) in items.iter().zip(widths) {
+        let seg = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(*w, h));
         x += w;
         let resp = ui.interact(seg, ui.id().with(("segment", *label)), egui::Sense::click());
         let ink = if *chosen {
-            ui.painter().rect_filled(seg.shrink2(egui::vec2(0.0, SEG_INSET)), RADIUS_SM, ui.visuals().selection.bg_fill);
+            ui.painter().rect_filled(seg.shrink2(egui::vec2(0.0, SEG_INSET)), pill, ui.visuals().selection.bg_fill);
             c.accent_text
         } else if resp.hovered() {
             ui.visuals().strong_text_color()
         } else {
-            ui.visuals().text_color()
+            quiet
         };
         let galley = ui.painter().layout_no_wrap((*label).to_owned(), font.clone(), ink);
-        ui.painter().galley(seg.center() - galley.size() / 2.0, galley, ink);
         #[cfg(test)]
-        DRAWN.with_borrow_mut(|d| d.push(Drawn { kind: "segment", label: (*label).to_owned(), rect: seg, fits: true, cell: false }));
-        if resp.on_hover_text(*hover).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            clicked = Some(k);
-        }
+        DRAWN.with_borrow_mut(|d| {
+            d.push(Drawn { kind: "segment", label: (*label).to_owned(), rect: seg, fits: galley.size().x <= seg.width(), cell: false })
+        });
+        ui.painter().galley(seg.center() - galley.size() / 2.0, galley, ink);
+        out.push(resp.on_hover_cursor(egui::CursorIcon::PointingHand));
     }
-    clicked
+    out
 }
 
 /// A split button: the primary verb `text` and a chevron square that opens

@@ -76,21 +76,21 @@ impl AutoShadeApp {
         if self.mode.shell().portrait_panel == in_portraits
             && let Some(row) = self.layer_row()
         {
+            // As much air over the row as under it. Under it that is one item
+            // spacing and a space, which Portraits' first heading and a group
+            // caption bring themselves and the histogram does not.
+            ui.add_space(SPACE_SM);
             ui.add_enabled_ui(!self.open_in_flight, |ui| self.layer_row_ui(ui, row));
+            if !in_portraits && self.histogram.is_some() {
+                ui.add_space(SPACE_SM);
+            }
         }
     }
 
-    /// The row itself, first under its panel's title and inset like
-    /// the rows of the folds below it (a fold's body is an `indent`), so every
-    /// row of the column starts on one x: the two layers as one row of two
-    /// cells, the one being edited chosen, and one line that says what the
-    /// sliders act on — or the one verb that makes two of one.
-    pub(crate) fn layer_row_ui(&mut self, ui: &mut egui::Ui, row: LayerRow) {
-        ui.indent("layer_row", |ui| self.layer_row_body(ui, row));
-        ui.add_space(SPACE_SM);
-    }
-
-    fn layer_row_body(&mut self, ui: &mut egui::Ui, row: LayerRow) {
+    /// The row itself, from its panel's title's left edge to the right edge of
+    /// the panel's rows: the two layers as one switch, the one being edited
+    /// chosen — or the one verb that makes two of one.
+    fn layer_row_ui(&mut self, ui: &mut egui::Ui, row: LayerRow) {
         let lang = self.lang;
         match row {
             LayerRow::EditOnTop => {
@@ -100,16 +100,19 @@ impl AutoShadeApp {
                 }
             }
             LayerRow::Switch(focus) => {
-                let mut other = false;
-                ui.horizontal(|ui| {
-                    let cell = columns(ui, 2);
-                    for (layer, name, what) in [
-                        (LayerFocus::Manual, tr(lang, "Manual layer"), tr(lang, "Adjustments here apply to the finished picture, over the base layer.")),
-                        (LayerFocus::Base, tr(lang, "Base layer"), tr(lang, "You are adjusting the base layer. The manual layer still applies on top.")),
-                    ] {
-                        other |= toggle_in(ui, cell, focus == layer, name).hover_always(what).clicked() && focus != layer;
-                    }
-                });
+                let hit = segmented_row(ui, &[
+                    (
+                        tr(lang, "Manual layer"),
+                        focus == LayerFocus::Manual,
+                        tr(lang, "Adjustments here apply to the finished picture, over the base layer."),
+                    ),
+                    (
+                        tr(lang, "Base layer"),
+                        focus == LayerFocus::Base,
+                        tr(lang, "You are adjusting the base layer. The manual layer still applies on top."),
+                    ),
+                ]);
+                let other = hit.is_some_and(|k| [LayerFocus::Manual, LayerFocus::Base][k] != focus);
                 if other {
                     self.switch_layer();
                 }
