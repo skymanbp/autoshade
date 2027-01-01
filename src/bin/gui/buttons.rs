@@ -486,7 +486,7 @@ fn segments(ui: &mut egui::Ui, widths: &[f32], row: bool, items: &[(&str, bool, 
     #[cfg(test)]
     DRAWN.with_borrow_mut(|d| {
         let label = items.iter().map(|(l, ..)| *l).collect::<Vec<_>>().join(" | ");
-        d.push(Drawn { kind: "segmented", label, rect, fits: true, cell: false });
+        d.push(Drawn { kind: "segmented", label, rect, fits: true, cell: row });
     });
     let font = egui::TextStyle::Button.resolve(ui.style());
     let mut x = rect.left() + SEG_INSET;
@@ -506,7 +506,7 @@ fn segments(ui: &mut egui::Ui, widths: &[f32], row: bool, items: &[(&str, bool, 
         let galley = ui.painter().layout_no_wrap((*label).to_owned(), font.clone(), ink);
         #[cfg(test)]
         DRAWN.with_borrow_mut(|d| {
-            d.push(Drawn { kind: "segment", label: (*label).to_owned(), rect: seg, fits: galley.size().x <= seg.width(), cell: false })
+            d.push(Drawn { kind: "segment", label: (*label).to_owned(), rect: seg, fits: galley.size().x <= seg.width(), cell: row })
         });
         ui.painter().galley(seg.center() - galley.size() / 2.0, galley, ink);
         out.push(resp.on_hover_cursor(egui::CursorIcon::PointingHand));

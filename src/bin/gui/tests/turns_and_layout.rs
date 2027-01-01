@@ -1325,7 +1325,9 @@
     /// keep own-width verbs. Also pinned: the AI section's rows start on the
     /// same x as the Develop and Retouch rows (its outer fold used to indent
     /// them 18 px further), and each brush fold carries its own
-    /// 「🖌 Paint area」 / 「Clear area」 pair.
+    /// 「🖌 Paint area」 / 「Clear area」 pair. The layer row is not one of those
+    /// rows: it is the panel's own, in line with its title over the folds, and
+    /// `the_layer_row_lines_up_with_its_panel` pins its edges.
     #[test]
     fn every_side_panel_text_verb_is_laid_in_a_cell_and_the_sections_align() {
         use crate::buttons::DRAWN;
@@ -1383,11 +1385,14 @@
                     d.kind, d.label, d.rect.width()
                 );
             }
+            let layer_row = |d: &crate::buttons::Drawn| {
+                d.kind.starts_with("segment") || d.label == tr(lang, "Edit on top of this look")
+            };
             let left_of = |name: &str| -> f32 {
                 let (_, y0, y1) = sections.iter().find(|s| s.0 == name).copied().expect("the section was laid");
                 drawn
                     .iter()
-                    .filter(|d| text(d) && rects[1].contains(d.rect.center()))
+                    .filter(|d| text(d) && !layer_row(d) && rects[1].contains(d.rect.center()))
                     .filter(|d| d.rect.center().y >= y0 && d.rect.center().y < y1)
                     .map(|d| d.rect.left())
                     .fold(f32::INFINITY, f32::min)
