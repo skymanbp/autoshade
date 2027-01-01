@@ -904,13 +904,13 @@ all back.
 - **A plug-in belongs to the photo.** It is saved with the photo's
   adjustments, drawn over both layers, and kept even if you delete the tool
   later. One photo takes up to 8.
-- **Reverse-fit uses them by itself.** It looks for the slider values of the
+- **Reverse-fit uses the ones that are on.** It looks for the slider values of the
   ones that are on that bring the photo closest to the target, and switches a
-  plug-in off when it brings the parts it changes no closer. It switches one
-  on by itself when the target is this photo with that light on it. One you
-  switched off on this photo stays off. The local corrections can paint a
-  light too, so with them a plug-in is often left off; the lightest strength
-  has none. It can solve the photo twice for that, so it takes longer.
+  plug-in off when it brings the parts it changes no closer; that can take a
+  second solve. Tick **Pick plug-ins automatically** in the Reverse-fit fold
+  (off by default) and it also switches on any installed plug-in, yours
+  included, when the target is this photo with that light on it; one you
+  switched off on this photo stays off. Local corrections can take its place.
 - **AI Analyze and AI adjust** may move the sliders of the ones that are on,
   and never touch one that is off.
 - Lightroom cannot draw them, so an exported `.xmp` leaves them out.
@@ -1576,12 +1576,12 @@ autoshade export-xmp <raw> [-o|--out FILE] [--beside] [--force]
 autoshade library-build <dir> [--describe] [--raw-root DIR]
 autoshade library-search <photo> [--style 0..1]
 autoshade reimagine <src> --prompt TEXT [--fidelity high|low] [--quality low|medium|high|auto] [--fidelity-retry] [-o|--out FILE]
-autoshade match <src> <target> [--render] [--zoned] [--regions 2..4] [--strength 0..1] [--level 1-5|light|standard|strong|full|reviewed] [--style-prompt] [--ai-judge] [--deep] [--negative RAW] [-o|--out FILE]
+autoshade match <src> <target> [--render] [--zoned] [--regions 2..4] [--strength 0..1] [--level 1-5|light|standard|strong|full|reviewed] [--plug-ins] [--style-prompt] [--ai-judge] [--deep] [--negative RAW] [-o|--out FILE]
 autoshade correspond <source> <target> [-o|--out FILE]
 autoshade retouch <src> --mask FILE [--prompt TEXT] [--quality low|medium|high|auto] [--full-res] [-o|--out FILE]
 autoshade heal <src> [--mask FILE] [--no-auto] [--full-res] [-o|--out FILE]
 autoshade stack <frame1> <frame2> [frame3 ...] [--kind hdr|fuse|focus|noise] [--no-align] [--long-edge N] [-o|--out FILE]
-autoshade workshop <photo> --say TEXT [--say TEXT ...] [--bench FILE ...] [--box L,T,R,B] [--yes] [--folder DIR] [--modules]
+autoshade workshop <photo> --say TEXT [--say TEXT ...] [--bench FILE ...] [--box L,T,R,B] [--yes] [--folder DIR] [--modules] [--plug-ins]
 autoshade pair measure <A> <B> [--a-master FILE] [--area all|sky|ground|subject|box ...] [--box L,T,R,B] [--json]
 autoshade pair composite <A> <B> [--a-master FILE] [--fill FILE ...] [--area all|sky|ground|subject|box] [--no-light] [--no-grain] [--no-dehaze] [--box L,T,R,B] [--json]
 autoshade module list
@@ -1644,8 +1644,8 @@ exports go to the Delivery folder; the develop is written to the store only by
 a `save` step — and by an `each`, which saves each photo it runs on.
 `--folder` names the folder an `each` over the folder works through (its
 photos other than the photograph); without it such an `each` is refused.
-`--modules` switches the custom modules on for the session. `module` works on
-the custom modules without a conversation and without any model call:
+`--modules` switches the custom modules on for the session; `--plug-ins` is
+`match`'s, for its `fit` step. `module` works on them without any model call:
 `module list` lists them, the built-in modules first, marked, with the command
 that runs each (the two-photo composite is `pair composite`; `module run` on a
 built-in name says so), `module check <file>` checks a formula (a text file)
@@ -1771,8 +1771,8 @@ Three environment overrides steer the reference library, each read in exactly on
 | `AUTOSHADE_SEND_REFERENCE_IMAGE` | `1`/`0` — also send the reference photos themselves (not just their phrases) with `analyze`/`auto` proposals; `--reference-image` turns it on per run. Destination-trust: only your own environment or user-level settings can set it — a downloaded photo pack's `.env` cannot, because it decides whether your photograph goes on the wire. `batch` never sends one. |
 
 `match` itself is local inverse rendering and needs no AI. It starts from the
-[plug-ins](#plug-ins) of the photo's saved develop, may switch others on where
-the window's reverse fit would, and names the ones that are on in the result.
+[plug-ins](#plug-ins) of the photo's saved develop and names the ones on in the
+result; `--plug-ins` lets it switch others on, as the window's checkbox does.
 Its optional `--style-prompt`, `--ai-judge` and `--deep` paths use the analysis
 model (and so does `--level reviewed`); `--deep` permits one guided retry.
 `heal` can use a supplied mask offline, while its automatic detector uses the

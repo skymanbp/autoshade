@@ -20,6 +20,8 @@ pub struct Args<'a> {
     pub folder: Option<&'a Path>,
     /// The custom-modules switch.
     pub modules: bool,
+    /// Whether a `fit` may switch installed plug-ins on by itself.
+    pub plug_ins: bool,
 }
 
 /// `autoshade workshop`: open the session, run each `--say` as one user
@@ -41,6 +43,7 @@ pub fn cli(cfg: &Config, tools: &Tools<'_>, args: &Args<'_>, out: &mut dyn std::
     s.region = args.region;
     s.folder = args.folder.map(Path::to_path_buf);
     s.modules = args.modules;
+    s.plug_ins = args.plug_ins;
     let cancel = Cancel::new();
     for (k, said) in args.says.iter().enumerate() {
         writeln!(out, "you: {said}")?;

@@ -62,15 +62,26 @@ fn fit_level_tooltip(lang: Lang) -> String {
         "AI review (step 5): before saving, the analysis model scores how well the fitted render matches the target; if it suggests a fix, the fit tries it once and keeps whichever scores higher. Needs the analysis model; the save waits for it and there is no cancel.",
     ));
     tip.push_str("\n\n");
-    tip.push_str(tr(lang,
-        "Plug-ins: the fit switches one on by itself when the target is this photo with that light on it; one you switched off on this photo stays off.",
-    ));
-    tip.push_str("\n\n");
     tip.push_str(tr(lang, "Double-click to reset to 2 · Standard."));
     tip
 }
 
 impl AutoShadeApp {
+    /// 「Pick plug-ins automatically」, under the strength: a preference like
+    /// it, read once when a fit starts ([`Self::fit_offered`]).
+    pub(crate) fn fit_plug_ins_control(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
+        check(ui, &mut self.fit_plug_ins, tr(lang, "Pick plug-ins automatically")).on_hover_text(tr(lang,
+            "The fit switches a plug-in on by itself when the target is this photo with that light on it. It tries every installed plug-in, the ones made in the Workshop included; one you switched off on this photo stays off. With this off, the fit uses only the plug-ins that are switched on.",
+        ));
+    }
+
+    /// The plug-ins a fit may switch on by itself: every installed one while
+    /// the box is ticked, none otherwise.
+    pub(crate) fn fit_offered(&self) -> Vec<autoshade::custom::Module> {
+        if self.fit_plug_ins { autoshade::custom::plug_ins() } else { Vec::new() }
+    }
+
     /// The stepped 「Reverse-fit strength」. Not gated on `busy`: like the
     /// slider it replaces it is a preference, and `start_fit` reads it once
     /// when a fit starts.

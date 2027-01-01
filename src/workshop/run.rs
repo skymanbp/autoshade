@@ -153,6 +153,9 @@ pub struct Session {
     pub export_dir: Option<PathBuf>,
     /// The custom-modules switch ([`crate::custom`]; the CLI's `--modules`).
     pub modules: bool,
+    /// Whether a `fit` may switch installed plug-ins on by itself (the CLI's
+    /// `--plug-ins`; the window runs its own fit, by its own checkbox).
+    pub plug_ins: bool,
     undo: Vec<(Vec<Card>, usize)>,
     redo: Vec<(Vec<Card>, usize)>,
 }
@@ -228,6 +231,7 @@ impl Session {
             folder: None,
             export_dir: None,
             modules: false,
+            plug_ins: false,
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -610,12 +614,13 @@ impl Session {
                 let raw = crate::decode::is_raw(&self.photo).then_some(self.photo.as_path());
                 let fitted = crate::pipeline::fit_target(&mut plate, raw, &tgt, &mut base)?;
                 base.modules = self.card().recipe.modules.clone();
+                let offered = if self.plug_ins { crate::custom::plug_ins() } else { Vec::new() };
                 let (report, _) = crate::pipeline::run_fit(&crate::pipeline::FitRun {
                     plate: &plate,
                     target: &fitted,
                     base: &base,
                     options: crate::fit::FitOptions { strength: crate::recipe::GradeStrength::from_optional(None), provider: None },
-                    offered: &crate::custom::plug_ins(),
+                    offered: &offered,
                     zoned: None,
                     reread: Some(&self.photo),
                     sink: tools.sink,

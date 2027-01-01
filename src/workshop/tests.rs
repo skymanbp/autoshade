@@ -667,7 +667,7 @@ fn the_workshop_command_runs_a_conversation_end_to_end() {
     let cfg = stub_cfg(&url);
     let says = vec!["sharpen it, export a small copy, then make it a painting".to_string()];
     let mut out = Vec::new();
-    let args = Args { photo: &png, says: &says, bench: &[], yes: false, region: None, folder: None, modules: false };
+    let args = Args { photo: &png, says: &says, bench: &[], yes: false, region: None, folder: None, modules: false, plug_ins: false };
     super::run::cli(&cfg, &tools(), &args, &mut out).expect("the conversation runs");
     join_stub(handle);
     let text = String::from_utf8(out).unwrap();

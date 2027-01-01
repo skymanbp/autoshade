@@ -508,6 +508,12 @@ enum Command {
         #[arg(long, value_name = "1-5|light|standard|strong|full|reviewed",
               conflicts_with_all = ["strength", "zoned", "regions", "ai_judge", "deep"])]
         level: Option<fit::FitLevel>,
+        /// Let the fit switch installed plug-ins on by itself (those made in
+        /// the Workshop included) when the target is this photo with that
+        /// light on it. One switched off in the photo's saved develop stays
+        /// off. Without this flag only the plug-ins that are on are used.
+        #[arg(long)]
+        plug_ins: bool,
         /// Named recipe JSON artifact for `apply` (default:
         /// ./out/<stem>.matched.json). The canonical recipe.json in this
         /// photo's develop store — what the GUI and web restore — is ALWAYS
@@ -621,6 +627,10 @@ enum Command {
         /// make, run and delete them (make_tool, tool, drop_tool).
         #[arg(long)]
         modules: bool,
+        /// Let a `fit` step switch installed plug-ins on by itself, as
+        /// `match --plug-ins` does.
+        #[arg(long)]
+        plug_ins: bool,
     },
     /// The workshop's two-photo blocks on their own: measure (B on A, and
     /// where they disagree) or composite (B's area into A as a new master in
@@ -722,9 +732,9 @@ fn main() -> Result<()> {
             generative::reimagine(&cfg, &raw, &prompt, &fidelity, &q, fidelity_retry, &out)
                 .map(|_report| ())
         }
-        Command::Match { raw, target, render, zoned, regions, style_prompt, ai_judge, deep, strength, level, out, negative } => {
+        Command::Match { raw, target, render, zoned, regions, style_prompt, ai_judge, deep, strength, level, plug_ins, out, negative } => {
             let k = match_knobs(level, zoned, regions, ai_judge, deep, strength);
-            match_cmd(&raw, &target, render, k.zoned, k.regions, style_prompt, k.ai_judge, k.deep, k.strength, out, negative)
+            match_cmd(&raw, &target, render, k.zoned, k.regions, style_prompt, k.ai_judge, k.deep, k.strength, plug_ins, out, negative)
         }
         Command::Correspond { source, target, out } => correspond_cmd(&source, &target, out),
         Command::Retouch { raw, mask, prompt, quality, full_res, out } => {
@@ -750,10 +760,10 @@ fn main() -> Result<()> {
         }
         Command::Heal { src, mask, no_auto, full_res, out } => heal_cmd(&src, mask, no_auto, full_res, out),
         Command::Serve { dir, port } => serve::serve(&dir, port),
-        Command::Workshop { photo, says, bench, region, yes, folder, modules } => {
+        Command::Workshop { photo, says, bench, region, yes, folder, modules, plug_ins } => {
             let cfg = Config::load();
             let tools = autoshade::workshop::run::Tools::production(&cfg, autoshade::diag::stderr());
-            let args = autoshade::workshop::run::Args { photo: &photo, says: &says, bench: &bench, yes, region, folder: folder.as_deref(), modules };
+            let args = autoshade::workshop::run::Args { photo: &photo, says: &says, bench: &bench, yes, region, folder: folder.as_deref(), modules, plug_ins };
             autoshade::workshop::run::cli(&cfg, &tools, &args, &mut std::io::stdout())
         }
         Command::Pair { action } => cli_pair::run(action),
@@ -1852,6 +1862,7 @@ fn match_cmd(
     ai_judge: bool,
     deep: bool,
     strength: Option<f32>,
+    plug_ins: bool,
     out: Option<PathBuf>,
     negative: Option<PathBuf>,
 ) -> Result<()> {
@@ -1906,10 +1917,10 @@ fn match_cmd(
     let mut fit_base = fit_base;
     let fitted_target =
         pipeline::fit_target(&mut src, decode::is_raw(raw).then_some(raw), &tgt, &mut fit_base)?;
-    // The plug-ins as the window's fit has them: the photo's own, and those
-    // the fit may switch on by itself.
+    // The plug-ins as the window's fit has them: the photo's own, and with
+    // `--plug-ins` those the fit may switch on by itself.
     fit_base.modules = pipeline::photo_plug_ins(raw);
-    let offered = autoshade::custom::plug_ins();
+    let offered = if plug_ins { autoshade::custom::plug_ins() } else { Vec::new() };
     let fit_tgt = &fitted_target.image;
     println!("reverse-fitting {} onto the look of {} …", raw.display(), target.display());
     // 完全自动 (user ruling 2026-08-26): every fit may consult the local DIFT
@@ -2655,6 +2666,10 @@ mod tests {
         assert_eq!(bench.len(), 1);
         assert!(yes);
         assert_eq!(region.map(|r| (r.left, r.bottom)), Some((0.1, 0.9)));
+        for (args, want) in [(&["--plug-ins"][..], true), (&[], false)] {
+            let parsed = super::Cli::try_parse_from([&["autoshade", "workshop", "p.png", "--say", "x"], args].concat()).expect("parses");
+            assert!(matches!(parsed.command, super::Command::Workshop { plug_ins, .. } if plug_ins == want), "{args:?}");
+        }
         assert!(super::Cli::try_parse_from(["autoshade", "workshop", "p.png"]).is_err(), "no --say");
         assert!(super::Cli::try_parse_from(["autoshade", "workshop", "p.png", "--say", "x", "--box", "0.5,0.5,0.4,0.9"]).is_err(), "a box turned inside out");
     }
@@ -2781,7 +2796,7 @@ mod tests {
 
         let e = format!(
             "{:#}",
-            match_cmd(&src, &target, false, false, 4, false, false, false, None, None, None)
+            match_cmd(&src, &target, false, false, 4, false, false, false, None, false, None, None)
                 .expect_err("an undecodable RAW target must refuse")
         );
         assert!(
@@ -2828,13 +2843,13 @@ mod tests {
         image::RgbImage::from_pixel(8, 6, image::Rgb([140, 120, 100])).save(&target).unwrap();
         let e = format!(
             "{:#}",
-            match_cmd(&raw, &target, false, false, 2, false, false, false, None, None, Some(master.clone()))
+            match_cmd(&raw, &target, false, false, 2, false, false, false, None, false, None, Some(master.clone()))
                 .expect_err("a RAW source is its own negative")
         );
         assert!(e.contains("its own negative") && e.contains("photo.ARW"), "{e}");
         let e = format!(
             "{:#}",
-            match_cmd(&master, &target, false, false, 2, false, false, false, None, None, Some(target.clone()))
+            match_cmd(&master, &target, false, false, 2, false, false, false, None, false, None, Some(target.clone()))
                 .expect_err("a negative must be a RAW")
         );
         assert!(e.contains("is not a RAW") && e.contains("target.png"), "{e}");
@@ -2884,7 +2899,7 @@ mod tests {
         let target = outs.join("target.png");
         want.save(&target).unwrap();
         let fitted = outs.join("fit.json");
-        match_cmd(&master, &target, false, false, 2, false, false, false, None, Some(fitted.clone()), None)
+        match_cmd(&master, &target, false, false, 2, false, false, false, None, false, Some(fitted.clone()), None)
             .expect("the fit runs");
         let recipe: EditRecipe = serde_json::from_str(&std::fs::read_to_string(&fitted).unwrap()).unwrap();
         assert_eq!(recipe.base_curve, curve, "the saved camera curve rides in the recipe");
@@ -2900,11 +2915,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dev);
     }
 
-    /// `match` toward the photo with a glow on it: the recipe it writes
-    /// carries the glow plug-in switched on, though the photo had none; with
-    /// that plug-in saved on the photo switched off, it stays off.
+    /// `match --plug-ins` toward the photo with a glow on it: the recipe it
+    /// writes carries the glow plug-in switched on, though the photo had none;
+    /// without the flag it carries none; with that plug-in saved on the photo
+    /// switched off, it stays off.
     /// Catches: a plug-in the fit switched on lost before the recipe is
-    /// written, or the photographer's "off" not read from the saved develop.
+    /// written, one switched on without the flag, or the photographer's "off"
+    /// not read from the saved develop.
     #[test]
     fn match_switches_a_plug_in_on_and_keeps_one_switched_off() {
         use autoshade::custom::applied::{render, Applied};
@@ -2924,18 +2941,26 @@ mod tests {
         render(photo, std::slice::from_ref(&glow)).save(&target).unwrap();
         let dev = autoshade::store::develop_dir(&master);
         let _ = std::fs::remove_dir_all(&dev);
-        let fitted = || -> EditRecipe {
+        let flag = |args: &[&str]| match Cli::try_parse_from([&["autoshade", "match", "a.png", "b.png"], args].concat()).expect("parses").command {
+            Command::Match { plug_ins, .. } => plug_ins,
+            _ => panic!("not the match command"),
+        };
+        let (with, without) = (flag(&["--plug-ins"]), flag(&[]));
+        let fitted = |plug_ins: bool| -> EditRecipe {
             let out = outs.join("fit.json");
-            match_cmd(&master, &target, false, false, 2, false, false, false, None, Some(out.clone()), None).expect("the fit runs");
+            match_cmd(&master, &target, false, false, 2, false, false, false, None, plug_ins, Some(out.clone()), None).expect("the fit runs");
             serde_json::from_str(&std::fs::read_to_string(out).unwrap()).unwrap()
         };
-        let on = fitted().modules;
+        assert_eq!(fitted(without).modules, []);
+        // That run saved its develop; the next starts from a photo without one.
+        let _ = std::fs::remove_dir_all(&dev);
+        let on = fitted(with).modules;
         assert!(on.iter().any(|a| a.on && a.module.name == glow.module.name), "{on:?}");
         let off = Applied { on: false, ..glow };
         std::fs::create_dir_all(&dev).unwrap();
         let saved = EditRecipe { modules: vec![off.clone()], ..Default::default() };
         std::fs::write(autoshade::store::recipe_target(&master), serde_json::to_string(&saved).unwrap()).unwrap();
-        assert_eq!(fitted().modules.iter().find(|a| a.module.name == off.module.name), Some(&off));
+        assert_eq!(fitted(with).modules.iter().find(|a| a.module.name == off.module.name), Some(&off));
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&dev);
     }

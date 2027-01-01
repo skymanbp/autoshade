@@ -9770,12 +9770,12 @@ to the AI edit as `module.<name>.<param>` only while on, and searched by the
 reverse fit (`pipeline/fit_run.rs`, `with_modules`): over the plain fit, and,
 where the pictures pair by pixel, again over a fit toward the target with the
 modules' own part taken off; the closer one ships. A module the photo does not
-carry (`FitRun::offered`, from `custom::plug_ins`) joins that fit when
-the target is the photo with that light on it: with the light taken off the
-target the two must pair by pixel, the one that leaves them closest first, each
-next only if it brings them closer still. It leaves the card again if it ends
-off; with none on the card before and none after, the plain fit ships
-unchanged.
+carry (`FitRun::offered`: `custom::plug_ins` with the preference `fit_plug_ins`
+or `--plug-ins` on, empty by default) joins that fit when the target is the
+photo with that light on it: with the light taken off the target the two must
+pair by pixel, the one that leaves them closest first, each next only if it
+brings them closer still. It leaves the card again if it ends off; with none on
+the card before and none after, the plain fit ships unchanged.
 [`src/bin/gui/panels/plugins.rs`](../src/bin/gui/panels/plugins.rs) is its
 section, once in each of the three modes; its brush is the mask brush's own
 session, its presets are [`src/custom/presets.rs`](../src/custom/presets.rs).

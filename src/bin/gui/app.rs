@@ -89,6 +89,9 @@ pub(crate) struct AutoShadeApp {
     /// the paid review: every reader takes them from `fit_level.settings()`.
     pub(crate) fit_level: autoshade::fit::FitLevel,
     pub(crate) fit_gpu: bool,
+    /// The reverse-fit may switch installed plug-ins on by itself; off, it
+    /// uses only those switched on ([`Self::fit_offered`]). Persisted.
+    pub(crate) fit_plug_ins: bool,
     /// R23-2, feedback #6: also SHOW the vision model the nearest past photo,
     /// not only its numbers. Persisted, and OFF by default — it puts a second
     /// image on every call of a paid analysis (the checkbox says so).
@@ -1864,6 +1867,7 @@ impl Default for AutoShadeApp {
             // what Prefs::default derives to.
             fit_level: autoshade::fit::FitLevel::default(),
             fit_gpu: false,
+            fit_plug_ins: false,
             // OFF: an extra image on a paid call is the user's opt-in, never a
             // default (the same rule the reverse-fit's reviewed step follows).
             send_style_ref_image: false,
@@ -2455,6 +2459,7 @@ impl eframe::App for AutoShadeApp {
                 grade_strength: self.grade_strength,
                 fit_level: self.fit_level.step(),
                 fit_gpu: self.fit_gpu,
+                fit_plug_ins: self.fit_plug_ins,
                 fit_strength: fit.strength,
                 send_style_ref_image: self.send_style_ref_image,
                 deep_think: self.deep_think,

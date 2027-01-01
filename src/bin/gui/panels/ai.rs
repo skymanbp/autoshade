@@ -1250,6 +1250,7 @@ impl AutoShadeApp {
             // persisted preference, not a fit-time verb (review R20-N1), and
             // `start_fit` reads it once when it runs.
             self.fit_level_control(ui);
+            self.fit_plug_ins_control(ui);
             ui.add_enabled_ui(!self.busy, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(tr(lang, "Render device"));

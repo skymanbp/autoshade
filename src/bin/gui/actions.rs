@@ -86,6 +86,7 @@ impl AutoShadeApp {
         // the step its separate switches stand for (`Prefs::fit_level`).
         app.fit_level = prefs.fit_level();
         app.fit_gpu = prefs.fit_gpu;
+        app.fit_plug_ins = prefs.fit_plug_ins;
         app.send_style_ref_image = prefs.send_style_ref_image;
         app.deep_think = prefs.deep_think;
         app.style_embed = prefs.style_embed;
@@ -4224,9 +4225,11 @@ impl AutoShadeApp {
         // The fit's AI review answers to a Workshop turn's Stop and counts
         // on its ledger (`model_scope`); the fit itself is local.
         let scope = self.model_scope(None);
-        // The plug-ins on the photo now: the fit uses those switched on, tries
-        // those the photo does not carry, and leaves one switched off alone.
+        // The plug-ins on the photo now: the fit uses those switched on and
+        // leaves one switched off alone.
         let plugins = self.recipe.modules.clone();
+        // Those it may switch on by itself, none unless the box is ticked.
+        let offered = self.fit_offered();
         self.spawn_worker(
             move || {
                 // Full-frame commit budget (budget.rs); the target's own
@@ -4322,7 +4325,6 @@ impl AutoShadeApp {
                     let fitted_target =
                         autoshade::pipeline::fit_target(&mut plate, raw_source, &target, &mut fit_base)?;
                     fit_base.modules = plugins;
-                    let offered = autoshade::custom::plug_ins();
                     // The file the terminal full-size reading renders: the
                     // master when one was named, else the source, RAW or
                     // baked alike (review D D-5).

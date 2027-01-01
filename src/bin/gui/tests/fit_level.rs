@@ -52,6 +52,36 @@
         assert_eq!(unknown.fit_level(), FitLevel::Strong);
     }
 
+    /// 「Pick plug-ins automatically」: off in a fresh app and in a file that
+    /// does not name it, kept over a save and a restore either way, drawn in
+    /// the fold in both languages, and what a fit may switch on by itself is
+    /// every installed plug-in with it on and none with it off. That the
+    /// worker passes exactly that is read off its source: the tests' fit stub
+    /// stands in for the whole fit.
+    /// Catches: the box lost between two starts, or ticked without effect.
+    #[test]
+    fn fit_plug_ins_is_off_by_default_remembered_and_decides_what_a_fit_may_switch_on() {
+        assert!(!AutoShadeApp::default().fit_plug_ins && !Prefs::default().fit_plug_ins);
+        assert!(!fit_level_prefs_from_text("(prefs_era:2,fit_level:3)").fit_plug_ins);
+        for on in [true, false] {
+            let mut storage = PrefsMemory::default();
+            let mut app = AutoShadeApp { fit_plug_ins: on, ..Default::default() };
+            eframe::App::save(&mut app, &mut storage);
+            let mut back = AutoShadeApp { fit_plug_ins: !on, ..Default::default() };
+            back.restore_prefs(eframe::get_value(&storage, eframe::APP_KEY).unwrap());
+            assert_eq!(back.fit_plug_ins, on);
+            let offered: Vec<String> = back.fit_offered().into_iter().map(|m| m.name).collect();
+            assert!(if on { offered.iter().any(|n| n == "highlight-bloom") } else { offered.is_empty() }, "{on}: {offered:?}");
+        }
+        for lang in [crate::i18n::Lang::En, crate::i18n::Lang::Zh] {
+            let seen = ai_panel_at(&mut app_with_fit_sources(lang), 320.0);
+            assert!(seen.iter().any(|(t, _)| t == tr(lang, "Pick plug-ins automatically")), "{lang:?}");
+        }
+        let worker = include_str!("../actions.rs");
+        assert_eq!(worker.matches("let offered = self.fit_offered();").count(), 1);
+        assert_eq!(worker.matches("offered: &offered,").count(), 1);
+    }
+
     /// Every step round-trips through the prefs file, and the file keeps
     /// carrying the step's row in the old switches, so a build from before
     /// the stepped control that reads it fits the same way — and this build

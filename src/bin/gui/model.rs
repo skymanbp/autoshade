@@ -217,6 +217,9 @@ pub(crate) struct Prefs {
     /// the same.
     pub(crate) fit_level: u8,
     pub(crate) fit_gpu: bool,
+    /// The reverse-fit may switch installed plug-ins on by itself
+    /// (`FitRun::offered`). Off in a file written before this key existed.
+    pub(crate) fit_plug_ins: bool,
     /// The reverse-fit's own Strength (user decision 2026-09-12). Since the
     /// stepped control this and `zoned_fit` / `zoned_four_regions` /
     /// `fit_ai_judge` / `fit_deep` are WRITTEN from `fit_level`'s row, so an
@@ -332,6 +335,7 @@ impl Default for Prefs {
             // own values — so a missing key and a fresh install agree.
             fit_level: 0,
             fit_gpu: false,
+            fit_plug_ins: false,
             fit_strength: autoshade::recipe::GradeStrength::DEFAULT,
             // OFF, like every other paid opt-in here (see `fit_ai_judge`).
             send_style_ref_image: false,

@@ -343,7 +343,7 @@ fn the_workshop_command_runs_an_each_over_a_folder() {
     let (url, _seen, handle) = stub_endpoint(vec![ok(reply("Every photo of the folder.", steps))]);
     let says = vec!["give the whole folder this look and export them".to_string()];
     let mut out = Vec::new();
-    let args = Args { photo: &files[0], says: &says, bench: &[], yes: true, region: None, folder: Some(&dir), modules: false };
+    let args = Args { photo: &files[0], says: &says, bench: &[], yes: true, region: None, folder: Some(&dir), modules: false, plug_ins: false };
     super::run::cli(&stub_cfg(&url), &tools(), &args, &mut out).expect("the conversation runs");
     join_stub(handle);
     let text = String::from_utf8(out).unwrap();
