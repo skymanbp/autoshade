@@ -615,6 +615,7 @@ impl Session {
                     target: &fitted,
                     base: &base,
                     options: crate::fit::FitOptions { strength: crate::recipe::GradeStrength::from_optional(None), provider: None },
+                    offered: &crate::custom::plug_ins(),
                     zoned: None,
                     reread: Some(&self.photo),
                     sink: tools.sink,

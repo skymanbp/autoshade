@@ -904,13 +904,15 @@ all back.
 - **A plug-in belongs to the photo.** It is saved with the photo's
   adjustments, drawn over both layers, and kept even if you delete the tool
   later. One photo takes up to 8.
-- **Reverse-fit uses the ones that are on.** It looks for the slider values
-  that bring the photo closest to the target, and switches a plug-in off when
-  it brings the parts it changes no closer. The local corrections can paint a
+- **Reverse-fit uses them by itself.** It looks for the slider values of the
+  ones that are on that bring the photo closest to the target, and switches a
+  plug-in off when it brings the parts it changes no closer. It switches one
+  on by itself when the target is this photo with that light on it. One you
+  switched off on this photo stays off. The local corrections can paint a
   light too, so with them a plug-in is often left off; the lightest strength
   has none. It can solve the photo twice for that, so it takes longer.
-- **AI Analyze and AI adjust** may move the sliders of the ones that are on.
-  A plug-in that is off is never touched.
+- **AI Analyze and AI adjust** may move the sliders of the ones that are on,
+  and never touch one that is off.
 - Lightroom cannot draw them, so an exported `.xmp` leaves them out.
 
 ### Manual layer and base layer
@@ -1768,9 +1770,11 @@ Three environment overrides steer the reference library, each read in exactly on
 | `AUTOSHADE_STYLE_DESCRIBE` | `1`/`0` — write look phrases with the local model during `library-build`. Set (any value) beats the GUI preference; `--describe` beats both. |
 | `AUTOSHADE_SEND_REFERENCE_IMAGE` | `1`/`0` — also send the reference photos themselves (not just their phrases) with `analyze`/`auto` proposals; `--reference-image` turns it on per run. Destination-trust: only your own environment or user-level settings can set it — a downloaded photo pack's `.env` cannot, because it decides whether your photograph goes on the wire. `batch` never sends one. |
 
-`match` itself is local inverse rendering and needs no AI. Its optional
-`--style-prompt`, `--ai-judge` and `--deep` paths use the analysis model (and
-so does `--level reviewed`); `--deep` permits one guided retry.
+`match` itself is local inverse rendering and needs no AI. It starts from the
+[plug-ins](#plug-ins) of the photo's saved develop, may switch others on where
+the window's reverse fit would, and names the ones that are on in the result.
+Its optional `--style-prompt`, `--ai-judge` and `--deep` paths use the analysis
+model (and so does `--level reviewed`); `--deep` permits one guided retry.
 `heal` can use a supplied mask offline, while its automatic detector uses the
 analysis model.
 

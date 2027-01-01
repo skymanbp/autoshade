@@ -445,13 +445,20 @@ fn written() -> Vec<Listed> {
         .collect()
 }
 
+/// The plug-ins a photo can carry, in the catalogue's order ([`list`]): those
+/// that come with the program, then the written ones; no built-in, and no file
+/// that cannot be used.
+pub fn plug_ins() -> Vec<Module> {
+    list().into_iter().filter_map(|l| if let Listed::Ok(m) = l { Some(m) } else { None }).collect()
+}
+
 /// The most of the modules' files the planner is given, bytes.
 pub const PLANNER_FILES_MAX: usize = 24 * 1024;
 
 /// The usable modules with a script, as the planner reads them (a built-in is
 /// reached through its own steps, which the planner already has).
 pub fn planner_lines() -> Vec<String> {
-    lines_within(&list().into_iter().filter_map(|l| if let Listed::Ok(m) = l { Some(m) } else { None }).collect::<Vec<_>>(), PLANNER_FILES_MAX)
+    lines_within(&plug_ins(), PLANNER_FILES_MAX)
 }
 
 /// `modules` in their order: whole, the newest first, while they fit in `room`

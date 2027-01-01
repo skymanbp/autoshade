@@ -1906,6 +1906,10 @@ fn match_cmd(
     let mut fit_base = fit_base;
     let fitted_target =
         pipeline::fit_target(&mut src, decode::is_raw(raw).then_some(raw), &tgt, &mut fit_base)?;
+    // The plug-ins as the window's fit has them: the photo's own, and those
+    // the fit may switch on by itself.
+    fit_base.modules = pipeline::photo_plug_ins(raw);
+    let offered = autoshade::custom::plug_ins();
     let fit_tgt = &fitted_target.image;
     println!("reverse-fitting {} onto the look of {} …", raw.display(), target.display());
     // 完全自动 (user ruling 2026-08-26): every fit may consult the local DIFT
@@ -1939,6 +1943,7 @@ fn match_cmd(
             target: &fitted_target,
             base: &fit_base,
             options: fit_options,
+            offered: &offered,
             zoned: seg_on.then_some(pipeline::ZonedRun { photo: raw, seg: &seg, regions }),
             reread: Some(raw),
             sink: autoshade::diag::stderr(),
@@ -1978,6 +1983,7 @@ fn match_cmd(
         };
         let fitted =
             autoshade::render::develop_preview(&autoshade::render::Plate::thumbnail_of(&src, JUDGE_EDGE), recipe);
+        let fitted = autoshade::custom::applied::render(fitted, &recipe.modules);
         let t = enc(&autoshade::render::thumbnail(&tgt, JUDGE_EDGE, JUDGE_EDGE))?;
         let f = enc(&fitted)?;
         Ok(autoshade::advisor::judge_pair(
@@ -2086,6 +2092,10 @@ fn match_cmd(
         "  look error {:.3} → {:.3}  (0 = identical distributions; masks/local edits are not recoverable)",
         rep.err_before, rep.err_after
     );
+    let used: Vec<&str> = rep.recipe.modules.iter().filter(|a| a.on).map(|a| a.module.title.as_str()).collect();
+    if !used.is_empty() {
+        println!("  plug-ins on in the result: {}", used.join(", "));
+    }
     match judged {
         Some(Ok(j)) => println!(
             "  AI review: match {:.0}/100 ({:?}) — {}",
@@ -2886,6 +2896,46 @@ mod tests {
             .sum::<f32>()
             / (96.0 * 64.0 * 3.0);
         assert!(mad < 6.0, "the fitted recipe must render onto the target: mean |diff| {mad:.1} codes");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&dev);
+    }
+
+    /// `match` toward the photo with a glow on it: the recipe it writes
+    /// carries the glow plug-in switched on, though the photo had none; with
+    /// that plug-in saved on the photo switched off, it stays off.
+    /// Catches: a plug-in the fit switched on lost before the recipe is
+    /// written, or the photographer's "off" not read from the saved develop.
+    #[test]
+    fn match_switches_a_plug_in_on_and_keeps_one_switched_off() {
+        use autoshade::custom::applied::{render, Applied};
+        let root = std::env::temp_dir().join(format!("autoshade-match-plug-ins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (library, outs) = (root.join("library"), root.join("outs"));
+        std::fs::create_dir_all(&library).unwrap();
+        std::fs::create_dir_all(&outs).unwrap();
+        let photo = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(96, 64, |x, y| {
+            let lamp = [(24i32, 20i32), (60, 36), (80, 16)].iter().any(|(a, b)| (x as i32 - a).pow(2) + (y as i32 - b).pow(2) < 14);
+            let v = if lamp { 250 } else { 30 + ((x / 6 + y / 6) % 5) as u8 * 12 };
+            image::Rgb([v, v, (f32::from(v) * 0.9) as u8])
+        }));
+        let glow = Applied::new(autoshade::custom::shipped::find("highlight-bloom").unwrap().clone());
+        let (master, target) = (library.join("master.png"), outs.join("target.png"));
+        photo.save(&master).unwrap();
+        render(photo, std::slice::from_ref(&glow)).save(&target).unwrap();
+        let dev = autoshade::store::develop_dir(&master);
+        let _ = std::fs::remove_dir_all(&dev);
+        let fitted = || -> EditRecipe {
+            let out = outs.join("fit.json");
+            match_cmd(&master, &target, false, false, 2, false, false, false, None, Some(out.clone()), None).expect("the fit runs");
+            serde_json::from_str(&std::fs::read_to_string(out).unwrap()).unwrap()
+        };
+        let on = fitted().modules;
+        assert!(on.iter().any(|a| a.on && a.module.name == glow.module.name), "{on:?}");
+        let off = Applied { on: false, ..glow };
+        std::fs::create_dir_all(&dev).unwrap();
+        let saved = EditRecipe { modules: vec![off.clone()], ..Default::default() };
+        std::fs::write(autoshade::store::recipe_target(&master), serde_json::to_string(&saved).unwrap()).unwrap();
+        assert_eq!(fitted().modules.iter().find(|a| a.module.name == off.module.name), Some(&off));
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&dev);
     }

@@ -4224,7 +4224,8 @@ impl AutoShadeApp {
         // The fit's AI review answers to a Workshop turn's Stop and counts
         // on its ledger (`model_scope`); the fit itself is local.
         let scope = self.model_scope(None);
-        // The plug-ins on the photo now: the fit may use those switched on.
+        // The plug-ins on the photo now: the fit uses those switched on, tries
+        // those the photo does not carry, and leaves one switched off alone.
         let plugins = self.recipe.modules.clone();
         self.spawn_worker(
             move || {
@@ -4321,6 +4322,7 @@ impl AutoShadeApp {
                     let fitted_target =
                         autoshade::pipeline::fit_target(&mut plate, raw_source, &target, &mut fit_base)?;
                     fit_base.modules = plugins;
+                    let offered = autoshade::custom::plug_ins();
                     // The file the terminal full-size reading renders: the
                     // master when one was named, else the source, RAW or
                     // baked alike (review D D-5).
@@ -4402,6 +4404,7 @@ impl AutoShadeApp {
                             target: &fitted_target,
                             base: &fit_base,
                             options: autoshade::fit::FitOptions { strength: fit_strength, provider: Some(&corr) },
+                            offered: &offered,
                             zoned: src_path.as_deref().filter(|_| seg_on).map(|p| autoshade::pipeline::ZonedRun {
                                 photo: p,
                                 seg: &seg,

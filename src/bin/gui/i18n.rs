@@ -1200,6 +1200,8 @@ static ZH_ENTRIES: &[(&str, &str)] = &[
         "局部区域：整幅拟合之后，再在照片各区域不同的地方尝试局部蒙版（天空、明暗范围、4×4 网格里的块）；每个蒙版只在让结果更接近、且不让任何区域变差时才保留。天空蒙版以 Lightroom 自己的「选择天空」写出；Lightroom 放不下的蒙版在保存时列出。需要装有 transformers 与 torch 的 Python；没有时只尝试明暗范围。四个语义区域每帧多跑一次 OneFormer。"),
     ("AI review (step 5): before saving, the analysis model scores how well the fitted render matches the target; if it suggests a fix, the fit tries it once and keeps whichever scores higher. Needs the analysis model; the save waits for it and there is no cancel.",
         "AI 打分（第 5 档）：保存前先让分析模型给拟合渲染与目标的匹配度打分；若打分给出改进建议，就按它试一次，保留分数更高的那个。需分析模型；保存要等它返回，没有取消。"),
+    ("Plug-ins: the fit switches one on by itself when the target is this photo with that light on it; one you switched off on this photo stays off.",
+        "插件：目标图就是这张照片加上某个插件的光时，反推会自己打开那个插件；你在这张照片上关掉的插件不会再被打开。"),
     ("Double-click to reset to 2 · Standard.", "双击复位到「2 · 标准」。"),
     (" Uses the Reverse-fit strength step above: its budget and the passes it turns on.",
         "使用上方「反推强度」的档位：它的预算和它打开的各项拟合。"),

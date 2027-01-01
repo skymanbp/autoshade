@@ -2925,6 +2925,14 @@ pub fn photo_base_part(raw: &Path) -> crate::render::BasePart {
     }
 }
 
+/// The plug-ins this photograph's saved develop carries, on or off: what a
+/// fit without a card in hand (the CLI's `match`) starts from.
+pub fn photo_plug_ins(raw: &Path) -> Vec<crate::custom::applied::Applied> {
+    let mut list = saved_recipe_snapshot(raw, &crate::diag::photo(raw)).map_or_else(Vec::new, |r| r.modules);
+    crate::custom::applied::clamp(&mut list);
+    list
+}
+
 /// [`CanvasStart`] for `raw`, its one disclosure on `d`.
 pub fn fresh_canvas_start(raw: &Path, d: &crate::diag::Diag) -> CanvasStart {
     fresh_canvas_start_with(raw, d, || photo_base_knots_in(raw, d))

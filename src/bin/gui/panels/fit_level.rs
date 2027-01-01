@@ -62,6 +62,10 @@ fn fit_level_tooltip(lang: Lang) -> String {
         "AI review (step 5): before saving, the analysis model scores how well the fitted render matches the target; if it suggests a fix, the fit tries it once and keeps whichever scores higher. Needs the analysis model; the save waits for it and there is no cancel.",
     ));
     tip.push_str("\n\n");
+    tip.push_str(tr(lang,
+        "Plug-ins: the fit switches one on by itself when the target is this photo with that light on it; one you switched off on this photo stays off.",
+    ));
+    tip.push_str("\n\n");
     tip.push_str(tr(lang, "Double-click to reset to 2 · Standard."));
     tip
 }

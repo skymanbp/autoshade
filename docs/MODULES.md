@@ -51,9 +51,11 @@ it makes no new card: it is a setting of the photo, like any slider.
   slider values and its switch. Deleting or replacing the module later does
   not change a photo that uses it. One photo takes at most 8.
 - **Reverse-fit and AI.** Both may move the sliders of the modules that are
-  switched on, and only those. They go by the sliders' names, titles and
-  ranges, so name a slider after what it does, let its lowest value do
-  nothing, and let the effect grow steadily with it.
+  switched on. The reverse fit, starting from the default sliders, switches one
+  on by itself when the target is this photo with that light on it; one
+  switched off on the photo stays off. They go by the sliders' names, titles
+  and ranges, so name a slider after what it does, let its lowest value
+  do nothing, and let the effect grow steadily with it.
 - **Memory.** An export that would need more memory than is free is refused
   with a message.
 
