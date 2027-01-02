@@ -38,6 +38,7 @@ still says what was true of the last release.
 | The last release's test-name lists and a local build of its tag | `names_1193.sh` |
 | Local checks on the last code commit (the contract programs, changed library modules, the window, the command line, clippy, the test-name lists, the document checks, and the same lists again with the calibration photos read) | `local_1194.sh` |
 | The same steps in a clean copy of the commit, when the repository's own folder or a full machine turned one red | `rerun_lane_1194.sh` |
+| The short form of those checks, for a release whose whole battery runs online on the same commit (v1.19.10): the contract programs, clippy, the window, the changed modules and the command line with the calibration photos, the document checks | `lean_local_11910.sh` |
 | The pictures of the last release's program against the new one's, file against file | `pictures_1194.py`, `pictures_when_free_1194.sh` |
 | The command-line program under the release profile, of the last tag and of the code commit, for the reference fits | `build_release_cli_1194.sh` |
 | The reverse fit on the reference pair by both programs, compared byte for byte | `ref_legs_1194.sh`, `legs_when_free_1194.sh`, `tools/leg.sh`, `tools/same_leg.py` |
@@ -46,6 +47,7 @@ still says what was true of the last release.
 | The battery counts in the documents | `predoc_1194.py` |
 | The release notes' Gates section: by hand from the logs (v1.19.0's scripts for it: `fill_gates_1190.py`, `reflow_gates_1190.py`) | |
 | Every version literal | `bump_1194.py` |
+| The same by hand-listed anchors, with the battery counts and the release notes, when the name lists `predoc` and `bump` read were not made (v1.19.10) | `bump_hand_11910.py` |
 | Checks on the version commit | `post_bump_1194.sh` |
 | How many long tests the version commit's online run set aside | `scoped_read_1194.sh` |
 | Download every published file and check it | `verify_assets_1194.sh` |
