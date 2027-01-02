@@ -1,6 +1,8 @@
 # AutoShade — Architecture
 
-> Status: **implemented** (v1.19.9 — a custom image request can say where the provider lists its
+> Status: **implemented** (v1.19.10 — the reverse fit can pick plug-ins by itself (a checkbox, off by default: one is switched on
+> when the target is the photo with that light on it), and the layer switch is one slim control;
+> v1.19.9 — a custom image request can say where the provider lists its
 > models, so Fetch models offers the ones that call takes, and can send the picture's shape;
 > v1.19.8 — three light effects come with the app as plug-ins, a
 > plug-in picks a range of brightness or of hues on a strip and has its light placed on the
@@ -305,9 +307,9 @@
 > `scripts/roundtrip_gate.py` is an optional developer instrument (Photoshop
 > with Camera Raw, driven through `scripts/acr_render.ps1`), not part of the
 > release battery.
-> 2434 library + 36 CLI + 536 GUI + 2+2+1 contract tests are enumerated in the GUI
-> build; the library result is 2410 pass + 24 `#[ignore]`d forensic probes and
-> the GUI result is 519 pass + seventeen ignored (an explicit scratch-recipe export
+> 2437 library + 37 CLI + 538 GUI + 2+2+1 contract tests are enumerated in the GUI
+> build; the library result is 2413 pass + 24 `#[ignore]`d forensic probes and
+> the GUI result is 521 pass + seventeen ignored (an explicit scratch-recipe export
 > probe, a table of a selected mask's row widths and the offline panel, window, mode-workspace, Settings, controls-width, library, Versions-section, .xmp-question, selected-mask, Updates-row, Workshop, two-photo, modules-fold, mask-parts and Plug-ins screenshots) in the ordinary battery. One of the
 > ignored library names was not a probe: the production reverse fit end to end on a small
 > synthetic stated-look pair, ignored for its duration (most of an hour) and run by name for a
